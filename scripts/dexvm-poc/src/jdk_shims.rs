@@ -1353,6 +1353,25 @@ fn static_type_token(tt_desc: &str) -> Option<(&'static str, Vec<&'static str>)>
     }
 }
 
+/// 构造一个 ParameterizedType 壳：raw=raw_desc, actualArgs=arg_descs 的 Class 对象
+fn make_pt_shell(vm: &mut Vm, raw_desc: &str, arg_descs: &[&str]) -> JValue {
+    let ptid = vm.ensure_class_by_desc("Ljava/lang/reflect/ParameterizedType;").unwrap_or(0);
+    let oid = vm.arena.alloc(ptid, Vec::new(), Some(Native::Map(Vec::new())));
+    if let Ok(rid) = vm.ensure_class_by_desc(raw_desc) {
+        if let Ok(obj) = vm.class_obj(rid) { jmap_put(vm, JValue::Obj(oid), "__raw", obj); }
+    }
+    let mut objs = Vec::new();
+    for d in arg_descs {
+        if let Ok(id) = vm.ensure_class_by_desc(d) {
+            if let Ok(obj) = vm.class_obj(id) { objs.push(obj); }
+        }
+    }
+    let aid = vm.ensure_class_by_desc("[Ljava/lang/reflect/Type;").unwrap_or(0);
+    let arr = vm.arena.alloc(aid, Vec::new(), Some(Native::Array(dexvm::vm::object::ArrayData::Obj(objs))));
+    jmap_put(vm, JValue::Obj(oid), "__args", JValue::Obj(arr));
+    JValue::Obj(oid)
+}
+
 fn class_generic_superclass(vm: &mut Vm, args: &[JValue]) -> Result<JValue, NatErr> {
     let ptid = vm.ensure_class_by_desc("Ljava/lang/reflect/ParameterizedType;").map_err(NatErr::Fatal)?;
     let oid = vm.arena.alloc(ptid, Vec::new(), Some(Native::Map(Vec::new())));
@@ -1374,15 +1393,13 @@ fn class_generic_superclass(vm: &mut Vm, args: &[JValue]) -> Result<JValue, NatE
                     jmap_put(vm, JValue::Obj(oid), "__raw", raw_obj);
                 }
             }
-            let _ = raw; // 保留 raw 供文档/调试
-            let mut args_objs = Vec::new();
-            for ed in elems {
-                if let Ok(eid) = vm.ensure_class_by_desc(ed) {
-                    if let Ok(eobj) = vm.class_obj(eid) { args_objs.push(eobj); }
-                }
-            }
+            // 关键：Gson 取 actualArgs[0] 作为反序列化目标类型。
+            // 正确结构是 g1/a<raw<elems...>>：外层 actualArgs[0] = 内层 PT(raw<elems>)。
+            // 之前直接把 elems 的 Class 放进外层 args，导致 Gson 取 args[0]=String.class
+            // 期望根是 String → "Expected a string but was BEGIN_OBJECT"。
+            let inner = make_pt_shell(vm, raw, &elems);
             let aid = vm.ensure_class_by_desc("[Ljava/lang/reflect/Type;").unwrap_or(0);
-            let arr = vm.arena.alloc(aid, Vec::new(), Some(Native::Array(dexvm::vm::object::ArrayData::Obj(args_objs))));
+            let arr = vm.arena.alloc(aid, Vec::new(), Some(Native::Array(dexvm::vm::object::ArrayData::Obj(vec![inner]))));
             jmap_put(vm, JValue::Obj(oid), "__args", JValue::Obj(arr));
         }
     }

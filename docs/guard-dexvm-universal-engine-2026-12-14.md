@@ -305,3 +305,23 @@ AiNewPianKu / AiNewWoNiu4K / AiQwMkv / WexAiIkanBot
 
 ### 交付
 - drive_spiders.py（稳健驱动）+ newwex-driven.tsv（85 源完整结果）
+
+---
+
+## 续 9：攻下 z0.q 根因——嵌套 PT 结构（同日）
+
+### 根因
+static_type_token 把 LinkedHashMap 的 K/V（String,Object）直接放进外层 PT 的
+actualArgs。Gson 取 actualArgs[0]=String.class 作为反序列化目标 → 期望根是 String，
+遇到 `{` 报 "Expected a string but was BEGIN_OBJECT"。
+
+### 修复
+正确 TypeToken 结构是 g1/a<raw<elems...>>：
+- 外层 PT: __raw=g1/a.class（过校验）, __args=[内层PT]
+- 内层 PT: __raw=LinkedHashMap/ArrayList.class, __args=[K,V / 元素]
+新增 make_pt_shell() 构造嵌套 PT。
+
+### 实测
+- AiNewJuTou / AiNewYiDong4K: z0.q → homeContent -> 2 bytes（成功执行完）
+- AiNewWogg: z0.q → NPE（更深一层）
+- 花卷保持 {} 不死循环
