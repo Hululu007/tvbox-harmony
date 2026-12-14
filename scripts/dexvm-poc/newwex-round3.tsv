@@ -1,0 +1,10 @@
+Lcom/github/catvod/spider/AList;	HOME_ERR	java.lang.NullPointerException:
+Lcom/github/catvod/spider/AiNewDuoDuo;	HOME_ERR	Resolution("no method homeContent in Lcom/github/catvod/spider/AiNewDuoDuo;")
+Lcom/github/catvod/spider/AiNewGuanYing;	EMPTY	2
+Lcom/github/catvod/spider/AiNewHuBan;	HOME_ERR	Resolution("no method homeContent in Lcom/github/catvod/spider/AiNewHuBan;")
+Lcom/github/catvod/spider/AiNewHuaJuan;	EMPTY	2
+Lcom/github/catvod/spider/AiNewJuTou;	HOME_ERR	java.lang.IllegalStateException:Must only create direct subclasses of TypeToken
+Lcom/github/catvod/spider/AiNewKuaiYing;	HOME_ERR	Resolution("no method homeContent in Lcom/github/catvod/spider/AiNewKuaiYing;")
+Lcom/github/catvod/spider/AiNewLaBi;	HOME_ERR	Resolution("no method homeContent in Lcom/github/catvod/spider/AiNewLaBi;")
+Lcom/github/catvod/spider/AiNewLibvio;	HOME_ERR	java.lang.NullPointerException:
+Lcom/github/catvod/spider/AiNewMuOu;	HOME_ERR	Resolution("no method homeContent in Lcom/github/catvod/spider/AiNewMuOu;")

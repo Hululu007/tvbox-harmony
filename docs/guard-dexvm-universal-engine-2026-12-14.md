@@ -176,3 +176,33 @@ dexvm 引擎全链路可执行（`<init>`→HTTP→正则→JSoup→业务方法
 
 ### 交付
 - commit 720bba5 + bridge .so 重编译（SHA 01cf34fa）
+
+---
+
+## 续 5：订阅源缺方法/类批量补齐 + 两轮批量对比（同日）
+
+### 第二轮批量（85 源，中间二进制）
+对比首轮：
+- WexAiJuXiaFan：HOME_ERR(TreeMap.entrySet) → EMPTY（修复生效）
+- DuanJuAiXingYa：class not found Properties → NPE（类壳生效，深入一层）
+- AList/AiNewWoNiu4K 等：TypeToken → NPE / 空串错误（pt_get_raw_type 双返回生效）
+- 仍 34 个左右 TypeToken / NPE，属不同源的混淆差异
+
+### 本轮补的真实缺口（逐层 trace 定位）
+1. getSuperclass 误注册 null_ret 覆盖 vendor 真实现 → 移除，改 fallback Object.class
+2. pt_get_actual_type_args 只返 1 元素，Gson 取 [1] 越界 → 返 2 个 Object.class
+3. StringBuilder.append(CharSequence,II)/([CII) 的 Appendable 返回重载
+4. android.util.Base64.encode([BI)[B 实现
+5. Properties / Protocol / ContentResolver 类壳 + TreeMap.entrySet + Protocol 6 枚举常量
+
+### 逐源推进（DuanJuAiQiMiao 例）
+class not found Properties → NPE(getSuperclass nullrecv) → ArrayIndexOutOfBounds([1])
+→ Resolution(Appendable append) → Resolution(Base64.encode) → NPE（更深一层）
+每层都是独立的缺 shim，逐个补但收益递减。
+
+### 结论（不变）
+引擎全链路可执行；85 源无真实片单的根因是各源混淆差异 + 站点内容，
+不是单一 bug。规则路线仍是唯一稳定默认。第三轮批量用最新二进制验证中。
+
+### 交付
+- commits 9c74fdb / 5e5744e；bridge SHA 2c85af23（9.25MB）
