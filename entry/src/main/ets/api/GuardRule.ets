@@ -217,10 +217,40 @@ export function pickField(node: HtmlNode | null, f: GuardField): string {
       const got = getAttr(scope, name);
       if (got.length > 0 && !isPlaceholder(got)) { v = got; break; }
     }
+    // 兜底：sel 为空且自身没该属性（多为 href/url），item 常是 <div>，
+    // 链接在子 <a> 上。自动退到第一个子 <a> 的同名属性，避免 id 抽不出
+    // 导致整条视频被丢弃（extracted 规则大量是这种形态）。
+    if (v.length === 0 && (!f.sel || f.sel.length === 0) && node !== null) {
+      const a = querySelector(node, 'a');
+      if (a !== null) {
+        for (const attr of f.attr.split('|')) {
+          const name = attr.trim();
+          if (name.length === 0) continue;
+          const got = getAttr(a, name);
+          if (got.length > 0 && !isPlaceholder(got)) { v = got; break; }
+        }
+      }
+    }
   } else {
     v = nodeText(scope);
   }
-  return postProcess(v, f);
+  const processed: string = postProcess(v, f);
+  // URL 类字段（href/url/src）的 pattern 常写死 /(\d+)\.html，
+  // 但真实链接是 /play/123、/voddetail/456/、/radios/789 等格式，
+  // postProcess 会因不匹配而清空 → 整条视频被丢。这里用宽松数字兜底：
+  // 取 URL 路径最后一段连续数字作为 id。
+  if (processed.length === 0 && v.length > 0 && f.pattern && f.pattern.length > 0 &&
+      f.attr && /\b(href|url|src)\b/i.test(f.attr)) {
+    const nums: RegExpMatchArray | null = v.match(/\d+/g);
+    if (nums !== null && nums.length > 0) {
+      // 优先取最后一段数字（通常是视频 id），排除纯年份般过短值
+      for (let i: number = nums.length - 1; i >= 0; i--) {
+        if (nums[i].length >= 3) return nums[i];
+      }
+      return nums[nums.length - 1];
+    }
+  }
+  return processed;
 }
 
 /** 懒加载占位图，不应作为封面 */

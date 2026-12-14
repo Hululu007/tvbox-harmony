@@ -3820,7 +3820,7 @@
           "replace": "",
           "prefix": ""
         },
-        "item": "list",
+        "item": "data.artistList",
         "id": {
           "sel": "id",
           "attr": "",
@@ -3856,7 +3856,7 @@
       },
       "category": {
         "url": "/api/www/artist/artistInfo?category=&ac=detail&t={id}&pg={pg}",
-        "item": "list",
+        "item": "data.artistList",
         "id": {
           "sel": "id",
           "attr": "",
@@ -3892,7 +3892,7 @@
       },
       "search": {
         "url": "/api/www/artist/artistInfo?category=&ac=detail&wd={wd}&pg={pg}",
-        "item": "list",
+        "item": "data.artistList",
         "id": {
           "sel": "id",
           "attr": "",
@@ -4049,7 +4049,7 @@
           "replace": "",
           "prefix": ""
         },
-        "item": "list",
+        "item": "data.list",
         "id": {
           "sel": "roomId",
           "attr": "",
@@ -4085,7 +4085,7 @@
       },
       "category": {
         "url": "/api/room/page?roomType=&navId=&ac=detail&t={id}&pg={pg}",
-        "item": "list",
+        "item": "data.list",
         "id": {
           "sel": "roomId",
           "attr": "",
@@ -4121,7 +4121,7 @@
       },
       "search": {
         "url": "/api/room/page?roomType=&navId=&ac=detail&wd={wd}&pg={pg}",
-        "item": "list",
+        "item": "data.list",
         "id": {
           "sel": "roomId",
           "attr": "",
