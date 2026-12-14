@@ -66,6 +66,20 @@ fn patch_jdk_statics(vm: &mut dexvm::vm::Vm) {
             }
         }
     }
+    // OkHttp Protocol 枚举常量（WexAiWenCai 等用）
+    if let Ok(pcls) = vm.ensure_class_by_desc("Lokhttp3/Protocol;") {
+        let protobj = vm.class_obj(pcls).unwrap_or(JValue::Null);
+        for nm in ["HTTP_1_0", "HTTP_1_1", "HTTP_2", "SPDY_3", "QUIC", "H2_PRIOR_KNOWLEDGE"] {
+            let name = vm.intern(nm);
+            let tyid = vm.intern("Lokhttp3/Protocol;");
+            let cl = &mut vm.classes[pcls as usize];
+            if !cl.static_fields.contains_key(&(name, tyid)) {
+                let off = cl.statics.len() as u32;
+                cl.statics.push(protobj); cl.statics_lazy.push(None);
+                cl.static_fields.insert((name, tyid), (pcls, off));
+            }
+        }
+    }
     let list_obj = mk(vm, "Ljava/util/ArrayList;", Native::List(Vec::new()));
     let map_obj = mk(vm, "Ljava/util/HashMap;", Native::Map(Vec::new()));
     let set_obj = mk(vm, "Ljava/util/HashSet;", Native::Set(Vec::new()));

@@ -353,6 +353,20 @@ fn baos_init_size(vm: &mut Vm, args: &[JValue]) -> Result<JValue, NatErr> {
 
 /// ByteArrayOutputStream.writeTo(OutputStream) —— 暂无真实现，no-op
 fn void_ret2(_vm: &mut Vm, _args: &[JValue]) -> Result<JValue, NatErr> { Ok(JValue::Null) }
+fn alloc_properties(vm: &mut Vm, _: &[JValue]) -> Result<JValue, NatErr> {
+    Ok(alloc_with(vm, "Ljava/util/Properties;", Native::Map(Vec::new())))
+}
+fn alloc_protocol(vm: &mut Vm, _: &[JValue]) -> Result<JValue, NatErr> {
+    Ok(alloc_with(vm, "Lokhttp3/Protocol;", Native::Map(Vec::new())))
+}
+fn alloc_content_resolver(vm: &mut Vm, _: &[JValue]) -> Result<JValue, NatErr> {
+    Ok(alloc_with(vm, "Landroid/content/ContentResolver;", Native::Map(Vec::new())))
+}
+fn alloc_tree_set(vm: &mut Vm, _: &[JValue]) -> Result<JValue, NatErr> {
+    Ok(alloc_with(vm, "Ljava/util/TreeSet;", Native::Map(Vec::new())))
+}
+
+
 fn long_zero_ret(_vm: &mut Vm, _args: &[JValue]) -> Result<JValue, NatErr> { Ok(JValue::Long(0)) }
 
 // ---------------- CatVod 内部类 / Android 反射 ----------------
@@ -1464,6 +1478,14 @@ pub static JDK_SHIMS: &[NativeEntry] = &[
     e!("Lokhttp3/EventListener$Factory;", "<init>", "()V", true, void_ret2),
     e!("Lokhttp3/EventListener$Factory;", "toString", "()Ljava/lang/String;", true, empty_str),
     e!("Ljava/lang/Void;", "<init>", "()V", true, void_ret2),
+    // 订阅源实测缺失的系统类（DuanJuAiQiMiao/WexAiWenCai/WexAiYueYue）
+    e!("Ljava/util/Properties;", "<init>", "()V", true, alloc_properties),
+    e!("Ljava/util/Properties;", "getProperty", "(Ljava/lang/String;)Ljava/lang/String;", true, empty_str),
+    e!("Ljava/util/Properties;", "setProperty", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/Object;", true, null_ret),
+    e!("Ljava/util/Properties;", "load", "(Ljava/io/InputStream;)V", true, void_ret2),
+    e!("Lokhttp3/Protocol;", "<init>", "()V", true, alloc_protocol),
+    e!("Landroid/content/ContentResolver;", "<init>", "()V", true, alloc_content_resolver),
+    e!("Ljava/util/TreeMap;", "entrySet", "()Ljava/util/Set;", true, alloc_tree_set),
     e!("Ljava/util/concurrent/atomic/AtomicLong;", "<init>", "()V", true, void_ret2),
     e!("Ljava/util/concurrent/atomic/AtomicLong;", "<init>", "(J)V", true, void_ret2),
     e!("Ljava/util/concurrent/atomic/AtomicLong;", "get", "()J", true, long_zero_ret),
