@@ -1403,7 +1403,14 @@ struct SettingsPage {
     try {
       const ctx = getContext(this);
       const dir = ctx.filesDir + '/guard_auto';
-      const r = await regenerateAllGuardRules(getApiConfig().getSources(), dir, ctx.filesDir);
+      // 不能用 getSources()——它按"隐藏空源"过滤，Guard 源早被判成空源，
+      // 传进去就是空列表，生成 0 条。必须遍历全部源（与 ensureGuardRules 一致）。
+      const allSources: SourceBean[] = [];
+      for (const k of getApiConfig().getSourceKeys()) {
+        const sb: SourceBean | null = getApiConfig().getSource(k);
+        if (sb !== null) allSources.push(sb);
+      }
+      const r = await regenerateAllGuardRules(allSources, dir, ctx.filesDir);
       const lines: string[] = [];
       lines.push(`生成 ${r.generated} 条规则`);
       if (r.failed.length > 0) {
@@ -1500,7 +1507,15 @@ struct SettingsPage {
    *        不改首页源、不重写空源集合（避免补测结果覆盖已有的正确判定）
    */
   private async scanKeys(keys: string[], isSupplement: boolean): Promise<void> {
-    if (keys.length === 0) { return; }
+    if (keys.length === 0) {
+      // 全 Guard 配置时 normalKeys 为空：必须清掉 busy 并落一次空源结果，
+      // 否则界面卡在"检测中"、空源集合不写入，首页看到全部失败源。
+      if (!isSupplement) {
+        this.statusBusy = false;
+        promptAction.showToast({ message: '检测完成：本配置均为 Guard 源，正在后台准备规则' } as ToastOptions);
+      }
+      return;
+    }
     this.statusTotal = keys.length;
     const CONCURRENCY: number = 12;
     const generation: number = this.scanGeneration; // 本轮扫描代际，重载后旧 worker 退出

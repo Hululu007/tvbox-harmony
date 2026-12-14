@@ -855,6 +855,11 @@ export class ApiConfig {
       const r: AutoBatchResult = await regenerateAllGuardRules(missing, filesDir + '/guard_auto', filesDir);
       hilog.info(0x0001, 'YSC', 'ensureGuardRules: 生成 %{public}d 条, 失败 %{public}d 项',
         r.generated, r.failed.length);
+      // 把生成过程日志暴露到 UI，用户可直接看到卡在哪一步（下载/解密/探测/注册）
+      AppStorage.setOrCreate('guardRuleDetailLog',
+        `生成 ${r.generated} 条 / 失败 ${r.failed.length} 项\n` +
+        r.log.join('\n') +
+        (r.failed.length > 0 ? '\n失败: ' + r.failed.slice(0, 6).join(' | ') : ''));
       if (r.generated > 0) this.clearAllSpiders();
       return r.generated > 0;
     } finally {
