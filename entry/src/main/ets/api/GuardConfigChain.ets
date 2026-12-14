@@ -19,6 +19,7 @@
  * 因为 item.txt 的镜像 URL 同样硬编码在 DEX 里，直接可用。
  */
 import { httpGet, isPublicHttpUrl } from '../utils/HttpUtil';
+import { RuleHints } from '../utils/DexStrings';
 
 /** 配置链发现结果 */
 export interface ConfigChainResult {
@@ -74,7 +75,8 @@ function parseSiteConfig(raw: string): Record<string, string[]> {
     if (typeof v === 'string') {
       urls.push(v as string);
     } else if (Array.isArray(v)) {
-      for (const item of v) {
+      const arr: Object[] = v as Object[];
+      for (const item of arr) {
         if (typeof item === 'string') urls.push(item as string);
       }
     }
@@ -169,8 +171,8 @@ export async function discoverSiteConfig(entries: DexEntryLike[]): Promise<Confi
  * 匹配规则：spider 短名(去 csp_/Guard 前缀后小写)与 siteconfig key 互相包含。
  * 例如 AiNewHuaJuan ↔ huajuan, AiNewWogg ↔ wogg。
  */
-export function mergeSiteConfigIntoHints<T extends { cls: string; hosts: string[] }>(
-  hints: T[],
+export function mergeSiteConfigIntoHints(
+  hints: RuleHints[],
   sites: Record<string, string[]>
 ): number {
   let merged: number = 0;
