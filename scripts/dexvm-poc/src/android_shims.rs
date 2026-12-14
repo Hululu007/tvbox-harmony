@@ -8,6 +8,9 @@ use dexvm::vm::object::{ArrayData, Native};
 use dexvm::vm::value::JValue;
 use dexvm::vm::Vm;
 
+/// 返回 int 0 的通用 noop（Log.i/d/e/w 等）
+fn shim_int(_vm: &mut Vm, _args: &[JValue]) -> Result<JValue, NatErr> { Ok(JValue::Int(0)) }
+
 fn read_str(vm: &Vm, v: JValue) -> String {
     match v {
         JValue::Obj(id) => match vm.arena.objects.get(id as usize).and_then(|o| o.native.as_ref()) {
@@ -577,6 +580,11 @@ pub static ANDROID_SHIMS: &[NativeEntry] = &[
     e!("Landroid/os/Environment;", "getExternalStoragePublicDirectory", "(Ljava/lang/String;)Ljava/io/File;", false, env_external_public),
     // Base64
     e!("Landroid/util/Base64;", "decode", "(Ljava/lang/String;I)[B", false, base64_decode),
+    // android.util.Log 日志空壳（siteconfig 下载链用）
+    e!("Landroid/util/Log;", "i", "(Ljava/lang/String;Ljava/lang/String;)I", false, shim_int),
+    e!("Landroid/util/Log;", "d", "(Ljava/lang/String;Ljava/lang/String;)I", false, shim_int),
+    e!("Landroid/util/Log;", "e", "(Ljava/lang/String;Ljava/lang/String;)I", false, shim_int),
+    e!("Landroid/util/Log;", "w", "(Ljava/lang/String;Ljava/lang/String;)I", false, shim_int),
     e!("Landroid/util/Base64;", "encodeToString", "([BI)Ljava/lang/String;", false, base64_encode),
     e!("Landroid/util/Base64;", "encode", "([BI)[B", false, base64_encode_bytes),
     // Formatter

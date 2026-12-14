@@ -1608,6 +1608,17 @@ pub static JDK_SHIMS: &[NativeEntry] = &[
     e!("Ljava/io/File;", "listFiles", "()[Ljava/io/File;", true, file_list_files),
     e!("Ljava/io/File;", "toString", "()Ljava/lang/String;", true, file_path),
     // java.util.concurrent.Executors
+    // ExecutorCompletionService：并发下载 siteconfig 用，空壳 noop
+    e!("Ljava/util/concurrent/ExecutorCompletionService;", "<init>", "(Ljava/util/concurrent/Executor;)V", true, null_ret),
+    // 并发接口空壳（Callable/Future/Runnable 等）
+    e!("Ljava/util/concurrent/Callable;", "call", "()Ljava/lang/Object;", true, null_ret),
+    e!("Ljava/util/concurrent/Future;", "get", "()Ljava/lang/Object;", true, null_ret),
+    e!("Ljava/util/concurrent/Future;", "get", "(JLjava/util/concurrent/TimeUnit;)Ljava/lang/Object;", true, null_ret),
+    e!("Ljava/util/concurrent/Future;", "isDone", "()Z", true, null_ret),
+    e!("Ljava/util/concurrent/Future;", "cancel", "(Z)Z", true, null_ret),
+    e!("Ljava/util/concurrent/ExecutorCompletionService;", "submit", "(Ljava/util/concurrent/Callable;)Ljava/util/concurrent/Future;", true, null_ret),
+    e!("Ljava/util/concurrent/ExecutorCompletionService;", "poll", "(JLjava/util/concurrent/TimeUnit;)Ljava/util/concurrent/Future;", true, null_ret),
+    e!("Ljava/util/concurrent/ExecutorCompletionService;", "take", "()Ljava/util/concurrent/Future;", true, null_ret),
     e!("Ljava/util/concurrent/Executors;", "newFixedThreadPool", "(I)Ljava/util/concurrent/ExecutorService;", false, executors_pool),
     e!("Ljava/util/concurrent/Executors;", "newSingleThreadExecutor", "()Ljava/util/concurrent/ExecutorService;", false, executors_pool),
     e!("Ljava/util/concurrent/Executors;", "newCachedThreadPool", "()Ljava/util/concurrent/ExecutorService;", false, executors_pool),

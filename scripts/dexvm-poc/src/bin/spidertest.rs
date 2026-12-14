@@ -135,6 +135,14 @@ fn main() {
     ctx.register_natives(&[android_shims::ANDROID_SHIMS,
         jdk_shims::JDK_SHIMS, okhttp_shims::OKHTTP_SHIMS, catvod_shims::CATVOD_SHIMS, gson_shims::JSON_SHIMS, net_shims::NET_SHIMS, jsoup_shims::JSOUP_SHIMS])
         .expect("shims");
+    // f0/d.h(I,String,ZZ) 是日志/Toast 方法，binop 类型不匹配会抛异常中断
+    // siteconfig 下载链（b0/f.p）。noop 掉让下载继续。
+    let _ = ctx.vm().ensure_class_by_desc("Lcom/github/catvod/spider/merge/f0/d;");
+    ctx.register_native(dexvm::vm::NativeEntry {
+        class: "Lcom/github/catvod/spider/merge/f0/d;", name: "h",
+        sig: "(ILjava/lang/String;ZZ)V", instance: false,
+        f: |_vm, _args| Ok(dexvm::vm::value::JValue::Null),
+    }).ok();
     jdk_shims::preload_classes(ctx.vm());
     gson_shims::setup_inheritance(ctx.vm());
     patch_collections(ctx.vm());
@@ -151,6 +159,38 @@ fn main() {
         Err(e) => { println!("alloc err: {:?}", e); return; }
     };
     let this = JValue::Obj(oid);
+
+    // dump 静态字段值：SPIDER_DUMP_STATIC=<field_id> 打印该类的静态字段
+    if let Ok(fid) = std::env::var("SPIDER_DUMP_STATIC") {
+        if let Ok(f) = fid.parse::<u32>() {
+            let cid = ctx.vm().ensure_class_by_desc(cls).unwrap();
+            let statics = ctx.vm().classes[cid as usize].statics.clone();
+            println!("静态字段 {} 共 {} 个:", cls, statics.len());
+            for i in 0..statics.len() {
+                let v = statics[i];
+                let sv = match v { dexvm::vm::value::JValue::Obj(o) => {
+                    match ctx.vm().arena.objects.get(o as usize).and_then(|x| x.native.as_ref()) {
+                        Some(dexvm::vm::object::Native::Str(s)) => format!("Str({:?})", s),
+                        _ => format!("Obj({})", o),
+                    }
+                }, other => format!("{:?}", other) };
+                eprintln!("  slot {} = {}", i, sv);
+            }
+        }
+        return;
+    }
+    // 任意方法调用模式：SPIDER_METHOD=xxx 调无参方法（如 b0/f.p 下载 siteconfig）
+    if let Ok(meth) = std::env::var("SPIDER_METHOD") {
+        // 静态方法用类对象做 recv，实例方法用 this
+        let recv = if std::env::var("SPIDER_STATIC").is_ok() {
+            ctx.vm().class_obj(cid).unwrap_or(this)
+        } else { this };
+        match ctx.call(cls, &meth, &[recv]) {
+            Ok(v) => println!("{}.{}() -> {:?}", cls, meth, v),
+            Err(e) => println!("{}.{}() ERR {:?}", cls, meth, e),
+        }
+        return;
+    }
 
     match ctx.call(cls, "<init>", &[this]) {
         Ok(_) => println!("<init> ok"),

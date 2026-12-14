@@ -364,3 +364,28 @@ Guard 框架依赖**外部 siteconfig 配置文件**（真机上框架运行时�
 要拿到真实片单，必须先获取 Guard 框架的 siteconfig（真机数据目录里的文件），
 而不是继续补 shim。这是数据依赖，不是代码问题。
 规则路线仍是最实际方案。
+
+---
+
+## 续 12：siteconfig 获取链路完全定位（同日）
+
+### 下载源（b0/f.<clinit> 静态 URL 镜像）
+- https://9280.kstore.vip/api.txt（44B base64 → 32B 密文）
+- http://ossduo.baicanuc.cn/ossfiles/1768320816/api.txt（同上）
+- http://upload.baicanuc.cn/ossfiles/1768320816/api.txt（同上）
+- 同站明文端点: diyvod.txt(GBK) / alist.json / webdav.json / aigo.txt(Go配置)
+  / newwex.json(33KB 订阅)
+
+### 解密逻辑（y0/e.q / y0/e.t）
+- Cipher: AES/ECB/PKCS5Padding（q/t）或 AES/CBC/PKCS5Padding（a/e/g/h）
+- key = sget f2926（静态字段，运行时派生，非 "siteconfig" 字面量）
+- Base64.decode(api.txt) → Cipher.doFinal → siteconfig 明文
+
+### 遗留
+- f2926 的 AES key 是派生值（试过 DEX 里所有 16/32B base64 候选 + "siteconfig"
+  字面量均不对），需进一步逆向 key 派生算法（可能 MD5/SHA of 某字符串）
+- Guard 框架用 ProcessBuilder.start 调外部进程（AiQwMkv 挂起根因）
+
+### 结论
+siteconfig 获取链路已完全定位：3 个镜像 URL + AES 解密算法 + key 字段位置。
+只差 AES key 的派生算法。要拿到明文 siteconfig，下一步逆向 f2926 的赋值来源。
