@@ -29,7 +29,8 @@ fn fetch_get(url: &str) -> String {
         format!("https://{}", url)
     };
     if std::env::var("DEXVM_DEBUG_NET").is_ok() { eprintln!("[net] GET {}", u); }
-    match ureq::get(&u).header("User-Agent", UA).call() {
+    let cfg = ureq::Agent::config_builder().timeout_global(Some(std::time::Duration::from_secs(30))).build();
+    match cfg.new_agent().get(&u).header("User-Agent", UA).call() {
         Ok(mut resp) => {
             let st = resp.status();
             let body = resp.body_mut().read_to_string().unwrap_or_default();
@@ -53,7 +54,8 @@ fn fetch_post(url: &str, body: &str) -> String {
     } else {
         format!("https://{}", url)
     };
-    match ureq::post(&u)
+    let cfg = ureq::Agent::config_builder().timeout_global(Some(std::time::Duration::from_secs(30))).build();
+    match cfg.new_agent().post(&u)
         .header("User-Agent", UA)
         .header("Content-Type", "application/x-www-form-urlencoded")
         .send(body)

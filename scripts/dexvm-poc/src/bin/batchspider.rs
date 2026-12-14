@@ -128,6 +128,10 @@ fn main() {
         let mut ctx = match Context::new_with(&data, SandboxOptions::allow_all()) {
             Ok(c) => c, Err(e) => { println!("{}\tCTX_ERR\t{:?}", cls, e); continue; }
         };
+        // 死循环源（如 AiQwMkv）靠 budget 快速失败，避免整轮卡死
+        if let Ok(b) = std::env::var("DEXVM_BUDGET") {
+            if let Ok(b) = b.parse::<i64>() { ctx.vm().budget = b; }
+        }
         let _ = ctx.vm().ensure_class_by_desc("Lcom/github/catvod/spider/merge/e0/j;");
         let _ = ctx.vm().ensure_class_by_desc("Lcom/github/catvod/spider/InitOrigin;");
         ctx.register_natives(&[android_shims::ANDROID_SHIMS,

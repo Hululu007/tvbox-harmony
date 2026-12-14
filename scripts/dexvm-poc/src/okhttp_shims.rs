@@ -206,12 +206,14 @@ fn do_request(vm: &mut Vm, req: JValue) -> (i32, String) {
 
     // ureq 的 get/post builder 是不同类型，不能合并在一个 if/else 里
     let result = if method.eq_ignore_ascii_case("POST") {
-        ureq::post(&u)
+        let cfg = ureq::Agent::config_builder().timeout_global(Some(std::time::Duration::from_secs(30))).build();
+        cfg.new_agent().post(&u)
             .header("User-Agent", UA)
             .header("Content-Type", "application/x-www-form-urlencoded")
             .send(&body)
     } else {
-        ureq::get(&u).header("User-Agent", UA).call()
+        let cfg = ureq::Agent::config_builder().timeout_global(Some(std::time::Duration::from_secs(30))).build();
+        cfg.new_agent().get(&u).header("User-Agent", UA).call()
     };
     match result {
         Ok(mut resp) => {
