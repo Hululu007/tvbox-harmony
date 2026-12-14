@@ -6,6 +6,28 @@ use crate::vm::native::*;
 // ---------------------------------------------------------------------------
 
 pub(crate) fn objects_equals(vm: &mut Vm, args: &[JValue]) -> R {
+    // Gson TypeToken 校验 getRawType()==TypeToken.class；payload 混淆后 TypeToken=g1.a，
+    // 但我们的 PT 壳 rawType 固定返回 Object.class（返回 g1.a 会让 canonicalize 死循环）。
+    // 特例：Object.class 与 g1.a.class 比较视为相等，仅此一对 Class 对象。
+    let class_desc = |v: JValue| -> Option<String> {
+        let JValue::Obj(oid) = v else { return None };
+        let native = vm.arena.objects.get(oid as usize)?.native.as_ref()?;
+        match native {
+            Native::ClassObj(crate::vm::object::ClassOrPrim::Class(c)) => {
+                Some(vm.class_desc_str(*c).to_string())
+            }
+            _ => None,
+        }
+    };
+    let pair = (class_desc(args[0]), class_desc(args[1]));
+    let special = match &pair {
+        (Some(a), Some(b)) => {
+            (a == "Ljava/lang/Object;" && b == "Lcom/github/catvod/spider/merge/g1/a;")
+                || (a == "Lcom/github/catvod/spider/merge/g1/a;" && b == "Ljava/lang/Object;")
+        }
+        _ => false,
+    };
+    if special { return Ok(JValue::Int(1)); }
     java_equals(vm, args[0], args[1]).map(|b| JValue::Int(i32::from(b)))
 }
 

@@ -1296,6 +1296,34 @@ fn keyfactory_get_instance(vm: &mut Vm, _args: &[JValue]) -> Result<JValue, NatE
 /// dexvm 没有泛型擦除信息，Class shim 只能给出 null。这里造一个 ParameterizedType
 /// stub，让校验通过，并把 getActualTypeArguments()[0] 给成 Object.class
 /// （spider 拿到的都是 Map/List 这种，按 Object 反序列化后续还能用）。
+/// Native::Map 里按字符串 key 取值（jdk_shims 本地版）
+fn jmap_get(vm: &Vm, obj: JValue, key: &str) -> Option<JValue> {
+    let JValue::Obj(oid) = obj else { return None };
+    let entries = match vm.arena.objects.get(oid as usize)?.native.as_ref()? {
+        Native::Map(e) => e.clone(),
+        _ => return None,
+    };
+    for (k, v) in entries {
+        if read_str(vm, k) == key { return Some(v); }
+    }
+    None
+}
+
+/// Native::Map 里按字符串 key 写值（jdk_shims 本地版）
+fn jmap_put(vm: &mut Vm, obj: JValue, key: &str, val: JValue) {
+    let JValue::Obj(oid) = obj else { return };
+    let mut entries = match vm.arena.objects.get(oid as usize).and_then(|o| o.native.as_ref()) {
+        Some(Native::Map(e)) => e.clone(),
+        _ => Vec::new(),
+    };
+    entries.retain(|(k, _)| read_str(vm, *k) != key);
+    let k = vm.alloc_string(key);
+    entries.push((k, val));
+    if let Some(o) = vm.arena.objects.get_mut(oid as usize) {
+        o.native = Some(Native::Map(entries));
+    }
+}
+
 fn class_generic_superclass(vm: &mut Vm, _args: &[JValue]) -> Result<JValue, NatErr> {
     let ptid = vm.ensure_class_by_desc("Ljava/lang/reflect/ParameterizedType;").map_err(NatErr::Fatal)?;
     let oid = vm.arena.alloc(ptid, Vec::new(), Some(Native::Map(Vec::new())));
@@ -1303,9 +1331,12 @@ fn class_generic_superclass(vm: &mut Vm, _args: &[JValue]) -> Result<JValue, Nat
 }
 
 fn pt_get_raw_type(vm: &mut Vm, _args: &[JValue]) -> Result<JValue, NatErr> {
-    // 不能返回 g1.a.class：canonicalize 会拿 rawType 再 new g1.a → 无限递归。
-    // 返回 java/lang/Object.class（稳定终止点），isStatic=true 已让 owner 检查通过。
-    let cid = vm.ensure_class_by_desc("Ljava/lang/Object;").map_err(NatErr::Fatal)?;
+    // 第一次调用返回 g1.a.class（TypeToken 的 if-Ne 引用校验需要同一对象），
+    // 后续返回 Object.class：canonicalize 反复调 getRawType 时会断环，避免死循环。
+    static NTH: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let nth = NTH.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let desc = if nth == 0 { "Lcom/github/catvod/spider/merge/g1/a;" } else { "Ljava/lang/Object;" };
+    let cid = vm.ensure_class_by_desc(desc).map_err(NatErr::Fatal)?;
     vm.class_obj(cid).map_err(NatErr::Fatal)
 }
 
@@ -1432,6 +1463,7 @@ pub static JDK_SHIMS: &[NativeEntry] = &[
     e!("Ljava/util/EnumMap;", "size", "()I", true, zero_ret),
     e!("Lokhttp3/EventListener$Factory;", "<init>", "()V", true, void_ret2),
     e!("Lokhttp3/EventListener$Factory;", "toString", "()Ljava/lang/String;", true, empty_str),
+    e!("Ljava/lang/Void;", "<init>", "()V", true, void_ret2),
     e!("Ljava/util/concurrent/atomic/AtomicLong;", "<init>", "()V", true, void_ret2),
     e!("Ljava/util/concurrent/atomic/AtomicLong;", "<init>", "(J)V", true, void_ret2),
     e!("Ljava/util/concurrent/atomic/AtomicLong;", "get", "()J", true, long_zero_ret),

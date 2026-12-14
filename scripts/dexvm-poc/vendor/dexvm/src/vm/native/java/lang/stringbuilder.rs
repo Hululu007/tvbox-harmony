@@ -158,6 +158,21 @@ pub(crate) fn sb_append_chars(vm: &mut Vm, args: &[JValue]) -> R {
     Ok(args[0])
 }
 
+pub(crate) fn sb_append_chars_range(vm: &mut Vm, args: &[JValue]) -> R {
+    let Some(Native::Array(ArrayData::Char(cs))) = payload(vm, args[1]) else {
+        return Err(npe(vm));
+    };
+    let start = int_of(vm, args[2]).max(0) as usize;
+    let len = int_of(vm, args[3]).max(0) as usize;
+    let end = (start + len).min(cs.len());
+    let s = u16str(&cs[start.min(cs.len())..end]);
+    let Some(Native::StringBuilder(dst)) = payload_mut(vm, args[0]) else {
+        return Err(npe(vm));
+    };
+    dst.push_str(&s);
+    Ok(args[0])
+}
+
 pub(crate) fn sb_length(vm: &mut Vm, args: &[JValue]) -> R {
     let Some(Native::StringBuilder(s)) = payload(vm, args[0]) else {
         return Err(npe(vm));
@@ -406,6 +421,13 @@ pub(crate) const TABLE: &[NativeEntry] = &[
         "([C)Ljava/lang/StringBuilder;",
         true,
         sb_append_chars
+    ),
+    ne!(
+        "Ljava/lang/StringBuilder;",
+        "append",
+        "([CII)Ljava/lang/StringBuilder;",
+        true,
+        sb_append_chars_range
     ),
     ne!(
         "Ljava/lang/StringBuilder;",
