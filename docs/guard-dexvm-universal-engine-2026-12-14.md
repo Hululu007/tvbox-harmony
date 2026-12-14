@@ -273,3 +273,35 @@ checkcast/const-class 指令。写 ttanalyze 工具静态扫描：
 
 ### 交付
 - ttanalyze 工具 + 静态类型表；bridge 待重编译
+
+---
+
+## 续 8：稳健逐源驱动 + 85 源完整统计（同日）
+
+### 方法
+batchspider 单进程顺序跑会被个别源挂起卡死（wchan=do_wait 子进程等待，非网络，
+ureq 超时无效）。改 Python 逐源驱动 drive_spiders.py：4 并发 + 每源 25s 独立超时，
+挂起源标记 HANG 继续，绝不卡死整轮。
+
+### 完整统计（85 源，静态类型表版）
+| 状态 | 数量 |
+|---|---|
+| HOME_ERR | 50（其中 z0.q 反序列化层 28 / NPE 14 / 其他 8）|
+| NO_METHOD（源无 homeContent）| 15 |
+| EMPTY（0/2 bytes）| 13 |
+| HANG（子进程 wait 挂起）| 4 |
+| OK（非空）| 2（实为 39B 空壳 + 0B，非真实片单）|
+| NO_OUTPUT | 1 |
+
+### HANG 源（4 个）
+AiNewPianKu / AiNewWoNiu4K / AiQwMkv / WexAiIkanBot
+—— wchan=do_wait，等子进程，非网络。ureq/net/okhttp 30s 超时均无效。
+
+### 最终结论
+- 静态分析成功恢复 R8 剥离的泛型（TypeToken 31→0），引擎到达真实反序列化层
+- 85 源端到端仍无真实片单：28 个卡在 z0.q(Gson 字段类型不匹配)，
+  4 个挂起在子进程 wait，其余是源本身无 homeContent / 站点数据问题
+- 规则路线仍是唯一稳定默认；dexvm 引擎 shim 体系基本完备
+
+### 交付
+- drive_spiders.py（稳健驱动）+ newwex-driven.tsv（85 源完整结果）
