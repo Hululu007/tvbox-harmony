@@ -227,6 +227,21 @@ fn base64_encode(vm: &mut Vm, args: &[JValue]) -> Result<JValue, NatErr> {
     Ok(vm.alloc_string(&b64_encode(&bytes)))
 }
 
+/// android.util.Base64.encode([BI)[B —— 返回 byte 数组而非字符串
+fn base64_encode_bytes(vm: &mut Vm, args: &[JValue]) -> Result<JValue, NatErr> {
+    let mut bytes: Vec<u8> = Vec::new();
+    if let Some(JValue::Obj(id)) = args.get(1).copied() {
+        if let Some(o) = vm.arena.objects.get(id as usize) {
+            if let Some(Native::Array(ArrayData::Byte(items))) = &o.native {
+                for it in items { bytes.push(*it as u8); }
+            }
+        }
+    }
+    let enc = b64_encode(&bytes);
+    let items: Vec<i8> = enc.bytes().map(|b| b as i8).collect();
+    Ok(alloc_with(vm, "[B", Native::Array(ArrayData::Byte(items))))
+}
+
 fn fmt_short_size(vm: &mut Vm, args: &[JValue]) -> Result<JValue, NatErr> {
     let n = match args.get(1).copied() {
         Some(JValue::Int(i)) => i as f64,
@@ -563,6 +578,7 @@ pub static ANDROID_SHIMS: &[NativeEntry] = &[
     // Base64
     e!("Landroid/util/Base64;", "decode", "(Ljava/lang/String;I)[B", false, base64_decode),
     e!("Landroid/util/Base64;", "encodeToString", "([BI)Ljava/lang/String;", false, base64_encode),
+    e!("Landroid/util/Base64;", "encode", "([BI)[B", false, base64_encode_bytes),
     // Formatter
     e!("Landroid/text/format/Formatter;", "formatShortFileSize", "(Landroid/content/Context;J)Ljava/lang/String;", false, fmt_short_size),
     // Context（返回空，调用方一般能容忍）

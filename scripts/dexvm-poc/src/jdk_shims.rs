@@ -1365,7 +1365,8 @@ fn pt_get_actual_type_args(vm: &mut Vm, _args: &[JValue]) -> Result<JValue, NatE
     Ok(JValue::Obj(vm.arena.alloc(
         aid,
         Vec::new(),
-        Some(Native::Array(dexvm::vm::object::ArrayData::Obj(vec![obj]))),
+        // Gson 适配器常按 Map<K,V>/Entry<K,V> 取 [0]/[1]，返回 2 个占位元素
+        Some(Native::Array(dexvm::vm::object::ArrayData::Obj(vec![obj, obj]))),
     )))
 }
 
@@ -1711,7 +1712,8 @@ pub static JDK_SHIMS: &[NativeEntry] = &[
     e!("Ljava/lang/Class;", "getCanonicalName", "()Ljava/lang/String;", true, empty_str),
     e!("Ljava/lang/Class;", "getTypeName", "()Ljava/lang/String;", true, empty_str),
     e!("Ljava/lang/Class;", "getComponentType", "()Ljava/lang/Class;", true, null_ret),
-    e!("Ljava/lang/Class;", "getSuperclass", "()Ljava/lang/Class;", true, null_ret),
+    // getSuperclass 必须委托 vendor 真实现（有 fallback Object.class），
+    // 之前误注册 null_ret 导致 Gson 反射链 nullrecv（DuanJuAiQiMiao 等 NPE）
     e!("Ljava/lang/Class;", "getDeclaringClass", "()Ljava/lang/Class;", true, declaring_class),
     e!("Ljava/lang/Class;", "getEnclosingClass", "()Ljava/lang/Class;", true, null_ret),
     e!("Ljava/lang/Class;", "getModifiers", "()I", true, zero_ret),

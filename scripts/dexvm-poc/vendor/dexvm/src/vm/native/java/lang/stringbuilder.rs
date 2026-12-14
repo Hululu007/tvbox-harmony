@@ -428,6 +428,20 @@ pub(crate) const TABLE: &[NativeEntry] = &[
         "([CII)Ljava/lang/StringBuilder;",
         true,
         sb_append_chars_range
+    ),    // Appendable 返回类型（Gson 反射链按接口签名调用）
+    ne!(
+        "Ljava/lang/StringBuilder;",
+        "append",
+        "(Ljava/lang/CharSequence;II)Ljava/lang/Appendable;",
+        true,
+        sb_append_charseq_range
+    ),
+    ne!(
+        "Ljava/lang/StringBuilder;",
+        "append",
+        "([CII)Ljava/lang/Appendable;",
+        true,
+        sb_append_chars_range
     ),
     ne!(
         "Ljava/lang/StringBuilder;",

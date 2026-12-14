@@ -248,12 +248,22 @@ pub(crate) fn class_get_component_type(vm: &mut Vm, args: &[JValue]) -> R {
 }
 
 pub(crate) fn class_get_superclass(vm: &mut Vm, args: &[JValue]) -> R {
-    let Some(ClassOrPrim::Class(c)) = class_cop(vm, args[0]) else {
-        return Ok(JValue::Null);
+    let cid = match class_cop(vm, args[0]) {
+        Some(ClassOrPrim::Class(c)) => *c,
+        _ => return Ok(JValue::Null),
     };
-    match vm.classes[*c as usize].superclass {
+    match vm.classes[cid as usize].superclass {
         Some(s) => vm.class_obj(s).map_err(nat_fatal),
-        None => Ok(JValue::Null),
+        // 真 Java 除 Object 外所有类都有 superclass；混淆类 DEX 的 superclass 可能
+        // 缺失，返回 null 会让 Gson 反射工具链 nullrecv。fallback 到 Object.class。
+        None => {
+            if let Ok(obj_cls) = vm.ensure_class_by_desc("Ljava/lang/Object;") {
+                if cid != obj_cls {
+                    return vm.class_obj(obj_cls).map_err(nat_fatal);
+                }
+            }
+            Ok(JValue::Null)
+        }
     }
 }
 
