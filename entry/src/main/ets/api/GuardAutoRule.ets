@@ -28,6 +28,7 @@ import { httpGetBytes, isPublicHttpUrl } from '../utils/HttpUtil';
 import { WexDecrypt } from '../utils/WexDecrypt';
 import { DexStrings, DexExtractResult, RuleHints, inferRuleHints } from '../utils/DexStrings';
 import { probeRule, ProbeResult } from './RuleProbe';
+import { discoverSiteConfig, mergeSiteConfigIntoHints, ConfigChainResult } from './GuardConfigChain';
 import { probeJson, JsonProbeResult } from './JsonProbe';
 import {
   GuardRule, GuardField, GuardListRule, GuardHomeRule, GuardDetailRule, GuardPlayRule,
@@ -428,6 +429,17 @@ export class GuardAutoRule {
 
     const hints: RuleHints[] = inferRuleHints(extracted.entries);
     log.push(`有线索的类: ${hints.length}`);
+
+    // ── 5.5 配置链自动发现：从 dex strings 找 item.txt → siteconfig，补域名 ──
+    // 换源通用关键：域名大部分在服务端 siteconfig，不在 DEX const-string。
+    const chain: ConfigChainResult = await discoverSiteConfig(extracted.entries);
+    for (const line of chain.log) log.push('[config-chain] ' + line);
+    if (chain.ok) {
+      const injected: number = mergeSiteConfigIntoHints(hints, chain.sites);
+      log.push(`[config-chain] 注入域名到 ${injected} 个 spider`);
+    } else if (chain.error.length > 0) {
+      log.push('[config-chain] ' + chain.error);
+    }
 
     // ── 6. 并发探测 ──
     // 串行探测会卡死：单站最坏 2 次 UA × 20s，40 个站点要几十分钟。
