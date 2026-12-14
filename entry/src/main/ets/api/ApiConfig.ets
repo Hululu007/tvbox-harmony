@@ -127,6 +127,27 @@ export class ApiConfig {
     return false;
   }
 
+  /**
+   * 是否为本 App 支持解析的源。
+   * 有些订阅（如 box.json）混入了大量本 App 没有执行器的源：
+   *   - 空 api 的分组占位标题（"--- 1 ---" 等）
+   *   - csp_XBPQ 明文规则源（有 XbpqSpider 执行器，保留）
+   *   - ./py/*.py 脚本源（本 App 没有 Python 执行器）
+   *   - csp_* + 无 jar（取不到 payload，无法解析）
+   * 把这些源加进列表只会导致检测时空转、首页点开无内容，甚至是异常来源。
+   * 直接不加入 sourceKeyList，用户看到的都是能真正工作的源。
+   */
+  private isSupportedSource(bean: SourceBean): boolean {
+    const api: string = bean.api.trim();
+    if (api.length === 0) return false;                       // 分组占位标题
+    if (/^\.\/py\/|^\.\.\/py\/|\.py(\?|$)/i.test(api)) return false; // py 脚本无执行器
+    if (api.startsWith('http://') || api.startsWith('https://')) return true;
+    if (api.endsWith('.js') || api.includes('.js?')) return true;
+    if (isXbpqApi(api)) return true;                          // XBPQ 有专用执行器
+    if (api.startsWith('csp_')) return bean.jar.length > 0;   // 其余 csp 需要 jar
+    return bean.type === 1 || bean.type === 2 || bean.type === 4; // CMS/T2/T4
+  }
+
   /** Default config URL (empty means require user input) */
   private getDefaultConfigUrl(): string {
     return '';
@@ -541,6 +562,9 @@ export class ApiConfig {
           clickSelector: safeJsonString(s, 'click', ''),
           style: safeJsonString(s, 'style', '')
         };
+        // 过滤本 App 无执行器的源（py 脚本/空 api 占位/无 jar 的 csp），
+        // 避免检测空转和首页点开异常。box.json 这类订阅混有大量此类源。
+        if (!this.isSupportedSource(bean)) continue;
         if (firstUsableSite === null && this.isUsableSource(bean)
           && (!this.isFilterNonVideo() || !this.isNonVideoSource(bean))) firstUsableSite = bean;
         this.sourceBeanList.set(key, bean);
