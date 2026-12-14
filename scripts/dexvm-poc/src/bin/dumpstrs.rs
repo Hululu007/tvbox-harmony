@@ -25,6 +25,6 @@ fn main() {
             }
         }
         if strs.is_empty() { continue; }
-        println!("{}\t{}\t{}", cls, sup, strs.join("\n"));
+        println!("{}\t{}\t{}", cls, sup, strs.join("\u{1}"));
     }
 }

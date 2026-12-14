@@ -43,10 +43,10 @@ def is_site_spider(cls):
     return n not in ('Spider','BaseSpider','Init','DexNative','ProxyOrigin','SpiderDebug')
 
 entries = []
-for line in open('/tmp/allstrs.tsv', encoding='utf-8'):
+for line in open('/tmp/allstrs2.tsv', encoding='utf-8'):
     parts = line.rstrip('\n').split('\t')
     if len(parts) < 3: continue
-    cls, sup, strs = parts[0], parts[1], parts[2].split('\n')
+    cls, sup, strs = parts[0], parts[1], parts[2].split('\x01')
     entries.append((cls, sup, strs))
 
 hints = []
