@@ -38,14 +38,31 @@ pub(crate) fn object_to_string(vm: &mut Vm, args: &[JValue]) -> R {
 pub(crate) fn thread_local_get(vm: &mut Vm, args: &[JValue]) -> R {
     match payload(vm, args[0]) {
         Some(Native::Lazy(v)) => Ok(*v),
-        _ => Err(npe(vm)),
+        // DEX 里 new ThreadLocal<>() 可能没走 <init> shim（匿名子类/字段初始化），
+        // 未 set 过的 ThreadLocal.get() 在 Java 里就返回 null，不应抛 NPE。
+        _ => Ok(JValue::Null),
     }
 }
 pub(crate) fn thread_local_set(vm: &mut Vm, args: &[JValue]) -> R {
-    let Some(Native::Lazy(dst)) = payload_mut(vm, args[0]) else {
-        return Err(npe(vm));
-    };
-    *dst = args[1];
+    match payload_mut(vm, args[0]) {
+        Some(Native::Lazy(dst)) => { *dst = args[1]; }
+        // 懒初始化：第一次 set 时补装 Lazy payload
+        _ => {
+            if let JValue::Obj(oid) = args[0] {
+                if let Some(o) = vm.arena.objects.get_mut(oid as usize) {
+                    o.native = Some(Native::Lazy(args[1]));
+                }
+            }
+        }
+    }
+    Ok(JValue::Null)
+}
+pub(crate) fn thread_local_init(vm: &mut Vm, args: &[JValue]) -> R {
+    if let JValue::Obj(oid) = args[0] {
+        if let Some(o) = vm.arena.objects.get_mut(oid as usize) {
+            o.native = Some(Native::Lazy(JValue::Null));
+        }
+    }
     Ok(JValue::Null)
 }
 
@@ -102,6 +119,13 @@ pub(crate) const TABLE: &[NativeEntry] = &[
         "()Ljava/lang/Object;",
         true,
         object_clone
+    ),
+    ne!(
+        "Ljava/lang/ThreadLocal;",
+        "<init>",
+        "()V",
+        true,
+        thread_local_init
     ),
     ne!(
         "Ljava/lang/ThreadLocal;",

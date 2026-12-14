@@ -36,3 +36,49 @@ cargo run -q --release --bin defined -- /tmp/dexwork/payload/ex/config/classes.d
 DEXVM_DEX=/tmp/dexwork/payload/ex/config/classes.dex \
   cargo run -q --release --bin spidertest -- 'Lcom/github/catvod/spider/AiNewHuaJuan;'
 ```
+
+---
+
+## 续：NPE 定位工具 + shim 深挖（同日）
+
+### 已交付：NPE 精确定位能力
+- 发现 dexvm 自带 `DEXVM_TRACE=1` 环境变量门控（之前误用 RUST_LOG），
+  能打印 `uncaught native-throw at 类::方法 from native 函数 exc-class`，
+  以及 `nullrecv ... reg0=Null` / `throw pc=.... m=... msg=...`
+- 这就是解开 shim 缺口的钥匙——每个 NPE 都能定位到具体 native 方法/字节码位置
+
+### 本轮修复的 shim（都已落盘，逐步验证生效）
+核心 vendor 修复：
+- `list_add_all` 支持 ArrayDeque/Set/SFilterList（修 z0.n.<init> 的 NPE）
+- `ThreadLocal.get/set/init/remove` 容错（未 set 返回 null，自动装 Lazy payload）
+- `Class.forName` 缺类时返回 Object Class 壳（修反射初始化 nullrecv）
+
+项目 shim 补齐：
+- java.io.Writer / java.lang.reflect.Modifier（13 方法）/ Annotation（10 方法）
+- Class 反射族 19 方法 + 构造器/字段反射 16 方法
+- Type 子接口 implements Type（ParameterizedType/GenericArrayType/WildcardType/TypeVariable）
+- Constructor/DeclaringClass 返回空壳（避免 nullrecv）
+- EnumSet/EnumMap/sql.Time/EventListener$Factory 等类壳
+- Method.invoke → Boolean(false)（Gson 反射探测）
+
+### 推进轨迹（实测，每步都用 DEXVM_TRACE 验证）
+1. 起点：`<init> ok` 但 homeContent 全是 NPE（25 类批量 0 成功）
+2. 修完 ArrayDeque.addAll → 推进到 Writer
+3. 修完 Writer/ThreadLocal/forName/Modifier/反射族 → 进入 homeContent 主体
+4. 修完 Gson 反射链 → 站点 HTTP 200/21457B 拿到，进入 Gson 泛型解析
+5. **卡点**：`$Gson$Types.ParameterizedTypeImpl` 构造器的 owner 检查
+   （`Must specify owner type for ...g1.a`），绕过它（isStatic=true）会触发
+   `b1.i.k` canonicalize 自引用死循环（1900 万行 trace / 2 亿步预算耗尽）
+
+### 最佳解结论（更新）
+Gson 泛型反射是**架构级卡点**：dexvm 无泛型擦除信息，只能造 PT 壳，
+而 PT 壳在 Gson canonicalize 里自引用（HashMap key 的 hashCode 递归）。
+这不是再加几个 shim 能解决的——需要：
+(a) 给 dexvm 加真正的泛型签名解析（读 Signature 属性），或
+(b) 在 Gson shim 层把 TypeToken 相关调用整体短路成固定类型（不如 (a) 通用），或
+(c) 换用基于规则的路线（现有 14 条规则，仍是当前唯一稳定可用的默认）
+
+### 下一步（如果要继续攻）
+实现 (a)：在 dexvm 的 Class shim 里解析 DEX 的 Signature annotation，
+让 getGenericSuperclass 返回带真实 type argument 的 ParameterizedType，
+而不是造空壳。这样 Gson canonicalize 有确定的终止条件，不再自引用。

@@ -40,6 +40,26 @@ fn alloc_with(vm: &mut Vm, desc: &str, n: Native) -> JValue {
 }
 
 fn null_ret(_vm: &mut Vm, _args: &[JValue]) -> Result<JValue, NatErr> { Ok(JValue::Null) }
+/// Class.forName：返回真实 Class 对象（Gson/反射初始化要用），找不到类时返回 null 让上层走 catch。
+fn class_for_name2(vm: &mut Vm, args: &[JValue]) -> Result<JValue, NatErr> {
+    let name = match args.get(0) {
+        Some(JValue::Obj(oid)) => match vm.arena.objects.get(*oid as usize).and_then(|o| o.native.as_ref()) {
+            Some(Native::Str(s)) => s.clone(),
+            _ => return Ok(JValue::Null),
+        },
+        _ => return Ok(JValue::Null),
+    };
+    let desc = if name.starts_with('[') { name.clone() } else { format!("L{};", name.replace('.', "/")) };
+    match vm.ensure_class_by_desc(&desc) {
+        Ok(c) => vm.class_obj(c).map_err(|e| NatErr::Fatal(e)),
+        // 类不在 dex（多是 Android 系统类）：返回 java/lang/Object 的 Class 壳，
+        // 避免后续 invoke-virtual(getMethod) 因 null receiver 抛 NPE；getMethod 本身是 noop。
+        Err(_) => {
+            let fallback = vm.ensure_class_by_desc("Ljava/lang/Object;").map_err(|e| NatErr::Fatal(e))?;
+            vm.class_obj(fallback).map_err(|e| NatErr::Fatal(e))
+        }
+    }
+}
 fn currency_get_instance(_vm: &mut Vm, _args: &[JValue]) -> Result<JValue, NatErr> {
     Ok(JValue::Null)
 }
@@ -215,7 +235,11 @@ fn char_is_whitespace(vm: &mut Vm, args: &[JValue]) -> Result<JValue, NatErr> {
 }
 
 /// java.lang.reflect.Method.invoke(Object, Object[]) —— 反射调用暂不支持，返回 null
-fn method_invoke(_vm: &mut Vm, _args: &[JValue]) -> Result<JValue, NatErr> { Ok(JValue::Null) }
+fn method_invoke(vm: &mut Vm, _args: &[JValue]) -> Result<JValue, NatErr> {
+    // 反射探测的 Method 都是 noop 壳：调用结果按 Boolean(false) 返回，
+    // 避免 payload 对返回值调 booleanValue() 时因 null receiver 抛 NPE。
+    Ok(alloc_with(vm, "Ljava/lang/Boolean;", Native::BoolBox(false)))
+}
 
 /// Method.getName
 fn method_name(vm: &mut Vm, _args: &[JValue]) -> Result<JValue, NatErr> { Ok(vm.alloc_string("")) }
@@ -355,6 +379,16 @@ fn class_get_method(vm: &mut Vm, _args: &[JValue]) -> Result<JValue, NatErr> {
     Ok(alloc_with(vm, "Ljava/lang/reflect/Method;", Native::Map(Vec::new())))
 }
 
+/// getDeclaredConstructor/getConstructor：返回 Constructor 空壳（Gson 会调 setAccessible）
+fn ctor_shell(vm: &mut Vm, _args: &[JValue]) -> Result<JValue, NatErr> {
+    Ok(alloc_with(vm, "Ljava/lang/reflect/Constructor;", Native::Map(Vec::new())))
+}
+/// getDeclaringClass/getOwnerType：返回稳定的 java/lang/Object Class 单例。
+/// 关键：Gson 的 canonicalize 用 HashMap 做循环检测，每次新建对象会绕过检测导致无限递归。
+fn declaring_class(vm: &mut Vm, _args: &[JValue]) -> Result<JValue, NatErr> {
+    let c = vm.ensure_class_by_desc("Ljava/lang/Object;").map_err(|e| NatErr::Fatal(e))?;
+    vm.class_obj(c).map_err(|e| NatErr::Fatal(e)) // class_obj 内部有 class_obj 缓存，返回同一 oid
+}
 fn empty_array_obj(vm: &mut Vm, _args: &[JValue]) -> Result<JValue, NatErr> {
     Ok(alloc_with(vm, "[Ljava/lang/reflect/Method;",
         Native::Array(dexvm::vm::object::ArrayData::Obj(Vec::new()))))
@@ -1258,13 +1292,8 @@ fn keyfactory_get_instance(vm: &mut Vm, _args: &[JValue]) -> Result<JValue, NatE
 /// stub，让校验通过，并把 getActualTypeArguments()[0] 给成 Object.class
 /// （spider 拿到的都是 Map/List 这种，按 Object 反序列化后续还能用）。
 fn class_generic_superclass(vm: &mut Vm, _args: &[JValue]) -> Result<JValue, NatErr> {
-    let ptid = vm
-        .ensure_class_by_desc("Ljava/lang/reflect/ParameterizedType;")
-        .map_err(NatErr::Fatal)?;
+    let ptid = vm.ensure_class_by_desc("Ljava/lang/reflect/ParameterizedType;").map_err(NatErr::Fatal)?;
     let oid = vm.arena.alloc(ptid, Vec::new(), Some(Native::Map(Vec::new())));
-    if std::env::var("DEXVM_TRACE_PT").is_ok() {
-        eprintln!("[pt] getGenericSuperclass -> obj {} class {}", oid, vm.class_desc_str(ptid));
-    }
     Ok(JValue::Obj(oid))
 }
 
@@ -1304,6 +1333,12 @@ pub static JDK_SHIMS: &[NativeEntry] = &[
     e!("Ljava/lang/reflect/ParameterizedType;", "getRawType", "()Ljava/lang/reflect/Type;", true, pt_get_raw_type),
     e!("Ljava/lang/reflect/ParameterizedType;", "getActualTypeArguments", "()[Ljava/lang/reflect/Type;", true, pt_get_actual_type_args),
     e!("Ljava/lang/reflect/ParameterizedType;", "getOwnerType", "()Ljava/lang/reflect/Type;", true, null_ret),
+    // WildcardType / GenericArrayType 常用 getter（Gson 反射用）
+    e!("Ljava/lang/reflect/WildcardType;", "getUpperBounds", "()[Ljava/lang/reflect/Type;", true, empty_array_obj),
+    e!("Ljava/lang/reflect/WildcardType;", "getLowerBounds", "()[Ljava/lang/reflect/Type;", true, empty_array_obj),
+    e!("Ljava/lang/reflect/GenericArrayType;", "getGenericComponentType", "()Ljava/lang/reflect/Type;", true, declaring_class),
+    e!("Ljava/lang/reflect/TypeVariable;", "getBounds", "()[Ljava/lang/reflect/Type;", true, empty_array_obj),
+    e!("Ljava/lang/reflect/TypeVariable;", "getName", "()Ljava/lang/String;", true, empty_str),
 
 
     e!("Ljava/util/TreeMap;", "<init>", "()V", true, treemap_init_empty),
@@ -1345,6 +1380,55 @@ pub static JDK_SHIMS: &[NativeEntry] = &[
     e!("Ljava/sql/Timestamp;", "getTime", "()J", true, long_zero_ret),
     e!("Ljava/sql/Timestamp;", "toString", "()Ljava/lang/String;", true, empty_str),
     e!("Ljava/sql/Timestamp;", "valueOf", "(Ljava/lang/String;)LTimestamp;", false, null_ret),
+    e!("Ljava/io/Writer;", "<init>", "()V", true, void_ret2),
+    e!("Ljava/io/Writer;", "write", "(Ljava/lang/String;)V", true, void_ret2),
+    e!("Ljava/io/Writer;", "flush", "()V", true, void_ret2),
+    e!("Ljava/io/Writer;", "close", "()V", true, void_ret2),
+    e!("Ljava/lang/ReflectiveOperationException;", "<init>", "()V", true, void_ret2),
+    e!("Ljava/lang/ReflectiveOperationException;", "<init>", "(Ljava/lang/String;)V", true, void_ret2),
+    e!("Ljava/lang/reflect/Modifier;", "<init>", "()V", true, void_ret2),
+    e!("Ljava/lang/reflect/Modifier;", "<init>", "(Ljava/lang/String;)V", true, void_ret2),
+    e!("Ljava/lang/ThreadLocal;", "remove", "()V", true, void_ret2),
+    e!("Ljava/lang/Boolean;", "booleanValue", "()Z", true, zero_ret),
+    e!("Ljava/lang/Boolean;", "valueOf", "(Z)Ljava/lang/Boolean;", false, null_ret),
+    e!("Ljava/lang/Boolean;", "parseBoolean", "(Ljava/lang/String;)Z", false, zero_ret),
+    e!("Ljava/lang/reflect/Modifier;", "isStatic", "(I)Z", false, zero_ret),
+    e!("Ljava/lang/reflect/Modifier;", "isPublic", "(I)Z", false, zero_ret),
+    e!("Ljava/lang/reflect/Modifier;", "isPrivate", "(I)Z", false, zero_ret),
+    e!("Ljava/lang/reflect/Modifier;", "isProtected", "(I)Z", false, zero_ret),
+    e!("Ljava/lang/reflect/Modifier;", "isFinal", "(I)Z", false, zero_ret),
+    e!("Ljava/lang/reflect/Modifier;", "isAbstract", "(I)Z", false, zero_ret),
+    e!("Ljava/lang/reflect/Modifier;", "isInterface", "(I)Z", false, zero_ret),
+    e!("Ljava/lang/reflect/Modifier;", "isSynthetic", "(I)Z", false, zero_ret),
+    e!("Ljava/lang/reflect/Modifier;", "isNative", "(I)Z", false, zero_ret),
+    e!("Ljava/lang/reflect/Modifier;", "isTransient", "(I)Z", false, zero_ret),
+    e!("Ljava/lang/reflect/Modifier;", "isVolatile", "(I)Z", false, zero_ret),
+    e!("Ljava/lang/reflect/Modifier;", "isStrict", "(I)Z", false, zero_ret),
+    e!("Ljava/lang/reflect/Modifier;", "toString", "(I)Ljava/lang/String;", false, empty_str),
+    e!("Ljava/sql/Time;", "<init>", "()V", true, void_ret2),
+    e!("Ljava/sql/Time;", "<init>", "(J)V", true, void_ret2),
+    e!("Ljava/sql/Time;", "<init>", "(Ljava/lang/String;)V", true, void_ret2),
+    e!("Ljava/sql/Time;", "getTime", "()J", true, long_zero_ret),
+    e!("Ljava/sql/Time;", "toString", "()Ljava/lang/String;", true, empty_str),
+    e!("Ljava/lang/annotation/Annotation;", "<init>", "()V", true, void_ret2),
+    e!("Ljava/lang/annotation/Annotation;", "<init>", "(J)V", true, void_ret2),
+    e!("Ljava/lang/annotation/Annotation;", "<init>", "(Ljava/lang/String;)V", true, void_ret2),
+    e!("Ljava/lang/annotation/Annotation;", "getTime", "()J", true, long_zero_ret),
+    e!("Ljava/lang/annotation/Annotation;", "toString", "()Ljava/lang/String;", true, empty_str),
+    e!("Ljava/util/EnumSet;", "<init>", "()V", true, void_ret2),
+    e!("Ljava/util/EnumSet;", "of", "(Ljava/lang/Class;)Ljava/util/EnumSet;", false, null_ret),
+    e!("Ljava/util/EnumSet;", "add", "(Ljava/lang/Object;)Z", true, one_ret),
+    e!("Ljava/util/EnumSet;", "contains", "(Ljava/lang/Object;)Z", true, zero_ret),
+    e!("Ljava/util/EnumSet;", "iterator", "()Ljava/util/Iterator;", true, null_ret),
+    e!("Ljava/util/EnumSet;", "size", "()I", true, zero_ret),
+    e!("Ljava/util/EnumMap;", "<init>", "()V", true, void_ret2),
+    e!("Ljava/util/EnumMap;", "of", "(Ljava/lang/Class;)Ljava/util/EnumSet;", false, null_ret),
+    e!("Ljava/util/EnumMap;", "add", "(Ljava/lang/Object;)Z", true, one_ret),
+    e!("Ljava/util/EnumMap;", "contains", "(Ljava/lang/Object;)Z", true, zero_ret),
+    e!("Ljava/util/EnumMap;", "iterator", "()Ljava/util/Iterator;", true, null_ret),
+    e!("Ljava/util/EnumMap;", "size", "()I", true, zero_ret),
+    e!("Lokhttp3/EventListener$Factory;", "<init>", "()V", true, void_ret2),
+    e!("Lokhttp3/EventListener$Factory;", "toString", "()Ljava/lang/String;", true, empty_str),
     e!("Ljava/util/concurrent/atomic/AtomicLong;", "<init>", "()V", true, void_ret2),
     e!("Ljava/util/concurrent/atomic/AtomicLong;", "<init>", "(J)V", true, void_ret2),
     e!("Ljava/util/concurrent/atomic/AtomicLong;", "get", "()J", true, long_zero_ret),
@@ -1551,11 +1635,56 @@ pub static JDK_SHIMS: &[NativeEntry] = &[
     e!("Landroid/app/ActivityThread;", "currentApplication", "()Landroid/app/Application;", false, null_ret),
     e!("Landroid/app/ActivityThread;", "currentActivityThread", "()Landroid/app/ActivityThread;", false, null_ret),
     // java.lang.Class 反射方法
-    e!("Ljava/lang/Class;", "getMethod", "(Ljava/lang/String;[Ljava/lang/Class;)Ljava/lang/reflect/Method;", true, class_get_method),
-    e!("Ljava/lang/Class;", "getDeclaredMethod", "(Ljava/lang/String;[Ljava/lang/Class;)Ljava/lang/reflect/Method;", true, class_get_method),
+    e!("Ljava/lang/Class;", "getMethod", "(Ljava/lang/String;[Ljava/lang/Class;)Ljava/lang/reflect/Method;", false, class_get_method),
+    e!("Ljava/lang/Class;", "getDeclaredMethod", "(Ljava/lang/String;[Ljava/lang/Class;)Ljava/lang/reflect/Method;", false, class_get_method),
     e!("Ljava/lang/Class;", "getMethods", "()[Ljava/lang/reflect/Method;", true, empty_array_obj),
     e!("Ljava/lang/Class;", "getDeclaredMethods", "()[Ljava/lang/reflect/Method;", true, empty_array_obj),
-    e!("Ljava/lang/Class;", "forName", "(Ljava/lang/String;)Ljava/lang/Class;", false, null_ret),
+    e!("Ljava/lang/Class;", "isAnonymousClass", "()Z", true, zero_ret),
+    e!("Ljava/lang/Class;", "isLocalClass", "()Z", true, zero_ret),
+    e!("Ljava/lang/Class;", "isMemberClass", "()Z", true, zero_ret),
+    e!("Ljava/lang/Class;", "isSynthetic", "()Z", true, zero_ret),
+    e!("Ljava/lang/Class;", "isEnum", "()Z", true, zero_ret),
+    e!("Ljava/lang/Class;", "isAnnotation", "()Z", true, zero_ret),
+    e!("Ljava/lang/Class;", "isPrimitive", "()Z", true, zero_ret),
+    e!("Ljava/lang/Class;", "isArray", "()Z", true, zero_ret),
+    e!("Ljava/lang/Class;", "isInterface", "()Z", true, zero_ret),
+    e!("Ljava/lang/Class;", "isInstance", "()Z", true, zero_ret),
+    e!("Ljava/lang/Class;", "getName", "()Ljava/lang/String;", true, empty_str),
+    e!("Ljava/lang/Class;", "getSimpleName", "()Ljava/lang/String;", true, empty_str),
+    e!("Ljava/lang/Class;", "getCanonicalName", "()Ljava/lang/String;", true, empty_str),
+    e!("Ljava/lang/Class;", "getTypeName", "()Ljava/lang/String;", true, empty_str),
+    e!("Ljava/lang/Class;", "getComponentType", "()Ljava/lang/Class;", true, null_ret),
+    e!("Ljava/lang/Class;", "getSuperclass", "()Ljava/lang/Class;", true, null_ret),
+    e!("Ljava/lang/Class;", "getDeclaringClass", "()Ljava/lang/Class;", true, declaring_class),
+    e!("Ljava/lang/Class;", "getEnclosingClass", "()Ljava/lang/Class;", true, null_ret),
+    e!("Ljava/lang/Class;", "getModifiers", "()I", true, zero_ret),
+    e!("Ljava/lang/Class;", "getAnnotation", "(Ljava/lang/Class;)Ljava/lang/annotation/Annotation;", true, null_ret),
+    e!("Ljava/lang/Class;", "getDeclaredAnnotation", "(Ljava/lang/Class;)Ljava/lang/annotation/Annotation;", true, null_ret),
+    e!("Ljava/lang/Class;", "getAnnotations", "()[Ljava/lang/annotation/Annotation;", true, empty_array_obj),
+    e!("Ljava/lang/Class;", "getDeclaredAnnotations", "()[Ljava/lang/annotation/Annotation;", true, empty_array_obj),
+    e!("Ljava/lang/reflect/AccessibleObject;", "getAnnotation", "(Ljava/lang/Class;)Ljava/lang/annotation/Annotation;", true, null_ret),
+    e!("Ljava/lang/reflect/AccessibleObject;", "getDeclaredAnnotation", "(Ljava/lang/Class;)Ljava/lang/annotation/Annotation;", true, null_ret),
+    e!("Ljava/lang/reflect/AccessibleObject;", "getAnnotations", "()[Ljava/lang/annotation/Annotation;", true, empty_array_obj),
+    e!("Ljava/lang/reflect/AccessibleObject;", "getDeclaredAnnotations", "()[Ljava/lang/annotation/Annotation;", true, empty_array_obj),
+    e!("Ljava/lang/reflect/Field;", "getAnnotation", "(Ljava/lang/Class;)Ljava/lang/annotation/Annotation;", true, null_ret),
+    e!("Ljava/lang/reflect/Method;", "getAnnotation", "(Ljava/lang/Class;)Ljava/lang/annotation/Annotation;", true, null_ret),
+    e!("Ljava/lang/Class;", "getDeclaredConstructor", "([Ljava/lang/Class;)Ljava/lang/reflect/Constructor;", true, ctor_shell),
+    e!("Ljava/lang/Class;", "getConstructor", "([Ljava/lang/Class;)Ljava/lang/reflect/Constructor;", true, ctor_shell),
+    e!("Ljava/lang/Class;", "getConstructors", "()[Ljava/lang/reflect/Constructor;", true, empty_array_obj),
+    e!("Ljava/lang/Class;", "getDeclaredConstructors", "()[Ljava/lang/reflect/Constructor;", true, empty_array_obj),
+    e!("Ljava/lang/Class;", "getField", "(Ljava/lang/String;)Ljava/lang/reflect/Field;", true, null_ret),
+    e!("Ljava/lang/Class;", "getDeclaredField", "(Ljava/lang/String;)Ljava/lang/reflect/Field;", true, null_ret),
+    e!("Ljava/lang/Class;", "getFields", "()[Ljava/lang/reflect/Field;", true, empty_array_obj),
+    e!("Ljava/lang/Class;", "getDeclaredFields", "()[Ljava/lang/reflect/Field;", true, empty_array_obj),
+    e!("Ljava/lang/reflect/Constructor;", "newInstance", "([Ljava/lang/Object;)Ljava/lang/Object;", true, null_ret),
+    e!("Ljava/lang/reflect/Constructor;", "getParameterTypes", "()[Ljava/lang/Class;", true, empty_array_obj),
+    e!("Ljava/lang/reflect/Constructor;", "setAccessible", "(Z)V", true, void_ret2),
+    e!("Ljava/lang/reflect/Field;", "get", "(Ljava/lang/Object;)Ljava/lang/Object;", true, null_ret),
+    e!("Ljava/lang/reflect/Field;", "set", "(Ljava/lang/Object;Ljava/lang/Object;)V", true, void_ret2),
+    e!("Ljava/lang/reflect/Field;", "getType", "()Ljava/lang/Class;", true, null_ret),
+    e!("Ljava/lang/reflect/Field;", "setAccessible", "(Z)V", true, void_ret2),
+    e!("Ljava/lang/reflect/Field;", "getGenericType", "()Ljava/lang/reflect/Type;", true, null_ret),
+    e!("Ljava/lang/Class;", "forName", "(Ljava/lang/String;)Ljava/lang/Class;", false, class_for_name2),
     e!("Ljava/lang/Class;", "isInstance", "(Ljava/lang/Object;)Z", true, zero_ret),
     // android.os.SystemClock / java.lang.Runnable
     e!("Ljava/math/BigInteger;", "<init>", "(I[B)V", true, biginteger_ctor),

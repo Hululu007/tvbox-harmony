@@ -313,6 +313,12 @@ pub(crate) fn list_add_all(vm: &mut Vm, args: &[JValue]) -> R {
             }
             None => dst.extend(extra),
         },
+        // ArrayDeque/Set 也是 Collection：addAll 是尾部追加，等价于 List 的无位置分支。
+        // Guard payload 的 z0.n.<init> 就走这条路（AbstractCollection.addAll on ArrayDeque）。
+        Native::ArrayDeque(dst) | Native::Set(dst) | Native::SFilterList(dst) => {
+            if at.is_some() { return Err(npe(vm)); }
+            dst.extend(extra);
+        }
         _ => return Err(npe(vm)),
     }
     Ok(JValue::Int(1))

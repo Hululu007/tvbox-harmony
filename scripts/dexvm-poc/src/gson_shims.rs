@@ -420,6 +420,12 @@ pub fn setup_inheritance(vm: &mut Vm) {
         ("Ljava/util/LinkedHashMap;", "Ljava/util/Map;"),
         ("Lcom/google/gson/JsonArray;", "Ljava/lang/Iterable;"),
         ("Lcom/google/gson/JsonObject;", "Ljava/util/Map;"),
+        // Gson 泛型反射：这些 Type 子接口必须声明 implements Type，
+        // 否则 payload 里 checkcast Type 抛 ClassCastException。
+        ("Ljava/lang/reflect/ParameterizedType;", "Ljava/lang/reflect/Type;"),
+        ("Ljava/lang/reflect/GenericArrayType;", "Ljava/lang/reflect/Type;"),
+        ("Ljava/lang/reflect/WildcardType;", "Ljava/lang/reflect/Type;"),
+        ("Ljava/lang/reflect/TypeVariable;", "Ljava/lang/reflect/Type;"),
     ] {
         let (Ok(c), Ok(i)) = (vm.ensure_class_by_desc(sub), vm.ensure_class_by_desc(iface)) else { continue };
         if let Some(cls) = vm.classes.get_mut(c as usize) {
