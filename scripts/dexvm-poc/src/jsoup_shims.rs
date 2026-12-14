@@ -245,7 +245,11 @@ fn jsoup_parse(vm: &mut Vm, args: &[JValue]) -> Result<JValue, NatErr> {
         #[cfg(feature = "host-http")]
         {
             let u = if html_s.starts_with("http") { html_s.clone() } else { format!("https://{}", html_s) };
-            if let Ok(mut resp) = ureq::get(&u).header("User-Agent", "Mozilla/5.0").call() {
+            // 30s 超时：避免批量测试里个别站点挂起卡死整轮
+            let cfg = ureq::Agent::config_builder()
+                .timeout_global(Some(std::time::Duration::from_secs(30))).build();
+            let agent = cfg.new_agent();
+            if let Ok(mut resp) = agent.get(&u).header("User-Agent", "Mozilla/5.0").call() {
                 html_s = resp.body_mut().read_to_string().unwrap_or_default();
                 if std::env::var("DEXVM_TRACE_HTTP").is_ok() {
                     eprintln!("[jsoup.fetch] {} -> {}B", u, html_s.len());
