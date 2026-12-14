@@ -67,6 +67,30 @@ fn patch_collections(vm: &mut dexvm::vm::Vm) {
         }
         eprintln!("[patch] TimeUnit 7 个枚举常量已注入");
     }
+    // Void.TYPE + OkHttp Protocol 枚举（与 spidertest 同步）
+    if let Ok(void_cls) = vm.ensure_class_by_desc("Ljava/lang/Void;") {
+        if let Ok(vobj) = vm.class_obj(void_cls) {
+            let (name, tyid) = (vm.intern("TYPE"), vm.intern("Ljava/lang/Class;"));
+            let cl = &mut vm.classes[void_cls as usize];
+            if !cl.static_fields.contains_key(&(name, tyid)) {
+                let off = cl.statics.len() as u32;
+                cl.statics.push(vobj); cl.statics_lazy.push(None);
+                cl.static_fields.insert((name, tyid), (void_cls, off));
+            }
+        }
+    }
+    if let Ok(pcls) = vm.ensure_class_by_desc("Lokhttp3/Protocol;") {
+        let protobj = vm.class_obj(pcls).unwrap_or(JValue::Null);
+        for nm in ["HTTP_1_0", "HTTP_1_1", "HTTP_2", "SPDY_3", "QUIC", "H2_PRIOR_KNOWLEDGE"] {
+            let (name, tyid) = (vm.intern(nm), vm.intern("Lokhttp3/Protocol;"));
+            let cl = &mut vm.classes[pcls as usize];
+            if !cl.static_fields.contains_key(&(name, tyid)) {
+                let off = cl.statics.len() as u32;
+                cl.statics.push(protobj); cl.statics_lazy.push(None);
+                cl.static_fields.insert((name, tyid), (pcls, off));
+            }
+        }
+    }
     let list_obj = mk(vm, "Ljava/util/ArrayList;", Native::List(Vec::new()));
     let map_obj = mk(vm, "Ljava/util/HashMap;", Native::Map(Vec::new()));
     let set_obj = mk(vm, "Ljava/util/HashSet;", Native::Set(Vec::new()));
@@ -100,6 +124,7 @@ fn main() {
         let cls = match line { Ok(l) => l.trim().to_string(), Err(_) => break };
         if cls.is_empty() { continue; }
         // 每个类独立 Context（避免 STATIC 状态互相污染），但保留 dex_annots 全局
+        jdk_shims::reset_type_token_nth();
         let mut ctx = match Context::new_with(&data, SandboxOptions::allow_all()) {
             Ok(c) => c, Err(e) => { println!("{}\tCTX_ERR\t{:?}", cls, e); continue; }
         };

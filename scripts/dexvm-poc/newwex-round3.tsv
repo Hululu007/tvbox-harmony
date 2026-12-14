@@ -8,3 +8,9 @@ Lcom/github/catvod/spider/AiNewKuaiYing;	HOME_ERR	Resolution("no method homeCont
 Lcom/github/catvod/spider/AiNewLaBi;	HOME_ERR	Resolution("no method homeContent in Lcom/github/catvod/spider/AiNewLaBi;")
 Lcom/github/catvod/spider/AiNewLibvio;	HOME_ERR	java.lang.NullPointerException:
 Lcom/github/catvod/spider/AiNewMuOu;	HOME_ERR	Resolution("no method homeContent in Lcom/github/catvod/spider/AiNewMuOu;")
+Lcom/github/catvod/spider/AiNewPianKu;	EMPTY	2
+Lcom/github/catvod/spider/AiNewWoNiu4K;	HOME_ERR	com.github.catvod.spider.merge.z3.p:String must not be empty
+Lcom/github/catvod/spider/AiNewWogg;	HOME_ERR	java.lang.IllegalStateException:Must only create direct subclasses of TypeToken
+Lcom/github/catvod/spider/AiNewYiDong4K;	HOME_ERR	java.lang.IllegalStateException:Must only create direct subclasses of TypeToken
+Lcom/github/catvod/spider/AiNewZhiNan4K;	HOME_ERR	java.lang.IllegalStateException:Must only create direct subclasses of TypeToken
+Lcom/github/catvod/spider/AiPan1Me;	EMPTY	2

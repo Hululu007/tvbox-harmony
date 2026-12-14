@@ -1344,11 +1344,20 @@ fn class_generic_superclass(vm: &mut Vm, _args: &[JValue]) -> Result<JValue, Nat
     Ok(JValue::Obj(oid))
 }
 
+thread_local! {
+    static RAW_TYPE_NTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// 每个 spider 开始前重置，保证「第一次 getRawType 返回 g1.a」对每个源都生效。
+/// 批量测试里第一个源会消耗 thread_local 的第一次，不重置会让后续源全拿 Object → TypeToken 错。
+pub fn reset_type_token_nth() {
+    RAW_TYPE_NTH.with(|c| c.set(0));
+}
+
 fn pt_get_raw_type(vm: &mut Vm, _args: &[JValue]) -> Result<JValue, NatErr> {
     // 第一次调用返回 g1.a.class（TypeToken 的 if-Ne 引用校验需要同一对象），
     // 后续返回 Object.class：canonicalize 反复调 getRawType 时会断环，避免死循环。
-    static NTH: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-    let nth = NTH.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let nth = RAW_TYPE_NTH.with(|c| { let n = c.get(); c.set(n + 1); n });
     let desc = if nth == 0 { "Lcom/github/catvod/spider/merge/g1/a;" } else { "Ljava/lang/Object;" };
     let cid = vm.ensure_class_by_desc(desc).map_err(NatErr::Fatal)?;
     vm.class_obj(cid).map_err(NatErr::Fatal)

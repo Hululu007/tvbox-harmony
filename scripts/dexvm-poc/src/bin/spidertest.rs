@@ -123,6 +123,8 @@ fn main() {
         println!("@SerializedName 注解: {} 条", m.len());
         dex_annots::install(m);
     }
+    jdk_shims::reset_type_token_nth();
+
     let mut ctx = Context::new_with(&data, SandboxOptions::allow_all()).expect("ctx");
     // e0.j 在 payload 里既有 HTTP 工具方法、又有 Jsoup.parse（t）。
     // 只覆盖 t 而不整类 shim：先 ensure 让 DEX 字节码加载，register_native
