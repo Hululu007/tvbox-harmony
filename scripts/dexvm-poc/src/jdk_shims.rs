@@ -1338,43 +1338,88 @@ fn jmap_put(vm: &mut Vm, obj: JValue, key: &str, val: JValue) {
     }
 }
 
-fn class_generic_superclass(vm: &mut Vm, _args: &[JValue]) -> Result<JValue, NatErr> {
+/// 静态分析（ttanalyze + checkcast 恢复）得出的 TypeToken 子类 → 真实泛型：
+/// (rawType descriptor, [元素类型 descriptor...])
+/// R8 剥离了 Signature 属性，但 checkcast/const-class 保留在字节码里。
+fn static_type_token(tt_desc: &str) -> Option<(&'static str, Vec<&'static str>)> {
+    // tt_desc 是点分类名（com.github.catvod.spider.merge.l.f），非 descriptor
+    let d = tt_desc.trim_start_matches("com.github.catvod.spider.merge.");
+    match d {
+        "l.f" | "l.g" => Some(("Ljava/util/LinkedHashMap;", vec!["Ljava/lang/String;", "Ljava/lang/Object;"])),
+        "m0.a" => Some(("Ljava/util/ArrayList;", vec!["Lcom/github/catvod/spider/merge/m0/g;"])),
+        "m.a" | "m.c" | "m0.b" | "o.f" | "p.d" | "s.a" | "t.a" | "u.a" | "w.b" | "w.d" =>
+            Some(("Ljava/util/ArrayList;", vec!["Ljava/lang/Object;"])),
+        _ => None,
+    }
+}
+
+fn class_generic_superclass(vm: &mut Vm, args: &[JValue]) -> Result<JValue, NatErr> {
     let ptid = vm.ensure_class_by_desc("Ljava/lang/reflect/ParameterizedType;").map_err(NatErr::Fatal)?;
     let oid = vm.arena.alloc(ptid, Vec::new(), Some(Native::Map(Vec::new())));
+    // 接收者 = TypeToken 子类的 Class 对象，取它的 descriptor 查静态表
+    if std::env::var("DEXVM_TRACE_TT").is_ok() {
+        let d = args.first().and_then(|v| { let JValue::Obj(c)=v else{return None}; let n=vm.arena.objects.get(*c as usize)?.native.as_ref()?; match n { Native::ClassObj(dexvm::vm::object::ClassOrPrim::Class(cid))=>Some(vm.class_desc_str(*cid).to_string()), _=>None } });
+        eprintln!("[tt] genericSuperclass recv={:?}", d);
+    }
+    let tt_desc = args.first().and_then(|v| {
+        let JValue::Obj(cid) = v else { return None };
+        let native = vm.arena.objects.get(*cid as usize)?.native.as_ref()?;
+        match native {
+            Native::ClassObj(dexvm::vm::object::ClassOrPrim::Class(c)) => Some(vm.class_desc_str(*c).to_string()),
+            _ => None,
+        }
+    });
+    if let Some(desc) = tt_desc.as_deref() {
+        if let Some((raw, elems)) = static_type_token(desc) {
+            // TypeToken 校验用 if-Ne 比较 getRawType()==g1/a.class，必须返回 g1/a.class；
+            // 真实反序列化类型靠 __args 传，不放 __raw（否则校验失败）。
+            if let Ok(g1a) = vm.ensure_class_by_desc("Lcom/github/catvod/spider/merge/g1/a;") {
+                if let Ok(raw_obj) = vm.class_obj(g1a) {
+                    jmap_put(vm, JValue::Obj(oid), "__raw", raw_obj);
+                }
+            }
+            let _ = raw; // 保留 raw 供文档/调试
+            let mut args_objs = Vec::new();
+            for ed in elems {
+                if let Ok(eid) = vm.ensure_class_by_desc(ed) {
+                    if let Ok(eobj) = vm.class_obj(eid) { args_objs.push(eobj); }
+                }
+            }
+            let aid = vm.ensure_class_by_desc("[Ljava/lang/reflect/Type;").unwrap_or(0);
+            let arr = vm.arena.alloc(aid, Vec::new(), Some(Native::Array(dexvm::vm::object::ArrayData::Obj(args_objs))));
+            jmap_put(vm, JValue::Obj(oid), "__args", JValue::Obj(arr));
+        }
+    }
     Ok(JValue::Obj(oid))
 }
 
-thread_local! {
-    static RAW_TYPE_NTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
-}
+/// 每个 spider 开始前重置（保留 API 兼容，静态映射方案已不依赖计数）
+pub fn reset_type_token_nth() {}
 
-/// 每个 spider 开始前重置，保证「第一次 getRawType 返回 g1.a」对每个源都生效。
-/// 批量测试里第一个源会消耗 thread_local 的第一次，不重置会让后续源全拿 Object → TypeToken 错。
-pub fn reset_type_token_nth() {
-    RAW_TYPE_NTH.with(|c| c.set(0));
-}
-
-fn pt_get_raw_type(vm: &mut Vm, _args: &[JValue]) -> Result<JValue, NatErr> {
-    // 第一次调用返回 g1.a.class（TypeToken 的 if-Ne 引用校验需要同一对象），
-    // 后续返回 Object.class：canonicalize 反复调 getRawType 时会断环，避免死循环。
-    let nth = RAW_TYPE_NTH.with(|c| { let n = c.get(); c.set(n + 1); n });
-    let desc = if nth == 0 { "Lcom/github/catvod/spider/merge/g1/a;" } else { "Ljava/lang/Object;" };
-    let cid = vm.ensure_class_by_desc(desc).map_err(NatErr::Fatal)?;
+fn pt_get_raw_type(vm: &mut Vm, args: &[JValue]) -> Result<JValue, NatErr> {
+    // 从 PT 壳自身的 __raw 读（class_generic_superclass 按 TypeToken 子类静态分析填入）。
+    if let Some(JValue::Obj(oid)) = args.first() {
+        if let Some(raw) = jmap_get(vm, JValue::Obj(*oid), "__raw") {
+            return Ok(raw);
+        }
+    }
+    // 兜底 Object.class（未知 TypeToken 子类）
+    let cid = vm.ensure_class_by_desc("Ljava/lang/Object;").map_err(NatErr::Fatal)?;
     vm.class_obj(cid).map_err(NatErr::Fatal)
 }
 
-fn pt_get_actual_type_args(vm: &mut Vm, _args: &[JValue]) -> Result<JValue, NatErr> {
-    let cid = vm
-        .ensure_class_by_desc("Ljava/lang/Object;")
-        .map_err(NatErr::Fatal)?;
+fn pt_get_actual_type_args(vm: &mut Vm, args: &[JValue]) -> Result<JValue, NatErr> {
+    // 优先从 PT 壳 __args 读（静态分析恢复的元素类型）
+    if let Some(JValue::Obj(oid)) = args.first() {
+        if let Some(JValue::Obj(aid)) = jmap_get(vm, JValue::Obj(*oid), "__args") {
+            return Ok(JValue::Obj(aid));
+        }
+    }
+    let cid = vm.ensure_class_by_desc("Ljava/lang/Object;").map_err(NatErr::Fatal)?;
     let obj = vm.class_obj(cid).map_err(NatErr::Fatal)?;
-    let aid = vm
-        .ensure_class_by_desc("[Ljava/lang/reflect/Type;")
-        .unwrap_or(0);
+    let aid = vm.ensure_class_by_desc("[Ljava/lang/reflect/Type;").unwrap_or(0);
     Ok(JValue::Obj(vm.arena.alloc(
-        aid,
-        Vec::new(),
-        // Gson 适配器常按 Map<K,V>/Entry<K,V> 取 [0]/[1]，返回 2 个占位元素
+        aid, Vec::new(),
         Some(Native::Array(dexvm::vm::object::ArrayData::Obj(vec![obj, obj]))),
     )))
 }

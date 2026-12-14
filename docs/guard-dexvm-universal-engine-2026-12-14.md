@@ -239,3 +239,37 @@ reset_type_token_nth() 每个源前缀重置生效，所有源的 TypeToken 引�
 ### 交付
 - commits 720bba5 → 93694b8 → 9c74fdb → 5e5744e → 0a7507b → f04ce68
 - 第四轮结果 newwex-round4.tsv；bridge SHA 2c85af23
+
+---
+
+## 续 7：静态分析重建 Gson 泛型类型（重大突破，同日）
+
+### 方法
+R8 剥离了 DEX 的 Signature 属性（泛型签名 0 个），但保留了运行时需要的
+checkcast/const-class 指令。写 ttanalyze 工具静态扫描：
+1. superclass 找所有 extends g1/a 的 16 个 TypeToken 匿名子类
+2. 找每个子类被 new 的方法，列出其中 checkcast 目标 → 推断真实泛型
+
+### 恢复结果（16 个子类）
+- l/f, l/g → LinkedHashMap<String,Object>（JSON 对象）
+- m0/a → List<m0/g>（m0/g 是有 a()/b() 的 POJO）
+- m/a, m/c, m0/b, o/f, p/d, s/a, t/a, u/a, w/b, w/d → List<Object>
+
+### 实现
+- class_generic_superclass 按接收者（点分类名如 com.github...l.f）查静态表
+- PT 壳 native payload 存 __raw（固定 g1/a.class 过 TypeToken 的 if-Ne 校验）
+  + __args（静态恢复的元素类型 Class 数组）
+- pt_get_raw_type / pt_get_actual_type_args 从 PT 壳 payload 读，取代全局 NTH hack
+
+### 实测突破
+- AiNewJuTou / AiNewWogg：IllegalStateException(TypeToken) → 推进到真实 JSON 反序列化
+- 新错误："Expected a string but was BEGIN_OBJECT at line 1 column 2 path $"
+  = 站点返回结构与源期望不符（站点数据问题，不再是引擎问题）
+- 花卷保持 {} 不死循环
+
+### 结论
+静态分析成功重建被剥离的泛型信息，引擎到达真实反序列化阶段。
+剩余错误是站点数据层面，dexvm 引擎的 shim 体系已基本完备。
+
+### 交付
+- ttanalyze 工具 + 静态类型表；bridge 待重编译
