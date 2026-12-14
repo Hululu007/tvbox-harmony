@@ -1,7 +1,7 @@
 /**
  * 设置页 * 单列可滚动设置项列表，每行：左侧标签 + 右侧 ">" 箭头，点击弹出对话框或切换设置 */
 import { router, promptAction } from '@kit.ArkUI';
-import { getApiConfig } from '../api/ApiConfig';
+import { getApiConfig, isXbpqApi } from '../api/ApiConfig';
 import { regenerateAllGuardRules } from '../api/GuardAutoRule';
 import {
   loadUserRules, saveUserRules, clearUserRules, exportUserRules, getRuleSummary,
@@ -98,6 +98,8 @@ struct SettingsPage {
   @State statusBusy: boolean = false;
   @State statusOnlyFail: boolean = false;
   @State statusDone: number = 0;
+  /** 当前检测阶段文案（准备规则 / 检测源 / 完成），面板顶部显示 */
+  @State statusStage: string = '';
   /** 本轮检测总数（statusItems 在 onlyFail 时会被裁剪，不能当分母） */
   @State statusTotal: number = 0;
   /** 换配置/重新扫描时递增，旧扫描 worker 每源校验后自行退出，避免写回覆盖新配置 */
@@ -1238,6 +1240,14 @@ struct SettingsPage {
     this.showStatusDialog = true;
   }
 
+  /** 阶段进度文案：检测源阶段带 X/N 计数，其余阶段只显示阶段名 */
+  private stageText(): string {
+    if (this.statusStage === '正在检测源') {
+      return this.statusStage + ' ' + this.statusDone + ' / ' + this.statusTotal;
+    }
+    return this.statusStage;
+  }
+
   /** 对所有源跑 homeContent，结果写入 ParseDiagnostic（失败原因也会记录） */
   /** 单个源完成后立即更新列表对应行，不重建整个 500+ 项数组 */
   private refreshOneStatus(key: string, forceOk: boolean | null = null): void {
@@ -1464,41 +1474,53 @@ struct SettingsPage {
     })();
   }
 
+  /**
+   * 全源检测 —— 单一有序流水线（导入源后的统一入口）：
+   *   阶段 0：准备 Guard 规则（缺规则时下载 jar+解密+探测，进度可见）；
+   *   阶段 1：规则就绪后一次性检测所有源（不再分普通/Guard 两批，无状态跳变）；
+   *   阶段 2：统一写入空源集合 + 选首页 + 刷新列表；结果面板停留，不自动关闭。
+   *
+   * 旧实现先测普通源、后台补规则再补测 Guard 源，导致「满屏红→补测变绿」
+   * 的状态跳变，且两批结果互相覆盖 emptySourceKeys，用户体感就是"没生效"。
+   */
   private async scanAllSources(): Promise<void> {
     if (this.statusBusy) { return; }
     this.statusBusy = true;
     this.statusDone = 0;
+    this.statusTotal = 0;
     this.scanGeneration++;
+    const generation: number = this.scanGeneration;
 
     const keys: string[] = getApiConfig().getSourceKeys();
+    if (keys.length === 0) {
+      this.statusBusy = false;
+      this.statusTotal = 0;
+      return;
+    }
 
-    // csp_*Guard 源在没规则时必然失败（jar 里只有 .dex，没有规则就落到
-    // CspSpider 解 jar 找 JS，必然返空）。规则生成要下载 jar + 解密 +
-    // 抽 1206 类 DEX + 探测站点，几十秒级，绝不能阻塞整轮检测。
-    //
-    // 所以：先照常检测所有源（Guard 源这轮多半失败），同时后台准备规则；
-    // 规则就绪后自动补测 Guard 源，用户无需手动重来。
-    // 注意：早期把这段放进了 probeEmptySources，而实际检测走的是本方法，
-    // 所以那段代码从没被执行过。
-    const guardKeys: string[] = [];
-    const normalKeys: string[] = [];
-    for (const k of keys) {
+    // ── 阶段 0：规则前置 ──────────────────────────────────────────
+    // 含 csp_* 源且缺规则时先同步备好规则再检测，避免 Guard 源被误判成失败。
+    // 冷启动通常已就绪（持久化读回），几乎瞬时；首次换源才几十秒。
+    const hasCsp: boolean = keys.some((k: string): boolean => {
       const b = getApiConfig().getSource(k);
-      const isGuard: boolean = b !== undefined && b !== null &&
-        b.api.startsWith('csp_') && b.jar.length > 0;
-      if (isGuard) { guardKeys.push(k); } else { normalKeys.push(k); }
+      return b !== null && b.api.startsWith('csp_') && !isXbpqApi(b.api);
+    });
+    if (hasCsp) {
+      this.statusStage = '正在准备解析规则';
+      try {
+        const ctx = getContext(this) as common.UIAbilityContext;
+        if (ctx !== undefined && ctx !== null) {
+          await getApiConfig().ensureGuardRules(ctx.filesDir);
+        }
+      } catch (e) {
+        hilog.error(0x0001, 'YSC', 'scanAllSources 规则准备失败: %{public}s', formatError(e));
+      }
+      if (this.scanGeneration !== generation) { return; } // 配置已换，丢弃旧结果
     }
 
-    // 关键：Guard 源不参与第一轮检测。
-    // 规则没准备好时它们必然解析失败，先测一遍只会把「失败/空源」写进状态和
-    // emptySourceKeys，用户看到的就是满屏红色失败；等规则好了虽然会补测，
-    // 但那期间界面已经全判失败了，体验和"没生效"没区别。
-    // 所以：先测普通源，Guard 源等规则就绪后再测。
-    await this.scanKeys(normalKeys, false);
-
-    if (guardKeys.length > 0) {
-      this.startGuardPrepare(guardKeys);
-    }
+    // ── 阶段 1：一次性检测所有源 ──────────────────────────────────
+    this.statusStage = '正在检测源';
+    await this.scanKeys(keys, false);
   }
 
   /**
@@ -1585,6 +1607,7 @@ struct SettingsPage {
     if (this.scanGeneration !== generation) { return; } // 配置已重载，丢弃旧扫描结果
     if (!isSupplement) {
       this.statusBusy = false;
+      this.statusTotal = keys.length;
       // 写入检测结果：失败的源标记为"空源"（开启空源过滤后自动隐藏），
       // 首个成功的源设为首页，保证加载配置后直接看到可用内容。
       const cfg = getApiConfig();
@@ -1600,10 +1623,15 @@ struct SettingsPage {
       } else if (hiddenKeys.length > 0) {
         await cfg.setEmptySourceKeys(hiddenKeys);
       }
+      // 立即刷新列表：首页/设置页用过滤后的源，不再等用户手动切换
+      this.sourceList = cfg.getSources();
+      this.statusStage = '检测完成';
       const hiddenN: number = hiddenKeys.length;
       promptAction.showToast({
-        message: '检测完成：可用 ' + okKeys.length + ' / 失败 ' + badKeys.length + ' / 隐藏 ' + hiddenN
+        message: '检测完成：可用 ' + okKeys.length + ' / 隐藏 ' + hiddenN + '，已为您打开可用源'
       } as ToastOptions);
+      // 停留 2 秒展示结果汇总后自动关闭面板回首页，避免用户卡在弹窗里
+      setTimeout((): void => { this.showStatusDialog = false; }, 2000);
     } else if (okKeys.length > 0) {
       // 补测：规则就绪后这些源能用了，把它们从空源集合里移除
       const cfg = getApiConfig();
@@ -1656,14 +1684,17 @@ struct SettingsPage {
           .fontSize(18)
           .fontColor(Palette.textPrimary(this.isDark))
           .fontWeight(FontWeight.Bold)
-        if (this.guardPrepareText.length > 0) {
-          Text(this.guardPrepareText)
-            .fontSize(DS.smallFont(this.bp) - 1)
-            .fontColor(Palette.textSecondary(this.isDark))
+        // 阶段进度：准备规则 / 检测源 / 检测完成——用户随时知道进行到哪一步
+        if (this.statusStage.length > 0) {
+          Text(this.stageText())
+            .fontSize(DS.smallFont(this.bp))
+            .fontColor(this.statusStage === '检测完成'
+              ? Palette.accent() : Palette.textSecondary(this.isDark))
+            .fontWeight(FontWeight.Medium)
             .width('100%')
         }
         Text(this.statusBusy
-          ? '检测中 ' + this.statusDone + ' / ' + this.statusItems.length
+          ? '已检测 ' + this.statusDone + ' / ' + this.statusTotal
           : '共 ' + this.statusItems.length + ' 个源' + (this.statusOnlyFail ? '（仅失败）' : ''))
           .fontSize(DS.smallFont(this.bp))
           .fontColor(Palette.textSecondary(this.isDark))
