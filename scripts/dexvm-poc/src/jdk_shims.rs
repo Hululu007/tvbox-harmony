@@ -1357,10 +1357,6 @@ fn class_generic_superclass(vm: &mut Vm, args: &[JValue]) -> Result<JValue, NatE
     let ptid = vm.ensure_class_by_desc("Ljava/lang/reflect/ParameterizedType;").map_err(NatErr::Fatal)?;
     let oid = vm.arena.alloc(ptid, Vec::new(), Some(Native::Map(Vec::new())));
     // 接收者 = TypeToken 子类的 Class 对象，取它的 descriptor 查静态表
-    if std::env::var("DEXVM_TRACE_TT").is_ok() {
-        let d = args.first().and_then(|v| { let JValue::Obj(c)=v else{return None}; let n=vm.arena.objects.get(*c as usize)?.native.as_ref()?; match n { Native::ClassObj(dexvm::vm::object::ClassOrPrim::Class(cid))=>Some(vm.class_desc_str(*cid).to_string()), _=>None } });
-        eprintln!("[tt] genericSuperclass recv={:?}", d);
-    }
     let tt_desc = args.first().and_then(|v| {
         let JValue::Obj(cid) = v else { return None };
         let native = vm.arena.objects.get(*cid as usize)?.native.as_ref()?;
