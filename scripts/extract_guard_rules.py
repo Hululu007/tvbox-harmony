@@ -574,10 +574,14 @@ def build_json_rule(name, info, src, methods):
     def f(sel):
         return field(sel)
 
+    # JSON 规则 site 用「协议+域名」根：home.url 是相对接口路径，
+    # fillUrl(cat_url, site) 会拼接，site 含完整 path 会重复。
+    scheme = 'https://' if site.startswith('https://') else 'http://'
+    site_root = scheme + site.split('//', 1)[-1].split('/')[0]
     return {
         'key': name,
         'api': 'csp_' + name + 'Guard',
-        'site': site,
+        'site': site_root,
         'altDomains': [],
         'mode': 'json',
         'ua': '', 'referer': '',
