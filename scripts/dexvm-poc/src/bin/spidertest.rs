@@ -67,6 +67,19 @@ fn patch_collections(vm: &mut dexvm::vm::Vm) {
         }
         eprintln!("[patch] TimeUnit 7 个枚举常量已注入");
     }
+    // Void.TYPE = void.class（Gson 反射探测用）
+    if let Ok(void_cls) = vm.ensure_class_by_desc("Ljava/lang/Void;") {
+        if let Ok(void_class_obj) = vm.class_obj(void_cls) {
+            let name = vm.intern("TYPE");
+            let tyid = vm.intern("Ljava/lang/Class;");
+            let cl = &mut vm.classes[void_cls as usize];
+            if !cl.static_fields.contains_key(&(name, tyid)) {
+                let off = cl.statics.len() as u32;
+                cl.statics.push(void_class_obj); cl.statics_lazy.push(None);
+                cl.static_fields.insert((name, tyid), (void_cls, off));
+            }
+        }
+    }
     let list_obj = mk(vm, "Ljava/util/ArrayList;", Native::List(Vec::new()));
     let map_obj = mk(vm, "Ljava/util/HashMap;", Native::Map(Vec::new()));
     let set_obj = mk(vm, "Ljava/util/HashSet;", Native::Set(Vec::new()));

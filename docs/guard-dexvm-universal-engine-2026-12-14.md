@@ -147,3 +147,32 @@ dexvm 引擎全链路可执行（`<init>`→HTTP→正则→JSoup→业务方法
 ### 交付
 - bridge .so 重编译（SHA bfd50c98，9.3MB，6 符号）
 - 修复已进 POC 与 HAP：CSS normalize、URL fetch、parse err 诊断日志
+
+---
+
+## 续 4：新订阅 9280.kstore.vip/newwex.json 实测（同日）
+
+### 订阅内容
+- 97 个源，全 csp_*Guard，无 jar 字段（共用内置 payload classes.dex）
+- 85 个源的类在 payload 中真实存在（映射：csp_XxxGuard → spider/Xxx）
+
+### 首轮批量（85 源，旧 shim 状态）
+- 17 EMPTY / 66 HOME_ERR / 2 INIT_ERR
+- 34 个错误是 TypeToken 校验 "Must only create direct subclasses of TypeToken"
+- 花卷(花卷/HuaJuan)与玩偶(Wogg)需求互斥：
+  - 玩偶要求 getRawType()==g1.a.class 用 if-Ne 引用比较
+  - 花卷要求 Object.class 否则 canonicalize 死循环
+
+### 修复
+- pt_get_raw_type：首次返回 g1.a.class（过 if-Ne 校验），后续 Object.class（断递归）
+  → 玩偶过 TypeToken，花卷不死循环（两边都不崩）
+- StringBuilder.append([CII) char 数组区间（vendor 新增）
+- Void 类壳 + Void.TYPE 静态字段（lib.rs patch + spidertest patch）
+- 玩偶推进到 Gson TypeAdapter 类型不匹配（更深一层连锁）
+
+### 结论
+引擎能执行订阅源，但拿到真实片单仍受 Gson 混淆适配器链 + 站点稳定性制约。
+规则路线仍是唯一稳定默认。85 源端到端 proof 未完成，诚实标注。
+
+### 交付
+- commit 720bba5 + bridge .so 重编译（SHA 01cf34fa）
