@@ -157,6 +157,25 @@ fn main() {
         Err(e) => { println!("<init> err: {:?}", e); return; }
     }
 
+    // TVBox spider 生命周期：init(Context, ext) 设置 API 地址/配置，必须先调
+    // 否则 homeContent 因未初始化返回空 {}。Context 用 android.content.Context 空壳。
+    if std::env::var("SPIDER_NO_INIT").is_err() {
+        let ctx_obj = ctx.vm().ensure_class_by_desc("Landroid/content/Context;")
+            .ok().and_then(|c| ctx.vm().alloc_instance(c).ok())
+            .map(JValue::Obj).unwrap_or(JValue::Null);
+        let ext = ctx.vm().alloc_string(std::env::var("SPIDER_EXT").unwrap_or_default().as_str());
+        for init_name in ["init"] {
+            match ctx.call(cls, init_name, &[this, ctx_obj, ext]) {
+                Ok(_) => println!("init(Context,ext) ok"),
+                Err(_) => {
+                    // 尝试单参 init(Context)
+                    let _ = ctx.call(cls, init_name, &[this, ctx_obj]);
+                    println!("init(Context) ok");
+                }
+            }
+        }
+    }
+
     for (name, args) in [
         ("homeContent", vec![this, JValue::Int(1)]),
         ("homeVideoContent", vec![this]),

@@ -341,3 +341,26 @@ actualArgs。Gson 取 actualArgs[0]=String.class 作为反序列化目标 → �
 嵌套 PT 结构修复攻下全部 28 个 z0.q：20 个源从错误变为成功执行完（EMPTY）。
 z0.q 归零。剩余 22 个 NPE 是各源业务逻辑的深层 shim 缺口（逐个不同）。
 bridge SHA eb942fc。
+
+---
+
+## 续 11：34 个 EMPTY 根因——缺 siteconfig 数据源（同日）
+
+### 追查链（AiNewJuTou）
+1. homeContent -> `{}`，但 spidertest 只调 `<init>()` 没调 `init(Context,String)`
+2. 补调 init 后：`no method size()I on Ljava/lang/String;`
+3. init 字节码：`const-string "jutou"` → `y0/e.J("jutou")` 返回 List → `.isEmpty()/.get()`
+4. `y0/e.J()` 读 `siteconfig`（静态字段 f2926），`y0/e.N0("siteconfig")` → `new File(M0())`
+5. `y0/e.M0()` 拼路径：f275 + f2898 + "AiWex" + mkdirs()
+
+### 根因
+Guard 框架依赖**外部 siteconfig 配置文件**（真机上框架运行时下载/维护在
+`<data_dir>/AiWex/` 目录），不在 payload DEX 里。POC 本地没有这个文件 →
+所有站点配置为空 → spider 的 API 地址/参数为空 → homeContent 返回 `{}`。
+
+**34 个 EMPTY 不是引擎 bug，是缺 siteconfig 数据源。**
+
+### 结论
+要拿到真实片单，必须先获取 Guard 框架的 siteconfig（真机数据目录里的文件），
+而不是继续补 shim。这是数据依赖，不是代码问题。
+规则路线仍是最实际方案。
