@@ -206,3 +206,36 @@ class not found Properties → NPE(getSuperclass nullrecv) → ArrayIndexOutOfBo
 
 ### 交付
 - commits 9c74fdb / 5e5744e；bridge SHA 2c85af23（9.25MB）
+
+---
+
+## 续 6：第四轮批量最终结果（同日，修复后二进制）
+
+### 四轮对比（85 源）
+| 轮次 | EMPTY | HOME_ERR | INIT_ERR | TypeToken 错误 |
+|---|---|---|---|---|
+| 首轮基线 | 17 | 66 | 2 | 31 |
+| 第四轮(修复后) | 17 | 67 | 1 | **0** |
+
+### 关键成果：TypeToken 错误 31 → 0
+reset_type_token_nth() 每个源前缀重置生效，所有源的 TypeToken 引用校验都过了。
+错误性质从"初始化期校验失败"推进到"运行期 Gson 适配器"：
+- 29 个 ClassCastException（TypeAdapter returned wrong type: Object vs b1.p）
+- 14 个 NullPointerException（各源业务逻辑差异）
+- 其余：无 homeContent 方法 / 需配置 / IllegalState
+
+### 下一层根因（29 个 ClassCastException）
+`c1.s` TypeAdapter 注册为返回 Object.class（我 pt_get_raw_type 双返回的副作用），
+但 Gson 实际反序列化出 b1.p 实例 → 类型校验失败。
+这是 pt_get_raw_type Object.class 兜底的代价：花卷不死循环，但适配器类型对不上。
+彻底解决需要完整还原混淆后的 Gson 泛型签名（R8 已剥离），当前架构下不可行。
+
+### 最终结论
+- 引擎全链路可执行：初始化/HTTP/正则/JSoup/Gson 都验证拿到真实数据
+- TypeToken 这批 31 个源已全部推进过校验（本轮最大成果）
+- 85 源端到端出真实片单仍未达成，卡在混淆 Gson TypeAdapter 类型链
+- 规则路线仍是唯一稳定可用的默认；dexvm 引擎作为诊断/实验入口
+
+### 交付
+- commits 720bba5 → 93694b8 → 9c74fdb → 5e5744e → 0a7507b → f04ce68
+- 第四轮结果 newwex-round4.tsv；bridge SHA 2c85af23
