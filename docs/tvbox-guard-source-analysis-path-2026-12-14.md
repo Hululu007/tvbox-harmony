@@ -88,3 +88,39 @@ TVBox 拿这类源的分析路径核心是：**不跟 JAR/JVM 死磕，而是把
 （域名/URL/选择器），配合 S-box 解密 + 站点实测验证，就能在不执行字节码的
 鸿蒙侧复现 spider 能力。dexvm 的价值在于验证"数据确实在 dex 里"并辅助定位
 加密/结构化细节，但落地靠规则路线。
+
+---
+
+## 续 13：路线 2（规则路线）通用性实测（同日）
+
+### 匹配机制：精确匹配，不是模式匹配
+GuardRuleSpider.findGuardRule 用 Map.get(bean.api) / Map.get(bean.key) 精确匹配，
+无通配。未命中 → 落 CspSpider（Guard jar 只有 dex 无 JS）→ 空数据。
+规则三档优先级：内置预制 → 运行时自动生成 → 用户导入（高优先级可覆盖）。
+
+### 自动生成（GuardAutoRule）通用条件
+regenerateAllGuardRules 对每个 Guard jar：下载→WexDecrypt→dex→inferRuleHints→
+对公网站点探测→生成规则→注册。对新源通用必须同时满足：
+1. 源有 jar URL（无 jar 且无配置级 spider 继承则跳过）
+2. DEX const-string 能抽到公网域名（normalizeSite 严格过滤正则/API/静态资源）
+3. 站点探测成功（probeRule 需候选选择器非空 + HTML>200B）
+硬上限：MAX_PROBE_SITES=20 / MAX_GENERATE_MS=60s / 4 并发。
+
+### 实测覆盖率（本地复现 inferRuleHints，dex=/tmp/dexwork/payload/ex/config/classes.dex）
+- 总类 712（严格过滤前 17890 含字符串类），site spider 类 139
+- 有域名(hosts): 10~12   ← 与"34 EMPTY"根因吻合：88% spider 抽不到域名
+- 有任意线索: 16
+- 有 CSS 选择器: 3，有 JSON API 模板: 3
+- 对 10 个域名实际 curl：5 个可达（wogg.net 614KB / 88kanqiu.us 155KB 等），
+  但这些 spider 的选择器候选 sels=0 → probeRule('无候选选择器') 直接失败
+- 结论：自动生成对这份 payload 的有效产出 ≈ 0 条
+
+### 决定性限制
+- 订阅 newwex.json：97 源，jar 字段全空；无配置级 spider → 自动生成第一步全跳过
+- siteconfig（明文 JSON，真机下载写入 <data_dir>/AiWex/）才是 88% spider 的域名来源，
+  DEX 里抽不到 → 路线 2 结构性覆盖不了这批
+- 路线 2 只对"DEX 里硬编码域名 + 选择器 + 站点可探测"的源通用（少数）
+
+### 复现工具
+- scripts/dexvm-poc/dumpstrs.rs — 导出每类字符串常量
+- scripts/dexvm-poc/rule_coverage.py — 复现 inferRuleHints + 覆盖率统计
