@@ -11,10 +11,10 @@
       "referer": "",
       "home": {
         "url": "/",
-        "catItem": "",
+        "catItem": ".module-tab-item",
         "catId": {
           "sel": "",
-          "attr": "",
+          "attr": "data-id",
           "pattern": "",
           "group": 1,
           "replace": "",
@@ -22,7 +22,7 @@
         },
         "catName": {
           "sel": "",
-          "attr": "",
+          "attr": "data-name",
           "pattern": "",
           "group": 1,
           "replace": "",
@@ -240,10 +240,10 @@
       "referer": "",
       "home": {
         "url": "/",
-        "catItem": "",
+        "catItem": ".module-tab-item",
         "catId": {
           "sel": "",
-          "attr": "",
+          "attr": "data-id",
           "pattern": "",
           "group": 1,
           "replace": "",
@@ -251,7 +251,7 @@
         },
         "catName": {
           "sel": "",
-          "attr": "",
+          "attr": "data-name",
           "pattern": "",
           "group": 1,
           "replace": "",
@@ -469,10 +469,10 @@
       "referer": "",
       "home": {
         "url": "/",
-        "catItem": "",
+        "catItem": ".module-tab-item",
         "catId": {
           "sel": "",
-          "attr": "",
+          "attr": "data-id",
           "pattern": "",
           "group": 1,
           "replace": "",
@@ -480,7 +480,7 @@
         },
         "catName": {
           "sel": "",
-          "attr": "",
+          "attr": "data-name",
           "pattern": "",
           "group": 1,
           "replace": "",
@@ -698,11 +698,11 @@
       "referer": "",
       "home": {
         "url": "/",
-        "catItem": "",
+        "catItem": "[class*=nav] a[href*=type]",
         "catId": {
           "sel": "",
-          "attr": "",
-          "pattern": "",
+          "attr": "href",
+          "pattern": "/vodtype/(\\d+)",
           "group": 1,
           "replace": "",
           "prefix": ""
@@ -927,11 +927,11 @@
       "referer": "",
       "home": {
         "url": "/",
-        "catItem": "",
+        "catItem": "[class*=nav] a[href*=type]",
         "catId": {
           "sel": "",
-          "attr": "",
-          "pattern": "",
+          "attr": "href",
+          "pattern": "/vodtype/(\\d+)",
           "group": 1,
           "replace": "",
           "prefix": ""
@@ -1156,10 +1156,10 @@
       "referer": "",
       "home": {
         "url": "/",
-        "catItem": "",
+        "catItem": ".module-tab-item",
         "catId": {
           "sel": "",
-          "attr": "",
+          "attr": "data-id",
           "pattern": "",
           "group": 1,
           "replace": "",
@@ -1167,7 +1167,7 @@
         },
         "catName": {
           "sel": "",
-          "attr": "",
+          "attr": "data-name",
           "pattern": "",
           "group": 1,
           "replace": "",
@@ -1385,11 +1385,11 @@
       "referer": "",
       "home": {
         "url": "/",
-        "catItem": "",
+        "catItem": "[class*=nav] a[href*=type]",
         "catId": {
           "sel": "",
-          "attr": "",
-          "pattern": "",
+          "attr": "href",
+          "pattern": "/(\\d+)",
           "group": 1,
           "replace": "",
           "prefix": ""
@@ -1843,11 +1843,11 @@
       "referer": "",
       "home": {
         "url": "/",
-        "catItem": "",
+        "catItem": ".menu a",
         "catId": {
           "sel": "",
-          "attr": "",
-          "pattern": "",
+          "attr": "href",
+          "pattern": "^/([a-z]+)$",
           "group": 1,
           "replace": "",
           "prefix": ""
@@ -2072,11 +2072,11 @@
       "referer": "",
       "home": {
         "url": "/",
-        "catItem": "",
+        "catItem": ".nav a[href*=match]",
         "catId": {
           "sel": "",
-          "attr": "",
-          "pattern": "",
+          "attr": "href",
+          "pattern": "/match/(\\d+)",
           "group": 1,
           "replace": "",
           "prefix": ""
@@ -2301,11 +2301,11 @@
       "referer": "",
       "home": {
         "url": "/",
-        "catItem": "",
+        "catItem": ".nav a[href*=hot]",
         "catId": {
           "sel": "",
-          "attr": "",
-          "pattern": "",
+          "attr": "href",
+          "pattern": "index-([a-z]+)-",
           "group": 1,
           "replace": "",
           "prefix": ""
@@ -3574,18 +3574,18 @@
       "referer": "",
       "home": {
         "url": "/",
-        "catItem": "",
+        "catItem": ".navbar-item a[href*=/index.php/vod/type/id/]",
         "catId": {
           "sel": "",
-          "attr": "",
-          "pattern": "",
+          "attr": "href",
+          "pattern": "/id/(\\d+)",
           "group": 1,
           "replace": "",
           "prefix": ""
         },
         "catName": {
           "sel": "",
-          "attr": "",
+          "attr": "title",
           "pattern": "",
           "group": 1,
           "replace": "",
@@ -4261,10 +4261,10 @@
       "referer": "",
       "home": {
         "url": "/",
-        "catItem": "",
+        "catItem": ".module-tab-item",
         "catId": {
           "sel": "",
-          "attr": "",
+          "attr": "data-id",
           "pattern": "",
           "group": 1,
           "replace": "",
@@ -4272,7 +4272,7 @@
         },
         "catName": {
           "sel": "",
-          "attr": "",
+          "attr": "data-name",
           "pattern": "",
           "group": 1,
           "replace": "",
