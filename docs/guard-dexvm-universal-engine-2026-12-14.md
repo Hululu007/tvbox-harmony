@@ -325,3 +325,19 @@ actualArgs。Gson 取 actualArgs[0]=String.class 作为反序列化目标 → �
 - AiNewJuTou / AiNewYiDong4K: z0.q → homeContent -> 2 bytes（成功执行完）
 - AiNewWogg: z0.q → NPE（更深一层）
 - 花卷保持 {} 不死循环
+
+---
+
+## 续 10：嵌套 PT 修复后完整统计（同日）
+
+### 两轮对比（85 源）
+| 状态 | 修复前 | 修复后 |
+|---|---|---|
+| HOME_ERR | 50 (z0.q 28) | 30 (NPE 22, 无 z0.q) |
+| EMPTY | 13 | 34 |
+| HANG | 4 | 3 |
+
+### 成果
+嵌套 PT 结构修复攻下全部 28 个 z0.q：20 个源从错误变为成功执行完（EMPTY）。
+z0.q 归零。剩余 22 个 NPE 是各源业务逻辑的深层 shim 缺口（逐个不同）。
+bridge SHA eb942fc。
