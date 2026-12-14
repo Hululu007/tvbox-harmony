@@ -162,8 +162,44 @@ fn deep_text(html: &Html, idx: usize) -> String {
 }
 
 /// 在子树（或整文档）里跑 CSS 选择器，返回命中节点的 DFS 序号
+/// Jsoup 允许 [href*=/path/] 这种未加引号的属性值（含 /），scraper 不允许。
+/// 预处理：给 *= ^= $= 后面裸值自动加引号。
+fn normalize_css(css: &str) -> String {
+    let bytes = css.as_bytes();
+    let mut out = String::with_capacity(css.len() + 8);
+    let mut i = 0;
+    while i < bytes.len() {
+        out.push(bytes[i] as char);
+        if bytes[i] == b'*' || bytes[i] == b'^' || bytes[i] == b'$' {
+            if i + 1 < bytes.len() && bytes[i + 1] == b'=' {
+                out.push('=');
+                i += 2;
+                if i < bytes.len() && bytes[i] != b'"' && bytes[i] != b'\'' {
+                    out.push('"');
+                    while i < bytes.len() && bytes[i] != b']' && bytes[i] != b',' && bytes[i] != b' ' {
+                        out.push(bytes[i] as char);
+                        i += 1;
+                    }
+                    out.push('"');
+                    continue;
+                }
+                continue;
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
 fn run_select(html: &Html, root: Option<usize>, css: &str) -> Vec<usize> {
-    let Ok(sel) = Selector::parse(css) else { return vec![] };
+    let normalized = normalize_css(css);
+    let sel = match Selector::parse(&normalized) {
+        Ok(s) => s,
+        Err(e) => {
+            if std::env::var("DEXVM_TRACE_CSS").is_ok() { eprintln!("[css] PARSE ERR {:?}: {:?}", css, e); }
+            return vec![];
+        }
+    };
     let ids: Vec<_> = match root {
         Some(i) => match html.tree.nodes().nth(i).and_then(ElementRef::wrap) {
             Some(e) => e.select(&sel).map(|x| x.id()).collect(),
@@ -198,7 +234,25 @@ fn node_parent_index(html: &Html, idx: usize) -> Option<usize> {
 
 /// Jsoup.parse(html, baseUri) -> Document。static，参数从 args[1] 开始
 fn jsoup_parse(vm: &mut Vm, args: &[JValue]) -> Result<JValue, NatErr> {
-    let html_s = args.get(1).copied().map(|v| read_str_vm(vm, v)).unwrap_or_default();
+    let mut html_s = args.get(1).copied().map(|v| read_str_vm(vm, v)).unwrap_or_default();
+    // e0/j.t(url, headers) 实际是 HTTP GET 工具，不是 Jsoup.parse(html)！
+    // 混淆后 t() 与 Jsoup.parse  SIG 都是 (String,String)->Doc，之前误注册成 parse，
+    // 把 URL 当 HTML 解析导致空文档 → 所有 spider 返回 {}。
+    // 这里检测「看起来是 URL」就先 GET 拿真实响应体。
+    let looks_url = html_s.starts_with("http://") || html_s.starts_with("https://")
+        || (html_s.contains('.') && !html_s.contains('<') && html_s.len() < 2048 && html_s.split_whitespace().count() == 1);
+    if looks_url {
+        #[cfg(feature = "host-http")]
+        {
+            let u = if html_s.starts_with("http") { html_s.clone() } else { format!("https://{}", html_s) };
+            if let Ok(mut resp) = ureq::get(&u).header("User-Agent", "Mozilla/5.0").call() {
+                html_s = resp.body_mut().read_to_string().unwrap_or_default();
+                if std::env::var("DEXVM_TRACE_HTTP").is_ok() {
+                    eprintln!("[jsoup.fetch] {} -> {}B", u, html_s.len());
+                }
+            }
+        }
+    }
     let doc = Html::parse_document(&html_s);
     let doc_id = DOCS.with(|d| {
         let mut docs = d.borrow_mut();

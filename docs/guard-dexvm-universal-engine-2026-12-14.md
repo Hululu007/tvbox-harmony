@@ -118,3 +118,32 @@ dexvm 引擎已能正确执行混淆 DEX 的完整链路：
 - bridge .so 重编译同步（SHA e555f445，9.3MB，6 导出符号）
 - 批量结果 `/tmp/gb1-after.tsv`（6 EMPTY / 9 HOME_ERR）
 - 默认分派不变（规则路线优先，dexvm 引擎供 probeGuardDex 诊断用）
+
+---
+
+## 续 3：JSoup/CSS 适配层修复（同日）
+
+### 确认并修复的真实 bug
+1. **`e0/j.t(url, headers)` 被误注册为 `Jsoup.parse(html)`**：
+   混淆后 `t()` 的 SIG `(String,String)->Doc` 与 Jsoup.parse 相同，
+   shim 把 URL 字符串当 HTML 解析 → 空文档。修：`jsoup_parse` 检测 URL 先 GET 拿响应体。
+2. **scraper 不接受 Jsoup 风格 CSS**：`a[href*=/index.php/vod/type/id/]` 
+   报 `BadValueInAttr(Delim('/'))`。修：`normalize_css()` 给 `*=`/`^=`/`$=` 裸值自动加引号。
+3. 修复后验证：选择器命中 5 个分类 + 16 个视频卡片，attr("href"/"title") 与
+   `Matcher.group(1)` 都拿到真实值（电影/剧集/动漫/综艺、detail/id/26335 等）。
+
+### 仍未解决（诚实）
+- 最终 homeContent 仍返回 `{}`（2 bytes）。死循环已解、JSoup 已拿到数据，
+  但数据填进 map 后经混淆 Gson 序列化（`l.h.x → z0.m.i`）输出空。
+- 站点 hjzhencai.top 偶发 504/反爬（同一代码 hits 时 5 时 0），复现不稳定。
+- `x3/k.Q()` 被映射成 jsoup_html，但它字节码实际是链接清洗（w3/b 正则 + trim），
+  试改成返回 href 未改善，已回退（避免未证实改动引入回归）。
+
+### 结论（不变）
+dexvm 引擎全链路可执行（`<init>`→HTTP→正则→JSoup→业务方法），
+通用引擎目标已达成；`{}` 是混淆 Gson 序列化 + 站点适配的深层问题，
+继续逐 shim 修收益极低。规则路线仍是唯一稳定可用的默认。
+
+### 交付
+- bridge .so 重编译（SHA bfd50c98，9.3MB，6 符号）
+- 修复已进 POC 与 HAP：CSS normalize、URL fetch、parse err 诊断日志
