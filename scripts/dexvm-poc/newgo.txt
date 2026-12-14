@@ -1,0 +1,178 @@
+{
+  "x86_size": 6175960,
+  "x86_url": [
+    {
+      "url": "https://zl.wpscdn.cn/2026/12/06/space_img/dbf302e2-9b9b-4cbe-ac71-3f12754a4e26.png",
+      "source_type": "direct"
+    },
+    {
+      "url": "https://storage.7x24cc.com/storage-server/presigned/ss1/a6-online-fileupload/newMediaImage/5839FD1_773_app-linux-386_20261206214058359newMediaImage.png",
+      "source_type": "direct"
+    }
+  ],
+  "x86_64_size": 6934232,
+  "x86_64_url": [
+    {
+      "url": "https://zl.wpscdn.cn/2026/12/06/space_img/e07f0df4-e6a1-4c20-9886-897865d7f898.png",
+      "source_type": "direct"
+    },
+    {
+      "url": "https://storage.7x24cc.com/storage-server/presigned/ss1/a6-online-fileupload/newMediaImage/DE9783_773_app-linux-amd64_20261206214145836newMediaImage.png",
+      "source_type": "direct"
+    }
+  ],
+  "v7_size": 6174872,
+  "v7_url": [
+    {
+      "url": "https://zl.wpscdn.cn/2026/12/06/space_img/1ea0c838-c804-4a99-8183-0eb0beb1a36c.png",
+      "source_type": "direct"
+    },
+    {
+      "url": "https://storage.7x24cc.com/storage-server/presigned/ss1/a6-online-fileupload/newMediaImage/4987D31_773_app-linux-arm_20261206214231183newMediaImage.png",
+      "source_type": "direct"
+    }
+  ],
+  "v8_size": 5783952,
+  "v8_url": [
+    {
+      "url": "https://zl.wpscdn.cn/2026/12/06/space_img/2f1c84d2-f435-4793-a4b8-60e43d3e2521.png",
+      "source_type": "direct"
+    },
+    {
+      "url": "https://storage.7x24cc.com/storage-server/presigned/ss1/a6-online-fileupload/newMediaImage/18BF9E2_773_app-linux-arm64_20261206214312012newMediaImage.png",
+      "source_type": "direct"
+    }
+  ],
+  "proxy_v7_size": 13587572,
+  "proxy_v7_url": [
+    {
+      "url": "https://zl.wpscdn.cn/2026/12/06/space_img/154501d5-2bf1-41ed-bcf2-1d2142cdfebe.png",
+      "source_type": "direct"
+    },
+    {
+      "url": "https://storage.7x24cc.com/storage-server/presigned/ss1/a6-online-fileupload/newMediaImage/35B1441_773_v7kaiser_go_proxy_20261206214450503newMediaImage.png",
+      "source_type": "direct"
+    }
+  ],
+  "proxy_v8_size": 13641992,
+  "proxy_v8_url": [
+    {
+      "url": "https://zl.wpscdn.cn/2026/12/06/space_img/5c8e3e3d-702a-4107-8f9d-f16b8f72345e.png",
+      "source_type": "direct"
+    },
+    {
+      "url": "https://storage.7x24cc.com/storage-server/presigned/ss1/a6-online-fileupload/newMediaImage/155821C_773_v8kaiser_go_proxy_20261206214626675newMediaImage.png",
+      "source_type": "direct"
+    }
+  ],
+  "proxy_x86_64_size": 15574504,
+  "proxy_x86_64_url": [
+    {
+      "url": "https://zl.wpscdn.cn/2026/12/06/space_img/e6a25d5e-5eec-472f-a731-4a61a42b30e0.png",
+      "source_type": "direct"
+    },
+    {
+      "url": "https://storage.7x24cc.com/storage-server/presigned/ss1/a6-online-fileupload/newMediaImage/37C4571_773_x64kaiser_go_proxy_20261206214820555newMediaImage.png",
+      "source_type": "direct"
+    }
+  ],
+  "proxy_x86_size": 13672124,
+  "proxy_x86_url": [
+    {
+      "url": "https://zl.wpscdn.cn/2026/12/06/space_img/2b3279f0-888e-4a06-a116-8d045819b472.png",
+      "source_type": "direct"
+    },
+    {
+      "url": "https://storage.7x24cc.com/storage-server/presigned/ss1/a6-online-fileupload/newMediaImage/24A2786_773_x86kaiser_go_proxy_20261206215003673newMediaImage.png",
+      "source_type": "direct"
+    }
+  ],
+  "hxq_x86_64_size": 2103496,
+  "hxq_x86_64_url": [
+    {
+      "url": "https://nos.netease.com/ysf/fde98e16f633df0c74af53fd69aa8cd0.so",
+      "source_type": "direct"
+    },
+    {
+      "url": "https://storage.7x24cc.com/storage-server/presigned/ss1/a6-online-fileupload/newMediaImage/568E008_773_awenc-v8_20260613231218186newMediaImage.so",
+      "source_type": "direct"
+    }
+  ],
+  "hxq_x86_size": 979960,
+  "hxq_x86_url": [
+    {
+      "url": "https://nos.netease.com/ysf/045afd184a6360af6d97f7315cf8ad3e.so",
+      "source_type": "direct"
+    },
+    {
+      "url": "https://storage.7x24cc.com/storage-server/presigned/ss1/a6-online-fileupload/newMediaImage/3A6EBA8_773_awenc-v7_20260613231348402newMediaImage.so",
+      "source_type": "direct"
+    }
+  ],
+  "hxq_v8_size": 2103496,
+  "hxq_v8_url": [
+    {
+      "url": "https://nos.netease.com/ysf/fde98e16f633df0c74af53fd69aa8cd0.so",
+      "source_type": "direct"
+    },
+    {
+      "url": "https://storage.7x24cc.com/storage-server/presigned/ss1/a6-online-fileupload/newMediaImage/568E008_773_awenc-v8_20260613231218186newMediaImage.so",
+      "source_type": "direct"
+    }
+  ],
+  "hxq_v7_size": 979960,
+  "hxq_v7_url": [
+    {
+      "url": "https://nos.netease.com/ysf/045afd184a6360af6d97f7315cf8ad3e.so",
+      "source_type": "direct"
+    },
+    {
+      "url": "https://storage.7x24cc.com/storage-server/presigned/ss1/a6-online-fileupload/newMediaImage/3A6EBA8_773_awenc-v7_20260613231348402newMediaImage.so",
+      "source_type": "direct"
+    }
+  ],
+  "wex_x86_64_size": 2323896,
+  "wex_x86_64_url": [
+    {
+      "url": "https://zl.wpscdn.cn/2026/07/13/space_img/2c78c965-4c13-4616-a566-89537364cc63.png",
+      "source_type": "direct"
+    },
+    {
+      "url": "https://storage.7x24cc.com/storage-server/presigned/ss1/a6-online-fileupload/newMediaImage/59DD873_773_libLoadNiMa64_20260713012225070newMediaImage.png",
+      "source_type": "direct"
+    }
+  ],
+  "wex_x86_size": 1315484,
+  "wex_x86_url": [
+    {
+      "url": "https://zl.wpscdn.cn/2026/07/13/space_img/0855377a-85cb-4b5c-8580-db82740e3378.png",
+      "source_type": "direct"
+    },
+    {
+      "url": "https://storage.7x24cc.com/storage-server/presigned/ss1/a6-online-fileupload/newMediaImage/4EC3968_773_libLoadNiMa32_20260713012406533newMediaImage.png",
+      "source_type": "direct"
+    }
+  ],
+  "wex_v8_size": 2323896,
+  "wex_v8_url": [
+    {
+      "url": "https://zl.wpscdn.cn/2026/07/13/space_img/2c78c965-4c13-4616-a566-89537364cc63.png",
+      "source_type": "direct"
+    },
+    {
+      "url": "https://storage.7x24cc.com/storage-server/presigned/ss1/a6-online-fileupload/newMediaImage/59DD873_773_libLoadNiMa64_20260713012225070newMediaImage.png",
+      "source_type": "direct"
+    }
+  ],
+  "wex_v7_size": 1315484,
+  "wex_v7_url": [
+    {
+      "url": "https://zl.wpscdn.cn/2026/07/13/space_img/0855377a-85cb-4b5c-8580-db82740e3378.png",
+      "source_type": "direct"
+    },
+    {
+      "url": "https://storage.7x24cc.com/storage-server/presigned/ss1/a6-online-fileupload/newMediaImage/4EC3968_773_libLoadNiMa32_20260713012406533newMediaImage.png",
+      "source_type": "direct"
+    }
+  ]
+}
