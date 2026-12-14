@@ -40,6 +40,9 @@ fn alloc_with(vm: &mut Vm, desc: &str, n: Native) -> JValue {
 }
 
 fn null_ret(_vm: &mut Vm, _args: &[JValue]) -> Result<JValue, NatErr> { Ok(JValue::Null) }
+fn currency_get_instance(_vm: &mut Vm, _args: &[JValue]) -> Result<JValue, NatErr> {
+    Ok(JValue::Null)
+}
 fn void_ret(_vm: &mut Vm, _args: &[JValue]) -> Result<JValue, NatErr> { Ok(JValue::Null) }
 fn zero_ret(_vm: &mut Vm, _args: &[JValue]) -> Result<JValue, NatErr> { Ok(JValue::Int(0)) }
 fn one_ret(_vm: &mut Vm, _args: &[JValue]) -> Result<JValue, NatErr> { Ok(JValue::Int(1)) }
@@ -533,6 +536,7 @@ pub fn preload_classes(vm: &mut Vm) {
         "Landroid/app/Application;", "Landroid/app/ActivityThread;",
         "Lcom/github/catvod/crawler/Spider;", "Lcom/github/catvod/crawler/SpiderDebug;",
         "Lcom/github/catvod/net/OkHttp;", "Lcom/github/catvod/net/Net;",
+        "Ljava/util/concurrent/atomic/AtomicLong;",
     ];
     for d in DESCS {
         let _ = vm.ensure_class_by_desc(d);
@@ -1289,6 +1293,14 @@ fn pt_get_actual_type_args(vm: &mut Vm, _args: &[JValue]) -> Result<JValue, NatE
 }
 
 pub static JDK_SHIMS: &[NativeEntry] = &[
+    // java.util.Currency —— Guard payload 的某些类 <clinit> 会取 Currency.getInstance(Locale)，
+    // 它只用于格式化显示，返回 null 即可让代码走 fallback（不要抛类未找到）。
+    e!("Ljava/util/Currency;", "getInstance", "(Ljava/util/Locale;)Ljava/util/Currency;", false, currency_get_instance),
+    e!("Ljava/util/Currency;", "getInstance", "(Ljava/lang/String;)Ljava/util/Currency;", false, currency_get_instance),
+    e!("Ljava/util/Currency;", "getCurrencyCode", "()Ljava/lang/String;", true, empty_str),
+    e!("Ljava/util/Currency;", "getSymbol", "()Ljava/lang/String;", true, empty_str),
+    e!("Ljava/util/Currency;", "getSymbol", "(Ljava/util/Locale;)Ljava/lang/String;", true, empty_str),
+    e!("Ljava/util/Currency;", "getDefaultFractionDigits", "()I", true, zero_ret),
     e!("Ljava/lang/reflect/ParameterizedType;", "getRawType", "()Ljava/lang/reflect/Type;", true, pt_get_raw_type),
     e!("Ljava/lang/reflect/ParameterizedType;", "getActualTypeArguments", "()[Ljava/lang/reflect/Type;", true, pt_get_actual_type_args),
     e!("Ljava/lang/reflect/ParameterizedType;", "getOwnerType", "()Ljava/lang/reflect/Type;", true, null_ret),
@@ -1315,6 +1327,31 @@ pub static JDK_SHIMS: &[NativeEntry] = &[
     e!("Ljava/util/concurrent/atomic/AtomicLongArray;", "get", "(I)J", true, la_get),
     e!("Ljava/util/concurrent/atomic/AtomicLongArray;", "set", "(IJ)V", true, la_set),
     e!("Ljava/util/concurrent/atomic/AtomicLongArray;", "length", "()I", true, la_len),
+    // AtomicLong：类壳 + noop 方法（Guard payload 只在字段初始化里 new，值不参与抓取逻辑）
+    e!("Ljava/lang/reflect/TypeVariable;", "<init>", "()V", true, void_ret2),
+    e!("Ljava/lang/reflect/TypeVariable;", "getTime", "()J", true, long_zero_ret),
+    e!("Ljava/lang/reflect/TypeVariable;", "toString", "()Ljava/lang/String;", true, empty_str),
+    e!("Ljava/lang/reflect/GenericArrayType;", "<init>", "()V", true, void_ret2),
+    e!("Ljava/lang/reflect/GenericArrayType;", "getTime", "()J", true, long_zero_ret),
+    e!("Ljava/lang/reflect/GenericArrayType;", "toString", "()Ljava/lang/String;", true, empty_str),
+    e!("Ljava/lang/reflect/WildcardType;", "<init>", "()V", true, void_ret2),
+    e!("Ljava/lang/reflect/WildcardType;", "getTime", "()J", true, long_zero_ret),
+    e!("Ljava/lang/reflect/WildcardType;", "toString", "()Ljava/lang/String;", true, empty_str),
+    e!("Ljava/sql/Date;", "<init>", "()V", true, void_ret2),
+    e!("Ljava/sql/Date;", "getTime", "()J", true, long_zero_ret),
+    e!("Ljava/sql/Date;", "toString", "()Ljava/lang/String;", true, empty_str),
+    e!("Ljava/sql/Date;", "valueOf", "(Ljava/lang/String;)LDate;", false, null_ret),
+    e!("Ljava/sql/Timestamp;", "<init>", "()V", true, void_ret2),
+    e!("Ljava/sql/Timestamp;", "getTime", "()J", true, long_zero_ret),
+    e!("Ljava/sql/Timestamp;", "toString", "()Ljava/lang/String;", true, empty_str),
+    e!("Ljava/sql/Timestamp;", "valueOf", "(Ljava/lang/String;)LTimestamp;", false, null_ret),
+    e!("Ljava/util/concurrent/atomic/AtomicLong;", "<init>", "()V", true, void_ret2),
+    e!("Ljava/util/concurrent/atomic/AtomicLong;", "<init>", "(J)V", true, void_ret2),
+    e!("Ljava/util/concurrent/atomic/AtomicLong;", "get", "()J", true, long_zero_ret),
+    e!("Ljava/util/concurrent/atomic/AtomicLong;", "set", "(J)V", true, void_ret2),
+    e!("Ljava/util/concurrent/atomic/AtomicLong;", "getAndIncrement", "()J", true, long_zero_ret),
+    e!("Ljava/util/concurrent/atomic/AtomicLong;", "incrementAndGet", "()J", true, long_zero_ret),
+    e!("Ljava/util/concurrent/atomic/AtomicLong;", "addAndGet", "(J)J", true, long_zero_ret),
     e!("Ljava/util/concurrent/atomic/AtomicReference;", "<init>", "()V", true, ref_init),
     e!("Ljava/util/concurrent/atomic/AtomicReference;", "<init>", "(Ljava/lang/Object;)V", true, ref_init),
     e!("Ljava/util/concurrent/atomic/AtomicReference;", "get", "()Ljava/lang/Object;", true, ref_get),

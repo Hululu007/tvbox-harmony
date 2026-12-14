@@ -14,6 +14,62 @@ mod catvod_shims;
 mod gson_shims;
 mod net_shims;
 mod dex_annots;
+mod jsoup_shims;
+
+/// 宿主侧补齐 JDK 静态字段：Collections.EMPTY_* / TimeUnit 枚举。
+/// payload 的 spider 大量读这些静态字段，dexvm 的类壳字段为 Null 会触发 NPE。
+fn patch_jdk_statics(vm: &mut dexvm::vm::Vm) {
+    use dexvm::vm::object::Native;
+    let coll = match vm.ensure_class_by_desc("Ljava/util/Collections;") { Ok(c) => c, Err(_) => return };
+    let mk = |vm: &mut dexvm::vm::Vm, desc: &str, n: Native| -> JValue {
+        match vm.ensure_class_by_desc(desc).ok().and_then(|c| vm.alloc_instance(c).ok()) {
+            Some(oid) => {
+                if let Some(o) = vm.arena.objects.get_mut(oid as usize) { o.native = Some(n); }
+                JValue::Obj(oid)
+            }
+            None => JValue::Null,
+        }
+    };
+    if let Ok(tu) = vm.ensure_class_by_desc("Ljava/util/concurrent/TimeUnit;") {
+        let units = ["NANOSECONDS", "MICROSECONDS", "MILLISECONDS", "SECONDS", "MINUTES", "HOURS", "DAYS"];
+        for (i, un) in units.iter().enumerate() {
+            let name = vm.intern(un);
+            let tyid = vm.intern("Ljava/util/concurrent/TimeUnit;");
+            let obj = match vm.alloc_instance(tu).ok() {
+                Some(oid) => {
+                    if let Some(o) = vm.arena.objects.get_mut(oid as usize) { o.native = Some(Native::IntBox(i as i32)); }
+                    JValue::Obj(oid)
+                }
+                None => JValue::Null,
+            };
+            let cl = &mut vm.classes[tu as usize];
+            match cl.static_fields.get(&(name, tyid)).copied() {
+                Some((owner, off)) if owner == tu => { cl.statics[off as usize] = obj; cl.statics_lazy[off as usize] = None; }
+                _ => {
+                    let off = cl.statics.len() as u32;
+                    cl.statics.push(obj); cl.statics_lazy.push(None);
+                    cl.static_fields.insert((name, tyid), (tu, off));
+                }
+            }
+        }
+    }
+    let list_obj = mk(vm, "Ljava/util/ArrayList;", Native::List(Vec::new()));
+    let map_obj = mk(vm, "Ljava/util/HashMap;", Native::Map(Vec::new()));
+    let set_obj = mk(vm, "Ljava/util/HashSet;", Native::Set(Vec::new()));
+    for (nm, ty, val) in [
+        ("EMPTY_LIST", "Ljava/util/List;", list_obj),
+        ("EMPTY_MAP", "Ljava/util/Map;", map_obj),
+        ("EMPTY_SET", "Ljava/util/Set;", set_obj),
+    ] {
+        let name = vm.intern(nm);
+        let tyid = vm.intern(ty);
+        let cl = &mut vm.classes[coll as usize];
+        if cl.static_fields.contains_key(&(name, tyid)) { continue; }
+        let off = cl.statics.len() as u32;
+        cl.statics.push(val); cl.statics_lazy.push(None);
+        cl.static_fields.insert((name, tyid), (coll, off));
+    }
+}
 
 static mut CTXS: Option<HashMap<u64, Context>> = None;
 static mut NEXT_HANDLE: u64 = 1;
@@ -52,9 +108,11 @@ pub unsafe extern "C" fn dexvm_load(ptr: *const u8, len: usize) -> u64 {
                 catvod_shims::CATVOD_SHIMS,
                 gson_shims::JSON_SHIMS,
                 net_shims::NET_SHIMS,
-            jdk_shims::JDK_SHIMS,
-            okhttp_shims::OKHTTP_SHIMS,
+                jdk_shims::JDK_SHIMS,
+                okhttp_shims::OKHTTP_SHIMS,
+                jsoup_shims::JSOUP_SHIMS,
             ]);
+            patch_jdk_statics(ctx.vm());
             // shim 类补继承链（JsonObject/JsonArray/JsonPrimitive → JsonElement），
             // 否则 check-cast 到 JsonElement 会失败
             jdk_shims::preload_classes(ctx.vm());

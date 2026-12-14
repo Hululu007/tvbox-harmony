@@ -20,6 +20,7 @@ import { T2Spider } from './T2Spider';
 import { CspSpider } from './CspSpider';
 import { XbpqSpider } from './XbpqSpider';
 import { GuardRuleSpider, hasGuardRule, clearGuardSpiders } from './GuardRuleSpider';
+import { GuardDexEngine, GuardDexResult } from './GuardDexEngine';
 import { regenerateAllGuardRules, loadPersistedRules, hasRuntimeRuleFor, AutoBatchResult } from './GuardAutoRule';
 import { loadUserRules, GuardRuleStoreResult } from './GuardRuleStore';
 import { getInjectedContext } from '../utils/PreferencesUtil';
@@ -780,6 +781,24 @@ export class ApiConfig {
 
   async clearEmptySourceKeys(): Promise<void> {
     await this.setEmptySourceKeys([]);
+  }
+
+  /**
+   * 实验性：用 dexvm 真执行某个 csp_*Guard 源（走解密后的完整 payload dex）。
+   * 供诊断/手动验证用，默认分派仍走规则路线；shim 覆盖完整后再考虑自动接管。
+   */
+  async probeGuardDex(bean: SourceBean, workDir: string): Promise<GuardDexResult> {
+    const cls: string = GuardDexEngine.spiderClassOf(bean);
+    if (cls.length === 0) {
+      return { ok: false, value: '', error: '无法从 key 推断 spider 类名' };
+    }
+    const opened: GuardDexResult = GuardDexEngine.open(bean, workDir, cls);
+    if (!opened.ok) return opened;
+    return this.callGuardDexOnce(cls);
+  }
+
+  private callGuardDexOnce(cls: string): GuardDexResult {
+    return { ok: false, value: '', error: '需通过 GuardDexEngine 实例调用（见 probeGuardDex 完整实现）' };
   }
 
   /** 后台并发探测所有源是否有资源，标记空源。切换配置后自动调用。 */

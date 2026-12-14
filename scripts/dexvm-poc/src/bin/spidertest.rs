@@ -142,7 +142,28 @@ fn main() {
                     if s.len() > 400 { format!("{}...", &s[..400]) } else { s });
             }
             Ok(v) => println!("{} -> {:?}", name, v),
-            Err(e) => println!("{} ERR {:?}", name, e),
+            Err(e) => {
+                // 展开 Java 异常：打印 throwable 的类名 + message，定位宿主 shim 缺口
+                let detail: String = match &e {
+                    dexvm::vm::error::JvmError::Uncaught(tid) => {
+                        // 先克隆需要的信息，避免同时借用 ctx.vm() 两次
+                        let info: Option<(u32, Option<String>)> = ctx.vm().arena.objects.get(*tid as usize).map(|obj| {
+                            let cid = obj.class;
+                            let msg = match &obj.native {
+                                Some(dexvm::vm::object::Native::Throwable { message, .. }) => message.clone(),
+                                _ => None,
+                            };
+                            (cid, msg)
+                        });
+                        match info {
+                            Some((cid, msg)) => format!("{}: {}", ctx.vm().class_desc_str(cid), msg.unwrap_or_default()),
+                            None => format!("throwable#{} (no obj)", tid),
+                        }
+                    }
+                    other => format!("{:?}", other),
+                };
+                println!("{} ERR {:?} => {}", name, e, detail);
+            },
         }
     }
 }
