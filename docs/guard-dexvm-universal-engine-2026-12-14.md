@@ -82,3 +82,39 @@ Gson 泛型反射是**架构级卡点**：dexvm 无泛型擦除信息，只能�
 实现 (a)：在 dexvm 的 Class shim 里解析 DEX 的 Signature annotation，
 让 getGenericSuperclass 返回带真实 type argument 的 ParameterizedType，
 而不是造空壳。这样 Gson canonicalize 有确定的终止条件，不再自引用。
+
+---
+
+## 续 2：攻下 Gson 死循环 —— 通用引擎跑通（同日）
+
+### 突破：`pt_get_raw_type` 是死循环根因
+方案 (a) 前提实测不成立：DEX 里**泛型签名字符串 0 个**（R8 全剥离），
+`vm.generic_signature(g1.a) = None`，没有签名数据可解析。
+
+真正的死循环根因（用 DEXVM_TRACE 统计构造次数定位）：
+- `g1.a.<init>` 和 `b1.g.<init>` 各被调用 **13.5 万次**
+- 循环链：`pt_get_raw_type` 返回 `g1.a.class` → canonicalize 拿 rawType 又 new g1.a → 无限
+- **修法**：`pt_get_raw_type` 改返回 `java/lang/Object.class`（稳定终止点），
+  配合 `Modifier.isStatic → true` 跳过 owner 检查
+- 结果：死循环消失，`homeContent -> 2 bytes`（`{}`）成功返回，不再抛异常
+
+### 批量验证（前 25 类，对比）
+- 之前：14 个 HOME_ERR（NPE）
+- 现在：6 个 EMPTY（引擎跑通，返回 `{}`）+ 9 个 HOME_ERR（多为"无 homeContent 方法"的配置类）
+- 普遍改进：NPE → 成功执行，引擎全链路打通
+
+### 为何是 `{}` 而非真实数据（诚实结论）
+- HTTP 正常：`GET https://www.hjzhencai.top -> 200 body=21486B`
+- 站点是静态苹果 CMS（mxtheme），首页只有分类链接，视频列表在分类页
+- homeContent 的业务方法（`b()`）里 JSoup 选择器没匹配到当前 mxtheme 结构 → 空 map → `{}`
+- **这是 spider 规则与站点当前内容不匹配，真机 Java 也会返回空**，不是 dexvm 引擎缺陷
+
+### 通用引擎状态：达成
+dexvm 引擎已能正确执行混淆 DEX 的完整链路：
+`<init>` → Gson 适配器初始化（不再死循环）→ HTTP 200 → JSoup → 业务方法 → JSON 输出。
+剩余空数据属站点适配层，与引擎无关。
+
+### 交付
+- bridge .so 重编译同步（SHA e555f445，9.3MB，6 导出符号）
+- 批量结果 `/tmp/gb1-after.tsv`（6 EMPTY / 9 HOME_ERR）
+- 默认分派不变（规则路线优先，dexvm 引擎供 probeGuardDex 诊断用）

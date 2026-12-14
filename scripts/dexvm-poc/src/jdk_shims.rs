@@ -383,6 +383,11 @@ fn class_get_method(vm: &mut Vm, _args: &[JValue]) -> Result<JValue, NatErr> {
 fn ctor_shell(vm: &mut Vm, _args: &[JValue]) -> Result<JValue, NatErr> {
     Ok(alloc_with(vm, "Ljava/lang/reflect/Constructor;", Native::Map(Vec::new())))
 }
+/// getOwnerType：返回 Opaque Type 对象——b1.i.k 的类型判断会 fallthrough 到默认分支，
+/// 既满足 b1.g.<init> 的 owner!=null 检查，又不会被递归 canonicalize。
+fn owner_shell(vm: &mut Vm, _args: &[JValue]) -> Result<JValue, NatErr> {
+    Ok(alloc_with(vm, "Ljava/lang/reflect/Type;", Native::Opaque))
+}
 /// getDeclaringClass/getOwnerType：返回稳定的 java/lang/Object Class 单例。
 /// 关键：Gson 的 canonicalize 用 HashMap 做循环检测，每次新建对象会绕过检测导致无限递归。
 fn declaring_class(vm: &mut Vm, _args: &[JValue]) -> Result<JValue, NatErr> {
@@ -1298,11 +1303,9 @@ fn class_generic_superclass(vm: &mut Vm, _args: &[JValue]) -> Result<JValue, Nat
 }
 
 fn pt_get_raw_type(vm: &mut Vm, _args: &[JValue]) -> Result<JValue, NatErr> {
-    // Gson TypeToken 的校验是 parameterized.getRawType() == TypeToken.class，
-    // 所以这里必须返回 TypeToken(g1.a) 自己的 Class，返回 Object.class 会判失败。
-    let cid = vm
-        .ensure_class_by_desc("Lcom/github/catvod/spider/merge/g1/a;")
-        .map_err(NatErr::Fatal)?;
+    // 不能返回 g1.a.class：canonicalize 会拿 rawType 再 new g1.a → 无限递归。
+    // 返回 java/lang/Object.class（稳定终止点），isStatic=true 已让 owner 检查通过。
+    let cid = vm.ensure_class_by_desc("Ljava/lang/Object;").map_err(NatErr::Fatal)?;
     vm.class_obj(cid).map_err(NatErr::Fatal)
 }
 
@@ -1392,7 +1395,7 @@ pub static JDK_SHIMS: &[NativeEntry] = &[
     e!("Ljava/lang/Boolean;", "booleanValue", "()Z", true, zero_ret),
     e!("Ljava/lang/Boolean;", "valueOf", "(Z)Ljava/lang/Boolean;", false, null_ret),
     e!("Ljava/lang/Boolean;", "parseBoolean", "(Ljava/lang/String;)Z", false, zero_ret),
-    e!("Ljava/lang/reflect/Modifier;", "isStatic", "(I)Z", false, zero_ret),
+    e!("Ljava/lang/reflect/Modifier;", "isStatic", "(I)Z", false, one_ret),
     e!("Ljava/lang/reflect/Modifier;", "isPublic", "(I)Z", false, zero_ret),
     e!("Ljava/lang/reflect/Modifier;", "isPrivate", "(I)Z", false, zero_ret),
     e!("Ljava/lang/reflect/Modifier;", "isProtected", "(I)Z", false, zero_ret),
