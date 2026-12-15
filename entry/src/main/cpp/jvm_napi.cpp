@@ -179,37 +179,18 @@ napi_value JreStart(napi_env env, napi_callback_info info) {
                 vmArgs.nOptions = 5;
                 vmArgs.options = opts;
                 vmArgs.ignoreUnrecognized = JNI_TRUE;
-                // 装 sigaction + 崩溃防护：SIGSEGV/SIGABRT 不再是白屏闪退，带 fault addr
-                struct sigaction sa{};
-                sa.sa_sigaction = jvmCrashHandler;
-                sigemptyset(&sa.sa_mask);
-                sa.sa_flags = SA_SIGINFO;
-                sigaction(SIGSEGV, &sa, nullptr);
-                sigaction(SIGABRT, &sa, nullptr);
-                sigaction(SIGBUS, &sa, nullptr);
+                // 【关键】不安装自定义 SIGSEGV handler —— HotSpot 必须自己接管 SIGSEGV/SIGBUS
+                // 做隐式空指针检查、safepoint、栈溢出检测。之前的自定义 handler 劫持了 JVM
+                // 的正常信号处理，导致固定地址崩溃。让 JVM 自己管信号。
                 g_faultSig = 0;
                 g_faultAddr = nullptr;
-                g_inJvmStart = 1;
-                int sig = sigsetjmp(g_jvmCrashJmp, 1);
-                if (sig != 0) {
-                    // JVM 启动时崩溃（最常见：缺 ALLOW_WRITABLE_CODE_MEMORY 权限）
-                    g_inJvmStart = 0;
+                jint rc = create(&g_jvm, reinterpret_cast<void **>(&g_env), &vmArgs);
+                if (rc != JNI_OK || g_env == nullptr) {
+                    ret = err("JNI_CreateJavaVM failed rc=" + std::to_string(rc));
                     g_jvm = nullptr;
-                    char addrBuf[32];
-                    snprintf(addrBuf, sizeof(addrBuf), "%p", g_faultAddr);
-                    ret = err("JVM CRASHED signal=" + std::to_string(sig) +
-                        " faultAddr=" + addrBuf +
-                        " (addr=0/nullptr suggests missing native method or bad libjvm init)");
                 } else {
-                    jint rc = create(&g_jvm, reinterpret_cast<void **>(&g_env), &vmArgs);
-                    g_inJvmStart = 0;
-                    if (rc != JNI_OK || g_env == nullptr) {
-                        ret = err("JNI_CreateJavaVM failed rc=" + std::to_string(rc));
-                        g_jvm = nullptr;
-                    } else {
-                        ret = "{\"ok\":true,\"msg\":\"JVM started\",\"preloadedSo\":" +
-                              std::to_string(preloaded) + ",\"preloadFail\":\"" + preloadFail + "\"}";
-                    }
+                    ret = "{\"ok\":true,\"msg\":\"JVM started\",\"preloadedSo\":" +
+                          std::to_string(preloaded) + ",\"preloadFail\":\"" + preloadFail + "\"}";
                 }
             }
         }
