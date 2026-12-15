@@ -107,10 +107,21 @@ napi_value JreStart(napi_env env, napi_callback_info info) {
         std::string tried;
         for (const std::string &c : candidates) tried += c + " ";
         if (libDir.empty()) return napiRet(env, err("libjvm.so not found in: " + tried));
-        void *handle = RTLD_DEFAULT;
-        auto create = reinterpret_cast<CreateJavaVMFn>(dlsym(handle, "JNI_CreateJavaVM"));
+        // libjvm_napi.so 已 NEEDED libjvm.so（链接成功），但 JNI_CreateJavaVM 是
+        // SUNWprivate_1.1 私有版本符号，RTLD_DEFAULT 的 dlsym 搜不到。
+        // 用 dlopen(libjvm.so) 拿句柄再 dlvsym 取私有版本符号。
+        void *handle = dlopen("libjvm.so", RTLD_NOW | RTLD_GLOBAL);
+        CreateJavaVMFn create = nullptr;
+        if (handle != nullptr) {
+            create = reinterpret_cast<CreateJavaVMFn>(
+                dlvsym(handle, "JNI_CreateJavaVM", "SUNWprivate_1.1"));
+            if (create == nullptr) {
+                create = reinterpret_cast<CreateJavaVMFn>(dlsym(handle, "JNI_CreateJavaVM"));
+            }
+        }
         if (create == nullptr) {
-            ret = err("dlsym JNI_CreateJavaVM failed (libjvm not linked?)");
+            ret = err(std::string("dlvsym JNI_CreateJavaVM failed: ") +
+                (handle == nullptr ? dlerror() : "symbol not found"));
         } else {
                 // java.home 指向 resfile/jre（有 modules/conf），libjvm.so 从 libs/jre dlopen
                 std::string homeOpt = "-Djava.home=" + g_jreDataHome;
