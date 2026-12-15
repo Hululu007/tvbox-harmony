@@ -88,17 +88,23 @@ async function writeAsset(cred: PanCredential): Promise<boolean> {
       'updatedAt': cred.updatedAt
     };
     const secret: Uint8Array = util.TextEncoder.create().encodeInto(JSON.stringify(payload));
-    const attrs: asset.AssetMap = new Map();
-    attrs.set(asset.Tag.ALIAS, assetAlias(cred.kind));
-    attrs.set(asset.Tag.SECRET, secret);
-    attrs.set(asset.Tag.ACCESSIBILITY, asset.Accessibility.DEVICE_POWERED_ON);
-    // 先试着 update；不存在再 add（asset 没有 upsert）
+    const queryMap: asset.AssetMap = new Map();
+    queryMap.set(asset.Tag.ALIAS, assetAlias(cred.kind));
+    const updateMap: asset.AssetMap = new Map();
+    updateMap.set(asset.Tag.SECRET, secret);
+    // update 的 query 只能带 ALIAS 等查询标签，SECRET 只能出现在 attributesToUpdate。
+    // 之前把 attrs（含 SECRET）同时传给 query 和 update，直接被 Asset 服务拒绝：
+    // Unsupported tag[asset.Tag.SECRET] for the function。
     try {
-      await asset.update(attrs, attrs);
+      await asset.update(queryMap, updateMap);
+      return true;
     } catch (_eUpdate) {
-      try { await asset.add(attrs); } catch (_eAdd) { return false; }
+      // 不存在则 add；add 只传 ALIAS + SECRET，避免多余标签导致 Invalid array length
+      const addMap: asset.AssetMap = new Map();
+      addMap.set(asset.Tag.ALIAS, assetAlias(cred.kind));
+      addMap.set(asset.Tag.SECRET, secret);
+      try { await asset.add(addMap); return true; } catch (_eAdd) { return false; }
     }
-    return true;
   } catch (_e) {
     return false;
   }
