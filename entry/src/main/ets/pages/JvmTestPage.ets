@@ -119,6 +119,13 @@ struct JvmTestPage {
           catch (e) { this.result = '列so异常: ' + JSON.stringify(e); }
         })
 
+      Button('⑤ 探测 JRE 文件可读性 (modules/libjvm)')
+        .width('100%').height(44).margin({ bottom: 12 })
+        .onClick(() => {
+          try { this.result = 'JRE 探测: ' + jvm.probeJre(this.jreHome); }
+          catch (e) { this.result = 'JRE 探测异常: ' + JSON.stringify(e); }
+        })
+
       Scroll() {
         Text(this.result)
           .fontSize(12).fontFamily('monospace')

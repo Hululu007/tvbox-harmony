@@ -293,19 +293,63 @@ napi_value ProbeExecMem(napi_env env, napi_callback_info info) {
 }
 
 /**
+ * probeJre() —— 探测 JRE 关键文件能否真实读取（modules 权限问题早暴露）。
+ */
+napi_value ProbeJre(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value args[1];
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    if (argc < 1) return napiRet(env, err("probeJre needs jreHome"));
+    std::string jre = getStr(args[0]);
+    std::string ret = "{";
+    // modules 读取 + magic 校验（jimage 文件头应为 "jimage\x01"）
+    std::string mp = jre + "/lib/modules";
+    FILE *f = fopen(mp.c_str(), "rb");
+    if (!f) {
+        ret += "\"modules\":\"OPEN_FAILED errno=" + std::to_string(errno) + "\",";
+    } else {
+        char magic[8] = {0};
+        size_t n = fread(magic, 1, 8, f);
+        fclose(f);
+        ret += "\"modules\":\"OK magic=";
+        for (size_t i = 0; i < n && i < 7; i++) ret += (magic[i] >= 32 && magic[i] < 127) ? std::string(1, magic[i]) : ".";
+        ret += "\",";
+    }
+    // libjvm.so 读取
+    std::string jp = jre + "/lib/server/libjvm.so";
+    FILE *jf = fopen(jp.c_str(), "rb");
+    ret += std::string("\"libjvm\":\"") + (jf ? "OK" : "OPEN_FAILED") + "\"}";
+    if (jf) fclose(jf);
+    return napiRet(env, ret);
+}
+
+/**
  * diagSoList() —— 列出进程已加载的 .so（确认 libjvm 及依赖是否加载）。
  */
 static int soCollector(struct dl_phdr_info *info, size_t, void *data) {
     std::string *out = static_cast<std::string *>(data);
-    if (info->dlpi_name && info->dlpi_name[0]) {
-        *out += std::string(info->dlpi_name) + " ";
+    const char *n = info->dlpi_name;
+    if (n && n[0] &&
+        (strstr(n, "jvm") || strstr(n, "cxxabi") || strstr(n, "jimage") ||
+         strstr(n, "jli") || strstr(n, "c++_shared"))) {
+        *out += std::string(n) + " | ";
     }
     return 0;
 }
 napi_value DiagSoList(napi_env env, napi_callback_info info) {
     std::string sos;
     dl_iterate_phdr(soCollector, &sos);
-    return napiRet(env, "{\"ok\":true,\"so\":\"" + sos + "\"}");
+    // 再用 RTLD_NOLOAD 精确探测关键 so（NULL=未加载）
+    const char *keys[] = {"libjvm.so", "libcxxabi_shim.so", "libc++_shared.so",
+                          "libjimage.so", "libjli.so"};
+    std::string check;
+    for (const char *k : keys) {
+        void *h = dlopen(k, RTLD_NOLOAD | RTLD_LAZY);
+        check += std::string(k) + "=" + (h ? "LOADED" : "NOT_LOADED") + " ";
+        if (h) dlclose(h);
+    }
+    return napiRet(env, "{\"ok\":true,\"jvm_so\":\"" + sos +
+        "\",\"check\":\"" + check + "\"}");
 }
 
 /**
@@ -344,6 +388,7 @@ napi_value Init(napi_env env, napi_value exports) {
         {"probeExecMem", nullptr, ProbeExecMem, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"readCrashLog", nullptr, ReadCrashLog, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"diagSoList", nullptr, DiagSoList, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"probeJre", nullptr, ProbeJre, nullptr, nullptr, nullptr, napi_default, nullptr},
     };
     napi_define_properties(env, exports, sizeof(desc) / sizeof(desc[0]), desc);
     return exports;
