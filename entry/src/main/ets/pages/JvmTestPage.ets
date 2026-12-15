@@ -2,7 +2,7 @@
  * JvmTestPage —— 内嵌 JVM 跑 TVBox spider 的最小验证页。
  * 侧载专用诊断工具：验证 libjvm.so 能否在 HAP 内启动 + 花卷 spider 能否出数据。
  */
-import { BusinessError } from '@kit.BasicServicesKit';
+import { BusinessError, pasteboard } from '@kit.BasicServicesKit';
 import common from '@ohos.app.ability.common';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import jvm from 'libjvm_napi.so';
@@ -14,6 +14,8 @@ struct JvmTestPage {
   @State jreHome: string = '';
   @State jreDataHome: string = '';
   @State classPath: string = '';
+  @State lightMode: boolean = false;
+  @State copyHint: string = '';
   private context = getContext(this) as common.UIAbilityContext;
 
   aboutToAppear() {
@@ -52,6 +54,17 @@ struct JvmTestPage {
     try { rootJvm = fs.accessSync(libs + '/libjvm.so'); } catch (_e) { rootJvm = false; }
     lines.push((rootJvm ? '✓ ' : '✗ ') + libs + '/libjvm.so  (libs根目录)');
     return lines.join('\n');
+  }
+
+  /** 复制结果到剪贴板 */
+  private copyResult() {
+    try {
+      const data = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, this.result);
+      pasteboard.getSystemPasteboard().setDataSync(data);
+      this.copyHint = '✓ 已复制 ' + this.result.length + ' 字';
+    } catch (e) {
+      this.copyHint = '复制失败: ' + JSON.stringify(e);
+    }
   }
 
   private runTest(useInterpreter: number) {
@@ -110,9 +123,26 @@ struct JvmTestPage {
         Text(this.result)
           .fontSize(12).fontFamily('monospace')
           .textAlign(TextAlign.Start).width('100%')
+          .copyOption(CopyOptions.InApp)
+          .fontColor(this.lightMode ? '#1a1a2e' : '#e8e8e8')
       }
       .width('100%').layoutWeight(1)
-      .backgroundColor('#1a1a2e').padding(12)
+      .backgroundColor(this.lightMode ? '#f5f5f7' : '#1a1a2e')
+      .padding(12)
+      .margin({ top: 8 })
+      .border({ width: 1, color: this.lightMode ? '#d0d0d8' : '#2a2a40', radius: 6 })
+
+      Row() {
+        Button(this.lightMode ? '🌙 深色' : '☀️ 浅色')
+          .fontSize(12).height(36).layoutWeight(1)
+          .margin({ right: 6 })
+          .onClick(() => { this.lightMode = !this.lightMode; })
+        Button('📋 复制全部结果')
+          .fontSize(12).height(36).layoutWeight(1)
+          .onClick(() => this.copyResult())
+      }
+      .width('100%').margin({ top: 8 })
+      Text(this.copyHint).fontSize(11).fontColor('#4caf50').height(16)
     }
     .padding(16).width('100%').height('100%')
   }
