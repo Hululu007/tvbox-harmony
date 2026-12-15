@@ -20,6 +20,7 @@
 #include <stdio.h>
 #include <unistd.h>
 #include <fcntl.h>
+#include <dirent.h>
 #include <signal.h>
 #include <setjmp.h>
 #include <jni.h>
@@ -120,6 +121,27 @@ napi_value JreStart(napi_env env, napi_callback_info info) {
         std::string tried;
         for (const std::string &c : candidates) tried += c + " ";
         if (libDir.empty()) return napiRet(env, err("libjvm.so not found in: " + tried));
+
+        // 【jadx 经验·musl shortname】预加载 libs 根目录所有 JRE .so（RTLD_GLOBAL）。
+        // libjvm.so 内部按裸名 dlopen libjimage/libjava/libnio...，musl 下必须先把它们
+        // 以绝对路径加载并注册 SONAME，否则 libjimage.so=NOT_LOADED，JVM 崩在 JNI_CreateJavaVM。
+        DIR *dirp = opendir(libDir.c_str());
+        int preloaded = 0;
+        std::string preloadFail;
+        if (dirp != nullptr) {
+            struct dirent *de;
+            while ((de = readdir(dirp)) != nullptr) {
+                std::string n = de->d_name;
+                if (n.size() < 4 || n.substr(n.size() - 3) != ".so") continue;
+                // libjvm.so 单独 dlvsym 取符号，这里跳过它避免版本混淆
+                if (n == "libjvm.so") continue;
+                std::string full = libDir + "/" + n;
+                void *h = dlopen(full.c_str(), RTLD_NOW | RTLD_GLOBAL);
+                if (h != nullptr) preloaded++;
+                else preloadFail += n + ":" + dlerror() + " | ";
+            }
+            closedir(dirp);
+        }
         // libjvm_napi.so 已 NEEDED libjvm.so（链接成功），但 JNI_CreateJavaVM 是
         // SUNWprivate_1.1 私有版本符号，RTLD_DEFAULT 的 dlsym 搜不到。
         // 用 dlopen(libjvm.so) 拿句柄再 dlvsym 取私有版本符号。
@@ -139,17 +161,22 @@ napi_value JreStart(napi_env env, napi_callback_info info) {
                 // java.home 指向 resfile/jre（有 modules/conf），libjvm.so 从 libs/jre dlopen
                 std::string homeOpt = "-Djava.home=" + g_jreDataHome;
                 std::string cpOpt = "-Djava.class.path=" + g_classPath;
-                // JVM option 精简：去掉 -Xverify:none(JDK21废弃) 和 UseSerialGC，
-                // 只留必要的 java.home + classpath，减少 JNI_ERR 诱因
+                // 【jadx 经验·平台约定】/tmp 只读，user.home 默认 "?"；显式指定可写目录
+                std::string tmpDir = g_filesDir.empty() ? "/data/storage/el1/base/cache" : g_filesDir;
+                std::string tmpOpt = "-Djava.io.tmpdir=" + tmpDir;
+                std::string userHomeOpt = "-Duser.home=" + tmpDir;
+                // JVM option 精简：只留必要项，减少 JNI_ERR 诱因
                 std::string xint = useInterpreter ? "-Xint" : "-Xshare:off";
                 JavaVMOption opts[] = {
                     const_cast<char *>(homeOpt.c_str()),
                     const_cast<char *>(cpOpt.c_str()),
+                    const_cast<char *>(tmpOpt.c_str()),
+                    const_cast<char *>(userHomeOpt.c_str()),
                     const_cast<char *>(xint.c_str()),
                 };
                 JavaVMInitArgs vmArgs{};
                 vmArgs.version = JNI_VERSION_1_8;
-                vmArgs.nOptions = 3;
+                vmArgs.nOptions = 5;
                 vmArgs.options = opts;
                 vmArgs.ignoreUnrecognized = JNI_TRUE;
                 // 装 sigaction + 崩溃防护：SIGSEGV/SIGABRT 不再是白屏闪退，带 fault addr
@@ -180,7 +207,8 @@ napi_value JreStart(napi_env env, napi_callback_info info) {
                         ret = err("JNI_CreateJavaVM failed rc=" + std::to_string(rc));
                         g_jvm = nullptr;
                     } else {
-                        ret = "{\"ok\":true,\"msg\":\"JVM started\"}";
+                        ret = "{\"ok\":true,\"msg\":\"JVM started\",\"preloadedSo\":" +
+                              std::to_string(preloaded) + ",\"preloadFail\":\"" + preloadFail + "\"}";
                     }
                 }
             }
