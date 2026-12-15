@@ -7,7 +7,7 @@ import { router, promptAction } from '@kit.ArkUI';
 import { curves } from '@kit.ArkUI';
 import { getApiConfig } from '../api/ApiConfig';
 import { waitJvmBoot } from '../api/JvmBoot';
-import { DoubanRecommend, DOUBAN_SOURCE_KEY } from '../utils/DoubanRecommend';
+import { DoubanRecommend, DoubanCategory, DOUBAN_SOURCE_KEY } from '../utils/DoubanRecommend';
 import { SourceViewModel } from '../viewmodel/SourceViewModel';
 import { AbsXml, VodItem, emptyAbsXml, HomeResult } from '../model/Movie';
 import { MovieSort, SortData, SortFilter, applyCustomOrder } from '../model/MovieSort';
@@ -40,6 +40,7 @@ struct HomePage {
   @State currentTidIndex: number = 0;
   /** 独立「推荐」页：不占用 sortList 的任何原分类 */
   @State isRecommendTab: boolean = true;
+  @State doubanCategories: DoubanCategory[] = [];
   private swiperController: SwiperController = new SwiperController();
   @State videoList: VodItem[] = [];
   @State currentPage: number = 1;
@@ -552,12 +553,15 @@ struct HomePage {
       // 推荐页统一用豆瓣热门数据（与当前源无关），避免有的源首页有数据、有的空白。
       // 分类页仍走当前源的 categoryContent，不受影响。
       try {
-        const doubanList: VodItem[] = await DoubanRecommend.getRecommend();
+        const cats: DoubanCategory[] = await DoubanRecommend.getCategories();
         if (seq !== this.homeLoadSeq) return;
-        if (doubanList.length > 0) {
-          this.homeVideoList = doubanList;
+        const flat: VodItem[] = [];
+        for (const cat of cats) { for (const v of cat.items) flat.push(v); }
+        if (flat.length > 0) {
+          this.doubanCategories = cats;
+          this.homeVideoList = flat;
           if (this.isRecommendTab) {
-            this.videoList = doubanList;
+            this.videoList = flat;
             this.refreshRows();
             this.hasError = false;
             this.currentPage = 1;
@@ -1128,33 +1132,76 @@ struct HomePage {
     .margin({ bottom: 12 })
   }
 
+  private getRowsFor(items: VodItem[]): RowData[] {
+    const cols: number = this.gridCols();
+    const rows: RowData[] = [];
+    for (let i: number = 0; i < items.length; i += cols) {
+      rows.push({ rowIndex: i / cols, items: items.slice(i, i + cols) });
+    }
+    return rows;
+  }
+
+  @Builder
+  ItemRows(items: VodItem[]) {
+    ForEach(this.getRowsFor(items), (rowData: RowData) => {
+      Row() {
+        ForEach(rowData.items, (item: VodItem) => {
+          Column() {
+            VodCard({
+              item: item,
+              bp: this.bp,
+              onItemClick: (vod: VodItem): void => { this.openItem(vod) }
+            })
+          }
+          .layoutWeight(1)
+          .padding({ left: DS.gridGap(this.bp) / 2, right: DS.gridGap(this.bp) / 2 })
+        }, (item: VodItem): string => item.id + '_' + item.sourceKey)
+      }
+      .width('100%')
+      .margin({ left: -(DS.gridGap(this.bp) / 2), right: -(DS.gridGap(this.bp) / 2) })
+    }, (rowData: RowData): string => 'crow_' + rowData.rowIndex + '_c' + rowData.items.length)
+  }
+
   @Builder
   GridContent() {
     Scroll(this.scroller) {
       Column({ space: DS.gridGap(this.bp) }) {
         if (this.isRecommendTab) {
           this.HomeBanner()
-          this.SectionTitle('为你推荐', this.videoList.length + ' 部')
-        } else {
-          this.SectionTitle(this.currentTidName(), this.videoList.length + ' 部')
         }
-        ForEach(this.cachedRows, (rowData: RowData) => {
-          Row() {
-            ForEach(rowData.items, (item: VodItem) => {
-              Column() {
-                VodCard({
-                  item: item,
-                  bp: this.bp,
-                  onItemClick: (vod: VodItem): void => { this.openItem(vod) }
-                })
-              }
-              .layoutWeight(1)
-              .padding({ left: DS.gridGap(this.bp) / 2, right: DS.gridGap(this.bp) / 2 })
-            }, (item: VodItem): string => item.id + '_' + item.sourceKey)
+        if (this.isRecommendTab && this.doubanCategories.length > 0) {
+          // 推荐页按豆瓣类别分组展示，每类 10 条；与用户选择的源无关
+          ForEach(this.doubanCategories, (cat: DoubanCategory) => {
+            Column({ space: DS.gridGap(this.bp) }) {
+              this.SectionTitle(cat.name, cat.items.length + ' 部')
+              this.ItemRows(cat.items)
+            }
+            .width('100%')
+          }, (cat: DoubanCategory): string => cat.name)
+        } else {
+          if (this.isRecommendTab) {
+            this.SectionTitle('为你推荐', this.videoList.length + ' 部')
+          } else {
+            this.SectionTitle(this.currentTidName(), this.videoList.length + ' 部')
           }
-          .width('100%')
-          .margin({ left: -(DS.gridGap(this.bp) / 2), right: -(DS.gridGap(this.bp) / 2) })
-        }, (rowData: RowData): string => 'row_' + rowData.rowIndex + '_c' + rowData.items.length)
+          ForEach(this.cachedRows, (rowData: RowData) => {
+            Row() {
+              ForEach(rowData.items, (item: VodItem) => {
+                Column() {
+                  VodCard({
+                    item: item,
+                    bp: this.bp,
+                    onItemClick: (vod: VodItem): void => { this.openItem(vod) }
+                  })
+                }
+                .layoutWeight(1)
+                .padding({ left: DS.gridGap(this.bp) / 2, right: DS.gridGap(this.bp) / 2 })
+              }, (item: VodItem): string => item.id + '_' + item.sourceKey)
+            }
+            .width('100%')
+            .margin({ left: -(DS.gridGap(this.bp) / 2), right: -(DS.gridGap(this.bp) / 2) })
+          }, (rowData: RowData): string => 'row_' + rowData.rowIndex + '_c' + rowData.items.length)
+        }
       }
       .width('100%')
       .padding({ left: DS.hPadding(this.bp) + this.leftInset, right: (this.isLand ? 88 : DS.hPadding(this.bp)) + this.rightInset, top: 12, bottom: 80 + this.bottomInset })
