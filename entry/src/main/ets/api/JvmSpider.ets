@@ -14,31 +14,41 @@ import { Spider } from './Spider';
 
 /** JVM 是否已启动（进程内一次） */
 let jvmStarted: boolean = false;
-/** 启动 JVM 所需的上下文参数（由 EntryAbility.onCreate 或 JvmTestPage 提供） */
+/** 启动 JVM 所需的上下文（EntryAbility 只保存，不自动启动） */
 let jvmCtx: common.UIAbilityContext | null = null;
+/** 并发启动锁：空源检测会并发调多个 csp_ 源，必须只启动一次 JVM，否则重复初始化 fatal 闪退 */
+let bootstrapPromise: Promise<boolean> | null = null;
 
-/** 全局启动 JVM（幂等）。由 EntryAbility.onCreate 调用；也可由诊断页调用。 */
-export function bootstrapJvm(ctx: common.UIAbilityContext): boolean {
+/** 只保存 context，不在应用启动阶段启动 JVM（启动期 JVM fatal 会 _exit 闪退） */
+export function setJvmContext(ctx: common.UIAbilityContext): void {
   jvmCtx = ctx;
+}
+
+/** 懒启动 JVM（首次真正调用 csp_ 源时触发，此时环境完全就绪；并发安全） */
+async function bootstrapJvm(): Promise<boolean> {
   if (jvmStarted) return true;
-  try {
+  if (bootstrapPromise !== null) return await bootstrapPromise;
+  bootstrapPromise = (async (): Promise<boolean> => {
+    const ctx = jvmCtx;
+    if (ctx === null) return false;
+    try {
     const resfile: string = ctx.resourceDir;
     const host: string = resfile + '/jvm-host';
     const jars: string = host + '/lib/lmw-classes.jar:' + host + '/lib/json.jar:' +
       host + '/lib/gson.jar:' + host + '/lib/okhttp.jar:' + host + '/lib/okio.jar:' +
       host + '/lib/kotlin-stdlib.jar';
     const classPath: string = host + ':' + jars;
-    // jreHome/jreDataHome 传 resfile/jre：native 用 /../ 拼 jvm-options.txt 路径；
-    // 真正的 JRE 从 libs/<abi>/jre 由 native 自行定位（jadx 布局）。
     const r: string = jvm.jreStart(resfile + '/jre', resfile + '/jre', classPath,
       ctx.bundleCodeDir, 0, ctx.filesDir);
     jvmStarted = r.indexOf('"ok":true') >= 0;
     if (!jvmStarted) console.error('[JvmSpider] jreStart failed: ' + r);
     return jvmStarted;
-  } catch (e) {
-    console.error('[JvmSpider] bootstrap exception: ' + JSON.stringify(e));
-    return false;
-  }
+    } catch (e) {
+      console.error('[JvmSpider] bootstrap exception: ' + JSON.stringify(e));
+      return false;
+    }
+  })();
+  return await bootstrapPromise;
 }
 
 export class JvmSpider extends Spider {
@@ -55,16 +65,15 @@ export class JvmSpider extends Spider {
     this.spiderClass = 'com.github.catvod.spider.' + name;
   }
 
-  /** 确保 JVM 已启动（懒启动：若 EntryAbility 未 bootstrap，这里用保存的 ctx 补一次） */
-  private ensureJvm(): boolean {
+  /** 确保 JVM 已启动（懒启动：首次调用才触发，此时环境完全就绪） */
+  private async ensureJvm(): Promise<boolean> {
     if (jvmStarted) return true;
-    if (jvmCtx !== null) return bootstrapJvm(jvmCtx);
-    return false;
+    return await bootstrapJvm();
   }
 
   /** 调用 JVM spider 方法，返回 JSON 字符串；失败返回空对象 JSON */
-  private call(method: string, arg1: string = '', arg2: string = ''): string {
-    if (!this.ensureJvm()) return '{"list":[],"class":[],"filters":{}}';
+  private async call(method: string, arg1: string = '', arg2: string = ''): Promise<string> {
+    if (!await this.ensureJvm()) return '{"list":[],"class":[],"filters":{}}';
     try {
       const ext: string = this.sourceBean !== null ? this.sourceBean.ext : '';
       const r: string = jvm.call(this.spiderClass, method, ext, arg1, arg2);
@@ -82,27 +91,27 @@ export class JvmSpider extends Spider {
   }
 
   async homeContent(filter: boolean): Promise<string> {
-    return this.call('home');
+    return await this.call('home');
   }
 
   async homeVideoContent(): Promise<string> {
-    return this.call('homeVideo');
+    return await this.call('homeVideo');
   }
 
   async categoryContent(tid: string, pg: number, extend: Map<string, string>): Promise<string> {
-    return this.call('category', tid, String(pg));
+    return await this.call('category', tid, String(pg));
   }
 
   async detailContent(ids: string[]): Promise<string> {
-    return this.call('detail', ids.length > 0 ? ids[0] : '');
+    return await this.call('detail', ids.length > 0 ? ids[0] : '');
   }
 
   async searchContent(key: string, quick: boolean, pg?: number): Promise<string> {
-    return this.call('search', key, String(pg ?? 1));
+    return await this.call('search', key, String(pg ?? 1));
   }
 
   async playerContent(flag: string, id: string): Promise<PlayInfo | null> {
-    const r: string = this.call('play', flag, id);
+    const r: string = await this.call('play', flag, id);
     if (r.length === 0 || r.indexOf('"ok":false') >= 0) return super.playerContent(flag, id);
     try {
       const parsed: Record<string, Object> = JSON.parse(r) as Record<string, Object>;
