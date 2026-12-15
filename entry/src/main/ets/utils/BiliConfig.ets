@@ -9,6 +9,7 @@
 import { PreferencesUtil } from './PreferencesUtil';
 
 const PREF_KEY: string = 'bili_cookie';
+const PREF_TIME: string = 'bili_cookie_time';
 
 export class BiliConfig {
   static async get(): Promise<string> {
@@ -17,9 +18,16 @@ export class BiliConfig {
 
   static async set(cookie: string): Promise<void> {
     await PreferencesUtil.put(PREF_KEY, cookie);
+    await PreferencesUtil.put(PREF_TIME, Date.now().toString());
+  }
+
+  static async getTime(): Promise<number> {
+    const t: string = await PreferencesUtil.get(PREF_TIME, '0');
+    return Number(t) || 0;
   }
 
   static async clear(): Promise<void> {
     await PreferencesUtil.delete(PREF_KEY);
+    await PreferencesUtil.delete(PREF_TIME);
   }
 }

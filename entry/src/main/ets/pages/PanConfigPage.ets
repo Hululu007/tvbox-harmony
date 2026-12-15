@@ -10,6 +10,7 @@ import { syncCredentialToBackend } from '../util/BackendSync';
 import { Palette } from '../utils/ThemeManager';
 import { getTopSafeAreaVp, getTopSafeAreaSync, getBottomSafeAreaVp, getLeftSafeAreaVp, getRightSafeAreaVp, getBreakpoint, Breakpoint, BP_SM } from '../utils/ScreenAdapter';
 import { BiliConfig } from '../utils/BiliConfig';
+import { resetPanCredentialSync, syncPanCredentialsToJvm } from '../utils/PanCredentialBridge';
 
 interface ToastOpt { message: string; duration?: number; }
 
@@ -30,6 +31,8 @@ struct PanConfigPage {
   @State s115: PanCredential = emptyCredential('s115');
   @State baidu: PanCredential = emptyCredential('baidu');
   @State biliCookie: string = '';
+  @State biliTime: number = 0;
+  @State showRawBili: boolean = false;
   @State expanded: string = '';
   @State showRawAli: boolean = false;
   @State showRawQuark: boolean = false;
@@ -118,6 +121,7 @@ struct PanConfigPage {
     this.s115 = await PanConfig.get('s115');
     this.baidu = await PanConfig.get('baidu');
     this.biliCookie = await BiliConfig.get();
+    this.biliTime = await BiliConfig.getTime();
     this.sourceAli = await PanConfig.getCredentialSource('ali');
     this.sourceQuark = await PanConfig.getCredentialSource('quark');
     this.sourceUc = await PanConfig.getCredentialSource('uc');
@@ -214,6 +218,13 @@ struct PanConfigPage {
 
   private loginTimeStr(kind: PanKind): string {
     const t: number = this.getStateByKind(kind).updatedAt;
+    if (t <= 0) return '';
+    const d: Date = new Date(t);
+    const pad = (n: number): string => n < 10 ? '0' + n : String(n);
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+  }
+
+  private formatTime(t: number): string {
     if (t <= 0) return '';
     const d: Date = new Date(t);
     const pad = (n: number): string => n < 10 ? '0' + n : String(n);
@@ -528,25 +539,78 @@ struct PanConfigPage {
       this.SectionHeader('bili', '哔哩哔哩', 'DASH 播放 Cookie · 内置浏览器登录获取')
       if (this.expanded === 'bili') {
         Column({ space: 10 }) {
-          Text('播放哔哩源需 B站 Cookie（含 buvid3）。点下方按钮在内置浏览器登录 bilibili.com，登录后点右上角【抓取 Cookie】，跟其它网盘一样。')
-            .fontSize(12).fontColor(Palette.textSecondary(this.isDark))
-            .width('100%')
-          Row({ space: 12 }) {
-            Text('登录 B站获取 Cookie')
-              .fontSize(14).fontWeight(FontWeight.Medium)
-              .fontColor(Palette.textPrimary(this.isDark))
-              .backgroundColor($r('app.color.glass_border'))
-              .borderRadius(8).padding({ left: 16, right: 16, top: 8, bottom: 8 })
-              .clickEffect({ level: ClickEffectLevel.LIGHT })
-              .onClick(() => { router.pushUrl({ url: 'pages/BiliLoginPage' }); })
-            if (this.biliCookie.length > 0) {
-              Text('已保存 (' + this.biliCookie.length + ')')
-                .fontSize(12).fontColor(Palette.textSecondary(this.isDark))
-            } else {
-              Text('未配置').fontSize(12).fontColor(Palette.textTertiary(this.isDark))
-            }
+          if (this.biliCookie.trim().length > 0) {
+            Row({ space: 10 }) {
+              SymbolGlyph($r('sys.symbol.checkmark_circle_fill'))
+                .fontSize(18).fontColor([Palette.textPrimary(this.isDark)])
+                .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+              Column() {
+                Text('已登录').fontSize(14).fontWeight(FontWeight.Medium)
+                  .fontColor(Palette.textPrimary(this.isDark))
+                if (this.biliTime > 0) {
+                  Text('登录时间：' + this.formatTime(this.biliTime))
+                    .fontSize(12).fontColor(Palette.textTertiary(this.isDark)).margin({ top: 2 })
+                }
+              }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+
+              Text('重新登录').fontSize(12).fontColor(Palette.textPrimary(this.isDark))
+                .backgroundColor($r('app.color.overlay_subtle')).borderRadius(8)
+                .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+                .clickEffect({ level: ClickEffectLevel.LIGHT })
+                .onClick(() => { router.pushUrl({ url: 'pages/BiliLoginPage' }); })
+              Text(this.showRawBili ? '收起' : '查看凭证').fontSize(12).fontColor(Palette.textPrimary(this.isDark))
+                .backgroundColor($r('app.color.overlay_subtle')).borderRadius(8)
+                .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+                .clickEffect({ level: ClickEffectLevel.LIGHT })
+                .onClick(() => { this.showRawBili = !this.showRawBili; })
+              Text('退出').fontSize(12).fontColor(Palette.textPrimary(this.isDark))
+                .backgroundColor($r('app.color.overlay_subtle')).borderRadius(8)
+                .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+                .clickEffect({ level: ClickEffectLevel.LIGHT })
+                .onClick(async () => {
+                  await BiliConfig.clear();
+                  this.biliCookie = '';
+                  this.biliTime = 0;
+                  resetPanCredentialSync();
+                  await syncPanCredentialsToJvm();
+                  this.toast('B站 Cookie 已清除');
+                })
+            }.width('100%')
+          } else {
+            Row({ space: 10 }) {
+              SymbolGlyph($r('sys.symbol.exclamationmark_circle'))
+                .fontSize(18).fontColor([Palette.textSecondary(this.isDark)])
+                .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+              Text('未登录').fontSize(14).fontColor(Palette.textSecondary(this.isDark)).layoutWeight(1)
+              Text('登录').fontSize(14).fontWeight(FontWeight.Medium)
+                .fontColor(Palette.textPrimary(this.isDark))
+                .backgroundColor($r('app.color.glass_border')).borderRadius(8)
+                .padding({ left: 14, right: 14, top: 6, bottom: 6 })
+                .clickEffect({ level: ClickEffectLevel.LIGHT })
+                .onClick(() => { router.pushUrl({ url: 'pages/BiliLoginPage' }); })
+            }.width('100%')
           }
-          .width('100%').justifyContent(FlexAlign.Start)
+          if (this.showRawBili && this.biliCookie.length > 0) {
+            TextArea({ text: this.biliCookie })
+              .fontSize(12).fontColor(Palette.textPrimary(this.isDark))
+              .backgroundColor($r('app.color.comp_background_elevated'))
+              .borderRadius(8).padding(10).width('100%').height(80)
+              .copyOption(CopyOptions.LocalDevice)
+              .onChange((v: string) => { this.biliCookie = v; })
+            Row() {
+              Text('保存修改').fontSize(13).fontColor(Palette.textPrimary(this.isDark))
+                .backgroundColor($r('app.color.glass_border')).borderRadius(8)
+                .padding({ left: 14, right: 14, top: 6, bottom: 6 })
+                .clickEffect({ level: ClickEffectLevel.LIGHT })
+                .onClick(async () => {
+                  await BiliConfig.set(this.biliCookie);
+                  this.biliTime = await BiliConfig.getTime();
+                  resetPanCredentialSync();
+                  await syncPanCredentialsToJvm();
+                  this.toast('B站 Cookie 已保存');
+                })
+            }.width('100%')
+          }
         }
         .padding({ left: 12, right: 12, top: 4, bottom: 12 })
         .alignItems(HorizontalAlign.Start)

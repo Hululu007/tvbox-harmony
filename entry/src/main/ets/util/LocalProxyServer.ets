@@ -213,6 +213,11 @@ export class LocalProxyServer {
         connectTimeout: 15000,
         readTimeout: 30000
       });
+      if (resp.responseCode < 200 || resp.responseCode >= 300) {
+        hilog.error(DOMAIN, TAG, 'segment http code=%{public}d url=%{public}s', resp.responseCode, targetUrl.substring(0, Math.min(120, targetUrl.length)));
+        await this.sendText(conn, httpHeader(502, 'text/plain', 2, '') + 'SEG');
+        return;
+      }
       const ct: string = String(resp.header['content-type'] ?? resp.header['Content-Type'] ?? 'video/mp4');
       const res: ArrayBuffer = resp.result as ArrayBuffer;
       const body: Uint8Array = new Uint8Array(res);
@@ -225,7 +230,7 @@ export class LocalProxyServer {
       try { await conn.send({ data: buf.buffer as ArrayBuffer } as socket.TCPSendOptions); }
       catch (e) { hilog.warn(DOMAIN, TAG, 'segment send failed: %{public}s', String(e)); }
     } catch (e) {
-      hilog.error(DOMAIN, TAG, 'segment forward failed: %{public}s', String(e));
+      hilog.error(DOMAIN, TAG, 'segment forward failed url=%{public}s err=%{public}s', targetUrl.substring(0, Math.min(120, targetUrl.length)), JSON.stringify(e));
       await this.sendText(conn, httpHeader(502, 'text/plain', 2, '') + 'SEG');
     }
   }
