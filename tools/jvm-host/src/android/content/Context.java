@@ -37,8 +37,10 @@ public class Context {
     public SharedPreferences getSharedPreferences(String n, int m) {
         return PREFS.computeIfAbsent(String.valueOf(n), k -> new SharedPreferences.Impl());
     }
-    public android.content.pm.ApplicationInfo getApplicationInfo() { return null; }
-    public android.content.pm.PackageManager getPackageManager() { return null; }
+    private static final android.content.pm.ApplicationInfo APP_INFO = new android.content.pm.ApplicationInfo();
+    public android.content.pm.ApplicationInfo getApplicationInfo() { return APP_INFO; }
+    private static final android.content.pm.PackageManager PKG_MGR = new android.content.pm.PackageManager();
+    public android.content.pm.PackageManager getPackageManager() { return PKG_MGR; }
     public java.lang.String getString(int p0) { return null; }
     public void startActivity(android.content.Intent p0) {}
 }
