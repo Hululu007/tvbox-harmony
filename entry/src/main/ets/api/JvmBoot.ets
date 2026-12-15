@@ -10,6 +10,7 @@
  */
 import jvm from 'libjvm_napi.so';
 import { common } from '@kit.AbilityKit';
+import { syncPanCredentialsToJvm } from '../utils/PanCredentialBridge';
 
 let started: boolean = false;
 
@@ -35,6 +36,8 @@ export function bootJvmAsync(ctx: common.UIAbilityContext, delayMs: number = 150
         ctx.bundleCodeDir, 0, ctx.filesDir);
       started = r.indexOf('"ok":true') >= 0;
       console.info('[JvmBoot] jreStart: ' + r);
+      // JVM 起来后立刻同步网盘凭证：首帧那次调用发生在 JVM 启动前，必须是 ok:true 才算同步
+      if (started) syncPanCredentialsToJvm().catch((_e: Error): void => {});
     } catch (e) {
       console.error('[JvmBoot] exception: ' + JSON.stringify(e));
     }
