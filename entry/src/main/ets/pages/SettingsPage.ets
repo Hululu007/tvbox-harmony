@@ -1,7 +1,7 @@
 /**
  * 设置页 * 单列可滚动设置项列表，每行：左侧标签 + 右侧 ">" 箭头，点击弹出对话框或切换设置 */
 import { router, promptAction } from '@kit.ArkUI';
-import { getApiConfig, isXbpqApi } from '../api/ApiConfig';
+import { getApiConfig } from '../api/ApiConfig';
 import { regenerateAllGuardRules } from '../api/GuardAutoRule';
 import {
   loadUserRules, saveUserRules, clearUserRules, exportUserRules, getRuleSummary,
@@ -1587,8 +1587,6 @@ struct SettingsPage {
     this.statusDone = 0;
     this.statusTotal = 0;
     this.scanGeneration++;
-    const generation: number = this.scanGeneration;
-
     const keys: string[] = getApiConfig().getSourceKeys();
     if (keys.length === 0) {
       this.statusBusy = false;
@@ -1596,27 +1594,10 @@ struct SettingsPage {
       return;
     }
 
-    // ── 阶段 0：规则前置 ──────────────────────────────────────────
-    // 含 csp_* 源且缺规则时先同步备好规则再检测，避免 Guard 源被误判成失败。
-    // 冷启动通常已就绪（持久化读回），几乎瞬时；首次换源才几十秒。
-    const hasCsp: boolean = keys.some((k: string): boolean => {
-      const b = getApiConfig().getSource(k);
-      return b !== null && b.api.startsWith('csp_') && !isXbpqApi(b.api);
-    });
-    if (hasCsp) {
-      this.statusStage = '正在准备解析规则';
-      try {
-        const ctx = getContext(this) as common.UIAbilityContext;
-        if (ctx !== undefined && ctx !== null) {
-          await getApiConfig().ensureGuardRules(ctx.filesDir);
-        }
-      } catch (e) {
-        hilog.error(0x0001, 'YSC', 'scanAllSources 规则准备失败: %{public}s', formatError(e));
-      }
-      if (this.scanGeneration !== generation) { return; } // 配置已换，丢弃旧结果
-    }
-
-    // ── 阶段 1：一次性检测所有源 ──────────────────────────────────
+    // ── 直接检测所有源（参考 TVBox：不再生成规则）──────────────────
+    // 旧版有"阶段0准备Guard规则"（下载jar+解密+探测，几十秒），那是鸿蒙端
+    // 没有 DexClassLoader 时的降级方案。现在内嵌 JVM 优先跑真正的 Java spider，
+    // 跑不了的加壳源 JVM 返回空→判空源隐藏，不再耗几十秒生成规则。
     this.statusStage = '正在检测源';
     await this.scanKeys(keys, false);
   }

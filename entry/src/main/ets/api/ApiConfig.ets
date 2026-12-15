@@ -1088,20 +1088,9 @@ export class ApiConfig {
         }
         return xsp;
       }
-      // csp_*Guard 规则源：把 Guard 的 Java 抓取逻辑抽成数据规则，鸿蒙侧直接解析。
-      // 必须排在 JAR 分支之前——Guard 源的 jar 只是加密 payload，不需要执行。
-      if (bean.api.startsWith('csp_') && hasGuardRule(bean)) {
-        let gsp = this.spiders.get(key);
-        if (!gsp) {
-          gsp = new GuardRuleSpider();
-          gsp.init(bean);
-          this.spiders.set(key, gsp);
-        }
-        return gsp;
-      }
-      // csp_<类名> 且类名符合 Java 类命名 → 用内嵌 JVM 跑真正的 Java spider（lmw-classes.jar）。
-      // 排在 CspSpider（解 JS/dexvm）之前：JVM 能跑完整 catvod jar，能力最接近 TVBox 原生。
-      // XBPQ/Guard 已在前面分支拦截，不会走到这里。
+      // 【参考 TVBox 原生模式】csp_<类名> → com.github.catvod.spider.<类名>，用内嵌 JVM 跑真正的 Java spider。
+      // TVBox 没有"生成规则"机制：能 Class.forName 加载就跑，加壳 dex/没开源的类跳过。
+      // 这里同样：类名符合 Java 命名就交给 JVM；跑不了的类 JVM 返回空，检测时判空源自动隐藏。
       if (bean.api.startsWith('csp_')) {
         const cls: string = bean.api.substring(4).split(';')[0];
         const javaName: boolean = cls.length > 0 && /^[A-Z][A-Za-z0-9_]*$/.test(cls);
@@ -1114,6 +1103,17 @@ export class ApiConfig {
           }
           return jvmSp;
         }
+      }
+      // csp_*Guard 兜底：类名不是 Java 命名（含小写/特殊字符）且已有规则时，用规则引擎。
+      // 排 JVM 之后——TVBox 模式下只兜底 JVM 接不了的遗留源，不再自动生成规则。
+      if (bean.api.startsWith('csp_') && hasGuardRule(bean)) {
+        let gsp = this.spiders.get(key);
+        if (!gsp) {
+          gsp = new GuardRuleSpider();
+          gsp.init(bean);
+          this.spiders.set(key, gsp);
+        }
+        return gsp;
       }
       // csp_ 源（type 3）：jar 只是 zip 容器，解出 JS 交给 QuickJsEngine 执行。
       // 真正的 Java 字节码 spider 无 JVM 可用，不支持。
