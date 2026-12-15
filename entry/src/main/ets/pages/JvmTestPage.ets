@@ -77,6 +77,13 @@ struct JvmTestPage {
       Text('侧载专用 · 验证内嵌 JVM 能否跑 TVBox spider')
         .fontSize(13).fontColor('#888').margin({ bottom: 20 })
 
+      Button('⓪ 探测 RWX 内存权限（先测这个）')
+        .width('100%').height(44).margin({ bottom: 12 })
+        .onClick(() => {
+          try { this.result = 'RWX 探测: ' + jvm.probeExecMem(); }
+          catch (e) { this.result = 'RWX 探测异常: ' + JSON.stringify(e); }
+        })
+
       Button('① 启动 JVM + 跑花卷 home (JIT)')
         .width('100%').height(44).margin({ bottom: 12 })
         .onClick(() => this.runTest(0))

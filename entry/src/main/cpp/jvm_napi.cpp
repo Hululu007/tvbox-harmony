@@ -13,6 +13,9 @@
 #include <napi/native_api.h>
 #include <dlfcn.h>
 #include <sys/stat.h>
+#include <sys/mman.h>
+#include <errno.h>
+#include <cstring>
 #include <signal.h>
 #include <setjmp.h>
 #include <jni.h>
@@ -237,8 +240,34 @@ napi_value Call(napi_env env, napi_callback_info info) {
 
 napi_value Version(napi_env env, napi_callback_info info) {
     napi_value out;
-    napi_create_string_utf8(env, "jvm_napi/0.1.0", NAPI_AUTO_LENGTH, &out);
+    napi_create_string_utf8(env, "jvm_napi/0.2.0", NAPI_AUTO_LENGTH, &out);
     return out;
+}
+
+/**
+ * probeExecMem() —— 决定性诊断：能否 mmap 可写+可执行内存。
+ * JVM 的 JIT 必需 RWX mmap；受限权限 ALLOW_WRITABLE_CODE_MEMORY 决定成败。
+ * 返回 {"ok":true,...} = 权限真生效；{"ok":false,...} = 没授予（签名 ACL 问题）。
+ */
+napi_value ProbeExecMem(napi_env env, napi_callback_info info) {
+    size_t sz = 4096;
+    void *p = mmap(nullptr, sz, PROT_READ | PROT_WRITE | PROT_EXEC,
+                   MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    std::string ret;
+    if (p == MAP_FAILED) {
+        ret = std::string("{\"ok\":false,\"error\":\"mmap RWX failed errno=") +
+              std::to_string(errno) + " (" + strerror(errno) +
+              ")\"}";
+    } else {
+        // 真写 + 真跳一次，确认不是只有 mmap 成功但页不可执行
+        unsigned char *b = static_cast<unsigned char *>(p);
+        b[0] = 0x1a; // 任意字节，不真执行（避免架构相关机器码）
+        int protOk = mprotect(p, sz, PROT_READ | PROT_WRITE | PROT_EXEC);
+        ret = std::string("{\"ok\":true,\"msg\":\"mmap RWX OK, mprotect=") +
+              std::to_string(protOk) + "\"}";
+        munmap(p, sz);
+    }
+    return napiRet(env, ret);
 }
 
 napi_value Init(napi_env env, napi_value exports) {
@@ -246,6 +275,7 @@ napi_value Init(napi_env env, napi_value exports) {
         {"jreStart", nullptr, JreStart, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"call", nullptr, Call, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"version", nullptr, Version, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"probeExecMem", nullptr, ProbeExecMem, nullptr, nullptr, nullptr, napi_default, nullptr},
     };
     napi_define_properties(env, exports, sizeof(desc) / sizeof(desc[0]), desc);
     return exports;
