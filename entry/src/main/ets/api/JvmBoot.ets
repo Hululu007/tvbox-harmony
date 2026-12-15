@@ -14,6 +14,26 @@ import { syncPanCredentialsToJvm } from '../utils/PanCredentialBridge';
 import { getLocalProxyServer } from '../util/LocalProxyServer';
 
 let started: boolean = false;
+let bootDone: boolean = false;
+let bootOk: boolean = false;
+const bootWaiters: Array<(ok: boolean) => void> = [];
+
+/** 等待 JVM 启动完成（冷启动首屏数据加载要用）。已启动则立即返回。 */
+export function waitJvmBoot(): Promise<boolean> {
+  if (bootDone) return Promise.resolve(bootOk);
+  return new Promise<boolean>((resolve: (ok: boolean) => void): void => {
+    bootWaiters.push(resolve);
+  });
+}
+
+function notifyBootDone(ok: boolean): void {
+  bootDone = true;
+  bootOk = ok;
+  for (const cb of bootWaiters) {
+    try { cb(ok); } catch (_e) {}
+  }
+  bootWaiters.length = 0;
+}
 
 /** 在首帧后异步启动 JVM（幂等）。ctx 由 EntryAbility 传入。 */
 export function bootJvmAsync(ctx: common.UIAbilityContext, delayMs: number = 1500): void {
@@ -36,6 +56,7 @@ export function bootJvmAsync(ctx: common.UIAbilityContext, delayMs: number = 150
       const r: string = jvm.jreStart(resfile + '/jre', resfile + '/jre', classPath,
         ctx.bundleCodeDir, 0, ctx.filesDir);
       started = r.indexOf('"ok":true') >= 0;
+      notifyBootDone(started);
       console.info('[JvmBoot] jreStart: ' + r);
       // JVM 起来后立刻同步网盘凭证：首帧那次调用发生在 JVM 启动前，必须是 ok:true 才算同步
       if (started) {
@@ -47,6 +68,7 @@ export function bootJvmAsync(ctx: common.UIAbilityContext, delayMs: number = 150
         }).catch((_e: Error): void => {});
       }
     } catch (e) {
+      notifyBootDone(false);
       console.error('[JvmBoot] exception: ' + JSON.stringify(e));
     }
   }, delayMs);

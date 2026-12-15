@@ -6,6 +6,7 @@ import { NetworkImage } from '../components/NetworkImage';
 import { router, promptAction } from '@kit.ArkUI';
 import { curves } from '@kit.ArkUI';
 import { getApiConfig } from '../api/ApiConfig';
+import { waitJvmBoot } from '../api/JvmBoot';
 import { SourceViewModel } from '../viewmodel/SourceViewModel';
 import { AbsXml, VodItem, emptyAbsXml, HomeResult } from '../model/Movie';
 import { MovieSort, SortData, SortFilter, applyCustomOrder } from '../model/MovieSort';
@@ -56,6 +57,7 @@ struct HomePage {
   private homeVideoList: VodItem[] = [];
   // 分类请求序号：快速连点多个分类时，只接受最后一次点击的结果，避免乱序覆盖
   private categoryReqSeq: number = 0;
+  private homeLoadSeq: number = 0;
   private scroller: Scroller = new Scroller();
   @State bottomInset: number = 0;
   @State topInset: number = 0;
@@ -162,7 +164,8 @@ struct HomePage {
   async aboutToAppear() {
     this.initBreakpoint();
     try { display.on('change', this.displayListener); display.on('foldStatusChange', this.foldListener); } catch (e) {}
-    await this.initInset();
+    // 安全区初始化不能拦住首页数据加载（冷启动偶发 window API 未就绪会抛错）
+    try { await this.initInset(); } catch (e) { hilog.warn(0x0001, 'YSC', 'initInset skipped: %{public}s', String(e)); }
     this.initApp();
   }
 
@@ -337,6 +340,15 @@ struct HomePage {
       hilog.info(0x0001, 'YSC', 'sourceKey=%{public}s sourceName=%{public}s api=%{public}s type=%{public}d',
         this.sourceKey, this.sourceName, bean ? bean.api : 'null', bean ? bean.type : -1);
       await this.loadHomeContent();
+      // 冷启动时 JVM 是首帧后 1.5s 才 boot 的，csp_/jar 源的第一次 homeContent 会赶在 JVM 就绪前失败；
+      // JVM ready 后若首页仍为空/报错，自动重载一次，避免用户必须切走再切回来才看到内容。
+      waitJvmBoot().then((ok: boolean): void => {
+        if (!ok) return;
+        if (this.hasError || this.sortList.length === 0 || this.videoList.length === 0) {
+          hilog.info(0x0001, 'YSC', 'JVM ready, retry home load (cold-start first attempt failed)');
+          this.loadHomeContent();
+        }
+      }).catch((_e: Object): void => {});
       // 启动后后台刷新配置（联网重新拉取，检测失效地址）
       this.refreshConfigInBackground();
     }
@@ -487,11 +499,13 @@ struct HomePage {
   }
 
   async loadHomeContent() {
-    hilog.info(0x0001, 'YSC', 'loadHomeContent started, sourceKey=%{public}s', this.sourceKey);
+    const seq: number = ++this.homeLoadSeq;
+    hilog.info(0x0001, 'YSC', 'loadHomeContent started, sourceKey=%{public}s seq=%{public}d', this.sourceKey, seq);
     this.loading = true;
     this.hasError = false;
     try {
       const result = await SourceViewModel.getHomeContent(this.sourceKey);
+      if (seq !== this.homeLoadSeq) return; // 旧请求已被新请求取代，丢弃结果
       hilog.info(0x0001, 'YSC', 'loadHomeContent result: sortList=%{public}d videoList=%{public}d',
         result.sort.sortList.length, result.list.videoList.length);
       let loadedSort: SortData[] = result.sort.sortList;
@@ -535,12 +549,15 @@ struct HomePage {
         }
       }
     } catch (e) {
+      if (seq !== this.homeLoadSeq) return;
       this.hasError = true;
       this.errorMsg = formatError(e);
       hilog.error(0x0001, 'YSC', 'loadHomeContent error: %{public}s', formatError(e));
     } finally {
-      this.loading = false;
-      hilog.info(0x0001, 'YSC', 'loadHomeContent finished, loading=false');
+      if (seq === this.homeLoadSeq) {
+        this.loading = false;
+        hilog.info(0x0001, 'YSC', 'loadHomeContent finished, loading=false seq=%{public}d', seq);
+      }
     }
   }
 
