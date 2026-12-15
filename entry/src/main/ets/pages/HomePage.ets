@@ -46,6 +46,7 @@ struct HomePage {
   @State loadingMore: boolean = false;
   @State hasError: boolean = false;
   @State errorMsg: string = '';
+  @State loadingCategoryName: string = '';
   @State sourceName: string = '';
   @State configLoaded: boolean = false;
   @State hasHomeSource: boolean = false;
@@ -547,6 +548,10 @@ struct HomePage {
     const seq: number = ++this.categoryReqSeq;
     if (isRefresh) {
       this.loading = true;
+      // 立即清掉上一分类的内容，避免"新标签+旧列表"让用户以为取错数据
+      this.videoList = [];
+      const loadingSort: SortData | undefined = this.sortList[this.currentTidIndex];
+      this.loadingCategoryName = loadingSort ? loadingSort.name : '';
     } else {
       this.loadingMore = true;
     }
@@ -577,6 +582,7 @@ struct HomePage {
         this.currentPage = page;
       }
       this.pagecount = result.pagecount;
+      this.loadingCategoryName = '';
       preloadImages(result.videoList.map((v: VodItem): string => v.pic));
     } catch (e) {
       if (seq !== this.categoryReqSeq) return;
@@ -1128,7 +1134,8 @@ struct HomePage {
   @Builder
   VideoGrid() {
     if (this.loading && this.videoList.length === 0) {
-      LoadingIndicator()
+      LoadingIndicator({ text: this.loadingCategoryName.length > 0
+        ? '正在加载「' + this.loadingCategoryName + '」…' : '加载中…' })
         .layoutWeight(1)
     } else if (this.hasError && this.videoList.length === 0) {
       EmptyState({ text: this.errorMsg, onRetry: (): void => { this.loadCategoryContent(this.currentTid, 1, true) } })
