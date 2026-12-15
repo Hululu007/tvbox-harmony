@@ -538,6 +538,113 @@ napi_value GuardWarmup(napi_env env, napi_callback_info info) {
     return napiRet(env, ret);
 }
 
+// ===== 异步 NAPI：callAsync / callJarAsync / convertAsync =====
+// 同步 NAPI 会阻塞 JS 主线程（dex2jar 转换数十秒 + 每个 spider 的网络调用），
+// 鸿蒙会把长时间无响应的应用杀掉（现场只有 jvm_boot.log，无 fatal 日志）。
+// 用 napi_create_async_work 把 JNI 调用放到 worker 线程，ArkTS 侧 await Promise。
+struct JvmAsyncJob {
+    int kind;  // 0=call 1=callJar 2=convert
+    std::string args[6];
+    std::string result;
+    napi_async_work work = nullptr;
+    napi_deferred deferred = nullptr;
+};
+
+static std::string jvmAsyncInvoke(JNIEnv *je, int kind, const std::string *args) {
+    jclass runner = je->FindClass("SpiderRunner");
+    if (runner == nullptr) { je->ExceptionClear(); return err("FindClass SpiderRunner failed"); }
+    std::string out;
+    if (kind == 0) {
+        jmethodID mid = je->GetStaticMethodID(runner, "call",
+            "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
+        if (mid == nullptr) { je->ExceptionClear(); je->DeleteLocalRef(runner); return err("GetStaticMethodID call failed"); }
+        jstring a0 = stdToJstring(je, args[0]); jstring a1 = stdToJstring(je, args[1]);
+        jstring a2 = stdToJstring(je, args[2]); jstring a3 = stdToJstring(je, args[3]);
+        jstring a4 = stdToJstring(je, args[4]);
+        jstring res = static_cast<jstring>(je->CallStaticObjectMethod(runner, mid, a0, a1, a2, a3, a4));
+        if (je->ExceptionCheck()) { je->ExceptionDescribe(); je->ExceptionClear(); out = err("SpiderRunner.call threw exception"); }
+        else { out = jstringToStd(je, res); }
+        je->DeleteLocalRef(a0); je->DeleteLocalRef(a1); je->DeleteLocalRef(a2);
+        je->DeleteLocalRef(a3); je->DeleteLocalRef(a4);
+        if (res != nullptr) je->DeleteLocalRef(res);
+    } else if (kind == 1) {
+        jmethodID mid = je->GetStaticMethodID(runner, "callJar",
+            "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
+        if (mid == nullptr) { je->ExceptionClear(); je->DeleteLocalRef(runner); return err("GetStaticMethodID callJar failed"); }
+        jstring a0 = stdToJstring(je, args[0]); jstring a1 = stdToJstring(je, args[1]);
+        jstring a2 = stdToJstring(je, args[2]); jstring a3 = stdToJstring(je, args[3]);
+        jstring a4 = stdToJstring(je, args[4]); jstring a5 = stdToJstring(je, args[5]);
+        jstring res = static_cast<jstring>(je->CallStaticObjectMethod(runner, mid, a0, a1, a2, a3, a4, a5));
+        if (je->ExceptionCheck()) { je->ExceptionDescribe(); je->ExceptionClear(); out = err("SpiderRunner.callJar threw exception"); }
+        else { out = jstringToStd(je, res); }
+        je->DeleteLocalRef(a0); je->DeleteLocalRef(a1); je->DeleteLocalRef(a2);
+        je->DeleteLocalRef(a3); je->DeleteLocalRef(a4); je->DeleteLocalRef(a5);
+        if (res != nullptr) je->DeleteLocalRef(res);
+    } else {
+        jmethodID mid = je->GetStaticMethodID(runner, "convert",
+            "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
+        if (mid == nullptr) { je->ExceptionClear(); je->DeleteLocalRef(runner); return err("GetStaticMethodID convert failed"); }
+        jstring a0 = stdToJstring(je, args[0]); jstring a1 = stdToJstring(je, args[1]);
+        jstring res = static_cast<jstring>(je->CallStaticObjectMethod(runner, mid, a0, a1));
+        if (je->ExceptionCheck()) { je->ExceptionDescribe(); je->ExceptionClear(); out = err("SpiderRunner.convert threw exception"); }
+        else { out = jstringToStd(je, res); }
+        je->DeleteLocalRef(a0); je->DeleteLocalRef(a1);
+        if (res != nullptr) je->DeleteLocalRef(res);
+    }
+    je->DeleteLocalRef(runner);
+    return out;
+}
+
+static void jvmAsyncExecute(napi_env env, void *data) {
+    (void)env;
+    JvmAsyncJob *job = static_cast<JvmAsyncJob *>(data);
+    if (g_jvm == nullptr) { job->result = err("JVM not started, call jreStart first"); return; }
+    JNIEnv *je = nullptr;
+    bool attached = false;
+    jint rc = g_jvm->GetEnv(reinterpret_cast<void **>(&je), JNI_VERSION_1_8);
+    if (rc == JNI_EDETACHED) {
+        if (g_jvm->AttachCurrentThread(reinterpret_cast<void **>(&je), nullptr) != JNI_OK) { job->result = err("AttachCurrentThread failed"); return; }
+        attached = true;
+    } else if (rc != JNI_OK) {
+        job->result = err("GetEnv failed");
+        return;
+    }
+    job->result = jvmAsyncInvoke(je, job->kind, job->args);
+    if (attached) g_jvm->DetachCurrentThread();
+}
+
+static void jvmAsyncComplete(napi_env env, napi_status status, void *data) {
+    (void)status;
+    JvmAsyncJob *job = static_cast<JvmAsyncJob *>(data);
+    napi_value v;
+    napi_create_string_utf8(env, job->result.c_str(), job->result.size(), &v);
+    napi_resolve_deferred(env, job->deferred, v);
+    napi_delete_async_work(env, job->work);
+    delete job;
+}
+
+static napi_value jvmAsyncStart(napi_env env, napi_callback_info info, int kind, size_t nargs) {
+    size_t argc = 6;
+    napi_value args[6];
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    JvmAsyncJob *job = new JvmAsyncJob();
+    job->kind = kind;
+    for (size_t i = 0; i < nargs; i++) {
+        job->args[i] = (i < argc) ? napiGetStr(env, args[i]) : std::string();
+    }
+    napi_value promise;
+    napi_create_promise(env, &job->deferred, &promise);
+    napi_value resName;
+    napi_create_string_utf8(env, "jvmAsync", NAPI_AUTO_LENGTH, &resName);
+    napi_create_async_work(env, nullptr, resName, jvmAsyncExecute, jvmAsyncComplete, job, &job->work);
+    napi_queue_async_work(env, job->work);
+    return promise;
+}
+
+napi_value CallAsync(napi_env env, napi_callback_info info) { return jvmAsyncStart(env, info, 0, 5); }
+napi_value CallJarAsync(napi_env env, napi_callback_info info) { return jvmAsyncStart(env, info, 1, 6); }
+napi_value ConvertAsync(napi_env env, napi_callback_info info) { return jvmAsyncStart(env, info, 2, 2); }
+
 napi_value Version(napi_env env, napi_callback_info info) {
     napi_value out;
     napi_create_string_utf8(env, "jvm_napi/0.2.0", NAPI_AUTO_LENGTH, &out);
@@ -672,6 +779,9 @@ napi_value Init(napi_env env, napi_value exports) {
         {"convert", nullptr, Convert, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"callJar", nullptr, CallJar, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"guardWarmup", nullptr, GuardWarmup, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"callAsync", nullptr, CallAsync, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"callJarAsync", nullptr, CallJarAsync, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"convertAsync", nullptr, ConvertAsync, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"version", nullptr, Version, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"probeExecMem", nullptr, ProbeExecMem, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"readCrashLog", nullptr, ReadCrashLog, nullptr, nullptr, nullptr, napi_default, nullptr},

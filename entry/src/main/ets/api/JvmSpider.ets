@@ -165,7 +165,7 @@ export class JvmSpider extends Spider {
       // 写 .tmp 成功后再 rename —— 失败/OOM 留半成品 jar 会被当「已转换」永久坏掉
       const tmpJar: string = outJar + '.tmp';
       try { fileIo.unlinkSync(tmpJar); } catch (_e) {}
-      const r: string = jvm.convert(zipPath, tmpJar);
+      const r: string = await jvm.convertAsync(zipPath, tmpJar);
       if (r.indexOf('"ok":true') >= 0) {
         fileIo.renameSync(tmpJar, outJar);
         console.info('[JvmSpider] jar converted: ' + jarUrl + ' ' + r);
@@ -265,7 +265,7 @@ export class JvmSpider extends Spider {
       // 3) dex2jar → class jar（.tmp → rename 原子落盘）
       const tmpJar: string = outJar + '.tmp';
       try { fileIo.unlinkSync(tmpJar); } catch (_e) {}
-      const r: string = jvm.convert(dexPath, tmpJar);
+      const r: string = await jvm.convertAsync(dexPath, tmpJar);
       if (r.indexOf('"ok":true') >= 0) {
         fileIo.renameSync(tmpJar, outJar);
         console.info('[JvmSpider] guard payload converted: ' + jarUrl + ' ' + r);
@@ -322,21 +322,21 @@ export class JvmSpider extends Spider {
           if (!guardWarmed.has(this.jarPath)) {
             guardWarmed.add(this.jarPath);
             try {
-              jvm.guardWarmup(this.jarPath, 12000);
+              jvm.guardWarmup(this.jarPath, 1500);
             } catch (_e) {}
           }
-          r = jvm.callJar(this.jarPath, this.guardClass, method, ext, arg1, arg2);
+          r = await jvm.callJarAsync(this.jarPath, this.guardClass, method, ext, arg1, arg2);
         } else {
-          r = jvm.call(this.spiderClass, method, ext, arg1, arg2);
+          r = await jvm.callAsync(this.spiderClass, method, ext, arg1, arg2);
         }
       } else if (this.jarPath.length > 0) {
-        r = jvm.callJar(this.jarPath, this.spiderClass, method, ext, arg1, arg2);
+        r = await jvm.callJarAsync(this.jarPath, this.spiderClass, method, ext, arg1, arg2);
       } else {
-        r = jvm.call(this.spiderClass, method, ext, arg1, arg2);
+        r = await jvm.callAsync(this.spiderClass, method, ext, arg1, arg2);
         if (this.needsJar(r)) {
           await this.ensureJar();
           if (this.jarPath.length > 0) {
-            r = jvm.callJar(this.jarPath, this.spiderClass, method, ext, arg1, arg2);
+            r = await jvm.callJarAsync(this.jarPath, this.spiderClass, method, ext, arg1, arg2);
           }
         }
       }
