@@ -9,6 +9,8 @@ import { PanConfig, PanCredential, PanKind, PanCredentialSource, emptyCredential
 import { syncCredentialToBackend } from '../util/BackendSync';
 import { Palette } from '../utils/ThemeManager';
 import { getTopSafeAreaVp, getTopSafeAreaSync, getBottomSafeAreaVp, getLeftSafeAreaVp, getRightSafeAreaVp, getBreakpoint, Breakpoint, BP_SM } from '../utils/ScreenAdapter';
+import { BiliConfig } from '../utils/BiliConfig';
+import { resetPanCredentialSync, syncPanCredentialsToJvm } from '../utils/PanCredentialBridge';
 
 interface ToastOpt { message: string; duration?: number; }
 
@@ -28,6 +30,7 @@ struct PanConfigPage {
   @State uc: PanCredential = emptyCredential('uc');
   @State s115: PanCredential = emptyCredential('s115');
   @State baidu: PanCredential = emptyCredential('baidu');
+  @State biliCookie: string = '';
   @State expanded: string = '';
   @State showRawAli: boolean = false;
   @State showRawQuark: boolean = false;
@@ -115,6 +118,7 @@ struct PanConfigPage {
     this.uc = await PanConfig.get('uc');
     this.s115 = await PanConfig.get('s115');
     this.baidu = await PanConfig.get('baidu');
+    this.biliCookie = await BiliConfig.get();
     this.sourceAli = await PanConfig.getCredentialSource('ali');
     this.sourceQuark = await PanConfig.getCredentialSource('quark');
     this.sourceUc = await PanConfig.getCredentialSource('uc');
@@ -271,6 +275,7 @@ struct PanConfigPage {
           this.CookieSection('uc', 'UC 网盘', '在浏览器登录 drive.uc.cn 后复制完整 Cookie')
           this.CookieSection('s115', '115 网盘', '登录 115.com 后复制含 UID/CID/SEID 的 Cookie')
           this.CookieSection('baidu', '百度网盘', '登录 pan.baidu.com 后复制含 BDUSS/STOKEN 的 Cookie')
+          this.BiliSection()
           Column().height(24 + this.bottomSafe + this.keyboardHeight)
         }
         .width('100%')
@@ -516,6 +521,48 @@ struct PanConfigPage {
     }
     .alignItems(HorizontalAlign.Start)
     .width('100%')
+  }
+
+  @Builder
+  BiliSection() {
+    Column() {
+      Text('哔哩哔哩（DASH 播放）')
+        .fontSize(14).fontWeight(FontWeight.Medium)
+        .fontColor(Palette.textPrimary(this.isDark))
+        .margin({ bottom: 4 })
+      Text('播放哔哩源需 B站 Cookie（含 buvid3），否则 DASH 流为空。浏览器登录 bilibili.com 后从开发者工具复制完整 Cookie。')
+        .fontSize(11).fontColor(Palette.textSecondary(this.isDark))
+        .margin({ bottom: 8 })
+      TextArea({ text: this.biliCookie, placeholder: '粘贴 B站 Cookie（SESSDATA / buvid3 等）' })
+        .fontSize(13).fontColor(Palette.textPrimary(this.isDark))
+        .backgroundColor($r('app.color.comp_background_elevated'))
+        .borderRadius(8).padding(10).width('100%').height(72)
+        .onChange((v: string) => { this.biliCookie = v; })
+      Row({ space: 12 }) {
+        Text('保存').fontSize(14).fontColor(Palette.textPrimary(this.isDark))
+          .backgroundColor($r('app.color.glass_border')).borderRadius(8)
+          .padding({ left: 18, right: 18, top: 8, bottom: 8 })
+          .onClick(async () => {
+            await BiliConfig.set(this.biliCookie);
+            resetPanCredentialSync();
+            await syncPanCredentialsToJvm();
+            this.toast('B站 Cookie 已保存到本地并同步到 JVM');
+          })
+        Text('清除').fontSize(14).fontColor(Palette.textPrimary(this.isDark))
+          .backgroundColor($r('app.color.overlay_subtle')).borderRadius(8)
+          .padding({ left: 18, right: 18, top: 8, bottom: 8 })
+          .onClick(async () => {
+            await BiliConfig.clear();
+            this.biliCookie = '';
+            resetPanCredentialSync();
+            await syncPanCredentialsToJvm();
+            this.toast('B站 Cookie 已清除');
+          })
+      }.width('100%').justifyContent(FlexAlign.Start).margin({ top: 8 })
+    }
+    .alignItems(HorizontalAlign.Start).width('100%')
+    .padding(14).borderRadius(12)
+    .backgroundColor(Palette.glass(this.isDark))
   }
 
   @Builder

@@ -11,6 +11,7 @@
 import jvm from 'libjvm_napi.so';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { PanConfig, PanKind } from './PanConfig';
+import { BiliConfig } from './BiliConfig';
 
 /** App 网盘类型 -> 新字节目 jar 使用的 SharedPreferences 键 */
 const JVM_PREF_KEYS: Record<PanKind, string> = {
@@ -32,6 +33,10 @@ export async function syncPanCredentialsToJvm(): Promise<void> {
     // 空串也要写：用户在设置页清空凭证后，必须把 JVM 里的旧 Cookie 抹掉
     obj[JVM_PREF_KEYS[kind]] = value;
   }
+  // B站 DASH 代理：BiliYs.init() 从 Wex_bili_cookie 读 Cookie，
+  // 没有它 B站 playurl API 不返回 dash → proxy 返回 "BiliYs dash empty"。
+  const biliCookie: string = await BiliConfig.get();
+  obj['Wex_bili_cookie'] = biliCookie;
   // 内嵌 JVM 没有 Go 多线程运行时，强制走 Java 多线程，
   // 否则夸克网盘解析报 "Go多线程启动失败: Go 多线程未在启动阶段初始化完成"
   obj['pan.thread_proxy_mode'] = 'java';
