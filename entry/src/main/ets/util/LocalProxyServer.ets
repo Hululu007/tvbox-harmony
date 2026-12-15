@@ -134,7 +134,7 @@ export class LocalProxyServer {
       // 这里带 B站 Referer/UA/Cookie 请求真实分片（AVPlayer 自己请求 m4s 会 403）
       const segUrl: string = params['url'] ?? '';
       if (segUrl.length > 0) {
-        await this.forwardSegment(conn, segUrl, reqRange);
+        await this.forwardSegment(conn, segUrl, reqRange, params['ct'] ?? '');
         return;
       }
       const siteKey: string = params['siteKey'] ?? '';
@@ -174,10 +174,17 @@ export class LocalProxyServer {
         try {
           let mpd: string = new util.TextDecoder().decodeToString(body);
           const localBase: string = 'http://127.0.0.1:' + PORT + '/proxy?url=';
-          mpd = mpd.replace(/<BaseURL>([\s\S]*?)<\/BaseURL>/g,
-            (_m: string, raw: string): string => {
-              const real: string = raw.replace(/&amp;/g, '&');
-              return '<BaseURL>' + localBase + encodeURIComponent(real) + '</BaseURL>';
+          // 按 Representation 分组改写 BaseURL，并把 mimeType 作为 &ct= 带给分片代理
+          // （B站分片返回 application/octet-stream，AVPlayer 据此无法识别容器 → CONTAINER_ERR）
+          mpd = mpd.replace(/<Representation\b[^>]*>[\s\S]*?<\/Representation>/g,
+            (rep: string): string => {
+              const mm: RegExpExecArray | null = /mimeType="([^"]+)"/.exec(rep);
+              const mime: string = mm !== null ? mm[1] : 'video/mp4';
+              return rep.replace(/<BaseURL>([\s\S]*?)<\/BaseURL>/g,
+                (_m: string, raw: string): string => {
+                  const real: string = raw.replace(/&amp;/g, '&');
+                  return '<BaseURL>' + localBase + encodeURIComponent(real) + '&ct=' + encodeURIComponent(mime) + '</BaseURL>';
+                });
             });
           body = new util.TextEncoder().encodeInto(mpd);
           hilog.info(DOMAIN, TAG, 'mpd BaseURL rewritten to local proxy');
@@ -206,7 +213,7 @@ export class LocalProxyServer {
   }
 
   /** 带 B站 header 请求真实分片（m4s），二进制透传给 AVPlayer */
-  private async forwardSegment(conn: socket.TCPSocketConnection, targetUrl: string, reqRange: string): Promise<void> {
+  private async forwardSegment(conn: socket.TCPSocketConnection, targetUrl: string, reqRange: string, ctHint: string): Promise<void> {
     try {
       const cookie: string = await BiliConfig.get();
       const header: Record<string, string> = {
@@ -229,7 +236,9 @@ export class LocalProxyServer {
         await this.sendText(conn, httpHeader(502, 'text/plain', 2, '', '') + 'SEG');
         return;
       }
-      const ct: string = String(resp.header['content-type'] ?? resp.header['Content-Type'] ?? 'video/mp4');
+      let ct: string = String(resp.header['content-type'] ?? resp.header['Content-Type'] ?? 'video/mp4');
+      // B站 m4s 返回 application/octet-stream，AVPlayer 认不出容器；用 MPD 里的 mimeType 覆盖
+      if (ctHint.length > 0) ct = ctHint;
       const cr: string = String(resp.header['content-range'] ?? resp.header['Content-Range'] ?? '');
       const res: ArrayBuffer = resp.result as ArrayBuffer;
       const body: Uint8Array = new Uint8Array(res);
@@ -241,6 +250,7 @@ export class LocalProxyServer {
       buf.set(body, headBytes.length);
       try { await conn.send({ data: buf.buffer as ArrayBuffer } as socket.TCPSendOptions); }
       catch (e) { hilog.warn(DOMAIN, TAG, 'segment send failed: %{public}s', String(e)); }
+      try { conn.close(); } catch (_) {}
     } catch (e) {
       hilog.error(DOMAIN, TAG, 'segment forward failed url=%{public}s err=%{public}s', targetUrl.substring(0, Math.min(120, targetUrl.length)), JSON.stringify(e));
       await this.sendText(conn, httpHeader(502, 'text/plain', 2, '', '') + 'SEG');
