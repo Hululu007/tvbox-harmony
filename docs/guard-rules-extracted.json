@@ -1378,7 +1378,7 @@
     {
       "key": "AiNewZhiNan4K",
       "api": "csp_AiNewZhiNan4KGuard",
-      "site": "https://4kzn.cc",
+      "site": "https://4kzn.com",
       "altDomains": [],
       "mode": "css",
       "ua": "",
@@ -1509,7 +1509,7 @@
         }
       },
       "detail": {
-        "url": "/index.php/vod/detail/id/{id}.html",
+        "url": "https://4kzn.com/book/{id}.html",
         "name": {
           "sel": "h1",
           "attr": "",
@@ -1864,7 +1864,7 @@
         "id": {
           "sel": "",
           "attr": "href",
-          "pattern": "/(\\d+)\\.html",
+          "pattern": "/radios/(\\d+)",
           "group": 1,
           "replace": "",
           "prefix": ""
@@ -1900,7 +1900,7 @@
         "id": {
           "sel": "",
           "attr": "href",
-          "pattern": "/(\\d+)\\.html",
+          "pattern": "/radios/(\\d+)",
           "group": 1,
           "replace": "",
           "prefix": ""
@@ -1936,7 +1936,7 @@
         "id": {
           "sel": "",
           "attr": "href",
-          "pattern": "/(\\d+)\\.html",
+          "pattern": "/radios/(\\d+)",
           "group": 1,
           "replace": "",
           "prefix": ""
@@ -1967,9 +1967,9 @@
         }
       },
       "detail": {
-        "url": "/index.php/vod/detail/id/{id}.html",
+        "url": "/radios/{id}",
         "name": {
-          "sel": "h1",
+          "sel": ".channel-title",
           "attr": "",
           "pattern": "",
           "group": 1,
@@ -1977,15 +1977,15 @@
           "prefix": ""
         },
         "pic": {
-          "sel": ".radioItemImg",
-          "attr": "data-original|data-src|data-echo|src",
+          "sel": ".albumImg img",
+          "attr": "data-original|data-src|src",
           "pattern": "",
           "group": 1,
           "replace": "",
           "prefix": ""
         },
         "desc": {
-          "sel": ".module-info-introduction-content||.module-info-introduction",
+          "sel": ".channel-meta",
           "attr": "",
           "pattern": "",
           "group": 1,
@@ -2196,7 +2196,7 @@
         }
       },
       "detail": {
-        "url": "/index.php/vod/detail/id/{id}.html",
+        "url": "/live/{id}/play",
         "name": {
           "sel": "h1",
           "attr": "",
@@ -2425,7 +2425,7 @@
         }
       },
       "detail": {
-        "url": "/index.php/vod/detail/id/{id}.html",
+        "url": "/play/{id}",
         "name": {
           "sel": "h1",
           "attr": "",
