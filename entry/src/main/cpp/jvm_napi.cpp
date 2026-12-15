@@ -16,6 +16,7 @@
 #include <sys/mman.h>
 #include <errno.h>
 #include <cstring>
+#include <stdio.h>
 #include <signal.h>
 #include <setjmp.h>
 #include <jni.h>
@@ -37,6 +38,7 @@ JNIEnv *g_env = nullptr;
 std::string g_jreHome;
 std::string g_jreDataHome;
 std::string g_classPath;
+std::string g_filesDir;
 
 // JNI_CreateJavaVM 函数指针（从 libjvm.so 动态取）
 using CreateJavaVMFn = jint (*)(JavaVM **, void **, void *);
@@ -64,12 +66,13 @@ napi_value napiRet(napi_env env, const std::string &s) {
 }
 
 /**
- * jreStart(jreSoHome, jreDataHome, classPath, bundleCodeDir, useInterpreter)
- * useInterpreter: 1=加 -Xint 纯解释（绕开 JIT mmap 权限），0=默认 JIT
+ * jreStart(jreSoHome, jreDataHome, classPath, bundleCodeDir, useInterpreter, filesDir)
+ * useInterpreter: 1=加 -Xint 纯解释，0=默认 JIT
+ * filesDir: 可写目录，用于 JVM hs_err 崩溃日志
  */
 napi_value JreStart(napi_env env, napi_callback_info info) {
-    size_t argc = 5;
-    napi_value args[5];
+    size_t argc = 6;
+    napi_value args[6];
     napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
     if (argc < 4) return napiRet(env, err("jreStart needs 4-5 args"));
 
@@ -87,6 +90,7 @@ napi_value JreStart(napi_env env, napi_callback_info info) {
     std::string bundleCodeDir = getStr(args[3]);
     int useInterpreter = 0;
     if (argc >= 5) napi_get_value_int32(env, args[4], &useInterpreter);
+    if (argc >= 6) g_filesDir = getStr(args[5]);
 
     std::string ret;
     if (g_jvm != nullptr) {
@@ -128,18 +132,22 @@ napi_value JreStart(napi_env env, napi_callback_info info) {
                 // java.home 指向 resfile/jre（有 modules/conf），libjvm.so 从 libs/jre dlopen
                 std::string homeOpt = "-Djava.home=" + g_jreDataHome;
                 std::string cpOpt = "-Djava.class.path=" + g_classPath;
-                // -Xint 纯解释：AMCL 补丁版 HotSpot 无 JIT 权限时回退解释器可启动（jadx 的 BiSheng JDK 不行）
-                std::string xint = "-Xint";
+                // JVM 崩溃时把 hs_err 写到沙箱可写路径(filesDir)，诊断页读出真实原因
+                std::string errPath = (g_filesDir.empty() ? "/data/storage/el1/base/cache" : g_filesDir) + "/hs_err_pid.log";
+                std::string errFileOpt = "-XX:ErrorFile=" + errPath;
+                // 非解释器模式用 -XX:+UseSerialGC（无害），解释器模式用 -Xint
+                std::string xint = useInterpreter ? "-Xint" : "-XX:+UseSerialGC";
                 JavaVMOption opts[] = {
                     const_cast<char *>(homeOpt.c_str()),
                     const_cast<char *>(cpOpt.c_str()),
                     const_cast<char *>("-Xverify:none"),
                     const_cast<char *>("-Djava.awt.headless=true"),
                     const_cast<char *>(xint.c_str()),
+                    const_cast<char *>(errFileOpt.c_str()),
                 };
                 JavaVMInitArgs vmArgs{};
                 vmArgs.version = JNI_VERSION_1_8;
-                vmArgs.nOptions = useInterpreter ? 5 : 4;
+                vmArgs.nOptions = 6;
                 vmArgs.options = opts;
                 vmArgs.ignoreUnrecognized = JNI_TRUE;
                 // 装信号处理器 + 崩溃防护：SIGSEGV/SIGABRT 不再是白屏闪退
@@ -270,12 +278,41 @@ napi_value ProbeExecMem(napi_env env, napi_callback_info info) {
     return napiRet(env, ret);
 }
 
+/**
+ * readCrashLog() —— 读 JVM hs_err 崩溃日志（前 4000 字符）。
+ */
+napi_value ReadCrashLog(napi_env env, napi_callback_info info) {
+    std::string path = (g_filesDir.empty() ? "/data/storage/el1/base/cache" : g_filesDir) + "/hs_err_pid.log";
+    FILE *f = fopen(path.c_str(), "r");
+    std::string ret;
+    if (f == nullptr) {
+        ret = "{\"ok\":false,\"error\":\"no hs_err at " + path + "\"}";
+    } else {
+        char buf[4096];
+        size_t n = fread(buf, 1, sizeof(buf) - 1, f);
+        buf[n] = '\0';
+        fclose(f);
+        // 转成 JSON 字符串（转义换行/引号）
+        std::string esc;
+        for (size_t i = 0; i < n; i++) {
+            char c = buf[i];
+            if (c == '\n') esc += "\\n";
+            else if (c == '"') esc += "\\\"";
+            else if (c == '\\') esc += "\\\\";
+            else esc += c;
+        }
+        ret = "{\"ok\":true,\"log\":\"" + esc + "\"}";
+    }
+    return napiRet(env, ret);
+}
+
 napi_value Init(napi_env env, napi_value exports) {
     napi_property_descriptor desc[] = {
         {"jreStart", nullptr, JreStart, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"call", nullptr, Call, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"version", nullptr, Version, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"probeExecMem", nullptr, ProbeExecMem, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"readCrashLog", nullptr, ReadCrashLog, nullptr, nullptr, nullptr, napi_default, nullptr},
     };
     napi_define_properties(env, exports, sizeof(desc) / sizeof(desc[0]), desc);
     return exports;

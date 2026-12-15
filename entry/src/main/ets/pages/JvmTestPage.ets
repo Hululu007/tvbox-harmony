@@ -57,7 +57,7 @@ struct JvmTestPage {
   private runTest(useInterpreter: number) {
     try {
       this.result = this.probePaths() + '\n\n启动 JVM' + (useInterpreter ? '(-Xint)' : '') + '...';
-      const r1: string = jvm.jreStart(this.jreHome, this.jreDataHome, this.classPath, this.context.bundleCodeDir, useInterpreter);
+      const r1: string = jvm.jreStart(this.jreHome, this.jreDataHome, this.classPath, this.context.bundleCodeDir, useInterpreter, this.context.filesDir);
       this.result += '\njreStart: ' + r1;
       if (!r1.includes('"ok":true')) return;
       // 花卷 home（真机验证：应返回 6 分类 JSON）
@@ -91,6 +91,13 @@ struct JvmTestPage {
       Button('② 纯解释模式 -Xint (绕开JIT权限)')
         .width('100%').height(44).margin({ bottom: 12 })
         .onClick(() => this.runTest(1))
+
+      Button('③ 读 JVM 崩溃日志 hs_err')
+        .width('100%').height(44).margin({ bottom: 12 })
+        .onClick(() => {
+          try { this.result = 'hs_err: ' + jvm.readCrashLog(); }
+          catch (e) { this.result = '读日志异常: ' + JSON.stringify(e); }
+        })
 
       Scroll() {
         Text(this.result)
