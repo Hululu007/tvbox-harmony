@@ -22,6 +22,7 @@
  */
 import qjs from 'libqjs_napi.so';
 import { ensureBridgeRegistered } from './BridgeRegistry';
+import { stripEsImports, unsafeScriptReason } from './JsScriptGuard';
 
 export class DrpyCallResult {
   success: boolean = false;
@@ -316,12 +317,9 @@ var md5 = function(s) { return __napiBridge('md5', JSON.stringify([String(s)]));
  * init 的闭包变量；改成 new Function 会让 rule 落到全局，init 读不到。
  */
 export function preprocessEngine(esmCode: string): string {
-  let s: string = esmCode;
-  s = s.replace(/^\s*import[^;\n]*;?\s*$/gm, '');
-  s = s.replace(/import\s+cheerio\s+from\s*"[^"]*";?/g, '');
-  s = s.replace(/import"[^"]*";?/g, '');
-  s = s.replace(/import\s+模板\s+from\s*"[^"]*";?/g, '');
-  s = s.replace(/import\{gbkTool\}from"[^"]*";?/g, '');
+  // 统一走 JsScriptGuard：必须覆盖 import x from"y"（from 后无空格）
+  // 和 import"y"；clun.top 的 drpy2.min.js 把 8 条 import 拼在一行。
+  let s: string = stripEsImports(esmCode);
   s = s.replace(/export\s+default\s*\{([\s\S]*?)\};?\s*$/, 'var drpy = {$1};');
   const dp: string = 'const defaultParser={pdfh:pdfh,pdfa:pdfa,pd:pd};';
   if (s.indexOf(dp) >= 0) {
@@ -377,13 +375,24 @@ function unwrapQjsResult(res: string): string {
 
 /** 加载引擎（每个站点独立 QuickJS 上下文） */
 export function loadEngine(key: string, engineCode: string): boolean {
+  const unsafe: string = unsafeScriptReason(engineCode);
+  if (unsafe.length > 0) {
+    console.error('[DrpyEngine] 跳过高风险引擎 ' + key + ': ' + unsafe);
+    return false;
+  }
   ensureBridgeRegistered();
   const old: number | undefined = engines.get(key);
   if (old !== undefined) {
     qjs.destroy(old);
     engines.delete(key);
   }
-  const h: number = qjs.create();
+  let h: number = -1;
+  try {
+    h = qjs.create();
+  } catch (e) {
+    console.error('[DrpyEngine] 创建 QuickJS 上下文异常: ' + String(e));
+    return false;
+  }
   if (h <= 0) {
     console.error('[DrpyEngine] 创建 QuickJS 上下文失败');
     return false;
@@ -395,10 +404,17 @@ export function loadEngine(key: string, engineCode: string): boolean {
   const code: string = 'var E = (function(){\n' + buildShim() + '\n' + engine +
     // drpy.min.js（老版引擎）不定义 getRule，硬引用会 ReferenceError 让整个引擎加载失败
     '\nreturn {drpy:drpy,init:init,getRule:(typeof getRule!=="undefined"?getRule:function(){return "";})};\n})();';
-  const res: string = qjs.eval(h, code);
+  let res: string = '';
+  try {
+    res = qjs.eval(h, code);
+  } catch (e) {
+    try { qjs.destroy(h); } catch (_e2) {}
+    console.error('[DrpyEngine] 引擎 eval 异常 ' + key + ': ' + String(e));
+    return false;
+  }
   const decoded: string = unwrapQjsResult(res);
   if (decoded.indexOf('{"error"') >= 0 || decoded.length === 0) {
-    qjs.destroy(h);
+    try { qjs.destroy(h); } catch (_e2) {}
     console.error('[DrpyEngine] 引擎加载失败: ' + decoded.substring(0, 200));
     return false;
   }
@@ -415,10 +431,17 @@ export function initSite(key: string, siteCode: string): DrpyCallResult {
     return r;
   }
   const fixedCode: string = sanitizeSiteCode(siteCode);
-  const res: string = qjs.eval(h,
-    'try { E.init(' + JSON.stringify(fixedCode) + ');' +
-    ' JSON.stringify({ok:1,title:E.getRule("title")||"",host:E.getRule("host")||""}); }' +
-    ' catch (e) { JSON.stringify({ok:0,error:String(e)}); }');
+  let res: string = '';
+  try {
+    res = qjs.eval(h,
+      'try { E.init(' + JSON.stringify(fixedCode) + ');' +
+      ' JSON.stringify({ok:1,title:E.getRule("title")||"",host:E.getRule("host")||""}); }' +
+      ' catch (e) { JSON.stringify({ok:0,error:String(e)}); }');
+  } catch (e) {
+    destroy(key);
+    r.error = 'QuickJS init 异常: ' + String(e);
+    return r;
+  }
   const decoded: string = unwrapQjsResult(res);
   if (decoded.indexOf('{"ok":1') >= 0) {
     r.success = true;
@@ -431,6 +454,13 @@ export function initSite(key: string, siteCode: string): DrpyCallResult {
 
 /** 一步加载：引擎 + 站点脚本 */
 export function loadSource(key: string, engineCode: string, siteCode: string): DrpyCallResult {
+  const badSite: string = unsafeScriptReason(siteCode);
+  if (badSite.length > 0) {
+    const bad: DrpyCallResult = new DrpyCallResult();
+    bad.error = '跳过高风险站点脚本：' + badSite;
+    console.error('[DrpyEngine] ' + key + ': ' + bad.error);
+    return bad;
+  }
   if (!loadEngine(key, engineCode)) {
     const bad: DrpyCallResult = new DrpyCallResult();
     bad.error = 'engine load failed';
@@ -448,10 +478,17 @@ export function call(key: string, method: string, args: Object[]): DrpyCallResul
     return r;
   }
   const argsJson: string = JSON.stringify(args);
-  const res: string = qjs.eval(h,
-    'try { var __r = E.drpy.' + method + '.apply(E.drpy, ' + argsJson + ');' +
-    ' JSON.stringify({ok:1,v: __r === undefined ? null : __r}); }' +
-    ' catch (e) { JSON.stringify({ok:0,error:String(e)}); }');
+  let res: string = '';
+  try {
+    res = qjs.eval(h,
+      'try { var __r = E.drpy.' + method + '.apply(E.drpy, ' + argsJson + ');' +
+      ' JSON.stringify({ok:1,v: __r === undefined ? null : __r}); }' +
+      ' catch (e) { JSON.stringify({ok:0,error:String(e)}); }');
+  } catch (e) {
+    destroy(key);
+    r.error = 'QuickJS 调用异常: ' + String(e);
+    return r;
+  }
   const decoded: string = unwrapQjsResult(res);
   if (decoded.indexOf('{"ok":1') >= 0) {
     r.success = true;
@@ -469,7 +506,7 @@ export function isLoaded(key: string): boolean {
 export function destroy(key: string): void {
   const h: number | undefined = engines.get(key);
   if (h !== undefined) {
-    qjs.destroy(h);
+    try { qjs.destroy(h); } catch (_e) {}
     engines.delete(key);
   }
 }

@@ -13,6 +13,7 @@ import qjs from 'libqjs_napi.so';
 import * as JsBridge from './JsBridge';
 import * as BridgeRegistry from './BridgeRegistry';
 import { httpGet } from '../utils/HttpUtil';
+import { stripEsImports, unsafeScriptReason } from './JsScriptGuard';
 
 interface SpiderResult {
   success: boolean;
@@ -72,24 +73,45 @@ export async function prefetchHttps(key: string, urls: string[]): Promise<void> 
     } catch (_e) {
       body = '';
     }
-    qjs.eval(h, 'httpsPrefetch(' + JSON.stringify(u) + ', ' + JSON.stringify(body) + ');');
+    try {
+      qjs.eval(h, 'httpsPrefetch(' + JSON.stringify(u) + ', ' + JSON.stringify(body) + ');');
+    } catch (e) {
+      console.warn('[QuickJsEngine] prefetch 异常: ' + String(e));
+    }
   }
 }
 
 /** 创建上下文并加载 spider 源码（同步） */
 export function loadSpider(key: string, jsCode: string): boolean {
+  const unsafe: string = unsafeScriptReason(jsCode);
+  if (unsafe.length > 0) {
+    console.error('[QuickJsEngine] 跳过高风险脚本 ' + key + ': ' + unsafe);
+    return false;
+  }
   BridgeRegistry.ensureBridgeRegistered();
   const old = contexts.get(key);
   if (old !== undefined) {
     qjs.destroy(old);
     contexts.delete(key);
   }
-  const h: number = qjs.create();
-  if (h <= 0) return false;
-  const res: string = qjs.eval(h, buildShim() + '\n' + jsCode + '\n;globalThis.__ready = true;');
-  if (res.indexOf('{"error"') >= 0) {
-    qjs.destroy(h);
-    console.error('[QuickJsEngine] 脚本加载失败: ' + res.substring(0, 200));
+  // QuickJS 是 global eval，不认 ESM import；先把 import 去掉再交给 native。
+  const safeCode: string = stripEsImports(jsCode);
+  let h: number = -1;
+  try {
+    h = qjs.create();
+    if (h <= 0) return false;
+    const res: string = qjs.eval(h, buildShim() + '\n' + safeCode + '\n;globalThis.__ready = true;');
+    if (res.indexOf('{"error"') >= 0) {
+      qjs.destroy(h);
+      console.error('[QuickJsEngine] 脚本加载失败: ' + res.substring(0, 200));
+      return false;
+    }
+  } catch (e) {
+    // native 抛错时上下文可能已损坏，销毁后不再复用，避免后续 qjs.call 二次崩溃
+    if (h > 0) {
+      try { qjs.destroy(h); } catch (_e2) {}
+    }
+    console.error('[QuickJsEngine] 脚本加载异常 ' + key + ': ' + String(e));
     return false;
   }
   contexts.set(key, h);
@@ -102,7 +124,15 @@ export function callSpider(key: string, method: string, argsJson: string): Spide
   if (h === undefined) {
     return { success: false, result: '', error: 'spider not loaded: ' + key };
   }
-  const out: string = qjs.call(h, method, argsJson);
+  let out: string = '';
+  try {
+    out = qjs.call(h, method, argsJson);
+  } catch (e) {
+    // native 调用异常：上下文可能已损坏，丢弃它，后续调用会重新加载
+    try { qjs.destroy(h); } catch (_e2) {}
+    contexts.delete(key);
+    return { success: false, result: '', error: 'QuickJS 调用异常: ' + String(e) };
+  }
   if (out.indexOf('{"error"') === 0) {
     return { success: false, result: '', error: out };
   }
@@ -121,7 +151,7 @@ export function isLoaded(key: string): boolean {
 export function destroySpider(key: string): void {
   const h = contexts.get(key);
   if (h !== undefined) {
-    qjs.destroy(h);
+    try { qjs.destroy(h); } catch (_e) {}
     contexts.delete(key);
   }
 }
