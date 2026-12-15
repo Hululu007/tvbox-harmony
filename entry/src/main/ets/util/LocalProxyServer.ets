@@ -48,12 +48,14 @@ function queryParam(url: string, key: string): string {
   return '';
 }
 
-function httpHeader(status: number, contentType: string, len: number, location: string): string {
+function httpHeader(status: number, contentType: string, len: number, location: string, contentRange: string): string {
   const reason: string = status === 200 ? 'OK' : status === 302 ? 'Found' : status === 404 ? 'Not Found' : 'Error';
   let h: string = 'HTTP/1.1 ' + status + ' ' + reason + '\r\n';
   h += 'Content-Type: ' + contentType + '\r\n';
   h += 'Content-Length: ' + len + '\r\n';
   if (location.length > 0) h += 'Location: ' + location + '\r\n';
+  if (contentRange.length > 0) h += 'Content-Range: ' + contentRange + '\r\n';
+  h += 'Accept-Ranges: bytes\r\n';
   h += 'Access-Control-Allow-Origin: *\r\n';
   h += 'Cache-Control: no-cache\r\n';
   h += 'Connection: close\r\n\r\n';
@@ -104,7 +106,7 @@ export class LocalProxyServer {
       const parts: string[] = line.split(' ');
       const path: string = parts.length >= 2 ? parts[1] : '/';
       if (!path.startsWith('/proxy')) {
-        await this.sendText(conn, httpHeader(404, 'text/plain', 2, '') + 'NO');
+        await this.sendText(conn, httpHeader(404, 'text/plain', 2, '', '') + 'NO');
         try { conn.close(); } catch (_) {}
         return;
       }
@@ -120,11 +122,19 @@ export class LocalProxyServer {
           catch (_) { params[p.slice(0, eq)] = p.slice(eq + 1); }
         }
       }
+      // 解析播放器请求头里的 Range（DASH 分片必须转发，否则 B站返回整个 52MB 文件导致失败）
+      let reqRange: string = '';
+      for (const line of raw.split('\r\n')) {
+        const ci: number = line.indexOf(':');
+        if (ci > 0 && line.substring(0, ci).toLowerCase() === 'range') {
+          reqRange = line.substring(ci + 1).trim();
+        }
+      }
       // 分片转发：MPD 里的 BaseURL 被改写成 /proxy?url=<encoded>，
       // 这里带 B站 Referer/UA/Cookie 请求真实分片（AVPlayer 自己请求 m4s 会 403）
       const segUrl: string = params['url'] ?? '';
       if (segUrl.length > 0) {
-        await this.forwardSegment(conn, segUrl);
+        await this.forwardSegment(conn, segUrl, reqRange);
         return;
       }
       const siteKey: string = params['siteKey'] ?? '';
@@ -135,14 +145,14 @@ export class LocalProxyServer {
         ret = jvm.callProxy(jarPath, paramsJson);
       } catch (e) {
         hilog.error(DOMAIN, TAG, 'jvm.callProxy threw: %{public}s', String(e));
-        await this.sendText(conn, httpHeader(500, 'text/plain', 2, '') + 'ERR');
+        await this.sendText(conn, httpHeader(500, 'text/plain', 2, '', '') + 'ERR');
         try { conn.close(); } catch (_) {}
         return;
       }
       let obj: Record<string, Object>;
       try { obj = JSON.parse(ret) as Record<string, Object>; }
       catch (_) {
-        await this.sendText(conn, httpHeader(502, 'text/plain', 2, '') + 'JSON');
+        await this.sendText(conn, httpHeader(502, 'text/plain', 2, '', '') + 'JSON');
         try { conn.close(); } catch (_) {}
         return;
       }
@@ -150,7 +160,7 @@ export class LocalProxyServer {
       if (!ok) {
         const msg: string = String(obj['error'] ?? 'proxy failed');
         hilog.error(DOMAIN, TAG, 'proxy failed: %{public}s', msg);
-        await this.sendText(conn, httpHeader(502, 'text/plain', msg.length, '') + msg);
+        await this.sendText(conn, httpHeader(502, 'text/plain', msg.length, '', '') + msg);
         try { conn.close(); } catch (_) {}
         return;
       }
@@ -177,7 +187,7 @@ export class LocalProxyServer {
       }
       hilog.info(DOMAIN, TAG, 'proxy do=%{public}s status=%{public}d ct=%{public}s len=%{public}d',
         params['do'] ?? '', status, contentType, body.length);
-      const head: string = httpHeader(status, contentType, body.length, location);
+      const head: string = httpHeader(status, contentType, body.length, location, '');
       if (body.length === 0) {
         await this.sendText(conn, head);
       } else {
@@ -196,7 +206,7 @@ export class LocalProxyServer {
   }
 
   /** 带 B站 header 请求真实分片（m4s），二进制透传给 AVPlayer */
-  private async forwardSegment(conn: socket.TCPSocketConnection, targetUrl: string): Promise<void> {
+  private async forwardSegment(conn: socket.TCPSocketConnection, targetUrl: string, reqRange: string): Promise<void> {
     try {
       const cookie: string = await BiliConfig.get();
       const header: Record<string, string> = {
@@ -204,6 +214,7 @@ export class LocalProxyServer {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36'
       };
       if (cookie.length > 0) header['Cookie'] = cookie;
+      if (reqRange.length > 0) header['Range'] = reqRange;
       const client = http.createHttp();
       const resp: http.HttpResponse = await client.request(targetUrl, {
         method: http.RequestMethod.GET,
@@ -215,14 +226,15 @@ export class LocalProxyServer {
       });
       if (resp.responseCode < 200 || resp.responseCode >= 300) {
         hilog.error(DOMAIN, TAG, 'segment http code=%{public}d url=%{public}s', resp.responseCode, targetUrl.substring(0, Math.min(120, targetUrl.length)));
-        await this.sendText(conn, httpHeader(502, 'text/plain', 2, '') + 'SEG');
+        await this.sendText(conn, httpHeader(502, 'text/plain', 2, '', '') + 'SEG');
         return;
       }
       const ct: string = String(resp.header['content-type'] ?? resp.header['Content-Type'] ?? 'video/mp4');
+      const cr: string = String(resp.header['content-range'] ?? resp.header['Content-Range'] ?? '');
       const res: ArrayBuffer = resp.result as ArrayBuffer;
       const body: Uint8Array = new Uint8Array(res);
       hilog.info(DOMAIN, TAG, 'segment %{public}d ct=%{public}s len=%{public}d', resp.responseCode, ct, body.length);
-      const head: string = httpHeader(resp.responseCode === 200 ? 200 : resp.responseCode, ct, body.length, '');
+      const head: string = httpHeader(resp.responseCode === 200 ? 200 : resp.responseCode, ct, body.length, '', cr);
       const headBytes: Uint8Array = new util.TextEncoder().encode(head);
       const buf: Uint8Array = new Uint8Array(headBytes.length + body.length);
       buf.set(headBytes, 0);
@@ -231,7 +243,7 @@ export class LocalProxyServer {
       catch (e) { hilog.warn(DOMAIN, TAG, 'segment send failed: %{public}s', String(e)); }
     } catch (e) {
       hilog.error(DOMAIN, TAG, 'segment forward failed url=%{public}s err=%{public}s', targetUrl.substring(0, Math.min(120, targetUrl.length)), JSON.stringify(e));
-      await this.sendText(conn, httpHeader(502, 'text/plain', 2, '') + 'SEG');
+      await this.sendText(conn, httpHeader(502, 'text/plain', 2, '', '') + 'SEG');
     }
   }
 
