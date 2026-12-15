@@ -319,9 +319,9 @@ export class JvmSpider extends Spider {
 
   /** 调用 JVM spider 方法：先走内置 classpath，类缺失时转站点 jar 再试 */
   private async call(method: string, arg1: string = '', arg2: string = ''): Promise<string> {
+    let r: string = '';
     try {
       const ext: string = this.sourceBean !== null ? this.sourceBean.ext : '';
-      let r: string = '';
       if (this.guardMode) {
         if (this.jarPath.length === 0) await this.ensureGuardJar();
         if (this.jarPath.length > 0) {
@@ -363,7 +363,7 @@ export class JvmSpider extends Spider {
       }
       return r;
     } catch (e) {
-      console.error('[JvmSpider] call exception: ' + JSON.stringify(e));
+      console.error('[JvmSpider] call exception: ' + formatError(e as Object) + ' r=' + r.substring(0, 300));
       return '{"list":[],"class":[],"filters":{}}';
     }
   }

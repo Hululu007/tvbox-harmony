@@ -45,6 +45,7 @@ namespace {
 
 JavaVM *g_jvm = nullptr;
 JNIEnv *g_env = nullptr;
+jclass g_runnerClass = nullptr;  // 主线程 FindClass 的全局引用（worker 线程 FindClass 可能失败）
 std::string g_jreHome;
 std::string g_jreDataHome;
 std::string g_classPath;
@@ -304,6 +305,13 @@ napi_value JreStart(napi_env env, napi_callback_info info) {
                     ret = err("JNI_CreateJavaVM failed rc=" + std::to_string(rc));
                     g_jvm = nullptr;
                 } else {
+                    // worker 线程 FindClass() 可能找不到主 classpath 里的 SpiderRunner：
+                    // 在启动线程先取一次并保存全局引用，异步调用统一复用。
+                    jclass localRunner = g_env->FindClass("SpiderRunner");
+                    if (localRunner != nullptr) {
+                        g_runnerClass = static_cast<jclass>(g_env->NewGlobalRef(localRunner));
+                        g_env->DeleteLocalRef(localRunner);
+                    }
                     ret = "{\"ok\":true,\"msg\":\"JVM started\",\"preloadedSo\":" +
                           std::to_string(preloaded) + ",\"preloadFail\":\"" + preloadFail + "\"}";
                 }
@@ -551,13 +559,18 @@ struct JvmAsyncJob {
 };
 
 static std::string jvmAsyncInvoke(JNIEnv *je, int kind, const std::string *args) {
-    jclass runner = je->FindClass("SpiderRunner");
+    bool localClass = false;
+    jclass runner = g_runnerClass;
+    if (runner == nullptr) {
+        runner = je->FindClass("SpiderRunner");
+        localClass = true;
+    }
     if (runner == nullptr) { je->ExceptionClear(); return err("FindClass SpiderRunner failed"); }
     std::string out;
     if (kind == 0) {
         jmethodID mid = je->GetStaticMethodID(runner, "call",
             "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
-        if (mid == nullptr) { je->ExceptionClear(); je->DeleteLocalRef(runner); return err("GetStaticMethodID call failed"); }
+        if (mid == nullptr) { je->ExceptionClear(); if (localClass) je->DeleteLocalRef(runner); return err("GetStaticMethodID call failed"); }
         jstring a0 = stdToJstring(je, args[0]); jstring a1 = stdToJstring(je, args[1]);
         jstring a2 = stdToJstring(je, args[2]); jstring a3 = stdToJstring(je, args[3]);
         jstring a4 = stdToJstring(je, args[4]);
@@ -570,7 +583,7 @@ static std::string jvmAsyncInvoke(JNIEnv *je, int kind, const std::string *args)
     } else if (kind == 1) {
         jmethodID mid = je->GetStaticMethodID(runner, "callJar",
             "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
-        if (mid == nullptr) { je->ExceptionClear(); je->DeleteLocalRef(runner); return err("GetStaticMethodID callJar failed"); }
+        if (mid == nullptr) { je->ExceptionClear(); if (localClass) je->DeleteLocalRef(runner); return err("GetStaticMethodID callJar failed"); }
         jstring a0 = stdToJstring(je, args[0]); jstring a1 = stdToJstring(je, args[1]);
         jstring a2 = stdToJstring(je, args[2]); jstring a3 = stdToJstring(je, args[3]);
         jstring a4 = stdToJstring(je, args[4]); jstring a5 = stdToJstring(je, args[5]);
@@ -583,7 +596,7 @@ static std::string jvmAsyncInvoke(JNIEnv *je, int kind, const std::string *args)
     } else {
         jmethodID mid = je->GetStaticMethodID(runner, "convert",
             "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
-        if (mid == nullptr) { je->ExceptionClear(); je->DeleteLocalRef(runner); return err("GetStaticMethodID convert failed"); }
+        if (mid == nullptr) { je->ExceptionClear(); if (localClass) je->DeleteLocalRef(runner); return err("GetStaticMethodID convert failed"); }
         jstring a0 = stdToJstring(je, args[0]); jstring a1 = stdToJstring(je, args[1]);
         jstring res = static_cast<jstring>(je->CallStaticObjectMethod(runner, mid, a0, a1));
         if (je->ExceptionCheck()) { je->ExceptionDescribe(); je->ExceptionClear(); out = err("SpiderRunner.convert threw exception"); }
@@ -591,7 +604,7 @@ static std::string jvmAsyncInvoke(JNIEnv *je, int kind, const std::string *args)
         je->DeleteLocalRef(a0); je->DeleteLocalRef(a1);
         if (res != nullptr) je->DeleteLocalRef(res);
     }
-    je->DeleteLocalRef(runner);
+    if (localClass) je->DeleteLocalRef(runner);
     return out;
 }
 
