@@ -15,11 +15,7 @@ public class Settings {
         public static boolean putString(ContentResolver resolver, String name, String value) { return true; }
     }
     public static class Global {
-        public static String getString(ContentResolver resolver, String name) { return null; }
-        public static int getInt(ContentResolver resolver, String name, int def) { return def; }
     }
     public static class System {
-        public static String getString(ContentResolver resolver, String name) { return null; }
-        public static int getInt(ContentResolver resolver, String name, int def) { return def; }
     }
 }

@@ -4,4 +4,5 @@ package android.graphics;
 public class Rect {
     public Rect() {}
     public int width() { return 0;}
+    public int height() { return 0; }
 }

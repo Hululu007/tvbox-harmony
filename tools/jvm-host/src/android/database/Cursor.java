@@ -10,4 +10,5 @@ public interface Cursor {
     int getColumnIndex(String columnName);
     void close();
     boolean isClosed();
+    public boolean isNull(int p0);
 }

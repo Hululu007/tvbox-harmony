@@ -14,4 +14,5 @@ public class LinearLayout extends android.view.ViewGroup {
     public void setOnClickListener(android.view.View$OnClickListener p0) {}
     public void setOrientation(int p0) {}
     public LinearLayout() {}
+    public void setWeightSum(float p0) {}
 }

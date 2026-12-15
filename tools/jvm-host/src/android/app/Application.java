@@ -6,4 +6,5 @@ public class Application extends android.content.Context {
     public void onCreate() {}
     public void onTerminate() {}
     public void registerActivityLifecycleCallbacks(Object cb) {}
+    public void registerActivityLifecycleCallbacks(android.app.Application$ActivityLifecycleCallbacks p0) {}
 }

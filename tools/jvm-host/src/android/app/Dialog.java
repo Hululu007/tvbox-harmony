@@ -20,4 +20,7 @@ public class Dialog {
     public void setOnShowListener(android.content.DialogInterface$OnShowListener p0) {}
     public void show() {}
     public Dialog() {}
+    public void onDetachedFromWindow() {}
+    public void setOnCancelListener(android.content.DialogInterface$OnCancelListener p0) {}
+    public Dialog(android.content.Context p0) {}
 }

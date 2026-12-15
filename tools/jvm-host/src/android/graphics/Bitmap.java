@@ -6,4 +6,5 @@ public class Bitmap {
     public android.graphics.Bitmap createBitmap(int p0, int p1, android.graphics.Bitmap$Config p2) { return null;}
     public void setPixels(int[] p0, int p1, int p2, int p3, int p4, int p5, int p6) {}
     public Bitmap() {}
+    public void recycle() {}
 }

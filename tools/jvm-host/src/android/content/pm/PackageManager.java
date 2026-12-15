@@ -20,4 +20,7 @@ public class PackageManager {
     public static class NameNotFoundException extends Exception {
         public NameNotFoundException() { super("package not found"); }
     }
+    public boolean hasSystemFeature(java.lang.String p0) { return false; }
+    public android.content.Intent getLaunchIntentForPackage(java.lang.String p0) { return null; }
+    public android.content.pm.ProviderInfo resolveContentProvider(java.lang.String p0, int p1) { return null; }
 }

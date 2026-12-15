@@ -8,4 +8,5 @@ public class GradientDrawable {
     public void setCornerRadius(float p0) {}
     public void setShape(int p0) {}
     public void setStroke(int p0, int p1) {}
+    public void setSize(int p0, int p1) {}
 }

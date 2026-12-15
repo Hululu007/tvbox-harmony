@@ -37,4 +37,8 @@ public class Context {
     public SharedPreferences getSharedPreferences(String n, int m) {
         return PREFS.computeIfAbsent(String.valueOf(n), k -> new SharedPreferences.Impl());
     }
+    public android.content.pm.ApplicationInfo getApplicationInfo() { return null; }
+    public android.content.pm.PackageManager getPackageManager() { return null; }
+    public java.lang.String getString(int p0) { return null; }
+    public void startActivity(android.content.Intent p0) {}
 }

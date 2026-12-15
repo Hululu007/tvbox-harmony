@@ -8,4 +8,5 @@ public class HorizontalScrollView extends android.view.ViewGroup {
     public void setHorizontalScrollBarEnabled(boolean p0) {}
     public void smoothScrollTo(int p0, int p1) {}
     public HorizontalScrollView() {}
+    public void addView(android.view.View p0) {}
 }

@@ -18,4 +18,6 @@ public class ViewGroup extends android.view.View {
     public void setPadding(int p0, int p1, int p2, int p3) {}
     public void setTag(java.lang.Object p0) {}
     public ViewGroup() {}
+    public void setClipToPadding(boolean p0) {}
+    public void measureChildren(int p0, int p1) {}
 }

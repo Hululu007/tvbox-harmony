@@ -11,4 +11,6 @@ public class Color {
     public android.graphics.ColorSpace$Model getModel() { return null;}
     public android.graphics.Color valueOf(float[] p0, android.graphics.ColorSpace p1) { return null;}
     public Color() {}
+    public static int parseColor(java.lang.String p0) { return 0; }
+    public static int rgb(int p0, int p1, int p2) { return 0; }
 }

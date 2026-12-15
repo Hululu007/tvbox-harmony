@@ -67,4 +67,22 @@ public class TextView extends android.view.View {
     public void setTypeface(android.graphics.Typeface p0) {}
     public void setTypeface(android.graphics.Typeface p0, int p1) {}
     public TextView() {}
+    public int getSelectionStart() { return 0; }
+    public int getSelectionEnd() { return 0; }
+    public android.text.Layout getLayout() { return null; }
+    public int getGravity() { return 0; }
+    public int getMinWidth() { return 0; }
+    public int getMinHeight() { return 0; }
+    public int getMaxLines() { return 0; }
+    public boolean getIncludeFontPadding() { return false; }
+    public void setMinLines(int p0) {}
+    public void setMaxLines(int p0) {}
+    public void setEnabled(boolean p0) {}
+    public void setInputType(int p0) {}
+    public void setMaxEms(int p0) {}
+    public void setSelectAllOnFocus(boolean p0) {}
+    public void setMinHeight(int p0) {}
+    public void setSelected(boolean p0) {}
+    public void setMovementMethod(android.text.method.MovementMethod p0) {}
+    public void setIncludeFontPadding(boolean p0) {}
 }

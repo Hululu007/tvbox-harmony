@@ -11,4 +11,8 @@ public class ScrollView extends android.view.ViewGroup {
     public void setScrollbarFadingEnabled(boolean p0) {}
     public void setVerticalScrollBarEnabled(boolean p0) {}
     public ScrollView() {}
+    public void addView(android.view.View p0, android.view.ViewGroup$LayoutParams p1) {}
+    public void addView(android.view.View p0) {}
+    public void smoothScrollTo(int p0, int p1) {}
+    public void scrollTo(int p0, int p1) {}
 }

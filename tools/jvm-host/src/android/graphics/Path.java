@@ -10,4 +10,5 @@ public class Path {
     public void moveTo(float p0, float p1) {}
     public void rLineTo(float p0, float p1) {}
     public void setFillType(android.graphics.Path$FillType p0) {}
+    public void quadTo(float p0, float p1, float p2, float p3) {}
 }

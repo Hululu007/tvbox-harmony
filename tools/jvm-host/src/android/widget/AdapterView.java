@@ -6,4 +6,6 @@ public class AdapterView {
     public void setOnItemClickListener(android.widget.AdapterView$OnItemClickListener p0) {}
     public void setOnItemSelectedListener(android.widget.AdapterView$OnItemSelectedListener p0) {}
     public AdapterView() {}
+    public int getSelectedItemPosition() { return 0; }
+    public void setSelection(int p0) {}
 }

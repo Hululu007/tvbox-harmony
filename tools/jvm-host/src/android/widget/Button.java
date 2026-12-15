@@ -12,4 +12,5 @@ public class Button extends android.widget.TextView {
     public void setNextFocusDownId(int p0) {}
     public void setOnTouchListener(android.view.View$OnTouchListener p0) {}
     public Button() {}
+    public Button(android.content.Context p0) {}
 }

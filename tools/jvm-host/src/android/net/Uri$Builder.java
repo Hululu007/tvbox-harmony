@@ -10,4 +10,5 @@ public class Uri$Builder {
     public android.net.Uri$Builder encodedPath(java.lang.String p0) { return null;}
     public android.net.Uri$Builder scheme(java.lang.String p0) { return null;}
     public java.lang.String toString() { return null;}
+    public android.net.Uri$Builder encodedAuthority(java.lang.String p0) { return null; }
 }

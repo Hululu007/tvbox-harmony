@@ -17,4 +17,5 @@ public class ImageView extends android.view.View {
     public void setPadding(int p0, int p1, int p2, int p3) {}
     public void setScaleType(android.widget.ImageView$ScaleType p0) {}
     public ImageView() {}
+    public void setVisibility(int p0) {}
 }

@@ -73,4 +73,5 @@ public class Environment {
     public static boolean isExternalStorageEmulated() {
         return true;
     }
+    public static boolean isExternalStorageManager() { return false; }
 }

@@ -8,4 +8,6 @@ public class Drawable {
     public int getLayoutDirection() { return 0;}
     public boolean setLayoutDirection(int p0) { return false;}
     public Drawable() {}
+    public android.graphics.drawable.Drawable mutate() { return null; }
+    public void setColorFilter(int p0, android.graphics.PorterDuff$Mode p1) {}
 }
