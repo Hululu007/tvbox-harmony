@@ -31,7 +31,7 @@ unzip -q jdk17-ohos.zip -d jdk17-full
 ### 2. 编译 Java 宿主（生成 SpiderRunner.class + stubs）
 
 ```bash
-JH=/vol1/dev/harmonyos/jdk/jdk-21.0.12.1+1   # 任意 JDK17+
+JH=/usr/lib/jvm/java-17-openjdk-amd64    # 必须用 JDK17（运行时是 AMCL JDK17，class major 必须=61，JDK21编译会major=65导致版本错配）
 CP="lib/lmw-classes.jar:lib/*"
 $JH/bin/javac -encoding UTF-8 -cp "$CP" -d <resfile>/jvm-host $(find src -name '*.java')
 cp lib/*.jar <resfile>/jvm-host/lib/
