@@ -556,6 +556,9 @@ struct HomePage {
           if (v && v.length > 0) extend.set(k, v);
         });
       }
+      const extDiag: Record<string, string> = {};
+      extend.forEach((v: string, k: string): void => { extDiag[k] = v; });
+      console.info('[CatDiag] loadCategory key=' + this.sourceKey + ' tid=' + tid + ' pg=' + page + ' ext=' + JSON.stringify(extDiag));
       const result = await SourceViewModel.getCategoryContent(this.sourceKey, tid, page, extend);
       if (isRefresh) {
         this.videoList = result.videoList;

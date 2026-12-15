@@ -130,6 +130,7 @@ export class SourceViewModel {
       recordFail(sourceKey, 'category', formatError(e), t0, 0);
       throw new Error(formatError(e));
     }
+    console.info('[CatDiag] categoryResult key=' + sourceKey + ' tid=' + tid + ' pg=' + page + ' len=' + content.length + ' preview=' + content.substring(0, 160));
     if (content.trim().length === 0) {
       recordFail(sourceKey, 'category', 'empty', t0, 0);
     } else {
