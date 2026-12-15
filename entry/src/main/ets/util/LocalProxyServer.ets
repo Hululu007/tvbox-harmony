@@ -179,6 +179,15 @@ export class LocalProxyServer {
             (m: string, kind: string): string =>
               '<AdaptationSet contentType="' + kind + '" mimeType="' + kind + '/mp4">' +
               '<ContentComponent contentType="' + kind + '"/>');
+          // B站 MPD 把 3 档音频各拆成一个独立 AdaptationSet（每套只 1 个 Representation），
+          // 规范做法是 1 个 AdaptationSet 放 3 个 Representation；多余音频 AdaptationSet 会让
+          // AVPlayer DASH 解析器轨识别混乱（hasVid=0）。这里先只保留第一个音频 AdaptationSet。
+          let audioSeen: boolean = false;
+          mpd = mpd.replace(/<AdaptationSet contentType="audio"[\s\S]*?<\/AdaptationSet>/g,
+            (m: string): string => {
+              if (!audioSeen) { audioSeen = true; return m; }
+              return '';
+            });
           const localBase: string = 'http://127.0.0.1:' + PORT + '/proxy?url=';
           // 按 Representation 分组改写 BaseURL，并把 mimeType 作为 &ct= 带给分片代理
           // （B站分片返回 application/octet-stream，AVPlayer 据此无法识别容器 → CONTAINER_ERR）
