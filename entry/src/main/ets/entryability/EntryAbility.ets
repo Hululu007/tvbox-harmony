@@ -8,7 +8,6 @@ import { backgroundTaskManager } from '@kit.BackgroundTasksKit';
 import { wantAgent } from '@kit.AbilityKit';
 import { PlaybackManager } from '../utils/PlaybackManager';
 import { PanConfig } from '../utils/PanConfig';
-import { setJvmContext } from '../api/JvmSpider';
 
 const DOMAIN: number = 0x0001;
 
@@ -19,9 +18,6 @@ export default class EntryAbility extends UIAbility {
     AppStorage.setOrCreate('currentColorMode', this.context.config.colorMode);
     ThemeManager.refreshIsDark(this.context.config.colorMode ?? ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET);
     // 应用已保存的主题模式（需先初始化 Preferences）
-    // 只保存 context，首次真正用到 csp_ Java spider 时才懒启动 JVM。
-    // 【不要再这里自动 jreStart】启动期 JVM 环境未就绪 + jadx 的 VmAbort→_exit 会直接闪退。
-    setJvmContext(this.context);
   }
 
   private async applySavedTheme(): Promise<void> {

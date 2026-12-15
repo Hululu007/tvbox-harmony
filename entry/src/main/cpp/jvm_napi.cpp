@@ -235,10 +235,6 @@ napi_value JreStart(napi_env env, napi_callback_info info) {
                 std::string headlessOpt = "-Djava.awt.headless=true";
                 // JVM option 精简：只留必要项，减少 JNI_ERR 诱因
                 std::string xint = useInterpreter ? "-Xint" : "-Xshare:off";
-                // 【关键】lmw-classes.jar 里大量 spider 是 DEX 转 class（加固/脱壳），
-                // 字节码不规范，标准 JVM 验证器报 VerifyError/ClassFormatError。
-                // -Xverify:none 关闭验证，实测 Douban/App99/Bili 从崩变成正常出数据。
-                std::string noVerify = "-Xverify:none";
                 // JVM options + jadx 的 vfprintf/exit/abort 钩子（拿 fatal error 真实原因）
                 std::vector<JavaVMOption> vmOpts;
                 auto addOpt = [&](std::string &s) {
@@ -246,7 +242,7 @@ napi_value JreStart(napi_env env, napi_callback_info info) {
                     o.extraInfo = nullptr; vmOpts.push_back(o);
                 };
                 addOpt(homeOpt); addOpt(cpOpt); addOpt(tmpOpt); addOpt(userHomeOpt);
-                addOpt(libPathOpt); addOpt(headlessOpt); addOpt(xint); addOpt(noVerify);
+                addOpt(libPathOpt); addOpt(headlessOpt); addOpt(xint);
                 // 【jadx 对齐】resfile/jvm-options.txt：每行一个 JVM option，
                 // 空行/# 注释跳过。免重编译即可在真机试 -Xint、-XX:+PrintFlagsFinal 等。
                 std::vector<std::string> extraOpts;
