@@ -6,6 +6,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { window } from '@kit.ArkUI';
 import { backgroundTaskManager } from '@kit.BackgroundTasksKit';
 import { wantAgent } from '@kit.AbilityKit';
+import { bootJvmAsync } from '../api/JvmBoot';
 import { PlaybackManager } from '../utils/PlaybackManager';
 import { PanConfig } from '../utils/PanConfig';
 
@@ -18,6 +19,8 @@ export default class EntryAbility extends UIAbility {
     AppStorage.setOrCreate('currentColorMode', this.context.config.colorMode);
     ThemeManager.refreshIsDark(this.context.config.colorMode ?? ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET);
     // 应用已保存的主题模式（需先初始化 Preferences）
+    // 首帧后异步启动 JVM（独立模块 JvmBoot，无循环依赖）；csp_ Java spider 需要它。
+    bootJvmAsync(this.context, 1500);
   }
 
   private async applySavedTheme(): Promise<void> {
