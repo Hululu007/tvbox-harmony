@@ -23,6 +23,7 @@
 #include <dirent.h>
 #include <signal.h>
 #include <setjmp.h>
+#include <cstdarg>
 #include <jni.h>
 #include <string>
 #include <vector>
@@ -71,6 +72,41 @@ napi_value napiRet(napi_env env, const std::string &s) {
     napi_value out;
     napi_create_string_utf8(env, s.c_str(), NAPI_AUTO_LENGTH, &out);
     return out;
+}
+
+// 【jadx 源码关键手段】HotSpot 的 vfprintf/exit/abort 钩子。
+// JVM 启动阶段 fatal error 会打印到 stderr 后立即 exit，进程来不及被读。
+// 用钩子同步写进全局 buffer，崩溃后重进 App 也能通过 readVmLog 读到真实原因。
+static std::string g_vmLog;
+static std::string g_vmLogPath;
+static void vmLogAppend(const char *fmt, va_list args) {
+    char buf[2048];
+    int n = vsnprintf(buf, sizeof(buf), fmt, args);
+    if (n <= 0) return;
+    size_t len = strlen(buf);
+    while (len > 0 && (buf[len - 1] == '\n' || buf[len - 1] == '\r')) buf[--len] = '\0';
+    if (len > 0) {
+        g_vmLog += "[jvm] "; g_vmLog += buf; g_vmLog += "\n";
+        // 同步写文件（崩溃后仍在，重进 App 可读）
+        if (!g_vmLogPath.empty()) {
+            FILE *f = fopen(g_vmLogPath.c_str(), "a");
+            if (f) { fputs("[jvm] ", f); fputs(buf, f); fputc('\n', f); fclose(f); }
+        }
+    }
+    if (g_vmLog.size() > 16000) g_vmLog = g_vmLog.substr(g_vmLog.size() - 16000);
+}
+static jint JNICALL VmVfprintf(FILE *, const char *fmt, va_list args) {
+    vmLogAppend(fmt, args);
+    return 0;
+}
+static void JNICALL VmExit(jint code) {
+    char b[64]; snprintf(b, sizeof(b), "[jvm] exit(%d)", code);
+    g_vmLog += b; g_vmLog += "\n";
+    if (!g_vmLogPath.empty()) { FILE *f=fopen(g_vmLogPath.c_str(),"a"); if(f){fputs(b,f);fputc('\n',f);fclose(f);} }
+}
+static void JNICALL VmAbort() {
+    g_vmLog += "[jvm] abort()\n";
+    if (!g_vmLogPath.empty()) { FILE *f=fopen(g_vmLogPath.c_str(),"a"); if(f){fputs("[jvm] abort()\n",f);fclose(f);} }
 }
 
 /**
@@ -167,19 +203,28 @@ napi_value JreStart(napi_env env, napi_callback_info info) {
                 std::string userHomeOpt = "-Duser.home=" + tmpDir;
                 // JVM option 精简：只留必要项，减少 JNI_ERR 诱因
                 std::string xint = useInterpreter ? "-Xint" : "-Xshare:off";
-                JavaVMOption opts[] = {
-                    const_cast<char *>(homeOpt.c_str()),
-                    const_cast<char *>(cpOpt.c_str()),
-                    const_cast<char *>(tmpOpt.c_str()),
-                    const_cast<char *>(userHomeOpt.c_str()),
-                    const_cast<char *>(xint.c_str()),
+                // JVM options + jadx 的 vfprintf/exit/abort 钩子（拿 fatal error 真实原因）
+                std::vector<JavaVMOption> vmOpts;
+                auto addOpt = [&](std::string &s) {
+                    JavaVMOption o{}; o.optionString = const_cast<char *>(s.c_str());
+                    o.extraInfo = nullptr; vmOpts.push_back(o);
                 };
+                addOpt(homeOpt); addOpt(cpOpt); addOpt(tmpOpt); addOpt(userHomeOpt); addOpt(xint);
+                JavaVMOption hook1{}; hook1.optionString = const_cast<char *>("vfprintf");
+                hook1.extraInfo = reinterpret_cast<void *>(&VmVfprintf); vmOpts.push_back(hook1);
+                JavaVMOption hook2{}; hook2.optionString = const_cast<char *>("exit");
+                hook2.extraInfo = reinterpret_cast<void *>(&VmExit); vmOpts.push_back(hook2);
+                JavaVMOption hook3{}; hook3.optionString = const_cast<char *>("abort");
+                hook3.extraInfo = reinterpret_cast<void *>(&VmAbort); vmOpts.push_back(hook3);
                 JavaVMInitArgs vmArgs{};
                 vmArgs.version = JNI_VERSION_1_8;
-                vmArgs.nOptions = 5;
-                vmArgs.options = opts;
-                vmArgs.ignoreUnrecognized = JNI_TRUE;
-                // 【jadx经验】JVM 启动日志重定向到文件（不是管道，进程崩溃时管道会丢）
+                vmArgs.nOptions = static_cast<jint>(vmOpts.size());
+                vmArgs.options = vmOpts.data();
+                vmArgs.ignoreUnrecognized = JNI_FALSE;  // jadx 用 FALSE，不吞错误
+                g_vmLog.clear();
+                g_vmLogPath = tmpDir + "/jvm_vfprintf.log";
+                { FILE *f = fopen(g_vmLogPath.c_str(), "w"); if (f) fclose(f); }  // 清空上次
+                // jadx经验：JVM stderr 也重定向到文件（双保险）
                 std::string logPath = tmpDir + "/jvm_boot.log";
                 int savedOut = dup(1), savedErr = dup(2);
                 int logFd = open(logPath.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0666);
@@ -372,8 +417,10 @@ napi_value DiagSoList(napi_env env, napi_callback_info info) {
  */
 napi_value ReadCrashLog(napi_env env, napi_callback_info info) {
     std::string base = (g_filesDir.empty() ? "/data/storage/el1/base/cache" : g_filesDir);
-    std::string path = base + "/jvm_boot.log";
+    // 优先读 vfprintf 钩子日志（JVM fatal error 真实原因，崩溃前同步落盘）
+    std::string path = base + "/jvm_vfprintf.log";
     FILE *f = fopen(path.c_str(), "r");
+    if (f == nullptr) { path = base + "/jvm_boot.log"; f = fopen(path.c_str(), "r"); }
     std::string ret;
     if (f == nullptr) {
         ret = "{\"ok\":false,\"error\":\"no hs_err at " + path + "\"}";
