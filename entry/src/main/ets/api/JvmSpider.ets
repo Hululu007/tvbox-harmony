@@ -328,7 +328,10 @@ export class JvmSpider extends Spider {
           if (!guardWarmed.has(this.jarPath)) {
             guardWarmed.add(this.jarPath);
             try {
-              jvm.guardWarmup(this.jarPath, 1500);
+              const warm: string = jvm.guardWarmup(this.jarPath, 15000);
+              console.info('[JvmSpider] guardWarmup ' + this.siteKey + ' => ' + warm);
+              // 预热失败要允许下次重试，别永久钉死在 warmed 集合里
+              if (warm !== 'ready' && warm !== 'cached') guardWarmed.delete(this.jarPath);
             } catch (_e) {}
           }
           SourceStage.set(this.siteKey, '加载+测试…');

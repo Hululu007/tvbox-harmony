@@ -665,7 +665,7 @@ struct HomePage {
   }
 
   loadMore() {
-    if (this.loadingMore || this.loading) return;
+    if (this.loadingMore || this.loading || this.hasError) return;
     // pagecount 大于 0 时按 pagecount 判断；
     // pagecount 为 0/1 但当前已加载的数量是 20 的倍数（drpy 常见页大小），继续尝试加载下一页
     // 直到某一页返回空为止（result.videoList.length === 0 表示到底）
