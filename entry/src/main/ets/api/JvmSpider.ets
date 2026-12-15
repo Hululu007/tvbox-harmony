@@ -393,7 +393,25 @@ export class JvmSpider extends Spider {
     if (r.length === 0 || r.indexOf('"ok":false') >= 0) return super.playerContent(flag, id);
     try {
       const parsed: Record<string, Object> = JSON.parse(r) as Record<string, Object>;
-      const url: string = parsed['url'] !== undefined ? String(parsed['url']) : '';
+      // catvod 的 url 字段可能是字符串，也可能是 ["线路名","url",...] 数组（多清晰度）。
+      // 之前 String(parsed['url']) 把数组强转成 "名,url,名,url" 拼接串，
+      // 喂给 AVPlayer 就是非法 URL → 401 / mediaserver died。取第一条真实 url。
+      let url: string = '';
+      const rawUrl: Object | undefined = parsed['url'];
+      if (rawUrl !== undefined && rawUrl !== null) {
+        if (typeof rawUrl === 'string') {
+          url = rawUrl as string;
+        } else if (Array.isArray(rawUrl)) {
+          const arr: Object[] = rawUrl as Object[];
+          // 交替格式 [name1,url1,name2,url2,...]：取下标 1；纯 url 数组取下标 0
+          const first: string = arr.length > 0 ? String(arr[0]) : '';
+          if (first.startsWith('http') || first.startsWith('proxy://') || first.startsWith('fd://')) {
+            url = first;
+          } else if (arr.length > 1) {
+            url = String(arr[1]);
+          }
+        }
+      }
       if (url.length === 0) return super.playerContent(flag, id);
       const headers: Map<string, string> = new Map();
       const h = parsed['header'];
