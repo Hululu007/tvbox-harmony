@@ -32,6 +32,9 @@ export async function syncPanCredentialsToJvm(): Promise<void> {
     // 空串也要写：用户在设置页清空凭证后，必须把 JVM 里的旧 Cookie 抹掉
     obj[JVM_PREF_KEYS[kind]] = value;
   }
+  // 内嵌 JVM 没有 Go 多线程运行时，强制走 Java 多线程，
+  // 否则夸克网盘解析报 "Go多线程启动失败: Go 多线程未在启动阶段初始化完成"
+  obj['pan.thread_proxy_mode'] = 'java';
   const json: string = JSON.stringify(obj);
   if (json === lastSynced) return;
   try {
@@ -39,7 +42,8 @@ export async function syncPanCredentialsToJvm(): Promise<void> {
     // JVM 未启动时 ret 是 ok:false —— 不能标记已同步，否则 JVM 启动后再也不重试
     if (ret.indexOf('\"ok\":true') < 0) return;
     lastSynced = json;
-    hilog.info(0x0001, 'YSC', 'PanCredentialBridge -> JVM %{public}s', ret);
+    hilog.info(0x0001, 'YSC', 'PanCredentialBridge -> JVM %{public}s quarkCookieLen=%{public}d', ret,
+      (obj['Wex_quark_cookie'] ?? '').length);
   } catch (e) {
     // JVM 还没启动：不报错，等下次 spider 调用时再同步
   }

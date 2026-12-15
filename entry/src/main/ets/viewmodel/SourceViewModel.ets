@@ -334,6 +334,7 @@ export class SourceViewModel {
     const t0: number = Date.now();
     try {
       const info = await spider.playerContent(flag, id);
+      console.info('[Play] playerContent return url=' + (info ? info.url.substring(0,80) : 'null') + ' flag=' + flag + ' idLen=' + id.length);
       recordOk(sourceKey, 'play', t0);
       return info;
     } catch (e) {

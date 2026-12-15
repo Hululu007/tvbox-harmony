@@ -389,6 +389,7 @@ export class JvmSpider extends Spider {
   }
   async playerContent(flag: string, id: string): Promise<PlayInfo | null> {
     const r: string = await this.call('play', flag, id);
+    console.info('[JvmSpider] playerContent flag=' + flag + ' idLen=' + id.length + ' r=' + r.substring(0, Math.min(200, r.length)));
     if (r.length === 0 || r.indexOf('"ok":false') >= 0) return super.playerContent(flag, id);
     try {
       const parsed: Record<string, Object> = JSON.parse(r) as Record<string, Object>;
