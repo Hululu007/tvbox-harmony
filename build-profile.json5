@@ -1,9 +1,24 @@
 {
   "app": {
-    "signingConfigs": [],
+    "signingConfigs": [
+      {
+        "name": "default",
+        "type": "HarmonyOS",
+        "material": {
+          "certpath": "/vol2/1000/DevEco/sign/config/default_tvbox-harmony_LFP8_tJu-GO6lrufLxL3Hb6wrFxV2ZCslsciX8LhnuI=.cer",
+          "keyAlias": "debugKey",
+          "keyPassword": "0000001B0735BD74AF8C8D42728CEC248BACB2779BC2AA7F173CC1CC0A40F23F6EF2A1716C952AC1681FCF",
+          "profile": "/vol2/1000/DevEco/sign/config/default_tvbox-harmony_LFP8_tJu-GO6lrufLxL3Hb6wrFxV2ZCslsciX8LhnuI=.p7b",
+          "signAlg": "SHA256withECDSA",
+          "storeFile": "/vol2/1000/DevEco/sign/config/default_tvbox-harmony_LFP8_tJu-GO6lrufLxL3Hb6wrFxV2ZCslsciX8LhnuI=.p12",
+          "storePassword": "0000001B064AAA74BCA3F075A8E725750B4DC40AE42A0D1020A71C1FD88C537FBE2752F36A7AA3AC1E9909"
+        }
+      }
+    ],
     "products": [
       {
         "name": "default",
+        "signingConfig": "default",
         "compatibleSdkVersion": "26.0.0",
         "targetSdkVersion": "26.0.0",
         "compileSdkVersion": "26.0.0",
