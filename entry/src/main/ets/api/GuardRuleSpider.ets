@@ -348,7 +348,7 @@ export class GuardRuleSpider extends Spider {
       vod.vod_director = pickHtmlField(html, r.detail.director);
       vod.vod_actor = pickHtmlField(html, r.detail.actor);
 
-      const play = parsePlayList(body, r.play);
+      const play = parsePlayList(body, r.play, this.baseUrl);
       if (play.length >= 2) {
         vod.vod_play_from = play[0];
         vod.vod_play_url = play[1];

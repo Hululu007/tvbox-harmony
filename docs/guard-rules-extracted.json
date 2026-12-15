@@ -822,7 +822,7 @@
         }
       },
       "detail": {
-        "url": "/index.php/vod/detail/id/{id}.html",
+        "url": "/voddetail/{id}.html",
         "name": {
           "sel": "h1",
           "attr": "",
@@ -832,15 +832,15 @@
           "prefix": ""
         },
         "pic": {
-          "sel": ".vod-pic",
-          "attr": "data-original|data-src|data-echo|src",
+          "sel": "img[alt]",
+          "attr": "src",
           "pattern": "",
           "group": 1,
           "replace": "",
           "prefix": ""
         },
         "desc": {
-          "sel": ".module-info-introduction-content||.module-info-introduction",
+          "sel": ".detail-desc",
           "attr": "",
           "pattern": "",
           "group": 1,
@@ -856,17 +856,17 @@
           "prefix": ""
         },
         "year": {
-          "sel": "",
+          "sel": ".detail-info",
           "attr": "",
-          "pattern": "",
+          "pattern": "年份：(\\d{4})",
           "group": 1,
           "replace": "",
           "prefix": ""
         },
         "area": {
-          "sel": "",
+          "sel": ".detail-info",
           "attr": "",
-          "pattern": "",
+          "pattern": "地区：([^\\s]+)",
           "group": 1,
           "replace": "",
           "prefix": ""
@@ -880,27 +880,27 @@
           "prefix": ""
         },
         "actor": {
-          "sel": "",
+          "sel": ".detail-info",
           "attr": "",
-          "pattern": "",
+          "pattern": "主演：([^\\s]+)",
           "group": 1,
           "replace": "",
           "prefix": ""
         }
       },
       "play": {
-        "fromItem": ".down-src||.downtab-item||.module-tab-item",
+        "fromItem": ".source-tab-item",
         "fromName": {
           "sel": "",
-          "attr": "data-dropdown-value",
+          "attr": "",
           "pattern": "",
           "group": 1,
           "replace": "",
           "prefix": ""
         },
-        "urlItem": ".down-card||.module-row-one",
+        "urlItem": ".play-btn-item",
         "urlName": {
-          "sel": ".down-card-name||.module-row-title h4",
+          "sel": "",
           "attr": "",
           "pattern": "",
           "group": 1,
@@ -908,7 +908,7 @@
           "prefix": ""
         },
         "urlHref": {
-          "sel": ".down-card-url||.btn-down",
+          "sel": "",
           "attr": "href",
           "pattern": "",
           "group": 1,

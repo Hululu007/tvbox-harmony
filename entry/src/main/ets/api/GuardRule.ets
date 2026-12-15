@@ -480,7 +480,7 @@ export function fillUrl(tpl: string, site: string, id: string, pg: number, wd: s
 }
 
 /** 详情页里的播放列表解析：从 HTML 抽 vod_play_from / vod_play_url */
-export function parsePlayList(html: string, rule: GuardPlayRule): string[] {
+export function parsePlayList(html: string, rule: GuardPlayRule, base?: string): string[] {
   const out: string[] = [];
   if (!html || html.length === 0) return out;
   const root = parseHtml(html);
@@ -495,7 +495,13 @@ export function parsePlayList(html: string, rule: GuardPlayRule): string[] {
   if (rule.urlItem && rule.urlItem.length > 0) {
     for (const n of querySelectorAll(root, rule.urlItem)) {
       const t = pickField(n, rule.urlName);
-      const h = pickField(n, rule.urlHref);
+      let h = pickField(n, rule.urlHref);
+      // 剧集链接常是相对路径（/vodplay/52-2-1.html），播放层不会拼 base，
+      // 这里补全成绝对 URL，否则点播放拿相对路径去嗅探必定失败。
+      if (h.length > 0 && base && base.length > 0 && !h.startsWith('http') && !h.startsWith('//')) {
+        if (h.startsWith('/')) h = base.replace(/\/+$/, '') + h;
+        else h = base.replace(/\/+$/, '') + '/' + h;
+      }
       if (t.length > 0 && h.length > 0) eps.push(t + '$' + h);
     }
   }
