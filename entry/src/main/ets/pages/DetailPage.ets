@@ -232,12 +232,17 @@ struct DetailPage {
         this.currentFlagIndex = 0;
         this.seriesDS.setData(this.getCurrentSeries());
       } else {
+        // 详情拿到了(info 有标题/图)但无播放线路：显示详情，不再自动跳聚合搜索。
+        // 自动跳搜索会让用户以为"点详情变成搜索"，且搜索词固定来自列表页 name。
         if (info) {
           this.vodInfo = info;
           this.seriesDS.setData(this.getCurrentSeries());
+          this.loading = false;
+        } else {
+          // 详情彻底失败(占位/空)：才回退到聚合搜索找可播版本
+          this.loading = false;
+          await this.startAggregateSearch();
         }
-        this.loading = false;
-        await this.startAggregateSearch();
       }
     } catch (e) {
       this.hasError = true;
@@ -868,6 +873,25 @@ struct DetailPage {
           .height(this.getGridHeight())
           .edgeEffect(EdgeEffect.Spring)
           .width('100%')
+          }
+          // 该源无播放线路：不自动跳搜索，在详情内提供手动跨源搜索入口
+          if (this.vodInfo.seriesFlags.length === 0 && !this.aggregateMode) {
+            Column() {
+              Text('该源暂无播放线路')
+                .fontSize(DS.bodyFont(this.breakpoint))
+                .fontColor(Palette.textSecondary(this.isDark))
+                .margin({ top: 24, bottom: 12 })
+              Button('跨源搜索可播版本')
+                .fontSize(DS.bodyFont(this.breakpoint))
+                .fontColor($r('app.color.font_on_brand'))
+                .backgroundColor(Palette.accent())
+                .borderRadius(8)
+                .height(40)
+                .padding({ left: 20, right: 20 })
+                .onClick(() => { this.startAggregateSearch(); })
+            }
+            .width('100%')
+            .padding({ left: DS.hPadding(this.breakpoint), right: DS.hPadding(this.breakpoint) })
           }
           }
           .width('100%')

@@ -1,31 +1,328 @@
 {
-  "generatedAt": "2026-12-15T00:49:11.396Z",
+  "generatedAt": "2026-12-15T00:56:25.074Z",
   "methodology": "FusionTV-KitKat 5层 (L1匹配/L2首页/L3详情/L4起播/L5长播) + 项目ArkTS解析器",
   "results": [
+    {
+      "key": "花卷",
+      "api": "csp_AiNewHuaJuanGuard",
+      "mode": "css",
+      "site": "https://www.hjzhencai.top",
+      "L1": "BUILTIN",
+      "L2": "OK(16)",
+      "L3": "OK",
+      "L4": "NEED_PARSE",
+      "L5": "NEED_DEVICE",
+      "detail": {
+        "name": "非常律师南田南",
+        "pic": "https://p.bfp261211.com/upload/vod/20261019-1/5aaa927f99383c9582e2451e640c02cc.webp",
+        "desc": "患有自闭症谱系障碍的南田南（芦田爱菜 饰），以东大法学院第一名毕业并以榜首通过司法考试，却因社会偏见迟迟无法找到工作。机缘巧合下，她进入业界顶尖的广川·霍华德律师事务所，成为一名新人律师。虽然不擅长理解他人情绪和人际沟通，也常因突发状况而不知所措，但她凭借对法律的热爱和超群的记忆力，与伙伴们一起解决各种复杂案件。随着事业展开，恋爱、友情以及家族秘密也接踵而至，让她不断面对成长与自我认同的课题。 本剧改编自韩剧《非常律师禹英禑》。",
+        "playFrom": "BAIDU$$$KUAKE",
+        "episodes": 3
+      }
+    },
+    {
+      "key": "玩偶",
+      "api": "csp_AiNewWoggGuard",
+      "mode": "css",
+      "site": "https://www.wogg.net",
+      "L1": "BUILTIN",
+      "L2": "OK(255)",
+      "L3": "OK",
+      "L4": "NEED_PARSE",
+      "L5": "NEED_DEVICE",
+      "detail": {
+        "name": "警是个大佬",
+        "pic": "https://gimg0.baidu.com/gimg/app=2001&n=0&g=0n&fmt=jpeg&src=p.bfp261211.com/upload/pub2-media/upload/vod/20261215-1/aafd6cc42430fd10cdbf03aa01b1881e.webp",
+        "desc": "社團大佬高天遭伏擊重傷昏迷，靈魂意外附身於交通警許家佑。家佑輾轉成為臥底潛入社團，黑白雙雄為調查高天遇襲秘密、保護高天之女高方廷而合作，未料方廷對家佑萌生愛意……高天本望兒子高方杰接任話事人，方杰卻圖謀弒父並嫁禍家佑，方廷為穩住社團、挽救家人，被迫入局周旋。隨着母親離世的真相浮面，方廷似被仇恨侵蝕， [展开全部] 社團大佬高天遭伏擊重傷昏迷，靈魂意外附身於交通警許家【玩偶哥哥】。家佑輾轉成為臥底潛入社團，黑白雙雄為調查高天遇襲秘密、保護高天之女高方廷而合作，未料方廷對家佑萌生愛意……高天本望兒子高方杰接任話事人，方杰卻圖謀弒父並嫁禍家佑，方廷為穩住社團、挽救家人，被迫入局周旋。隨着母親離世的真相浮面，方廷似被仇恨侵蝕，逐步走向黑暗深淵。高天決心聯同家佑撥亂反正，要阻止真兇作惡，對方廷展開救贖，縱耗盡能量也在所不惜…… [收起部分]",
+        "playFrom": "线路1",
+        "episodes": 1
+      }
+    },
+    {
+      "key": "AiNewHuBan",
+      "api": "csp_AiNewHuBanGuard",
+      "mode": "css",
+      "site": "http://103.40.14.172:16968",
+      "L1": "BUILTIN",
+      "L2": "OK(208)",
+      "L3": "OK",
+      "L4": "NEED_PARSE",
+      "L5": "NEED_DEVICE",
+      "detail": {
+        "name": "渡尘渊",
+        "pic": "https://xinlangtupian.com/cover/0097d9f20753f2e606a36c45693562b2.jpg",
+        "desc": "",
+        "playFrom": "百度 1$$$夸克网盘 1",
+        "episodes": 2
+      }
+    },
+    {
+      "key": "AiNewKuaiYing",
+      "api": "csp_AiNewKuaiYingGuard",
+      "mode": "css",
+      "site": "http://38.76.197.172:12521",
+      "L1": "BUILTIN",
+      "L2": "OK(208)",
+      "L3": "OK",
+      "L4": "NO_EPISODES",
+      "L5": "NEED_DEVICE",
+      "detail": {
+        "name": "重生七零，宠妻打脸两不误",
+        "pic": "https://xinlangtupian.com/cover/bc13c787dc9491fa2829a6265e28688a.jpg",
+        "desc": "",
+        "playFrom": "",
+        "episodes": 0
+      }
+    },
+    {
+      "key": "AiNewMuOu",
+      "api": "csp_AiNewMuOuGuard",
+      "mode": "css",
+      "site": "http://123.666291.xyz",
+      "L1": "BUILTIN",
+      "L2": "OK(229)",
+      "L3": "OK",
+      "L4": "NO_EPISODES",
+      "L5": "NEED_DEVICE",
+      "detail": {
+        "name": "吞噬星空",
+        "pic": "https://pic3.yzzyimg.online/upload/vod/2022-04-13/16498245015.jpg",
+        "desc": "",
+        "playFrom": "",
+        "episodes": 0
+      }
+    },
     {
       "key": "AiNewPianKu",
       "api": "csp_AiNewPianKuGuard",
       "mode": "css",
       "site": "https://4k01.pianku.online",
       "L1": "BUILTIN",
-      "L2": "OK(65)",
+      "L2": "HTTP_0",
+      "L3": "SKIP",
+      "L4": "SKIP",
+      "L5": "NEED_DEVICE",
+      "detail": {}
+    },
+    {
+      "key": "AiNewWoNiu4K",
+      "api": "csp_AiNewWoNiu4KGuard",
+      "mode": "css",
+      "site": "https://wn4k.com",
+      "L1": "BUILTIN",
+      "L2": "OK(5)",
+      "L3": "NO_NAME",
+      "L4": "NO_EPISODES",
+      "L5": "NEED_DEVICE",
+      "detail": {
+        "name": "",
+        "pic": "",
+        "desc": "",
+        "playFrom": "",
+        "episodes": 0
+      }
+    },
+    {
+      "key": "AiNewZhiNan4K",
+      "api": "csp_AiNewZhiNan4KGuard",
+      "mode": "css",
+      "site": "https://4kzn.com",
+      "L1": "BUILTIN",
+      "L2": "OK(76)",
       "L3": "OK",
+      "L4": "NO_EPISODES",
+      "L5": "NEED_DEVICE",
+      "detail": {
+        "name": "德州午夜 第二季",
+        "pic": "https://img.alicdn.com/imgextra/i4/2355688876/O1CN01tAMP1v2FRGaWztJ2i_!!2355688876.png",
+        "desc": "",
+        "playFrom": "",
+        "episodes": 0
+      }
+    },
+    {
+      "key": "AnimeAiMoDu",
+      "api": "csp_AnimeAiMoDuGuard",
+      "mode": "json",
+      "site": "https://www.mdzyapi.com",
+      "L1": "BUILTIN",
+      "L2": "OK(3)",
+      "L3": "NO_NAME",
       "L4": "NEED_PARSE",
       "L5": "NEED_DEVICE",
       "detail": {
-        "name": "什么意思夫妇 2026年10月01日上映",
-        "pic": "https://img1.wsyzy.org/upload/vod/20261012-1/d6186dc09dd195302ad05fa83484424e.jpg",
-        "desc": "剧情简介 同在一个屋檐下，日子却过得没滋没味。沈默（小沈阳 饰）和尤天意（沈春阳 饰）这对老夫老妻，究竟是怎么硬生生把N年婚姻，熬成了“对抗路”上的极限拉扯？！！！ 章盖了！表填了！离婚申请递交了！曾经的感情耗成了寡淡的白开水，沟通基本靠吼，相处不得不苟，一把同花顺眼看要打成稀巴烂，不如痛痛快快各自清闲。 前脚刚要潇洒转头，谁料后脚一场奇葩意外猝不及防地兜头砸下，硬生生把两人又给原地“焊死”！ 乏善可陈的日子突然脱了轨，啼笑皆非的状况接踵而来，两人被迫在这场荒诞闹剧中重新审视彼此，也再次爆发出那句经典的灵魂拷问：“你到底什么意思？”“我没什么意思！”——这场离谱的遭遇，究竟能不能让这段婚姻焕发出点儿新“意思”……",
-        "playFrom": "备用线路$$$腾讯$$$奇异$$$优酷$$$B站",
-        "episodes": 6
+        "name": "",
+        "pic": ""
       }
+    },
+    {
+      "key": "MusicAiQingTing",
+      "api": "csp_MusicAiQingTingGuard",
+      "mode": "css",
+      "site": "https://www.qtfm.cn",
+      "L1": "BUILTIN",
+      "L2": "OK(15)",
+      "L3": "NO_NAME",
+      "L4": "NO_EPISODES",
+      "L5": "NEED_DEVICE",
+      "detail": {
+        "name": "",
+        "pic": "http://sss.qtfm.cn/www/icon/play-lg-pc.png",
+        "desc": "",
+        "playFrom": "",
+        "episodes": 0
+      }
+    },
+    {
+      "key": "SportAiKanqiu",
+      "api": "csp_SportAiKanqiuGuard",
+      "mode": "css",
+      "site": "http://www.88kanqiu.us",
+      "L1": "BUILTIN",
+      "L2": "OK(60)",
+      "L3": "NO_NAME",
+      "L4": "NO_EPISODES",
+      "L5": "NEED_DEVICE",
+      "detail": {
+        "name": "",
+        "pic": "",
+        "desc": "",
+        "playFrom": "",
+        "episodes": 0
+      }
+    },
+    {
+      "key": "WexAiIkanBot",
+      "api": "csp_WexAiIkanBotGuard",
+      "mode": "css",
+      "site": "https://ikanbot.eu.org",
+      "L1": "BUILTIN",
+      "L2": "OK(24)",
+      "L3": "OK",
+      "L4": "NO_EPISODES",
+      "L5": "NEED_DEVICE",
+      "detail": {
+        "name": "泥面人",
+        "pic": "",
+        "desc": "",
+        "playFrom": "",
+        "episodes": 0
+      }
+    },
+    {
+      "key": "Hanquan",
+      "api": "csp_HanquanGuard",
+      "mode": "css",
+      "site": "https://www.jennyhow.com",
+      "L1": "BUILTIN",
+      "L2": "OK(60)",
+      "L3": "NO_URL",
+      "L4": "SKIP",
+      "L5": "NEED_DEVICE",
+      "detail": {}
+    },
+    {
+      "key": "SixV",
+      "api": "csp_SixVGuard",
+      "mode": "css",
+      "site": "https://www.xb6v.com",
+      "L1": "BUILTIN",
+      "L2": "OK(18)",
+      "L3": "NO_URL",
+      "L4": "SKIP",
+      "L5": "NEED_DEVICE",
+      "detail": {}
+    },
+    {
+      "key": "4KZhinan",
+      "api": "csp_4KZhinan",
+      "mode": "css",
+      "site": "https://4kzn.com",
+      "L1": "BUILTIN",
+      "L2": "OK(76)",
+      "L3": "NO_URL",
+      "L4": "SKIP",
+      "L5": "NEED_DEVICE",
+      "detail": {}
+    },
+    {
+      "key": "New6v",
+      "api": "csp_New6v",
+      "mode": "css",
+      "site": "https://www.xb6v.com",
+      "L1": "BUILTIN",
+      "L2": "OK(18)",
+      "L3": "NO_URL",
+      "L4": "SKIP",
+      "L5": "NEED_DEVICE",
+      "detail": {}
+    },
+    {
+      "key": "WebMuTeFun",
+      "api": "csp_WebMuTeFun",
+      "mode": "css",
+      "site": "https://www.mutefun.tv",
+      "L1": "BUILTIN",
+      "L2": "OK(12)",
+      "L3": "NO_URL",
+      "L4": "SKIP",
+      "L5": "NEED_DEVICE",
+      "detail": {}
+    },
+    {
+      "key": "SixV",
+      "api": "csp_SixV",
+      "mode": "css",
+      "site": "http://www.xb6v.com",
+      "L1": "BUILTIN",
+      "L2": "OK(18)",
+      "L3": "NO_URL",
+      "L4": "SKIP",
+      "L5": "NEED_DEVICE",
+      "detail": {}
+    },
+    {
+      "key": "MusicAiKuWoa",
+      "api": "csp_MusicAiKuWoaGuard",
+      "mode": "json",
+      "site": "http://wapi.kuwo.cn",
+      "L1": "BUILTIN",
+      "L2": "EMPTY",
+      "L3": "SKIP",
+      "L4": "SKIP",
+      "L5": "NEED_DEVICE",
+      "detail": {}
+    },
+    {
+      "key": "SportAiKanQiuTong",
+      "api": "csp_SportAiKanQiuTongGuard",
+      "mode": "json",
+      "site": "https://aapi20.xbncs.com",
+      "L1": "BUILTIN",
+      "L2": "EMPTY",
+      "L3": "SKIP",
+      "L4": "SKIP",
+      "L5": "NEED_DEVICE",
+      "detail": {}
+    },
+    {
+      "key": "AiNewDuoDuo",
+      "api": "csp_AiNewDuoDuoGuard",
+      "mode": "css",
+      "site": "https://tv.yydsys.top",
+      "L1": "BUILTIN",
+      "L2": "EMPTY",
+      "L3": "SKIP",
+      "L4": "SKIP",
+      "L5": "NEED_DEVICE",
+      "detail": {}
     }
   ],
   "summary": {
-    "rules": 1,
-    "l2ok": 1,
-    "l3ok": 1,
+    "rules": 21,
+    "l2ok": 17,
+    "l3ok": 7,
     "l4Likely": 0,
-    "l4NeedParse": 1
+    "l4NeedParse": 4
   }
 }

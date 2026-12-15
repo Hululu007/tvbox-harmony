@@ -202,26 +202,26 @@
         }
       },
       "play": {
-        "fromItem": ".down-src||.downtab-item||.module-tab-item",
+        "fromItem": ".downtab-item",
         "fromName": {
           "sel": "",
-          "attr": "data-dropdown-value",
-          "pattern": "",
-          "group": 1,
-          "replace": "",
-          "prefix": ""
-        },
-        "urlItem": ".down-card||.module-row-one",
-        "urlName": {
-          "sel": ".down-card-name||.module-row-title h4",
           "attr": "",
           "pattern": "",
           "group": 1,
           "replace": "",
           "prefix": ""
         },
+        "urlItem": ".module-downlist a.btn-down",
+        "urlName": {
+          "sel": "",
+          "attr": "title",
+          "pattern": "",
+          "group": 1,
+          "replace": "",
+          "prefix": ""
+        },
         "urlHref": {
-          "sel": ".down-card-url||.btn-down",
+          "sel": "",
           "attr": "href",
           "pattern": "",
           "group": 1,
