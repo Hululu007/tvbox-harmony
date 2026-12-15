@@ -50,16 +50,72 @@ function assetAlias(kind: PanKind): Uint8Array {
   return util.TextEncoder.create().encodeInto('pan_cred_' + kind);
 }
 
-/** 从 AssetStoreKit 读一条凭证（不存在返回空凭证） */
-async function readAsset(kind: PanKind): Promise<PanCredential> {
+/** AssetStoreKit 单条 SECRET 上限 1024 字节，大 Cookie 必须分块存 */
+function chunkAlias(kind: PanKind, index: number): Uint8Array {
+  return util.TextEncoder.create().encodeInto('pan_cred_' + kind + '_' + index);
+}
+
+const CHUNK_SIZE: number = 900;
+const MAX_CHUNKS: number = 24;
+
+async function writeOne(alias: Uint8Array, secret: Uint8Array): Promise<boolean> {
+  const queryMap: asset.AssetMap = new Map();
+  queryMap.set(asset.Tag.ALIAS, alias);
+  const updateMap: asset.AssetMap = new Map();
+  updateMap.set(asset.Tag.SECRET, secret);
+  // update 的 query 只能带 ALIAS；SECRET 只能出现在 attributesToUpdate
   try {
-    const q: asset.AssetMap = new Map();
-    q.set(asset.Tag.ALIAS, assetAlias(kind));
+    await asset.update(queryMap, updateMap);
+    return true;
+  } catch (_eUpdate) {
+    const addMap: asset.AssetMap = new Map();
+    addMap.set(asset.Tag.ALIAS, alias);
+    addMap.set(asset.Tag.SECRET, secret);
+    try { await asset.add(addMap); return true; } catch (_eAdd) { return false; }
+  }
+}
+
+async function readOne(alias: Uint8Array): Promise<Uint8Array | null> {
+  const q: asset.AssetMap = new Map();
+  q.set(asset.Tag.ALIAS, alias);
+  try {
     const found: Array<asset.AssetMap> = await asset.query(q);
-    if (found.length === 0) return emptyCredential(kind);
+    if (found.length === 0) return null;
     const secret = found[0].get(asset.Tag.SECRET);
-    if (secret === undefined || !(secret instanceof Uint8Array)) return emptyCredential(kind);
-    const raw: string = util.TextDecoder.create('utf-8').decodeToString(secret);
+    if (secret === undefined || !(secret instanceof Uint8Array)) return null;
+    return secret;
+  } catch (_e) { return null; }
+}
+
+async function removeOne(alias: Uint8Array): Promise<void> {
+  const q: asset.AssetMap = new Map();
+  q.set(asset.Tag.ALIAS, alias);
+  try { await asset.remove(q); } catch (_e) {}
+}
+
+/** 从 AssetStoreKit 读一条凭证（不存在返回空凭证）；兼容老的单条格式 */
+async function readAsset(kind: PanKind): Promise<PanCredential> {
+  const chunks: Uint8Array[] = [];
+  for (let i: number = 0; i < MAX_CHUNKS; i++) {
+    const part: Uint8Array | null = await readOne(chunkAlias(kind, i));
+    if (part === null) break;
+    chunks.push(part);
+  }
+  let raw: string = '';
+  if (chunks.length > 0) {
+    let total: number = 0;
+    for (const c of chunks) total += c.length;
+    const all: Uint8Array = new Uint8Array(total);
+    let off: number = 0;
+    for (const c of chunks) { all.set(c, off); off += c.length; }
+    raw = util.TextDecoder.create('utf-8').decodeToString(all);
+  } else {
+    // 迁移：老版本把整包 JSON 存在单条 asset 里
+    const legacy: Uint8Array | null = await readOne(assetAlias(kind));
+    if (legacy !== null) raw = util.TextDecoder.create('utf-8').decodeToString(legacy);
+  }
+  if (raw.length === 0) return emptyCredential(kind);
+  try {
     const obj = JSON.parse(raw) as Record<string, Object>;
     const cred: PanCredential = emptyCredential(kind);
     if (obj['token'] !== undefined) cred.token = String(obj['token']);
@@ -70,12 +126,10 @@ async function readAsset(kind: PanKind): Promise<PanCredential> {
     if (obj['extra'] !== undefined) cred.extra = String(obj['extra']);
     if (obj['updatedAt'] !== undefined) cred.updatedAt = Number(obj['updatedAt']);
     return cred;
-  } catch (_e) {
-    return emptyCredential(kind);
-  }
+  } catch (_e) { return emptyCredential(kind); }
 }
 
-/** 写一条凭证到 AssetStoreKit；已存在则 update，否则 add */
+/** 写一条凭证到 AssetStoreKit，超大 Cookie 自动分块 */
 async function writeAsset(cred: PanCredential): Promise<boolean> {
   try {
     const payload: Record<string, Object> = {
@@ -87,27 +141,18 @@ async function writeAsset(cred: PanCredential): Promise<boolean> {
       'extra': cred.extra,
       'updatedAt': cred.updatedAt
     };
-    const secret: Uint8Array = util.TextEncoder.create().encodeInto(JSON.stringify(payload));
-    const queryMap: asset.AssetMap = new Map();
-    queryMap.set(asset.Tag.ALIAS, assetAlias(cred.kind));
-    const updateMap: asset.AssetMap = new Map();
-    updateMap.set(asset.Tag.SECRET, secret);
-    // update 的 query 只能带 ALIAS 等查询标签，SECRET 只能出现在 attributesToUpdate。
-    // 之前把 attrs（含 SECRET）同时传给 query 和 update，直接被 Asset 服务拒绝：
-    // Unsupported tag[asset.Tag.SECRET] for the function。
-    try {
-      await asset.update(queryMap, updateMap);
-      return true;
-    } catch (_eUpdate) {
-      // 不存在则 add；add 只传 ALIAS + SECRET，避免多余标签导致 Invalid array length
-      const addMap: asset.AssetMap = new Map();
-      addMap.set(asset.Tag.ALIAS, assetAlias(cred.kind));
-      addMap.set(asset.Tag.SECRET, secret);
-      try { await asset.add(addMap); return true; } catch (_eAdd) { return false; }
+    const raw: Uint8Array = util.TextEncoder.create().encodeInto(JSON.stringify(payload));
+    const count: number = Math.max(1, Math.ceil(raw.length / CHUNK_SIZE));
+    if (count > MAX_CHUNKS) return false;
+    for (let i: number = 0; i < count; i++) {
+      const part: Uint8Array = raw.slice(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE);
+      if (!(await writeOne(chunkAlias(cred.kind, i), part))) return false;
     }
-  } catch (_e) {
-    return false;
-  }
+    // 清掉旧数据：多余的块 + 老版本单条 asset
+    for (let i: number = count; i < MAX_CHUNKS; i++) await removeOne(chunkAlias(cred.kind, i));
+    await removeOne(assetAlias(cred.kind));
+    return true;
+  } catch (_e) { return false; }
 }
 
 export class PanConfig {
@@ -194,11 +239,8 @@ export class PanConfig {
 
   /** 清空指定网盘凭证 */
   static async clear(kind: PanKind): Promise<boolean> {
-    try {
-      const q: asset.AssetMap = new Map();
-      q.set(asset.Tag.ALIAS, assetAlias(kind));
-      await asset.remove(q);
-    } catch (_e) {}
+    for (let i: number = 0; i < MAX_CHUNKS; i++) await removeOne(chunkAlias(kind, i));
+    await removeOne(assetAlias(kind));
     credCache.delete(kind);
     await PreferencesUtil.delete(PREF_KEY_PREFIX + kind);  // 顺手抹掉老版本可能残留的明文
     return true;

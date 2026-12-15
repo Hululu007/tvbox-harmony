@@ -172,7 +172,7 @@ struct PanConfigPage {
     cred.ua = this.ali.ua.trim();
     cred.accessToken = '';
     cred.accessExpireAt = 0;
-    await PanConfig.set(cred);
+    if (!(await PanConfig.set(cred))) { this.toast('阿里云盘凭证保存失败（存储写入失败）'); return; }
     this.ali = cred;
     let suffix: string = '';
     if (this.sourceAli === 'app' && cred.token.length > 0) {
@@ -187,7 +187,7 @@ struct PanConfigPage {
     const src: PanCredential = this.getStateByKind(kind);
     cred.cookie = src.cookie.trim();
     cred.ua = src.ua.trim();
-    await PanConfig.set(cred);
+    if (!(await PanConfig.set(cred))) { this.toast('保存失败（存储写入失败，请缩短 Cookie 后重试）'); return; }
     this.setStateByKind(kind, cred);
     let suffix: string = '';
     if (this.getSourceByKind(kind) === 'app' && cred.cookie.length > 0) {
