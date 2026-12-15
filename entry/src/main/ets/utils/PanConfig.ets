@@ -94,31 +94,16 @@ async function removeOne(alias: Uint8Array): Promise<void> {
   try { await asset.remove(q); } catch (_e) {}
 }
 
-/** 从 AssetStoreKit 读一条凭证（不存在返回空凭证）；兼容老的单条格式 */
+const PREF_CRED_PREFIX: string = 'pan_cred_v2_';
+
+/**
+ * 凭证存储：直接用 Preferences（应用私有目录）落盘。
+ * 之前用 AssetStoreKit 分块，在这台设备的 WebView 环境里写完重启读不回来，
+ * 而且 SECRET 有 1024 字节上限，大 Cookie 需要分块，链路太脆。
+ * 应用私有目录明文存储用户已确认可接受；界面依然打码显示。
+ */
 async function readAsset(kind: PanKind): Promise<PanCredential> {
-  const chunks: Uint8Array[] = [];
-  const countPref: string = await PreferencesUtil.get(PREF_CHUNKS_PREFIX + kind, '0');
-  const count: number = Number(countPref);
-  if (count > 0) {
-    for (let i: number = 0; i < count && i < MAX_CHUNKS; i++) {
-      const part: Uint8Array | null = await readOne(chunkAlias(kind, i));
-      if (part === null) break;
-      chunks.push(part);
-    }
-  }
-  let raw: string = '';
-  if (chunks.length > 0) {
-    let total: number = 0;
-    for (const c of chunks) total += c.length;
-    const all: Uint8Array = new Uint8Array(total);
-    let off: number = 0;
-    for (const c of chunks) { all.set(c, off); off += c.length; }
-    raw = util.TextDecoder.create('utf-8').decodeToString(all);
-  } else {
-    // 迁移：老版本把整包 JSON 存在单条 asset 里
-    const legacy: Uint8Array | null = await readOne(assetAlias(kind));
-    if (legacy !== null) raw = util.TextDecoder.create('utf-8').decodeToString(legacy);
-  }
+  const raw: string = await PreferencesUtil.get(PREF_CRED_PREFIX + kind, '');
   if (raw.length === 0) return emptyCredential(kind);
   try {
     const obj = JSON.parse(raw) as Record<string, Object>;
@@ -134,31 +119,25 @@ async function readAsset(kind: PanKind): Promise<PanCredential> {
   } catch (_e) { return emptyCredential(kind); }
 }
 
-/** 写一条凭证到 AssetStoreKit，超大 Cookie 自动分块 */
 async function writeAsset(cred: PanCredential): Promise<boolean> {
-  try {
-    const payload: Record<string, Object> = {
-      'token': cred.token,
-      'cookie': cred.cookie,
-      'accessToken': cred.accessToken,
-      'accessExpireAt': cred.accessExpireAt,
-      'ua': cred.ua,
-      'extra': cred.extra,
-      'updatedAt': cred.updatedAt
-    };
-    const raw: Uint8Array = util.TextEncoder.create().encodeInto(JSON.stringify(payload));
-    const count: number = Math.max(1, Math.ceil(raw.length / CHUNK_SIZE));
-    if (count > MAX_CHUNKS) return false;
-    for (let i: number = 0; i < count; i++) {
-      const part: Uint8Array = raw.slice(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE);
-      if (!(await writeOne(chunkAlias(cred.kind, i), part))) return false;
-    }
-    // 清掉旧数据：多余的块 + 老版本单条 asset
-    for (let i: number = count; i < MAX_CHUNKS; i++) await removeOne(chunkAlias(cred.kind, i));
-    await removeOne(assetAlias(cred.kind));
-    await PreferencesUtil.put(PREF_CHUNKS_PREFIX + cred.kind, String(count));
-    return true;
-  } catch (_e) { return false; }
+  const payload: Record<string, Object> = {
+    'token': cred.token,
+    'cookie': cred.cookie,
+    'accessToken': cred.accessToken,
+    'accessExpireAt': cred.accessExpireAt,
+    'ua': cred.ua,
+    'extra': cred.extra,
+    'updatedAt': cred.updatedAt
+  };
+  return await PreferencesUtil.put(PREF_CRED_PREFIX + cred.kind, JSON.stringify(payload));
+}
+
+async function removeCredential(kind: PanKind): Promise<void> {
+  await PreferencesUtil.delete(PREF_CRED_PREFIX + kind);
+  // 顺手清掉老版本 Asset 分块残留，避免以后再被迁移逻辑读到
+  for (let i: number = 0; i < MAX_CHUNKS; i++) await removeOne(chunkAlias(kind, i));
+  await removeOne(assetAlias(kind));
+  await PreferencesUtil.delete(PREF_CHUNKS_PREFIX + kind);
 }
 
 export class PanConfig {
@@ -245,11 +224,7 @@ export class PanConfig {
 
   /** 清空指定网盘凭证 */
   static async clear(kind: PanKind): Promise<boolean> {
-    const countPref: string = await PreferencesUtil.get(PREF_CHUNKS_PREFIX + kind, '0');
-    const count: number = Number(countPref) > 0 ? Number(countPref) : MAX_CHUNKS;
-    for (let i: number = 0; i < count; i++) await removeOne(chunkAlias(kind, i));
-    await removeOne(assetAlias(kind));
-    await PreferencesUtil.delete(PREF_CHUNKS_PREFIX + kind);
+    await removeCredential(kind);
     credCache.delete(kind);
     await PreferencesUtil.delete(PREF_KEY_PREFIX + kind);  // 顺手抹掉老版本可能残留的明文
     return true;
