@@ -54,10 +54,10 @@ struct JvmTestPage {
     return lines.join('\n');
   }
 
-  private runTest() {
+  private runTest(useInterpreter: number) {
     try {
-      this.result = this.probePaths() + '\n\n启动 JVM...';
-      const r1: string = jvm.jreStart(this.jreHome, this.jreDataHome, this.classPath, this.context.bundleCodeDir);
+      this.result = this.probePaths() + '\n\n启动 JVM' + (useInterpreter ? '(-Xint)' : '') + '...';
+      const r1: string = jvm.jreStart(this.jreHome, this.jreDataHome, this.classPath, this.context.bundleCodeDir, useInterpreter);
       this.result += '\njreStart: ' + r1;
       if (!r1.includes('"ok":true')) return;
       // 花卷 home（真机验证：应返回 6 分类 JSON）
@@ -77,9 +77,13 @@ struct JvmTestPage {
       Text('侧载专用 · 验证内嵌 JVM 能否跑 TVBox spider')
         .fontSize(13).fontColor('#888').margin({ bottom: 20 })
 
-      Button('① 启动 JVM + 跑花卷 home')
+      Button('① 启动 JVM + 跑花卷 home (JIT)')
         .width('100%').height(44).margin({ bottom: 12 })
-        .onClick(() => this.runTest())
+        .onClick(() => this.runTest(0))
+
+      Button('② 纯解释模式 -Xint (绕开JIT权限)')
+        .width('100%').height(44).margin({ bottom: 12 })
+        .onClick(() => this.runTest(1))
 
       Scroll() {
         Text(this.result)

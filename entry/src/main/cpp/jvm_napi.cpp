@@ -61,17 +61,14 @@ napi_value napiRet(napi_env env, const std::string &s) {
 }
 
 /**
- * jreStart(jreSoHome, jreDataHome, classPath, bundleCodeDir) —— 创建 JVM。
- * jreSoHome: resfile/jre（modules/conf）
- * jreDataHome: resfile/jre
- * classPath: SpiderRunner + stub + spider jar
- * bundleCodeDir: context.bundleCodeDir，用于探测 libs/<abi>/ 真实位置
+ * jreStart(jreSoHome, jreDataHome, classPath, bundleCodeDir, useInterpreter)
+ * useInterpreter: 1=加 -Xint 纯解释（绕开 JIT mmap 权限），0=默认 JIT
  */
 napi_value JreStart(napi_env env, napi_callback_info info) {
-    size_t argc = 4;
-    napi_value args[4];
+    size_t argc = 5;
+    napi_value args[5];
     napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
-    if (argc < 4) return napiRet(env, err("jreStart needs 4 args"));
+    if (argc < 4) return napiRet(env, err("jreStart needs 4-5 args"));
 
     // 取字符串参数
     auto getStr = [&](napi_value v) -> std::string {
@@ -85,6 +82,8 @@ napi_value JreStart(napi_env env, napi_callback_info info) {
     g_jreDataHome = getStr(args[1]);
     g_classPath = getStr(args[2]);
     std::string bundleCodeDir = getStr(args[3]);
+    int useInterpreter = 0;
+    if (argc >= 5) napi_get_value_int32(env, args[4], &useInterpreter);
 
     std::string ret;
     if (g_jvm != nullptr) {
@@ -126,15 +125,18 @@ napi_value JreStart(napi_env env, napi_callback_info info) {
                 // java.home 指向 resfile/jre（有 modules/conf），libjvm.so 从 libs/jre dlopen
                 std::string homeOpt = "-Djava.home=" + g_jreDataHome;
                 std::string cpOpt = "-Djava.class.path=" + g_classPath;
+                // -Xint 纯解释：AMCL 补丁版 HotSpot 无 JIT 权限时回退解释器可启动（jadx 的 BiSheng JDK 不行）
+                std::string xint = "-Xint";
                 JavaVMOption opts[] = {
                     const_cast<char *>(homeOpt.c_str()),
                     const_cast<char *>(cpOpt.c_str()),
                     const_cast<char *>("-Xverify:none"),
                     const_cast<char *>("-Djava.awt.headless=true"),
+                    const_cast<char *>(xint.c_str()),
                 };
                 JavaVMInitArgs vmArgs{};
                 vmArgs.version = JNI_VERSION_1_8;
-                vmArgs.nOptions = 4;
+                vmArgs.nOptions = useInterpreter ? 5 : 4;
                 vmArgs.options = opts;
                 vmArgs.ignoreUnrecognized = JNI_TRUE;
                 // 装信号处理器 + 崩溃防护：SIGSEGV/SIGABRT 不再是白屏闪退
