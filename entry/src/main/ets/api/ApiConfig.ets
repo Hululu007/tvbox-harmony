@@ -33,6 +33,8 @@ const PREF_KEY_CONFIG_JSON = 'config_json';
 const PREF_KEY_DEFAULT_PARSE = 'default_parse';
 const PREF_KEY_LIVE_API_URL = 'live_api_url';
 const PREF_KEY_HOME_API = 'home_api';
+// 用户是否手动选择过首页源：检测自动设的最快源不应覆盖用户手选。
+const PREF_KEY_HOME_API_USER_PICKED = 'home_api_user_picked';
 const PREF_KEY_FILTER_NONVIDEO = 'filter_nonvideo';
 const PREF_KEY_SOURCE_FILTER_KEYWORDS = 'source_filter_keywords';
 const PREF_KEY_HIDE_EMPTY_SOURCES = 'hide_empty_sources';
@@ -85,6 +87,8 @@ export class ApiConfig {
   private sourceBeanList: Map<string, SourceBean> = new Map();
   private sourceKeyList: string[] = [];
   private homeSourceKey: string = '';
+  // 用户是否手动选过源（true=检测自动设置不再覆盖）
+  private homeSourceUserPicked: boolean = false;
   private spiders: Map<string, Spider> = new Map();
   private jsSpiders: Map<string, JsSpider> = new Map();
   private configLoaded: boolean = false;
@@ -123,6 +127,12 @@ export class ApiConfig {
       return true;
     }
     if (api.endsWith('.js') || api.includes('.js?')) {
+      return true;
+    }
+    // Guard/内嵌 JVM 源（如 csp_AiNewHuaJuanGuard）：api 是类名而非 URL，
+    // 但它们是可用源。不认的话用户选了这类源后，重启 parseConfig 会因
+    // isUsableSource(savedBean)=false 把默认源重置掉，记不住用户选择。
+    if (api.startsWith('csp_')) {
       return true;
     }
     return false;
@@ -580,6 +590,7 @@ export class ApiConfig {
     // 设置首页
     if (this.sourceKeyList.length > 0) {
       const savedKey = PreferencesUtil.getSync(PREF_KEY_HOME_API, '');
+      this.homeSourceUserPicked = PreferencesUtil.getBoolSync(PREF_KEY_HOME_API_USER_PICKED, false);
       const savedBean = savedKey.length > 0 ? this.sourceBeanList.get(savedKey) : null;
       let usableCount = 0;
       for (const sk of this.sourceKeyList) {
@@ -1057,11 +1068,24 @@ export class ApiConfig {
     return this.homeSourceKey;
   }
 
-  async setHomeSource(key: string): Promise<void> {
+  /**
+   * 设置首页源。picked=true 表示用户手动选择（记住并阻止检测自动覆盖）；
+   * picked=false 表示检测/初始化自动设置。
+   */
+  async setHomeSource(key: string, picked: boolean = true): Promise<void> {
     if (this.sourceBeanList.has(key)) {
       this.homeSourceKey = key;
       await PreferencesUtil.put(PREF_KEY_HOME_API, key);
+      if (picked) {
+        this.homeSourceUserPicked = true;
+        await PreferencesUtil.putBool(PREF_KEY_HOME_API_USER_PICKED, true);
+      }
     }
+  }
+
+  /** 用户是否手动选择过首页源 */
+  isHomeSourceUserPicked(): boolean {
+    return this.homeSourceUserPicked;
   }
 
   getSpider(key: string): Spider {

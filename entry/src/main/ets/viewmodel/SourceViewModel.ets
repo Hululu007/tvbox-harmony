@@ -346,7 +346,10 @@ export class SourceViewModel {
   private static pendingPlayPromise: Promise<PlayInfo | null> | null = null;
 
   static prefetchPlayContent(sourceKey: string, flag: string, id: string): void {
-    SourceViewModel.pendingPlayPromise = SourceViewModel.getPlayContent(sourceKey, flag, id);
+    // 必须挂 catch：预取的 Promise 若用户没进播放页就没人 await，
+    // reject 会变成 unhandled rejection，在 WebView/CEF 里可能直接崩 app。
+    SourceViewModel.pendingPlayPromise = SourceViewModel.getPlayContent(sourceKey, flag, id)
+      .catch((): PlayInfo | null => null);
   }
 
   static async getPlayContentWithPrefetch(

@@ -1614,6 +1614,18 @@ struct SettingsPage {
    * 的状态跳变，且两批结果互相覆盖 emptySourceKeys，用户体感就是"没生效"。
    */
   private async scanAllSources(): Promise<void> {
+    // 整轮检测最外层兜底：任何未预期异常都只结束检测，绝不让 app 崩溃。
+    try {
+      return await this.scanAllSourcesInner();
+    } catch (e) {
+      this.statusBusy = false;
+      this.statusStage = '检测异常，已跳过';
+      hilog.error(0x0001, 'YSC', 'scanAllSources fatal: %{public}s', String(e));
+      try { promptAction.showToast({ message: '检测出现异常，已跳过' } as ToastOptions); } catch (_e) {}
+    }
+  }
+
+  private async scanAllSourcesInner(): Promise<void> {
     if (this.statusBusy) { return; }
     this.statusBusy = true;
     this.statusDone = 0;
@@ -1659,6 +1671,8 @@ struct SettingsPage {
     const count: number = Math.min(CONCURRENCY, keys.length);
     // 记录正确的源：成功的 key 与失败的 key 分开统计
     const okKeys: string[] = [];
+    // 源 -> 首页检测耗时(ms)，用于检测完成后挑最快的设为默认源。
+    const sourceCostMs: Map<string, number> = new Map<string, number>();
     const badKeys: string[] = [];
     // 明确死站（HTTP 4xx / DNS 失败 / 连接拒绝）——与「超时」区分：
     // 网络整体故障时全部源都超时，不能因为一轮失败就把所有源隐藏。
@@ -1718,6 +1732,13 @@ struct SettingsPage {
         const hasOk: boolean = videoCount > 0;
         if (hasOk) {
           okKeys.push(key);
+          // 记录本源首页解析耗时，检测完成后据此选最快的源作默认。
+          let cost: number = Date.now() - t0;
+          try {
+            const recs: ParseRecord[] = getSourceRecords(key, 1);
+            if (recs.length > 0 && recs[0].ok && recs[0].method === 'home') cost = recs[0].costMs;
+          } catch (_ce) {}
+          sourceCostMs.set(key, cost);
         } else {
           badKeys.push(key);
           // 明确死站判定：取最近一条诊断记录，HTTP 4xx / DNS / 连接拒绝算确定失败；
@@ -1734,10 +1755,21 @@ struct SettingsPage {
         this.refreshOneStatus(key, hasOk);
         // 释放该源的 JS/QuickJS 上下文：151 个源各持有一个 VM 会导致内存暴涨、界面卡死。
         // spider 缓存会在下次访问时按需重建，不影响功能。
-        getApiConfig().clearSpider(key);
+        try { getApiConfig().clearSpider(key); } catch (_ce) {}
       }
     };
-    for (let i: number = 0; i < count; i++) { workers.push(worker()); }
+    // 每个 worker 包一层：任何未预期异常都记录为失败并吞掉，
+    // 绝不让它把 Promise.all 打成 reject 中断整轮检测 / 触发 app 崩溃。
+    const safeWorker = async (): Promise<void> => {
+      try { await worker(); } catch (e) {
+        try {
+          this.statusDone++;
+          this.statusFail++;
+          SourceStage.clear(keys[Math.max(0, cursor - 1)] ?? '');
+        } catch (_e2) {}
+      }
+    };
+    for (let i: number = 0; i < count; i++) { workers.push(safeWorker()); }
     await Promise.all(workers);
     if (this.scanGeneration !== generation) { return; } // 配置已重载，丢弃旧扫描结果
     if (!isSupplement) {
@@ -1753,8 +1785,23 @@ struct SettingsPage {
       const hiddenKeys: string[] = decideHiddenKeys(okKeys, badKeys, definiteDeadKeys);
       if (okKeys.length > 0) {
         await cfg.setEmptySourceKeys(hiddenKeys);
-        await cfg.setHomeSource(okKeys[0]);
-        this.currentSourceKey = okKeys[0];
+        // 选耗时最短的可用源设为默认（而不是遍历顺序第一个）。
+        // 但用户手动选过源时以用户选择为准，检测不覆盖。
+        let fastest: string = okKeys[0];
+        let fastestMs: number = sourceCostMs.get(fastest) ?? Number.MAX_SAFE_INTEGER;
+        for (const k of okKeys) {
+          const c: number = sourceCostMs.get(k) ?? Number.MAX_SAFE_INTEGER;
+          if (c < fastestMs) { fastest = k; fastestMs = c; }
+        }
+        hilog.info(0x0001, 'YSC', 'scanAllSources: fastest source %{public}s costMs=%{public}d of %{public}d ok, userPicked=%{public}s',
+          fastest, fastestMs, okKeys.length, cfg.isHomeSourceUserPicked() ? 'true' : 'false');
+        if (!cfg.isHomeSourceUserPicked()) {
+          await cfg.setHomeSource(fastest, false);
+          this.currentSourceKey = fastest;
+        } else {
+          // 用户已手选：只把源列表刷新，保留其选择
+          this.currentSourceKey = cfg.getHomeSourceKey();
+        }
       } else if (hiddenKeys.length > 0) {
         await cfg.setEmptySourceKeys(hiddenKeys);
       }
@@ -1767,7 +1814,7 @@ struct SettingsPage {
         this.getUIContext().getPromptAction().showDialog({
           title: '源检测完成',
           message: this.statusSummaryText() + '。已隐藏失败源' +
-            (okKeys.length > 0 ? '，并打开首个可用源' : '') + '。',
+            (okKeys.length > 0 && !cfg.isHomeSourceUserPicked() ? '，并打开最快可用源' : '') + '。',
           buttons: [{ text: '知道了', color: $r('app.color.brand') }]
         }).catch((_e: Error): void => {});
       } catch (_e) {
