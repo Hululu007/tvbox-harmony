@@ -25,7 +25,7 @@ public class SpiderRunner {
 
     /** arg3：categoryContent 的 extend JSON（cateId/area/year/by/class…） */
     public static String call(String spiderClass, String method, String ext, String arg1, String arg2, String arg3) {
-        return callWithLoader(ClassLoader.getSystemClassLoader(), spiderClass, method, ext, arg1, arg2, arg3);
+        return callWithLoader(ClassLoader.getSystemClassLoader(), "", spiderClass, method, ext, arg1, arg2, arg3);
     }
 
     /**
@@ -38,7 +38,7 @@ public class SpiderRunner {
 
     public static String callJar(String jarPath, String spiderClass, String method, String ext, String arg1, String arg2, String arg3) {
         try {
-            return callWithLoader(jarLoader(jarPath), spiderClass, method, ext, arg1, arg2, arg3);
+            return callWithLoader(jarLoader(jarPath), jarPath, spiderClass, method, ext, arg1, arg2, arg3);
         } catch (Throwable t) {
             Throwable u = t;
             while (u.getCause() != null) u = u.getCause();
@@ -163,7 +163,7 @@ public class SpiderRunner {
         return map;
     }
 
-    private static String callWithLoader(ClassLoader cl, String spiderClass, String method, String ext, String arg1, String arg2, String arg3) {
+    private static String callWithLoader(ClassLoader cl, String cacheKey, String spiderClass, String method, String ext, String arg1, String arg2, String arg3) {
         try {
             // NAPI 线程的上下文类加载器是系统加载器，看不到 classpath 里的 spider jar。
             // 显式用系统类加载器（java.class.path 已含全部 jar），绕过 TCCL 问题。
@@ -171,21 +171,31 @@ public class SpiderRunner {
             // 【关键】Init.context() 返回私有字段 c。必须在创建 spider 实例【之前】注入：
             // 部分 spider（如 Douban）构造函数/init 内部走 InitCheck 校验失败会把 c 置 null。
             // 走正常 Init.init(ctx) 也会被 InitCheck 拦，直接反射注入绕过校验。
-            injectInitContext(cl);
-            Class<?> c = cl.loadClass(spiderClass);
-            Object spider = c.getDeclaredConstructor().newInstance();
-            // init(Context, String) —— 大部分 spider 在 init 里存 context；
-            // 若 init 内部重置了 Init.c，下面再注入一次兜底。
-            Method init = findMethod(c, "init", 2);
-            if (init != null) {
-                init.setAccessible(true);
-                init.invoke(spider, android.app.Application.getInstance(), ext == null ? "" : ext);
+            // 对齐 TVBox JarLoader：同一 jar+spider+ext 复用实例，避免每次
+            // newInstance + init（guard spider 的 init 会解析远程配置，很贵）。
+            final String spKey = cacheKey + "|" + spiderClass + "|" + (ext == null ? "" : ext);
+            Object spider = SPIDERS.get(spKey);
+            if (spider == null) {
+                injectInitContext(cl);
+                Class<?> c = cl.loadClass(spiderClass);
+                spider = c.getDeclaredConstructor().newInstance();
+                Method init = cachedMethod(c, "init", 2);
+                if (init != null) {
+                    init.setAccessible(true);
+                    init.invoke(spider, android.app.Application.getInstance(), ext == null ? "" : ext);
+                }
+                injectInitContext(cl);
+                Object prev = SPIDERS.putIfAbsent(spKey, spider);
+                if (prev != null) spider = prev;
+            } else {
+                injectInitContext(cl);
             }
-            injectInitContext(cl);
+            Class<?> c = spider.getClass();
             Object out;
+            synchronized (spider) {
             switch (method) {
                 case "home": {
-                    Method m = findMethod(c, "homeContent", 1);
+                    Method m = cachedMethod(c, "homeContent", 1);
                     if (m == null) return "{\"ok\":false,\"error\":\"no homeContent\"}";
                     m.setAccessible(true);
                     out = m.invoke(spider, false);
@@ -193,9 +203,9 @@ public class SpiderRunner {
                 }
                 case "homeVideo": {
                     // TVBox 的 homeVideoContent()：优先真方法；没有则退化到 homeContent(false)
-                    Method m = findMethod(c, "homeVideoContent", 0);
+                    Method m = cachedMethod(c, "homeVideoContent", 0);
                     if (m == null) {
-                        m = findMethod(c, "homeContent", 1);
+                        m = cachedMethod(c, "homeContent", 1);
                         if (m == null) return "{\"ok\":false,\"error\":\"no homeVideoContent/homeContent\"}";
                         m.setAccessible(true);
                         out = m.invoke(spider, false);
@@ -206,7 +216,7 @@ public class SpiderRunner {
                     break;
                 }
                 case "category": {
-                    Method m = findMethod(c, "categoryContent", 4);
+                    Method m = cachedMethod(c, "categoryContent", 4);
                     if (m == null) return "{\"ok\":false,\"error\":\"no categoryContent\"}";
                     m.setAccessible(true);
                     // 标准签名 categoryContent(String tid, String pg, boolean filter, Map<String,String> extend)
@@ -215,7 +225,7 @@ public class SpiderRunner {
                     break;
                 }
                 case "detail": {
-                    Method m = findMethod(c, "detailContent", 1);
+                    Method m = cachedMethod(c, "detailContent", 1);
                     if (m == null) return "{\"ok\":false,\"error\":\"no detailContent\"}";
                     m.setAccessible(true);
                     java.util.List<String> ids = new java.util.ArrayList<>();
@@ -224,9 +234,9 @@ public class SpiderRunner {
                     break;
                 }
                 case "search": {
-                    Method m = findMethod(c, "searchContent", 3);
+                    Method m = cachedMethod(c, "searchContent", 3);
                     if (m == null) {
-                        m = findMethod(c, "searchContent", 2);
+                        m = cachedMethod(c, "searchContent", 2);
                         if (m != null) { m.setAccessible(true); out = m.invoke(spider, arg1, false); break; }
                         return "{\"ok\":false,\"error\":\"no searchContent\"}";
                     }
@@ -236,7 +246,7 @@ public class SpiderRunner {
                 }
                 case "play": {
                     // catvod 标准签名 playerContent(String flag, String id, List<String> skipFlags)
-                    Method m = findMethod(c, "playerContent", 3);
+                    Method m = cachedMethod(c, "playerContent", 3);
                     if (m == null) return "{\"ok\":false,\"error\":\"no playerContent\"}";
                     m.setAccessible(true);
                     java.util.List<String> skip = new java.util.ArrayList<>();
@@ -245,6 +255,7 @@ public class SpiderRunner {
                 }
                 default:
                     return "{\"ok\":false,\"error\":\"unknown method: " + method + "\"}";
+            }
             }
             if (out == null) return "{\"ok\":true,\"data\":\"\"}";
             String s = String.valueOf(out);
@@ -353,7 +364,7 @@ public class SpiderRunner {
 
         // init(Context, String) —— 大部分 spider 在这里做配置解析
         try {
-            Method init = findMethod(c, "init", 2);
+            Method init = cachedMethod(c, "init", 2);
             if (init != null) {
                 init.setAccessible(true);
                 String ext = System.getenv("SPIDER_EXT");
@@ -375,7 +386,7 @@ public class SpiderRunner {
                 case "category": {
                     String tid = args.length > 2 ? args[2] : "1";
                     String pg = args.length > 3 ? args[3] : "1";
-                    Method m = findMethod(c, "categoryContent", 4);
+                    Method m = cachedMethod(c, "categoryContent", 4);
                     if (m == null) { line("❌ 没有 categoryContent 方法"); return; }
                     m.setAccessible(true);
                     out = m.invoke(spider, tid, pg, false, new HashMap<String, String>());
@@ -383,7 +394,7 @@ public class SpiderRunner {
                 }
                 case "detail": {
                     String id = args.length > 2 ? args[2] : "";
-                    Method m = findMethod(c, "detailContent", 1);
+                    Method m = cachedMethod(c, "detailContent", 1);
                     if (m == null) { line("❌ 没有 detailContent 方法"); return; }
                     List<String> ids = new ArrayList<>();
                     ids.add(id);
@@ -393,14 +404,14 @@ public class SpiderRunner {
                 }
                 case "search": {
                     String key = args.length > 2 ? args[2] : "测试";
-                    Method m = findMethod(c, "searchContent", 2);
+                    Method m = cachedMethod(c, "searchContent", 2);
                     if (m == null) { line("❌ 没有 searchContent 方法"); return; }
                     m.setAccessible(true);
                     out = m.invoke(spider, key, true);
                     break;
                 }
                 default: {
-                    Method m = findMethod(c, "homeContent", 1);
+                    Method m = cachedMethod(c, "homeContent", 1);
                     if (m == null) { line("❌ 没有 homeContent 方法"); return; }
                     m.setAccessible(true);
                     out = m.invoke(spider, false);
@@ -426,6 +437,20 @@ public class SpiderRunner {
     }
 
     /** 按参数个数找方法（子类可能用不同签名，比如 categoryContent 有 3 参和 4 参版本） */
+    private static final java.util.concurrent.ConcurrentHashMap<String, Method> METHOD_CACHE =
+        new java.util.concurrent.ConcurrentHashMap<String, Method>();
+    private static final java.util.concurrent.ConcurrentHashMap<String, Object> SPIDERS =
+        new java.util.concurrent.ConcurrentHashMap<String, Object>();
+
+    private static Method cachedMethod(Class<?> c, String name, int paramCount) {
+        String key = c.getName() + "#" + name + "#" + paramCount;
+        Method m = METHOD_CACHE.get(key);
+        if (m != null) return m;
+        m = findMethod(c, name, paramCount);
+        if (m != null) METHOD_CACHE.putIfAbsent(key, m);
+        return m;
+    }
+
     private static Method findMethod(Class<?> c, String name, int paramCount) {
         for (Method m : c.getMethods()) {
             if (m.getName().equals(name) && m.getParameterCount() == paramCount) return m;
