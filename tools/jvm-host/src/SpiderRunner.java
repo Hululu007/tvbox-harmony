@@ -167,6 +167,20 @@ public class SpiderRunner {
                     out = m.invoke(spider, false);
                     break;
                 }
+                case "homeVideo": {
+                    // TVBox 的 homeVideoContent()：优先真方法；没有则退化到 homeContent(false)
+                    Method m = findMethod(c, "homeVideoContent", 0);
+                    if (m == null) {
+                        m = findMethod(c, "homeContent", 1);
+                        if (m == null) return "{\"ok\":false,\"error\":\"no homeVideoContent/homeContent\"}";
+                        m.setAccessible(true);
+                        out = m.invoke(spider, false);
+                    } else {
+                        m.setAccessible(true);
+                        out = m.invoke(spider);
+                    }
+                    break;
+                }
                 case "category": {
                     Method m = findMethod(c, "categoryContent", 4);
                     if (m == null) return "{\"ok\":false,\"error\":\"no categoryContent\"}";
