@@ -364,7 +364,8 @@ export class JvmSpider extends Spider {
       return r;
     } catch (e) {
       console.error('[JvmSpider] call exception: ' + formatError(e as Object) + ' r=' + r.substring(0, 300));
-      return '{"list":[],"class":[],"filters":{}}';
+      // 不再吞成空 JSON：抛给 SourceViewModel 的 catch，recordFail 才能记录真实错误原因
+      throw new Error(formatError(e as Object));
     }
   }
 

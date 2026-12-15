@@ -73,17 +73,20 @@ export class SourceViewModel {
       recordFail(sourceKey, 'homeVideo', formatError(e), t0, 0);
       throw new Error(formatError(e));
     }
-    if (recContent.trim().length === 0) {
-      recordFail(sourceKey, 'homeVideo', 'empty', t0, 0);
-    } else {
-      recordOk(sourceKey, 'homeVideo', t0);
-    }
-        if (recContent.length > 0) {
+        if (recContent.trim().length === 0) {
+          recordFail(sourceKey, 'homeVideo', 'empty', t0, 0);
+        } else {
           const isXmlSource: boolean = bean.type === 0 && !isJsSource;
           const recResult = isXmlSource ? parseXmlCategory(recContent) : parseJsonCategory(recContent);
           recResult.sourceKey = sourceKey;
           for (const rv of recResult.videoList) {
             rv.sourceKey = sourceKey;
+          }
+          // 按解析结果记录：基类默认 homeVideoContent 返回 {"class":[],"list":[]} 不算成功
+          if (recResult.videoList.length > 0) {
+            recordOk(sourceKey, 'homeVideo', t0);
+          } else {
+            recordFail(sourceKey, 'homeVideo', 'empty', t0, 0);
           }
           const recHasPic: boolean = recResult.videoList.some((v: VodItem): boolean => v.pic.length > 0);
           // 推荐列表更长，或当前列表无封面而推荐有封面时，用推荐列表替换

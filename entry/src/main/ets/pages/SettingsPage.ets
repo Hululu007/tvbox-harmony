@@ -1679,13 +1679,26 @@ struct SettingsPage {
                 reject(new Error('检测超时(' + TIMEOUT_MS / 1000 + 's)'));
               }, TIMEOUT_MS);
             });
+          let home: HomeResult | null = null;
           try {
-            const home = await Promise.race<HomeResult>([
+            home = await Promise.race<HomeResult>([
               SourceViewModel.getHomeContent(key), timeoutP
             ]);
             videoCount = home && home.list ? home.list.videoList.length : 0;
           } finally {
             if (timerId >= 0) { clearTimeout(timerId); }
+          }
+          // 首页只返回分类、没有推荐列表的源（大量 Guard 源就是这样）：
+          // 用第一个分类再试一次 categoryContent，能拿到视频就算可用源。
+          if (videoCount === 0 && home !== null && home.sort !== null &&
+              home.sort.sortList.length > 0) {
+            try {
+              const first: SortData = home.sort.sortList[0];
+              const cat = await SourceViewModel.getCategoryContent(key, first.id, 1, new Map<string, string>());
+              videoCount = cat.videoList.length;
+            } catch (_ce) {
+              // 分类也失败：保持 videoCount=0
+            }
           }
         } catch (e) {
           // getSpider()/getSource() 在 try 外抛错时 SourceViewModel 不会记录，这里补上
