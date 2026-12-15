@@ -1,0 +1,68 @@
+/**
+ * JvmTestPage —— 内嵌 JVM 跑 TVBox spider 的最小验证页。
+ * 侧载专用诊断工具：验证 libjvm.so 能否在 HAP 内启动 + 花卷 spider 能否出数据。
+ */
+import { BusinessError } from '@kit.BasicServicesKit';
+import common from '@ohos.app.ability.common';
+import jvm from 'libjvm_napi.so';
+
+@Entry
+@Component
+struct JvmTestPage {
+  @State result: string = '未开始';
+  @State jreHome: string = '';
+  @State classPath: string = '';
+  private context = getContext(this) as common.UIAbilityContext;
+
+  aboutToAppear() {
+    // libjvm.so 在 /data/storage/el1/bundle/libs/arm64-v8a/jre/
+    // SpiderRunner class + jar 在 resfile/jvm-host/
+    const libs = this.context.bundleCodeDir.replace('/code', '') + '/libs/arm64-v8a';
+    const resfile = this.context.resourceDir;
+    this.jreHome = libs + '/jre';
+    const host = resfile + '/jvm-host';
+    const jars = host + '/lib/lmw-classes.jar:' + host + '/lib/json.jar:' +
+      host + '/lib/gson.jar:' + host + '/lib/okhttp.jar:' + host + '/lib/okio.jar:' +
+      host + '/lib/kotlin-stdlib.jar';
+    this.classPath = host + ':' + jars;
+    this.result = `jreHome=${this.jreHome}\nclassPath=${this.classPath.substring(0, 80)}…`;
+  }
+
+  private runTest() {
+    try {
+      this.result = '启动 JVM...';
+      const r1: string = jvm.jreStart(this.jreHome, this.classPath);
+      this.result += '\njreStart: ' + r1;
+      if (!r1.includes('"ok":true')) return;
+      // 花卷 home（真机验证：应返回 6 分类 JSON）
+      const ext = '{"site":["https://www.hjzhencai.top"]}';
+      const r2: string = jvm.call('com.github.catvod.spider.HJZhenCai', 'home', ext, '', '');
+      this.result += '\n\n花卷 home 结果（前500字）:\n' + r2.substring(0, 500);
+      this.result += `\n\n总长度=${r2.length}`;
+    } catch (e) {
+      const err = e as BusinessError;
+      this.result += '\n异常: ' + JSON.stringify(err);
+    }
+  }
+
+  build() {
+    Column() {
+      Text('JVM Spider 诊断').fontSize(22).fontWeight(FontWeight.Bold).margin({ bottom: 16 })
+      Text('侧载专用 · 验证内嵌 JVM 能否跑 TVBox spider')
+        .fontSize(13).fontColor('#888').margin({ bottom: 20 })
+
+      Button('① 启动 JVM + 跑花卷 home')
+        .width('100%').height(44).margin({ bottom: 12 })
+        .onClick(() => this.runTest())
+
+      Scroll() {
+        Text(this.result)
+          .fontSize(12).fontFamily('monospace')
+          .textAlign(TextAlign.Start).width('100%')
+      }
+      .width('100%').layoutWeight(1)
+      .backgroundColor('#1a1a2e').padding(12)
+    }
+    .padding(16).width('100%').height('100%')
+  }
+}

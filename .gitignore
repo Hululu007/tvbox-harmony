@@ -21,3 +21,7 @@ __pycache__/
 # dexvm-poc 测试用 jar（12MB，不入库）
 scripts/dexvm-poc/fixtures/jars/
 .decompiled/
+
+# === JVM 内嵌运行时资产（可重新拉取，见 tools/jvm-host/README）===
+/entry/libs/arm64-v8a/jre/
+/entry/src/main/resources/resfile/jvm-host/

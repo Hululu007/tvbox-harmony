@@ -1,0 +1,205 @@
+/**
+ * libjvm_napi.cpp —— 在 HarmonyOS HAP 内嵌 JVM 跑 TVBox catvod spider 的 NAPI 桥。
+ *
+ * 范式来源：jadx 鸿蒙版（ohos_jadx）与官方《鸿蒙应用嵌入Java运行时》指南：
+ *   ArkTS → NAPI(libjvm_napi.so) → JNI(JNI_CreateJavaVM) → 内嵌 JVM → SpiderRunner
+ *
+ * 设计要点（照抄 jadx 踩坑）：
+ *  1. 只在进程内嵌 JVM（JNI_CreateJavaVM），不 fork/exec（鸿蒙 HAP 禁止 execv）
+ *  2. libjvm.so 走 dlopen 动态加载，RPATH=$ORIGIN/jre/lib/server
+ *  3. JNI 接口收窄为单个 call(String method, String[] args) → 返回 JSON 字符串
+ *  4. 任何异常都返回 {"ok":false,"error":"..."}，绝不向 ArkTS 抛异常
+ */
+#include <napi/native_api.h>
+#include <dlfcn.h>
+#include <jni.h>
+#include <string>
+#include <vector>
+
+namespace {
+
+JavaVM *g_jvm = nullptr;
+JNIEnv *g_env = nullptr;
+std::string g_jreHome;
+std::string g_classPath;
+
+// JNI_CreateJavaVM 函数指针（从 libjvm.so 动态取）
+using CreateJavaVMFn = jint (*)(JavaVM **, void **, void *);
+
+std::string jstringToStd(JNIEnv *env, jstring s) {
+    if (s == nullptr) return "";
+    const char *c = env->GetStringUTFChars(s, nullptr);
+    std::string out(c == nullptr ? "" : c);
+    if (c != nullptr) env->ReleaseStringUTFChars(s, c);
+    return out;
+}
+
+jstring stdToJstring(JNIEnv *env, const std::string &s) {
+    return env->NewStringUTF(s.c_str());
+}
+
+std::string err(const std::string &msg) {
+    return "{\"ok\":false,\"error\":\"" + msg + "\"}";
+}
+
+/**
+ * jreStart(jreHome, classPath) —— 创建 JVM。
+ * jreHome: JRE 根目录（含 lib/server/libjvm.so）
+ * classPath: SpiderRunner + android stub + spider jar 的 classpath（冒号分隔）
+ */
+napi_value JreStart(napi_env env, napi_callback_info info) {
+    size_t argc = 2;
+    napi_value args[2];
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    if (argc < 2) return napi_value();
+
+    // 取字符串参数
+    auto getStr = [&](napi_value v) -> std::string {
+        size_t len = 0;
+        napi_get_value_string_utf8(env, v, nullptr, 0, &len);
+        std::string s(len, '\0');
+        napi_get_value_string_utf8(env, v, &s[0], len + 1, &len);
+        return s;
+    };
+    g_jreHome = getStr(args[0]);
+    g_classPath = getStr(args[1]);
+
+    std::string ret;
+    if (g_jvm != nullptr) {
+        ret = "{\"ok\":true,\"msg\":\"JVM already started\"}";
+    } else {
+        // dlopen libjvm.so（RPATH 已在 CMake 设 $ORIGIN/jre/lib/server）
+        void *handle = dlopen("libjvm.so", RTLD_LAZY | RTLD_GLOBAL);
+        if (handle == nullptr) {
+            ret = err(std::string("dlopen libjvm.so failed: ") + dlerror());
+        } else {
+            auto create = reinterpret_cast<CreateJavaVMFn>(dlsym(handle, "JNI_CreateJavaVM"));
+            if (create == nullptr) {
+                ret = err("dlsym JNI_CreateJavaVM failed");
+            } else {
+                std::string homeOpt = "-Djava.home=" + g_jreHome;
+                std::string cpOpt = "-Djava.class.path=" + g_classPath;
+                JavaVMOption opts[] = {
+                    const_cast<char *>(homeOpt.c_str()),
+                    const_cast<char *>(cpOpt.c_str()),
+                    const_cast<char *>("-Xverify:none"),
+                    const_cast<char *>("-Djava.awt.headless=true"),
+                };
+                JavaVMInitArgs vmArgs{};
+                vmArgs.version = JNI_VERSION_1_8;
+                vmArgs.nOptions = 4;
+                vmArgs.options = opts;
+                vmArgs.ignoreUnrecognized = JNI_TRUE;
+                jint rc = create(&g_jvm, reinterpret_cast<void **>(&g_env), &vmArgs);
+                if (rc != JNI_OK || g_env == nullptr) {
+                    ret = err("JNI_CreateJavaVM failed rc=" + std::to_string(rc));
+                    g_jvm = nullptr;
+                } else {
+                    ret = "{\"ok\":true,\"msg\":\"JVM started\"}";
+                }
+            }
+        }
+    }
+    napi_value out;
+    napi_create_string_utf8(env, ret.c_str(), NAPI_AUTO_LENGTH, &out);
+    return out;
+}
+
+/**
+ * call(spiderClass, method, ext, arg1, arg2) —— 通过反射调用 SpiderRunner。
+ * 返回 SpiderRunner 输出的 JSON 字符串（原始 JSON，不含 ok 包装）。
+ */
+napi_value Call(napi_env env, napi_callback_info info) {
+    size_t argc = 5;
+    napi_value args[5];
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+
+    auto getStr = [&](napi_value v) -> std::string {
+        size_t len = 0;
+        napi_get_value_string_utf8(env, v, nullptr, 0, &len);
+        std::string s(len, '\0');
+        napi_get_value_string_utf8(env, v, &s[0], len + 1, &len);
+        return s;
+    };
+    std::string spiderClass = argc > 0 ? getStr(args[0]) : "com.github.catvod.spider.HJZhenCai";
+    std::string method = argc > 1 ? getStr(args[1]) : "home";
+    std::string ext = argc > 2 ? getStr(args[2]) : "";
+    std::string arg1 = argc > 3 ? getStr(args[3]) : "";
+    std::string arg2 = argc > 4 ? getStr(args[4]) : "";
+
+    std::string ret;
+    if (g_jvm == nullptr || g_env == nullptr) {
+        ret = err("JVM not started, call jreStart first");
+    } else {
+        // 找 SpiderRunner.call(String,String,String,String,String) —— 见 Java 侧新增的静态方法
+        jclass runner = g_env->FindClass("SpiderRunner");
+        if (runner == nullptr) {
+            g_env->ExceptionClear();
+            ret = err("FindClass SpiderRunner failed");
+        } else {
+            jmethodID mid = g_env->GetStaticMethodID(runner, "call",
+                "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
+            if (mid == nullptr) {
+                g_env->ExceptionClear();
+                ret = err("GetStaticMethodID call failed");
+            } else {
+                jstring jSpider = stdToJstring(g_env, spiderClass);
+                jstring jMethod = stdToJstring(g_env, method);
+                jstring jExt = stdToJstring(g_env, ext);
+                jstring jA1 = stdToJstring(g_env, arg1);
+                jstring jA2 = stdToJstring(g_env, arg2);
+                jstring result = static_cast<jstring>(g_env->CallStaticObjectMethod(
+                    runner, mid, jSpider, jMethod, jExt, jA1, jA2));
+                if (g_env->ExceptionCheck()) {
+                    g_env->ExceptionDescribe();
+                    g_env->ExceptionClear();
+                    ret = err("SpiderRunner.call threw exception");
+                } else {
+                    ret = jstringToStd(g_env, result);
+                }
+                g_env->DeleteLocalRef(jSpider);
+                g_env->DeleteLocalRef(jMethod);
+                g_env->DeleteLocalRef(jExt);
+                g_env->DeleteLocalRef(jA1);
+                g_env->DeleteLocalRef(jA2);
+                if (result != nullptr) g_env->DeleteLocalRef(result);
+            }
+            g_env->DeleteLocalRef(runner);
+        }
+    }
+    napi_value out;
+    napi_create_string_utf8(env, ret.c_str(), NAPI_AUTO_LENGTH, &out);
+    return out;
+}
+
+napi_value Version(napi_env env, napi_callback_info info) {
+    napi_value out;
+    napi_create_string_utf8(env, "jvm_napi/0.1.0", NAPI_AUTO_LENGTH, &out);
+    return out;
+}
+
+napi_value Init(napi_env env, napi_value exports) {
+    napi_property_descriptor desc[] = {
+        {"jreStart", nullptr, JreStart, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"call", nullptr, Call, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"version", nullptr, Version, nullptr, nullptr, nullptr, napi_default, nullptr},
+    };
+    napi_define_properties(env, exports, sizeof(desc) / sizeof(desc[0]), desc);
+    return exports;
+}
+
+} // namespace
+
+extern "C" __attribute__((visibility("default"))) napi_value
+napi_module_register_harmony(napi_env env, napi_value exports) {
+    return Init(env, exports);
+}
+
+static napi_module jvmModule = {
+    1, 0, "libjvm_napi.so", Init, "libjvm_napi.so", nullptr,
+    {nullptr, nullptr, nullptr, nullptr}
+};
+
+extern "C" __attribute__((constructor)) void RegisterJvmModule() {
+    napi_module_register(&jvmModule);
+}

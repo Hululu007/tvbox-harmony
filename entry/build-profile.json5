@@ -6,6 +6,9 @@
       "arguments": "",
       "cppFlags": ""
     },
+    "nativeLib": {
+      "collectAllLibs": true
+    },
     "arkOptions": {
       "runtimeOnly": {
         "sources": []

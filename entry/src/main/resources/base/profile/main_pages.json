@@ -1,6 +1,7 @@
 {
   "src": [
     "pages/HomePage",
+    "pages/JvmTestPage",
     "pages/SearchPage",
     "pages/DetailPage",
     "pages/PlayerPage",

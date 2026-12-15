@@ -25,6 +25,19 @@ target_link_libraries(qjs_napi PUBLIC qjs libace_napi.z.so
 target_compile_options(qjs_napi PRIVATE -fexceptions -frtti -fvisibility=hidden)
 set_target_properties(qjs_napi PROPERTIES PREFIX "lib" SUFFIX ".so")
 
+# ===== JVM 内嵌桥（libjvm_napi.so）=====
+# ohos JDK17 头文件 + libjvm.so（aarch64/musl）
+set(JVM_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/ohos-jdk)
+add_library(jvm_napi SHARED jvm_napi.cpp)
+target_include_directories(jvm_napi PRIVATE
+    ${JVM_DIR}/include ${JVM_DIR}/include/linux)
+# 不链接 libjvm.so（走 dlopen 动态加载），只链 NAPI
+target_link_libraries(jvm_napi PUBLIC libace_napi.z.so ${CMAKE_DL_LIBS})
+# libjvm.so 运行时从 $ORIGIN/jre/lib/server 加载
+set_target_properties(jvm_napi PROPERTIES
+    PREFIX "lib" SUFFIX ".so"
+    SKIP_BUILD_RPATH TRUE BUILD_WITH_INSTALL_RPATH TRUE INSTALL_RPATH "$ORIGIN/jre/lib/server:$ORIGIN/jre/lib")
+
 # dexvm (Apache-2.0)：Rust 编出的 C ABI 库 → NAPI 暴露给 ArkTS
 set(DEXVM_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/dexvm)
 # 不能用 add_library(... SHARED IMPORTED)：链接器会把 IMPORTED_LOCATION 的

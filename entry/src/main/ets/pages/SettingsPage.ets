@@ -2113,6 +2113,20 @@ struct SettingsPage {
       .backgroundColor(Palette.surface(this.isDark))
       .borderRadius(16)
 
+      // JVM Spider 诊断入口（侧载验证用）
+      Column() {
+        Row() {
+          Text('🧪 JVM Spider 诊断').fontSize(DS.bodyFont(this.bp)).fontColor(Palette.textPrimary(this.isDark))
+          Blank()
+          Text('›').fontSize(20).fontColor(Palette.textSecondary(this.isDark))
+        }
+        .width('100%').padding({ top: 12, bottom: 12 })
+        .onClick(() => { router.pushUrl({ url: 'pages/JvmTestPage' }); })
+      }
+      .width('100%')
+      .backgroundColor(Palette.surface(this.isDark))
+      .borderRadius(16)
+
       this.GroupTitle('版权与许可')
       Column({ space: 10 }) {
         Text('鸿视（TvBoxHarmony）基于 yuppiesnotzhuhao/TvBoxHarmony 适配 HarmonyOS NEXT 移植，' +
