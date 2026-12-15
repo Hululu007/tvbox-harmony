@@ -12,7 +12,9 @@
  */
 import jvm from 'libjvm_napi.so';
 import { fileIo } from '@kit.CoreFileKit';
+import zlib from '@ohos.zlib';
 import { common } from '@kit.AbilityKit';
+import { WexDecrypt, WexDecryptResult } from '../utils/WexDecrypt';
 import { http } from '@kit.NetworkKit';
 import { PlayInfo } from '../model/Movie';
 import { SourceBean } from '../model/SourceBean';
@@ -35,8 +37,38 @@ function shortHash(s: string): string {
  */
 const jarTasks: Map<string, Promise<string>> = new Map();
 
+/** 读整个文件；不存在返回空 */
+function readAllBytes(path: string): Uint8Array {
+  try {
+    const st = fileIo.statSync(path);
+    if (!st || st.size <= 0) return new Uint8Array(0);
+    const buf = new ArrayBuffer(st.size);
+    const f = fileIo.openSync(path, fileIo.OpenMode.READ_ONLY);
+    try {
+      fileIo.readSync(f.fd, buf);
+    } finally {
+      fileIo.closeSync(f);
+    }
+    return new Uint8Array(buf);
+  } catch (_e) {
+    return new Uint8Array(0);
+  }
+}
+
+function writeAllBytes(path: string, data: Uint8Array): void {
+  const f = fileIo.openSync(path, fileIo.OpenMode.CREATE | fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.TRUNC);
+  try {
+    fileIo.writeSync(f.fd, data.buffer as ArrayBuffer);
+  } finally {
+    fileIo.closeSync(f);
+  }
+}
+
 export class JvmSpider extends Spider {
   private spiderClass: string = '';
+  /** csp_XxxGuard 源：payload 里的真实类（去掉 Guard 后缀） */
+  private guardClass: string = '';
+  private guardMode: boolean = false;
   /** 站点自带 jar 转换后的 class jar 路径（空 = 未准备/失败） */
   private jarPath: string = '';
   private jarTried: boolean = false;
@@ -49,6 +81,12 @@ export class JvmSpider extends Spider {
     const semi: number = name.indexOf(';');
     if (semi > 0) name = name.substring(0, semi);
     this.spiderClass = 'com.github.catvod.spider.' + name;
+    // csp_XxxGuard：wexguard 加固源。jar 外层只有薄壳类（依赖 native .so 解密 payload），
+    // 我们直接 WexDecrypt 解出 payload 里的真实类（去掉 Guard 后缀）用 JVM 跑。
+    if (name.endsWith('Guard') && bean.jar.length > 0) {
+      this.guardMode = true;
+      this.guardClass = 'com.github.catvod.spider.' + name.substring(0, name.length - 5);
+    }
   }
 
   /** 返回 true = 错误是「类/符号找不到」，值得尝试下载站点 jar 再试 */
@@ -140,6 +178,106 @@ export class JvmSpider extends Spider {
     }
   }
 
+  /** csp_*Guard：guard jar → WexDecrypt payload → dex2jar → class jar（结果缓存） */
+  private async ensureGuardJar(): Promise<void> {
+    if (this.jarTried) return;
+    const bean: SourceBean | null = this.sourceBean;
+    if (bean === null || bean.jar.length === 0) { this.jarTried = true; return; }
+    if (this.jarAttempts >= 2) { this.jarTried = true; return; }
+    this.jarAttempts++;
+    try {
+      let filesDir: string = '';
+      try {
+        filesDir = (getContext() as common.UIAbilityContext).filesDir;
+      } catch (_e) {
+        return;
+      }
+      const key: string = 'jvmguard_' + shortHash(bean.jar);
+      const outJar: string = filesDir + '/' + key + '.jar';
+      try {
+        const st = fileIo.statSync(outJar);
+        if (st && st.size > 0) {
+          this.jarPath = outJar;
+          this.jarTried = true;
+          return;
+        }
+      } catch (_e) {}
+      let task: Promise<string> | undefined = jarTasks.get(key);
+      if (task === undefined) {
+        task = this.convertGuardJar(key, bean.jar, filesDir, outJar);
+        jarTasks.set(key, task);
+      }
+      const path: string = await task;
+      if (path.length > 0) {
+        this.jarPath = path;
+        this.jarTried = true;
+      }
+    } catch (e) {
+      console.error('[JvmSpider] ensureGuardJar exception: ' + formatError(e as Object));
+    }
+  }
+
+  /** guard jar → assets/wexshinidie.guard → WexDecrypt → payload zip → classes.dex → dex2jar */
+  private async convertGuardJar(key: string, jarRaw: string, filesDir: string, outJar: string): Promise<string> {
+    try {
+      const jarUrl: string = jarRaw.split(';')[0].trim();
+      const zipPath: string = filesDir + '/' + key + '.zip';
+      if (jarUrl.startsWith('http://') || jarUrl.startsWith('https://')) {
+        if (!isPublicHttpUrl(jarUrl)) {
+          console.error('[JvmSpider] guard jar 地址非法或内网: ' + jarUrl);
+          return '';
+        }
+        if (!await this.downloadFile(jarUrl, zipPath)) return '';
+      } else {
+        try {
+          fileIo.accessSync(jarUrl);
+          fileIo.copyFileSync(jarUrl, zipPath);
+        } catch (_e) {
+          console.error('[JvmSpider] 本地 guard jar 不存在: ' + jarUrl);
+          return '';
+        }
+      }
+      // 1) 解开 guard jar，取 wexshinidie.guard
+      const jarOut: string = filesDir + '/' + key + '_x';
+      fileIo.mkdirSync(jarOut, true);
+      await zlib.decompressFile(zipPath, jarOut);
+      let guard: Uint8Array = readAllBytes(jarOut + '/assets/wexshinidie.guard');
+      if (guard.length === 0) guard = readAllBytes(jarOut + '/wexshinidie.guard');
+      if (guard.length === 0) {
+        console.error('[JvmSpider] guard jar 内无 wexshinidie.guard: ' + jarUrl);
+        return '';
+      }
+      // 2) WexDecrypt 单字节 S-box 解密 → payload zip
+      const dec: WexDecryptResult = WexDecrypt.decryptAndCheck(guard);
+      if (!dec.ok) {
+        console.error('[JvmSpider] wexguard 解密失败: ' + dec.error);
+        return '';
+      }
+      const payloadZip: string = filesDir + '/' + key + '_payload.zip';
+      writeAllBytes(payloadZip, dec.data);
+      const payloadOut: string = filesDir + '/' + key + '_payload';
+      fileIo.mkdirSync(payloadOut, true);
+      await zlib.decompressFile(payloadZip, payloadOut);
+      const dexPath: string = payloadOut + '/classes.dex';
+      fileIo.accessSync(dexPath);
+      // 3) dex2jar → class jar（.tmp → rename 原子落盘）
+      const tmpJar: string = outJar + '.tmp';
+      try { fileIo.unlinkSync(tmpJar); } catch (_e) {}
+      const r: string = jvm.convert(dexPath, tmpJar);
+      if (r.indexOf('"ok":true') >= 0) {
+        fileIo.renameSync(tmpJar, outJar);
+        console.info('[JvmSpider] guard payload converted: ' + jarUrl + ' ' + r);
+        return outJar;
+      }
+      console.error('[JvmSpider] guard convert failed: ' + r);
+      try { fileIo.unlinkSync(tmpJar); } catch (_e) {}
+      return '';
+    } catch (e) {
+      console.error('[JvmSpider] convertGuardJar exception: ' + formatError(e as Object));
+      return '';
+    }
+  }
+
   private async downloadFile(url: string, dest: string): Promise<boolean> {
     let req: http.HttpRequest | null = null;
     try {
@@ -176,7 +314,14 @@ export class JvmSpider extends Spider {
     try {
       const ext: string = this.sourceBean !== null ? this.sourceBean.ext : '';
       let r: string = '';
-      if (this.jarPath.length > 0) {
+      if (this.guardMode) {
+        if (this.jarPath.length === 0) await this.ensureGuardJar();
+        if (this.jarPath.length > 0) {
+          r = jvm.callJar(this.jarPath, this.guardClass, method, ext, arg1, arg2);
+        } else {
+          r = jvm.call(this.spiderClass, method, ext, arg1, arg2);
+        }
+      } else if (this.jarPath.length > 0) {
         r = jvm.callJar(this.jarPath, this.spiderClass, method, ext, arg1, arg2);
       } else {
         r = jvm.call(this.spiderClass, method, ext, arg1, arg2);

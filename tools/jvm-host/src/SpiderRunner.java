@@ -177,33 +177,45 @@ public class SpiderRunner {
      * 3) 兜底：静态 Init.init(Context)
      */
     private static void injectInitContext(ClassLoader cl) {
-        try {
-            Class<?> initCls = Class.forName("com.github.catvod.spider.Init", true, cl);
-            Object ctx = android.app.Application.getInstance();
-            boolean done = false;
+        // 不同 Guard/普通 jar 的 Init 类名不同：lmw 系是 Init，newwex guard 是 InitOrigin。
+        String[] names = {"com.github.catvod.spider.Init", "com.github.catvod.spider.InitOrigin"};
+        Object ctx = android.app.Application.getInstance();
+        for (String nm : names) {
             try {
-                Object initObj = initCls.getMethod("get").invoke(null);
-                java.lang.reflect.Field cField = initCls.getDeclaredField("c");
-                cField.setAccessible(true);
-                cField.set(initObj, ctx);
-                done = true;
-            } catch (Throwable ignore) {}
-            if (!done) {
-                for (java.lang.reflect.Field f : initCls.getDeclaredFields()) {
-                    if (f.getType().getName().equals("android.app.Application")) {
-                        f.setAccessible(true);
-                        try { f.set(null, ctx); done = true; } catch (Throwable ignore) {}
+                Class<?> initCls = Class.forName(nm, true, cl);
+                Object singleton = null;
+                try { singleton = initCls.getMethod("get").invoke(null); } catch (Throwable ignore) {}
+                boolean done = false;
+                // 1) 字段名 c
+                try {
+                    java.lang.reflect.Field cField = initCls.getDeclaredField("c");
+                    cField.setAccessible(true);
+                    if (java.lang.reflect.Modifier.isStatic(cField.getModifiers())) cField.set(null, ctx);
+                    else if (singleton != null) cField.set(singleton, ctx);
+                    done = true;
+                } catch (Throwable ignore) {}
+                // 2) 任意类型是 android.app.Application 的字段
+                if (!done) {
+                    for (java.lang.reflect.Field f : initCls.getDeclaredFields()) {
+                        if (f.getType().getName().equals("android.app.Application")) {
+                            f.setAccessible(true);
+                            try {
+                                if (java.lang.reflect.Modifier.isStatic(f.getModifiers())) f.set(null, ctx);
+                                else if (singleton != null) f.set(singleton, ctx);
+                                else continue;
+                                done = true;
+                            } catch (Throwable ignore) {}
+                        }
                     }
                 }
-            }
-            if (!done) {
-                try {
-                    java.lang.reflect.Method im = initCls.getMethod("init", android.content.Context.class);
-                    im.invoke(null, ctx);
-                } catch (Throwable ignore) {}
-            }
-        } catch (Throwable ignore) {
-            // Init 类不在 classpath 时跳过
+                // 3) static init(Context) 兜底
+                if (!done) {
+                    try {
+                        java.lang.reflect.Method im = initCls.getMethod("init", android.content.Context.class);
+                        im.invoke(null, ctx);
+                    } catch (Throwable ignore) {}
+                }
+            } catch (Throwable ignore) {}
         }
     }
 
