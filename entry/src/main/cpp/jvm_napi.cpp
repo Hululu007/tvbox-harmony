@@ -139,26 +139,17 @@ napi_value JreStart(napi_env env, napi_callback_info info) {
                 // java.home 指向 resfile/jre（有 modules/conf），libjvm.so 从 libs/jre dlopen
                 std::string homeOpt = "-Djava.home=" + g_jreDataHome;
                 std::string cpOpt = "-Djava.class.path=" + g_classPath;
-                // JVM 启动失败会把原因打到 stderr，重定向到 filesDir 日志文件供诊断页读取
-                std::string errPath = (g_filesDir.empty() ? "/data/storage/el1/base/cache" : g_filesDir) + "/jvm_stdout.log";
-                int savedStderr = dup(2);
-                int logFd = open(errPath.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0666);
-                if (logFd >= 0) dup2(logFd, 2);
-                // JVM 崩溃 hs_err
-                std::string errFileOpt = "-XX:ErrorFile=" + errPath;
-                // 装 sigaction + 崩溃防护：SIGSEGV/SIGABRT 不再是白屏闪退，带 fault addr
-                std::string xint = useInterpreter ? "-Xint" : "-XX:+UseSerialGC";
+                // JVM option 精简：去掉 -Xverify:none(JDK21废弃) 和 UseSerialGC，
+                // 只留必要的 java.home + classpath，减少 JNI_ERR 诱因
+                std::string xint = useInterpreter ? "-Xint" : "-Xshare:off";
                 JavaVMOption opts[] = {
                     const_cast<char *>(homeOpt.c_str()),
                     const_cast<char *>(cpOpt.c_str()),
-                    const_cast<char *>("-Xverify:none"),
-                    const_cast<char *>("-Djava.awt.headless=true"),
                     const_cast<char *>(xint.c_str()),
-                    const_cast<char *>(errFileOpt.c_str()),
                 };
                 JavaVMInitArgs vmArgs{};
                 vmArgs.version = JNI_VERSION_1_8;
-                vmArgs.nOptions = 6;
+                vmArgs.nOptions = 3;
                 vmArgs.options = opts;
                 vmArgs.ignoreUnrecognized = JNI_TRUE;
                 // 装 sigaction + 崩溃防护：SIGSEGV/SIGABRT 不再是白屏闪退，带 fault addr
@@ -179,20 +170,12 @@ napi_value JreStart(napi_env env, napi_callback_info info) {
                     g_jvm = nullptr;
                     char addrBuf[32];
                     snprintf(addrBuf, sizeof(addrBuf), "%p", g_faultAddr);
-                    // 崩溃也恢复 stderr（siglongjmp 跳过了正常恢复路径）
-                    fflush(nullptr);
-                    if (logFd >= 0) { dup2(savedStderr, 2); close(logFd); }
-                    close(savedStderr);
                     ret = err("JVM CRASHED signal=" + std::to_string(sig) +
                         " faultAddr=" + addrBuf +
                         " (addr=0/nullptr suggests missing native method or bad libjvm init)");
                 } else {
                     jint rc = create(&g_jvm, reinterpret_cast<void **>(&g_env), &vmArgs);
                     g_inJvmStart = 0;
-                    // 恢复 stderr + 刷 JVM 输出
-                    fflush(nullptr);
-                    if (logFd >= 0) { dup2(savedStderr, 2); close(logFd); }
-                    close(savedStderr);
                     if (rc != JNI_OK || g_env == nullptr) {
                         ret = err("JNI_CreateJavaVM failed rc=" + std::to_string(rc));
                         g_jvm = nullptr;
@@ -374,14 +357,8 @@ napi_value DiagSoList(napi_env env, napi_callback_info info) {
  * readCrashLog() —— 读 JVM hs_err 崩溃日志（前 4000 字符）。
  */
 napi_value ReadCrashLog(napi_env env, napi_callback_info info) {
-    std::string base = (g_filesDir.empty() ? "/data/storage/el1/base/cache" : g_filesDir);
-    // 优先读 JVM stderr 输出（JNI_ERR 原因在这里），没有再读 hs_err
-    std::string path = base + "/jvm_stdout.log";
+    std::string path = (g_filesDir.empty() ? "/data/storage/el1/base/cache" : g_filesDir) + "/hs_err_pid.log";
     FILE *f = fopen(path.c_str(), "r");
-    if (f == nullptr) {
-        path = base + "/hs_err_pid.log";
-        f = fopen(path.c_str(), "r");
-    }
     std::string ret;
     if (f == nullptr) {
         ret = "{\"ok\":false,\"error\":\"no hs_err at " + path + "\"}";
