@@ -77,18 +77,24 @@ napi_value JreStart(napi_env env, napi_callback_info info) {
     if (g_jvm != nullptr) {
         ret = "{\"ok\":true,\"msg\":\"JVM already started\"}";
     } else {
-        // musl 上裸名 dlopen 不走 RUNPATH，DT_NEEDED 按 SONAME 也找不到依赖。
-        // 按依赖顺序绝对路径预加载（AMCL 范式）：libcxxabi_shim → libc++_shared → libjvm
+        // dlopen 命名空间实证：应用默认 namespace 只放行 /data/storage/el1/bundle/libs/<abi>/ 下的 so，
+        // resfile 子目录的 so 即使存在也会被 "check ns accessible failed" 拒绝。
+        // 所以全部 38 个 JRE .so 已平铺到 libs/<abi>/ 根目录，从那里加载。
+        // jreHome=.../bundle/entry/resources/resfile/jre → 截 /entry/resources/resfile 得 bundle 根
+        size_t pos = g_jreHome.find("/entry/resources/resfile");
+        std::string bundleRoot = pos == std::string::npos ? g_jreHome : g_jreHome.substr(0, pos);
+        std::string libDir = bundleRoot + "/libs/arm64-v8a";
         const char *deps[] = {"libcxxabi_shim.so", "libc++_shared.so"};
         for (const char *dep : deps) {
-            std::string p = g_jreHome + "/lib/" + dep;
+            std::string p = libDir + "/" + dep;
             void *h = dlopen(p.c_str(), RTLD_LAZY | RTLD_GLOBAL);
             if (h == nullptr) {
                 ret = err(std::string("dlopen dep ") + dep + " failed: " + dlerror());
                 return napiRet(env, ret);
             }
         }
-        std::string jvmPath = g_jreHome + "/lib/server/libjvm.so";
+        // libjvm.so 也从 libs 根目录加载（平铺的那份）
+        std::string jvmPath = libDir + "/libjvm.so";
         void *handle = dlopen(jvmPath.c_str(), RTLD_LAZY | RTLD_GLOBAL);
         if (handle == nullptr) {
             ret = err(std::string("dlopen ") + jvmPath + " failed: " + dlerror());

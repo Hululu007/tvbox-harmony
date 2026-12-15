@@ -20,7 +20,8 @@ struct JvmTestPage {
     // extractNativeLibs 只解压 libs/<abi>/根目录的 so，不解压 jre/ 子目录。
     // 整个 JRE（.so + modules + conf）放 resfile/，安装后解压到沙箱可读路径。
     // resfile 在 /data/storage/el1/bundle/ 下，属于 dlopen 允许的命名空间。
-    const resfile = this.context.resourceDir;
+    // libs 根目录由 native 侧从 jreHome 反推（bundle 根 + /libs/arm64-v8a）
+    const resfile = this.context.resourceDir;  // .../bundle/entry/resources/resfile
     this.jreHome = resfile + '/jre';
     this.jreDataHome = resfile + '/jre';
     const host = resfile + '/jvm-host';
