@@ -11,11 +11,13 @@ import { formatError } from '../utils/HttpUtil';
 import { PanConfig } from '../utils/PanConfig';
 import { detectPanByFlag } from '../util/PanDetector';
 import { syncCredentialToBackend } from '../util/BackendSync';
+import { syncPanCredentialsToJvm } from '../utils/PanCredentialBridge';
 import { recordOk, recordFail } from '../api/ParseDiagnostic';
 
 export class SourceViewModel {
 
   static async getHomeContent(sourceKey: string): Promise<HomeResult> {
+    await syncPanCredentialsToJvm();
     const config = getApiConfig();
     const spider = config.getSpider(sourceKey);
     const bean = config.getSource(sourceKey);
@@ -115,6 +117,7 @@ export class SourceViewModel {
     page: number,
     extend: Map<string, string>
   ): Promise<AbsXml> {
+    await syncPanCredentialsToJvm();
     const config = getApiConfig();
     const spider = config.getSpider(sourceKey);
     const bean = config.getSource(sourceKey);
@@ -325,6 +328,7 @@ export class SourceViewModel {
     id: string
   ): Promise<PlayInfo | null> {
     await SourceViewModel.ensurePanCredential(flag);
+    await syncPanCredentialsToJvm();
     const config = getApiConfig();
     const spider = config.getSpider(sourceKey);
     const t0: number = Date.now();

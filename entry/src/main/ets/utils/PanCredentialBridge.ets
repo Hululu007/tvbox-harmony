@@ -1,0 +1,49 @@
+/**
+ * PanCredentialBridge - 把「设置 > 网盘配置」里的凭证写进内嵌 JVM。
+ *
+ * Guard spider 是这样读凭证的：
+ *   newwex 的 merge.y0.e.I("Wex_quark_cookie", "")
+ *   → SharedPreferences("NewWexFnw_preferences")
+ * 我们内嵌 JVM 的 SharedPreferences 是内存桩，之前从没被写入，
+ * 所以设置页保存的 Cookie/token 对 jar 里的 spider 完全不可见，
+ * 网盘类资源解析/播放自然失败。这里在每次 spider 调用前把凭证灌进去。
+ */
+import jvm from 'libjvm_napi.so';
+import { hilog } from '@kit.PerformanceAnalysisKit';
+import { PanConfig, PanKind } from './PanConfig';
+
+/** App 网盘类型 -> 新字节目 jar 使用的 SharedPreferences 键 */
+const JVM_PREF_KEYS: Record<PanKind, string> = {
+  'ali': 'Wex_ali_token',
+  'quark': 'Wex_quark_cookie',
+  'uc': 'Wex_ucpan_cookie',
+  's115': 'Wex_pan115_cookie',
+  'baidu': 'Wex_baidu_cookie'
+};
+
+let lastSynced: string = '';
+
+/** 把当前所有已配置凭证同步到 JVM；JVM 未启动时静默跳过，下次调用再补。 */
+export async function syncPanCredentialsToJvm(): Promise<void> {
+  const obj: Record<string, string> = {};
+  for (const kind of PanConfig.kinds()) {
+    const cred = await PanConfig.get(kind);
+    const value: string = kind === 'ali' ? cred.token : cred.cookie;
+    // 空串也要写：用户在设置页清空凭证后，必须把 JVM 里的旧 Cookie 抹掉
+    obj[JVM_PREF_KEYS[kind]] = value;
+  }
+  const json: string = JSON.stringify(obj);
+  if (json === lastSynced) return;
+  try {
+    const ret: string = jvm.setPanCredentials(json);
+    lastSynced = json;
+    hilog.info(0x0001, 'YSC', 'PanCredentialBridge -> JVM %{public}s', ret);
+  } catch (e) {
+    // JVM 还没启动：不报错，等下次 spider 调用时再同步
+  }
+}
+
+/** 凭证变更后强制重新同步（设置页保存后调用） */
+export function resetPanCredentialSync(): void {
+  lastSynced = '';
+}

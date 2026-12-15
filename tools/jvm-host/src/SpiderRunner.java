@@ -148,6 +148,31 @@ public class SpiderRunner {
         }
     }
 
+    /**
+     * 把 App 端「设置 > 网盘配置」的凭证写进 JVM 内 Android SharedPreferences。
+     * Guard spider 用 merge.y0.e.I("Wex_quark_cookie", "") 这种方式读凭证，
+     * 我们之前没写入，导致所有网盘类资源解析都拿不到 Cookie。
+     */
+    public static String setPanCredentials(String json) {
+        try {
+            org.json.JSONObject o = new org.json.JSONObject(json == null ? "{}" : json);
+            android.content.SharedPreferences.Editor ed = android.app.Application.getInstance()
+                .getSharedPreferences("NewWexFnw_preferences", 0).edit();
+            java.util.Iterator<String> it = o.keys();
+            int n = 0;
+            while (it.hasNext()) {
+                String k = it.next();
+                ed.putString(k, String.valueOf(o.get(k)));
+                n++;
+            }
+            ed.apply();
+            return "{\"ok\":true,\"n\":" + n + "}";
+        } catch (Throwable t) {
+            Throwable u = t; while (u.getCause() != null) u = u.getCause();
+            return "{\"ok\":false,\"error\":" + quote(String.valueOf(u)) + "}";
+        }
+    }
+
     /** 把 App 传下来的 extend JSON 还原成 HashMap，坏 JSON 当空处理 */
     private static HashMap<String, String> parseExtMap(String json) {
         HashMap<String, String> map = new HashMap<String, String>();

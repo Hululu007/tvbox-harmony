@@ -799,6 +799,44 @@ napi_value ReadCrashLog(napi_env env, napi_callback_info info) {
     return napiRet(env, ret);
 }
 
+static napi_value SetPanCredentials(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value args[1];
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    std::string ret;
+    if (g_jvm == nullptr || g_env == nullptr) {
+        ret = err("JVM not started, call jreStart first");
+    } else {
+        jclass runner = g_env->FindClass("SpiderRunner");
+        if (runner == nullptr) {
+            g_env->ExceptionClear();
+            ret = err("FindClass SpiderRunner failed");
+        } else {
+            jmethodID mid = g_env->GetStaticMethodID(runner, "setPanCredentials",
+                "(Ljava/lang/String;)Ljava/lang/String;");
+            if (mid == nullptr) {
+                g_env->ExceptionClear();
+                g_env->DeleteLocalRef(runner);
+                ret = err("GetStaticMethodID setPanCredentials failed");
+            } else {
+                std::string input = argc > 0 ? napiGetStr(env, args[0]) : std::string("{}");
+                jstring jInput = stdToJstring(g_env, input);
+                jstring res = static_cast<jstring>(g_env->CallStaticObjectMethod(runner, mid, jInput));
+                if (g_env->ExceptionCheck()) {
+                    g_env->ExceptionDescribe(); g_env->ExceptionClear();
+                    ret = err("SpiderRunner.setPanCredentials threw exception");
+                } else {
+                    ret = jstringToStd(g_env, res);
+                }
+                if (res != nullptr) g_env->DeleteLocalRef(res);
+                g_env->DeleteLocalRef(jInput);
+                g_env->DeleteLocalRef(runner);
+            }
+        }
+    }
+    return napiRet(env, ret);
+}
+
 napi_value Init(napi_env env, napi_value exports) {
     napi_property_descriptor desc[] = {
         {"jreStart", nullptr, JreStart, nullptr, nullptr, nullptr, napi_default, nullptr},
@@ -806,6 +844,7 @@ napi_value Init(napi_env env, napi_value exports) {
         {"convert", nullptr, Convert, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"callJar", nullptr, CallJar, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"guardWarmup", nullptr, GuardWarmup, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"setPanCredentials", nullptr, SetPanCredentials, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"callAsync", nullptr, CallAsync, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"callJarAsync", nullptr, CallJarAsync, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"convertAsync", nullptr, ConvertAsync, nullptr, nullptr, nullptr, napi_default, nullptr},
