@@ -2285,27 +2285,40 @@ struct SettingsPage {
 
       this.GroupTitle('版权与许可')
       Column({ space: 10 }) {
-        Text('鸿视（TvBoxHarmony）基于 yuppiesnotzhuhao/TvBoxHarmony 适配 HarmonyOS NEXT 移植，' +
-          '本项目与原项目均采用 Apache License 2.0 开源协议，版权归各自作者及贡献者所有。')
+        Text('鸿视（TvBoxHarmony）基于 yuppiesnotzhuhao/TvBoxHarmony（提交 3914aae）移植适配 HarmonyOS NEXT。' +
+          '上游与本项目均采用 Apache License 2.0，版权归各自作者及贡献者所有。')
           .fontSize(DS.smallFont(this.bp))
           .fontColor(Palette.textSecondary(this.isDark))
           .width('100%')
 
-        Text('本项目在原项目基础上重写了源解析引擎，涉及的第三方组件：')
+        Text('使用的第三方组件（组件 — 许可证 — 版权方）：')
           .fontSize(DS.smallFont(this.bp))
           .fontColor(Palette.textSecondary(this.isDark))
           .width('100%')
 
-        Text('· dexvm — Rust 实现的 Dalvik 虚拟机（tachibana-shin/dexvm），用于执行 jar 源的 Java 字节码\n' +
-          '· QuickJS — JS 解析引擎，用于 drpy 类型源\n' +
-          '· drpy2 — 影视仓规则引擎脚本\n' +
-          '· jsoup — HTML 解析，本项目用 Rust 重写其对外接口\n' +
-          '· Gson / OkHttp — jar 源内联依赖的序列化与网络库\n' +
-          '· Apache License 2.0 全文随仓库 LICENSE 附带')
+        Text('· dexvm 0.2.1 — Apache-2.0 — © tachibana-shin\n' +
+          '· QuickJS（quickjs-ng）— MIT — © Fabrice Bellard 等\n' +
+          '· mbedTLS 3.6.4 — Apache-2.0 — © Arm Limited\n' +
+          '· OpenJDK JRE — GPL-2.0 + Classpath Exception — © Oracle / OpenJDK 贡献者\n' +
+          '· dexlib2（dex-translator / dex-reader / dex-ir）— Apache-2.0 — © Google / smali\n' +
+          '· ASM 9.5 — BSD-3-Clause — © OW2\n' +
+          '· OkHttp / Okio / Gson / Picasso — Apache-2.0 — © Square, Inc. / Google\n' +
+          '· Kotlin stdlib — Apache-2.0 — © JetBrains\n' +
+          '· JSON-java — JSON License — © JSON.org\n' +
+          '· Protobuf — BSD-3-Clause — © Google；Brotli — MIT — © Google；SLF4J — MIT — © QOS.ch\n' +
+          '· PersistentCookieJar — Apache-2.0 — © Francisco Montiel\n' +
+          '· drpy / drpy2 规则引擎及随附 JS 库（cheerio、crypto-js、dayjs、jsencrypt、json5、node-rsa、pako、underscore、URI.js 等，MIT）— LGPL-3.0 — © hjdhnx 等各库作者\n' +
+          '· jsoup 接口 — MIT — © Jonathan Hedley（本项目用 Rust 重写实现）\n' +
+          '· catvod spider 接口（com.github.catvod）及随附库源自公开 TVBox 生态，用于兼容 jar / csp 源')
           .fontSize(DS.smallFont(this.bp))
           .fontColor(Palette.textTertiary(this.isDark))
           .width('100%')
           .lineHeight(20)
+
+        Text('Apache-2.0 全文见仓库 LICENSE；OpenJDK 各模块许可见 jre/legal；其余组件许可随 jar 的 META-INF 附带。完整清单见仓库 THIRD-PARTY-NOTICES.md。')
+          .fontSize(DS.smallFont(this.bp))
+          .fontColor(Palette.textTertiary(this.isDark))
+          .width('100%')
 
         Row() {
           Text('复制本项目地址')

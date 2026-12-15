@@ -211,6 +211,24 @@ cargo build --release --bin spidertest
 
 ## License
 
-本项目采用 [Apache License 2.0](LICENSE)。
+本项目采用 [Apache License 2.0](LICENSE)，基于 [yuppiesnotzhuhao/TvBoxHarmony](https://github.com/yuppiesnotzhuhao/TvBoxHarmony)（Apache-2.0，基线 `3914aae`）。
 
-内置的 dexvm 源自 [tachibana-shin/dexvm](https://github.com/tachibana-shin/dexvm)，遵循其原始许可。
+内置 / 随包的第三方组件及其许可：
+
+| 组件 | 许可 | 版权 |
+|---|---|---|
+| dexvm（tachibana-shin/dexvm，fork 修改） | Apache-2.0 | © tachibana-shin |
+| QuickJS（quickjs-ng） | MIT | © Fabrice Bellard 等 |
+| mbedTLS 3.6.4 | Apache-2.0 | © Arm Limited |
+| OpenJDK JRE | GPL-2.0 + Classpath Exception | © Oracle / OpenJDK 贡献者 |
+| dexlib2（dex-translator/reader/ir） | Apache-2.0 | © Google / smali |
+| ASM 9.5 | BSD-3-Clause | © OW2 |
+| OkHttp / Okio / Gson / Picasso | Apache-2.0 | © Square, Inc. / Google |
+| Kotlin stdlib | Apache-2.0 | © JetBrains |
+| JSON-java | JSON License | © JSON.org |
+| Protobuf / Brotli / SLF4J / PersistentCookieJar | BSD-3-Clause / MIT / MIT / Apache-2.0 | © Google / QOS.ch / Francisco Montiel |
+| drpy / drpy2 及随附 JS 库（cheerio、crypto-js 等） | LGPL-3.0 / MIT | © hjdhnx 等 |
+| jsoup 接口（Rust 重写） | MIT | © Jonathan Hedley |
+
+完整的第三方许可清单、文件位置与说明见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)，
+也可在应用内「设置 → 关于 → 版权与许可」查看。
