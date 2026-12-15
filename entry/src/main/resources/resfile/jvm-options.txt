@@ -1,0 +1,12 @@
+# JVM options（每行一个，# 开头为注释）
+# 无需重新编译 native 即可在真机试验；改完重启 App 生效。
+# 位置：resfile/jvm-options.txt（与 jre/ 同级）
+
+# 纯解释模式，绕开 JIT 的权限/RWX 限制（若 ALLOW_WRITABLE_CODE_MEMORY 没授予）
+# -Xint
+
+# 打印所有 JVM flag 最终值到 jvm_boot.log（诊断用，输出很大）
+# -XX:+PrintFlagsFinal
+
+# 打印类加载/模块信息
+# -verbose:class

@@ -24,6 +24,7 @@
 #include <signal.h>
 #include <setjmp.h>
 #include <cstdarg>
+#include <fstream>
 #include <jni.h>
 #include <string>
 #include <vector>
@@ -79,34 +80,40 @@ napi_value napiRet(napi_env env, const std::string &s) {
 // 用钩子同步写进全局 buffer，崩溃后重进 App 也能通过 readVmLog 读到真实原因。
 static std::string g_vmLog;
 static std::string g_vmLogPath;
-static void vmLogAppend(const char *fmt, va_list args) {
-    char buf[2048];
-    int n = vsnprintf(buf, sizeof(buf), fmt, args);
-    if (n <= 0) return;
-    size_t len = strlen(buf);
-    while (len > 0 && (buf[len - 1] == '\n' || buf[len - 1] == '\r')) buf[--len] = '\0';
-    if (len > 0) {
-        g_vmLog += "[jvm] "; g_vmLog += buf; g_vmLog += "\n";
-        // 同步写文件（崩溃后仍在，重进 App 可读）
-        if (!g_vmLogPath.empty()) {
-            FILE *f = fopen(g_vmLogPath.c_str(), "a");
-            if (f) { fputs("[jvm] ", f); fputs(buf, f); fputc('\n', f); fclose(f); }
-        }
+// 同步落盘一行到 jvm_vfprintf.log（钩子在 JVM fatal 后立即 _exit，必须立即写）
+static void vmLogWrite(const char *line) {
+    g_vmLog += line; g_vmLog += "\n";
+    if (!g_vmLogPath.empty()) {
+        FILE *f = fopen(g_vmLogPath.c_str(), "a");
+        if (f) { fputs(line, f); fputc('\n', f); fclose(f); }
     }
     if (g_vmLog.size() > 16000) g_vmLog = g_vmLog.substr(g_vmLog.size() - 16000);
 }
-static jint JNICALL VmVfprintf(FILE *, const char *fmt, va_list args) {
-    vmLogAppend(fmt, args);
-    return 0;
+static int vmLogAppend(const char *fmt, va_list args) {
+    char buf[2048];
+    int n = vsnprintf(buf, sizeof(buf), fmt, args);
+    if (n <= 0) return n;
+    size_t len = strlen(buf);
+    while (len > 0 && (buf[len - 1] == '\n' || buf[len - 1] == '\r')) buf[--len] = '\0';
+    if (len > 0) {
+        std::string line = std::string("[jvm] ") + buf;
+        vmLogWrite(line.c_str());
+    }
+    return n;
 }
+static jint JNICALL VmVfprintf(FILE *, const char *fmt, va_list args) {
+    return vmLogAppend(fmt, args);
+}
+// jadx 源码：exit/abort 钩子记录后必须 _exit，否则 JVM fatal 后继续往下走，
+// 崩溃点被覆盖、日志停在半途。_exit 不 flush 其它流（日志已同步 fopen/fputs）。
 static void JNICALL VmExit(jint code) {
     char b[64]; snprintf(b, sizeof(b), "[jvm] exit(%d)", code);
-    g_vmLog += b; g_vmLog += "\n";
-    if (!g_vmLogPath.empty()) { FILE *f=fopen(g_vmLogPath.c_str(),"a"); if(f){fputs(b,f);fputc('\n',f);fclose(f);} }
+    vmLogWrite(b);
+    _exit(code == 0 ? 1 : code);
 }
 static void JNICALL VmAbort() {
-    g_vmLog += "[jvm] abort()\n";
-    if (!g_vmLogPath.empty()) { FILE *f=fopen(g_vmLogPath.c_str(),"a"); if(f){fputs("[jvm] abort()\n",f);fclose(f);} }
+    vmLogWrite("[jvm] abort()");
+    _exit(134);
 }
 
 /**
@@ -201,6 +208,10 @@ napi_value JreStart(napi_env env, napi_callback_info info) {
                 std::string tmpDir = g_filesDir.empty() ? "/data/storage/el1/base/cache" : g_filesDir;
                 std::string tmpOpt = "-Djava.io.tmpdir=" + tmpDir;
                 std::string userHomeOpt = "-Duser.home=" + tmpDir;
+                // 【jadx 对齐】java.library.path 让 JNI 库（libjimage/libjava…）按路径解析；
+                // headless 避免 AWT 在无显示服务的鸿蒙上初始化失败。
+                std::string libPathOpt = "-Djava.library.path=" + g_jreDataHome + "/lib";
+                std::string headlessOpt = "-Djava.awt.headless=true";
                 // JVM option 精简：只留必要项，减少 JNI_ERR 诱因
                 std::string xint = useInterpreter ? "-Xint" : "-Xshare:off";
                 // JVM options + jadx 的 vfprintf/exit/abort 钩子（拿 fatal error 真实原因）
@@ -209,7 +220,25 @@ napi_value JreStart(napi_env env, napi_callback_info info) {
                     JavaVMOption o{}; o.optionString = const_cast<char *>(s.c_str());
                     o.extraInfo = nullptr; vmOpts.push_back(o);
                 };
-                addOpt(homeOpt); addOpt(cpOpt); addOpt(tmpOpt); addOpt(userHomeOpt); addOpt(xint);
+                addOpt(homeOpt); addOpt(cpOpt); addOpt(tmpOpt); addOpt(userHomeOpt);
+                addOpt(libPathOpt); addOpt(headlessOpt); addOpt(xint);
+                // 【jadx 对齐】resfile/jvm-options.txt：每行一个 JVM option，
+                // 空行/# 注释跳过。免重编译即可在真机试 -Xint、-XX:+PrintFlagsFinal 等。
+                std::vector<std::string> extraOpts;
+                {
+                    std::string optFile = g_jreDataHome + "/../jvm-options.txt";
+                    std::ifstream in(optFile.c_str());
+                    std::string line;
+                    while (std::getline(in, line)) {
+                        while (!line.empty() && (line.back() == '\r' || line.back() == ' ' || line.back() == '\t'))
+                            line.pop_back();
+                        size_t p = line.find_first_not_of(" \t");
+                        if (p == std::string::npos || line[p] == '#') continue;
+                        extraOpts.push_back(line.substr(p));
+                    }
+                    for (auto &o : extraOpts) addOpt(o);
+                    if (!extraOpts.empty()) vmLogWrite(("[jvm] jvm-options.txt: " + std::to_string(extraOpts.size()) + " opts").c_str());
+                }
                 JavaVMOption hook1{}; hook1.optionString = const_cast<char *>("vfprintf");
                 hook1.extraInfo = reinterpret_cast<void *>(&VmVfprintf); vmOpts.push_back(hook1);
                 JavaVMOption hook2{}; hook2.optionString = const_cast<char *>("exit");
@@ -235,6 +264,17 @@ napi_value JreStart(napi_env env, napi_callback_info info) {
                 fflush(nullptr);
                 if (logFd >= 0) { dup2(savedOut, 1); dup2(savedErr, 2); close(logFd); }
                 close(savedOut); close(savedErr);
+                // 【jadx 对齐诊断】HotSpot 从 libjvm.so 自身路径向上两级推导 java.home。
+                // 若实际加载路径不是 <jre>/lib/server/libjvm.so，modules 就找不到 → 记进日志。
+                {
+                    Dl_info vi{};
+                    if (dladdr(reinterpret_cast<void *>(create), &vi) != 0 && vi.dli_fname != nullptr) {
+                        vmLogWrite(("[diag] libjvm loaded from: " + std::string(vi.dli_fname)).c_str());
+                    } else {
+                        vmLogWrite("[diag] dladdr(create) failed");
+                    }
+                    vmLogWrite(("[diag] -Djava.home=" + g_jreDataHome).c_str());
+                }
                 if (rc != JNI_OK || g_env == nullptr) {
                     ret = err("JNI_CreateJavaVM failed rc=" + std::to_string(rc));
                     g_jvm = nullptr;
