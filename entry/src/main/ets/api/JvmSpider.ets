@@ -20,6 +20,7 @@ import { PlayInfo } from '../model/Movie';
 import { SourceBean } from '../model/SourceBean';
 import { Spider } from './Spider';
 import { formatError, isPublicHttpUrl } from '../utils/HttpUtil';
+import { SourceStage } from './SourceStage';
 
 /** FNV-1a 哈希，把 jar URL 映射成缓存文件名 */
 function shortHash(s: string): string {
@@ -145,6 +146,7 @@ export class JvmSpider extends Spider {
       // 1) 拿到 jar 文件（http 下载 或 本地路径）
       const jarUrl: string = jarRaw.split(';')[0].trim();
       const zipPath: string = filesDir + '/' + key + '.zip';
+      SourceStage.set(this.siteKey, '下载 jar…');
       if (jarUrl.startsWith('http://') || jarUrl.startsWith('https://')) {
         if (!isPublicHttpUrl(jarUrl)) {
           console.error('[JvmSpider] jar 地址非法或内网: ' + jarUrl);
@@ -163,6 +165,7 @@ export class JvmSpider extends Spider {
       }
       // 2) dex2jar 转换：Dex2jar.from(File) 可直接吃含 classes.dex 的 jar（不必先解压）
       // 写 .tmp 成功后再 rename —— 失败/OOM 留半成品 jar 会被当「已转换」永久坏掉
+      SourceStage.set(this.siteKey, 'dex2jar 转换…');
       const tmpJar: string = outJar + '.tmp';
       try { fileIo.unlinkSync(tmpJar); } catch (_e) {}
       const r: string = await jvm.convertAsync(zipPath, tmpJar);
@@ -224,6 +227,7 @@ export class JvmSpider extends Spider {
     try {
       const jarUrl: string = jarRaw.split(';')[0].trim();
       const zipPath: string = filesDir + '/' + key + '.zip';
+      SourceStage.set(this.siteKey, '下载 jar…');
       if (jarUrl.startsWith('http://') || jarUrl.startsWith('https://')) {
         if (!isPublicHttpUrl(jarUrl)) {
           console.error('[JvmSpider] guard jar 地址非法或内网: ' + jarUrl);
@@ -240,6 +244,7 @@ export class JvmSpider extends Spider {
         }
       }
       // 1) 解开 guard jar，取 wexshinidie.guard
+      SourceStage.set(this.siteKey, '解密 payload…');
       const jarOut: string = filesDir + '/' + key + '_x';
       fileIo.mkdirSync(jarOut, true);
       await zlib.decompressFile(zipPath, jarOut);
@@ -263,6 +268,7 @@ export class JvmSpider extends Spider {
       const dexPath: string = payloadOut + '/classes.dex';
       fileIo.accessSync(dexPath);
       // 3) dex2jar → class jar（.tmp → rename 原子落盘）
+      SourceStage.set(this.siteKey, 'dex2jar 转换…');
       const tmpJar: string = outJar + '.tmp';
       try { fileIo.unlinkSync(tmpJar); } catch (_e) {}
       const r: string = await jvm.convertAsync(dexPath, tmpJar);
@@ -325,13 +331,17 @@ export class JvmSpider extends Spider {
               jvm.guardWarmup(this.jarPath, 1500);
             } catch (_e) {}
           }
+          SourceStage.set(this.siteKey, '加载+测试…');
           r = await jvm.callJarAsync(this.jarPath, this.guardClass, method, ext, arg1, arg2);
         } else {
+          SourceStage.set(this.siteKey, '加载+测试…');
           r = await jvm.callAsync(this.spiderClass, method, ext, arg1, arg2);
         }
       } else if (this.jarPath.length > 0) {
+        SourceStage.set(this.siteKey, '加载+测试…');
         r = await jvm.callJarAsync(this.jarPath, this.spiderClass, method, ext, arg1, arg2);
       } else {
+        SourceStage.set(this.siteKey, '加载+测试…');
         r = await jvm.callAsync(this.spiderClass, method, ext, arg1, arg2);
         if (this.needsJar(r)) {
           await this.ensureJar();
@@ -340,8 +350,16 @@ export class JvmSpider extends Spider {
           }
         }
       }
-      if (r.length === 0 || r.indexOf('"ok":false') >= 0 || r.indexOf('JVM not started') >= 0) {
-        return '{"list":[],"class":[],"filters":{}}';
+      if (r.indexOf('"ok":false') >= 0) {
+        // 把 JVM 的真实错误抛给上层（SourceViewModel 会 recordFail 带消息），
+        // 不再吞成空 JSON —— 否则界面只显示「空源」看不出是类缺失/超时/异常。
+        let msg: string = r;
+        const em: RegExpMatchArray | null = r.match(/"error"\s*:\s*"([^"]{0,300})/);
+        if (em !== null) { msg = em[1]; }
+        throw new Error(msg);
+      }
+      if (r.length === 0 || r.indexOf('JVM not started') >= 0) {
+        throw new Error(r.length === 0 ? 'JVM 返回空' : 'JVM 未启动');
       }
       return r;
     } catch (e) {

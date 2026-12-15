@@ -25,6 +25,7 @@ import { common, bundleManager } from '@kit.AbilityKit';
 import { window } from '@kit.ArkUI';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { ParseRecord, getSourceRecords, summarize, kindLabel, clearRecords, recordFail, decideHiddenKeys } from '../api/ParseDiagnostic';
+import { SourceStage } from '../api/SourceStage';
 import { LanConfigServer, getLanIp } from '../utils/LanConfigServer';
 interface SourceStatusItem {
   key: string;
@@ -34,6 +35,8 @@ interface SourceStatusItem {
   kind: string;
   message: string;
   costMs: number;
+  /** 检测中的实时阶段（下载 jar…/dex2jar 转换…/加载+测试…），空=已结束 */
+  stage: string;
 }
 
 interface ToastOptions {
@@ -216,9 +219,14 @@ struct SettingsPage {
     this.loadData();
     this.refreshGuardRuleInfo();
     this.initSafeArea();
+    // 检测中的每源阶段实时刷新（下载 jar → 解密 → dex2jar → 加载+测试）
+    SourceStage.setListener((key: string, stage: string): void => {
+      this.onSourceStageUpdate(key, stage);
+    });
   }
 
   aboutToDisappear(): void {
+    SourceStage.setListener(null);
     this.stopLanConfig();
     if (this.kbWin && this.kbCb) {
       try { this.kbWin.off('keyboardHeightChange', this.kbCb); } catch (_eOffKb) {}
@@ -1327,7 +1335,8 @@ struct SettingsPage {
         status: last === null ? '未检测' : (last.ok ? '成功' : '失败'),
         kind: last === null ? '' : (last.ok ? '' : kindLabel(last.kind)),
         message: last === null ? '' : last.message,
-        costMs: last === null ? 0 : last.costMs
+        costMs: last === null ? 0 : last.costMs,
+        stage: this.statusBusy ? SourceStage.get(key) : ''
       });
     }
     this.statusItems = items;
@@ -1381,7 +1390,8 @@ struct SettingsPage {
       message: forceOk !== null
         ? (forceOk ? '' : (last !== null && last.message.length > 0 ? last.message : '未解析出视频'))
         : (last === null ? '' : last.message),
-      costMs: last === null ? 0 : last.costMs
+      costMs: last === null ? 0 : last.costMs,
+      stage: this.statusBusy ? SourceStage.get(key) : ''
     };
     const idx: number = this.statusItems.findIndex((it: SourceStatusItem): boolean => it.key === key);
     const next: SourceStatusItem[] = this.statusItems.slice();
@@ -1390,6 +1400,20 @@ struct SettingsPage {
     } else if (!this.statusOnlyFail) {
       next.push(item);
     }
+    this.statusItems = next;
+  }
+
+  /** 检测中实时阶段回调：只改该行的 stage 字段，不重建整个列表 */
+  private onSourceStageUpdate(key: string, stage: string): void {
+    if (!this.statusBusy) { return; }
+    const idx: number = this.statusItems.findIndex((it: SourceStatusItem): boolean => it.key === key);
+    if (idx < 0) { return; }
+    const next: SourceStatusItem[] = this.statusItems.slice();
+    const old: SourceStatusItem = next[idx];
+    next[idx] = {
+      key: old.key, name: old.name, api: old.api, status: old.status,
+      kind: old.kind, message: old.message, costMs: old.costMs, stage: stage
+    };
     this.statusItems = next;
   }
 
@@ -1636,6 +1660,7 @@ struct SettingsPage {
         if (i >= keys.length) { break; }
         const key: string = keys[i];
         const t0: number = Date.now();
+        SourceStage.set(key, '排队…');
         let videoCount: number = 0;
         try {
           // 单源硬超时：底层 HttpUtil 单次 20s×2 重试 + homeVideoContent 串行，
@@ -1681,6 +1706,7 @@ struct SettingsPage {
           }
         }
         this.statusDone++;
+        SourceStage.clear(key);
         this.refreshOneStatus(key, hasOk);
         // 释放该源的 JS/QuickJS 上下文：151 个源各持有一个 VM 会导致内存暴涨、界面卡死。
         // spider 缓存会在下次访问时按需重建，不影响功能。
@@ -1816,9 +1842,10 @@ struct SettingsPage {
                   Text('[' + item.api + ']')
                     .fontSize(11)
                     .fontColor(Palette.textTertiary(this.isDark))
-                  Text(item.status)
+                  Text(item.stage.length > 0 ? item.stage : item.status)
                     .fontSize(DS.smallFont(this.bp))
-                    .fontColor(item.status === '成功' ? $r('app.color.success')
+                    .fontColor(item.stage.length > 0 ? Palette.accent()
+                      : item.status === '成功' ? $r('app.color.success')
                       : item.status === '失败' ? $r('app.color.warning') : Palette.textTertiary(this.isDark))
                   Text(item.costMs > 0 ? item.costMs + 'ms' : '')
                     .fontSize(11)
@@ -1844,7 +1871,7 @@ struct SettingsPage {
                 this.openDiag();
               })
             }, (item: SourceStatusItem): string =>
-              item.key + '|' + item.status + '|' + item.costMs + '|' + item.message.substring(0, 12))
+              item.key + '|' + item.status + '|' + item.costMs + '|' + item.stage + '|' + item.message.substring(0, 12))
           }
           .width('100%')
         }
