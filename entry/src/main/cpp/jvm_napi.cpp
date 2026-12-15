@@ -179,12 +179,17 @@ napi_value JreStart(napi_env env, napi_callback_info info) {
                 vmArgs.nOptions = 5;
                 vmArgs.options = opts;
                 vmArgs.ignoreUnrecognized = JNI_TRUE;
-                // 【关键】不安装自定义 SIGSEGV handler —— HotSpot 必须自己接管 SIGSEGV/SIGBUS
-                // 做隐式空指针检查、safepoint、栈溢出检测。之前的自定义 handler 劫持了 JVM
-                // 的正常信号处理，导致固定地址崩溃。让 JVM 自己管信号。
-                g_faultSig = 0;
-                g_faultAddr = nullptr;
+                // 【jadx经验】JVM 启动日志重定向到文件（不是管道，进程崩溃时管道会丢）
+                std::string logPath = tmpDir + "/jvm_boot.log";
+                int savedOut = dup(1), savedErr = dup(2);
+                int logFd = open(logPath.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0666);
+                if (logFd >= 0) { dup2(logFd, 1); dup2(logFd, 2); }
+                // HotSpot 自己接管 SIGSEGV，不装自定义 handler
                 jint rc = create(&g_jvm, reinterpret_cast<void **>(&g_env), &vmArgs);
+                // 恢复 fd（崩溃时不会执行这里，但日志已写进文件）
+                fflush(nullptr);
+                if (logFd >= 0) { dup2(savedOut, 1); dup2(savedErr, 2); close(logFd); }
+                close(savedOut); close(savedErr);
                 if (rc != JNI_OK || g_env == nullptr) {
                     ret = err("JNI_CreateJavaVM failed rc=" + std::to_string(rc));
                     g_jvm = nullptr;
@@ -366,7 +371,8 @@ napi_value DiagSoList(napi_env env, napi_callback_info info) {
  * readCrashLog() —— 读 JVM hs_err 崩溃日志（前 4000 字符）。
  */
 napi_value ReadCrashLog(napi_env env, napi_callback_info info) {
-    std::string path = (g_filesDir.empty() ? "/data/storage/el1/base/cache" : g_filesDir) + "/hs_err_pid.log";
+    std::string base = (g_filesDir.empty() ? "/data/storage/el1/base/cache" : g_filesDir);
+    std::string path = base + "/jvm_boot.log";
     FILE *f = fopen(path.c_str(), "r");
     std::string ret;
     if (f == nullptr) {
