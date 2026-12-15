@@ -8,6 +8,7 @@ import { backgroundTaskManager } from '@kit.BackgroundTasksKit';
 import { wantAgent } from '@kit.AbilityKit';
 import { PlaybackManager } from '../utils/PlaybackManager';
 import { PanConfig } from '../utils/PanConfig';
+import { bootstrapJvm } from '../api/JvmSpider';
 
 const DOMAIN: number = 0x0001;
 
@@ -18,6 +19,16 @@ export default class EntryAbility extends UIAbility {
     AppStorage.setOrCreate('currentColorMode', this.context.config.colorMode);
     ThemeManager.refreshIsDark(this.context.config.colorMode ?? ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET);
     // 应用已保存的主题模式（需先初始化 Preferences）
+    // 异步启动内嵌 JVM（JAR/csp_ Java spider 解析需要），不阻塞 UI 首帧。
+    // 启动约 1-2s，JvmSpider.call 有懒启动兜底，即使这里还没完成也能等下次调用。
+    setTimeout((): void => {
+      try {
+        const ok: boolean = bootstrapJvm(this.context);
+        hilog.info(DOMAIN, 'EntryAbility', 'bootstrapJvm: %{public}s', ok ? 'ok' : 'fail');
+      } catch (e) {
+        hilog.error(DOMAIN, 'EntryAbility', 'bootstrapJvm exception: %{public}s', JSON.stringify(e) ?? '');
+      }
+    }, 0);
   }
 
   private async applySavedTheme(): Promise<void> {

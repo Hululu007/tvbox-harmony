@@ -65,7 +65,8 @@ public class SpiderRunner {
                     Method m = findMethod(c, "categoryContent", 4);
                     if (m == null) return "{\"ok\":false,\"error\":\"no categoryContent\"}";
                     m.setAccessible(true);
-                    out = m.invoke(spider, arg1, arg2, true, "");
+                    // 标准签名 categoryContent(String tid, String pg, boolean filter, Map<String,String> extend)
+                    out = m.invoke(spider, arg1, arg2, true, new java.util.HashMap<String, String>());
                     break;
                 }
                 case "detail": {
@@ -79,9 +80,22 @@ public class SpiderRunner {
                 }
                 case "search": {
                     Method m = findMethod(c, "searchContent", 3);
-                    if (m == null) return "{\"ok\":false,\"error\":\"no searchContent\"}";
+                    if (m == null) {
+                        m = findMethod(c, "searchContent", 2);
+                        if (m != null) { m.setAccessible(true); out = m.invoke(spider, arg1, false); break; }
+                        return "{\"ok\":false,\"error\":\"no searchContent\"}";
+                    }
                     m.setAccessible(true);
                     out = m.invoke(spider, arg1, false, arg2);
+                    break;
+                }
+                case "play": {
+                    // catvod 标准签名 playerContent(String flag, String id, List<String> skipFlags)
+                    Method m = findMethod(c, "playerContent", 3);
+                    if (m == null) return "{\"ok\":false,\"error\":\"no playerContent\"}";
+                    m.setAccessible(true);
+                    java.util.List<String> skip = new java.util.ArrayList<>();
+                    out = m.invoke(spider, arg1, arg2, skip);
                     break;
                 }
                 default:

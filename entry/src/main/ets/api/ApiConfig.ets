@@ -20,6 +20,7 @@ import { T2Spider } from './T2Spider';
 import { CspSpider } from './CspSpider';
 import { XbpqSpider } from './XbpqSpider';
 import { GuardRuleSpider, hasGuardRule, clearGuardSpiders } from './GuardRuleSpider';
+import { JvmSpider } from './JvmSpider';
 import { GuardDexEngine, GuardDexResult } from './GuardDexEngine';
 import { regenerateAllGuardRules, loadPersistedRules, hasRuntimeRuleFor, AutoBatchResult } from './GuardAutoRule';
 import { loadUserRules, GuardRuleStoreResult } from './GuardRuleStore';
@@ -144,7 +145,11 @@ export class ApiConfig {
     if (api.startsWith('http://') || api.startsWith('https://')) return true;
     if (api.endsWith('.js') || api.includes('.js?')) return true;
     if (isXbpqApi(api)) return true;                          // XBPQ 有专用执行器
-    if (api.startsWith('csp_')) return bean.jar.length > 0;   // 其余 csp 需要 jar
+    // csp_<Java类名>：内嵌 JVM 用 lmw-classes.jar 里的内置 spider 跑，不需要 site.jar。
+    if (api.startsWith('csp_')) {
+      const cls: string = api.substring(4).split(';')[0];
+      return bean.jar.length > 0 || /^[A-Z][A-Za-z0-9_]*$/.test(cls);
+    }
     return bean.type === 1 || bean.type === 2 || bean.type === 4; // CMS/T2/T4
   }
 
@@ -1093,6 +1098,22 @@ export class ApiConfig {
           this.spiders.set(key, gsp);
         }
         return gsp;
+      }
+      // csp_<类名> 且类名符合 Java 类命名 → 用内嵌 JVM 跑真正的 Java spider（lmw-classes.jar）。
+      // 排在 CspSpider（解 JS/dexvm）之前：JVM 能跑完整 catvod jar，能力最接近 TVBox 原生。
+      // XBPQ/Guard 已在前面分支拦截，不会走到这里。
+      if (bean.api.startsWith('csp_')) {
+        const cls: string = bean.api.substring(4).split(';')[0];
+        const javaName: boolean = cls.length > 0 && /^[A-Z][A-Za-z0-9_]*$/.test(cls);
+        if (javaName) {
+          let jvmSp = this.spiders.get(key);
+          if (!jvmSp) {
+            jvmSp = new JvmSpider();
+            jvmSp.init(bean);
+            this.spiders.set(key, jvmSp);
+          }
+          return jvmSp;
+        }
       }
       // csp_ 源（type 3）：jar 只是 zip 容器，解出 JS 交给 QuickJsEngine 执行。
       // 真正的 Java 字节码 spider 无 JVM 可用，不支持。
