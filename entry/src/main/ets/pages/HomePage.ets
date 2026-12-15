@@ -53,6 +53,8 @@ struct HomePage {
   private sourceKey: string = '';
   private homeTid: string = '';
   private homeVideoList: VodItem[] = [];
+  // 分类请求序号：快速连点多个分类时，只接受最后一次点击的结果，避免乱序覆盖
+  private categoryReqSeq: number = 0;
   private scroller: Scroller = new Scroller();
   @State bottomInset: number = 0;
   @State topInset: number = 0;
@@ -542,6 +544,7 @@ struct HomePage {
   }
 
   async loadCategoryContent(tid: string, page: number, isRefresh: boolean) {
+    const seq: number = ++this.categoryReqSeq;
     if (isRefresh) {
       this.loading = true;
     } else {
@@ -560,6 +563,10 @@ struct HomePage {
       extend.forEach((v: string, k: string): void => { extDiag[k] = v; });
       console.info('[CatDiag] loadCategory key=' + this.sourceKey + ' tid=' + tid + ' pg=' + page + ' ext=' + JSON.stringify(extDiag));
       const result = await SourceViewModel.getCategoryContent(this.sourceKey, tid, page, extend);
+      if (seq !== this.categoryReqSeq) {
+        console.info('[CatDiag] discard stale result seq=' + seq + ' tid=' + tid + ' current=' + this.categoryReqSeq);
+        return;
+      }
       if (isRefresh) {
         this.videoList = result.videoList;
         this.refreshRows();
@@ -572,11 +579,15 @@ struct HomePage {
       this.pagecount = result.pagecount;
       preloadImages(result.videoList.map((v: VodItem): string => v.pic));
     } catch (e) {
+      if (seq !== this.categoryReqSeq) return;
       this.hasError = true;
       this.errorMsg = formatError(e);
     } finally {
-      this.loading = false;
-      this.loadingMore = false;
+      // 过期请求不能清掉最新请求的 loading 状态
+      if (seq === this.categoryReqSeq) {
+        this.loading = false;
+        this.loadingMore = false;
+      }
     }
   }
 
@@ -621,6 +632,7 @@ struct HomePage {
   /** 切到独立推荐页：原分类一个都不占用 */
   onRecommendTab(): void {
     if (this.isRecommendTab) return;
+    this.categoryReqSeq++; // 丢弃在途分类结果，别覆盖推荐页
     this.isRecommendTab = true;
     this.animateFilter(false);
     if (this.homeVideoList.length > 0) { this.videoList = this.homeVideoList; }
