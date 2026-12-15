@@ -12,7 +12,6 @@
  */
 import jvm from 'libjvm_napi.so';
 import { fileIo } from '@kit.CoreFileKit';
-import zlib from '@ohos.zlib';
 import { common } from '@kit.AbilityKit';
 import { http } from '@kit.NetworkKit';
 import { PlayInfo } from '../model/Movie';
@@ -100,7 +99,7 @@ export class JvmSpider extends Spider {
     }
   }
 
-  /** 真正的转换流程：拿 jar → 解压 → dex2jar → outJar。返回 outJar 路径或 '' */
+  /** 真正的转换流程：拿 jar → dex2jar → outJar。返回 outJar 路径或 '' */
   private async convertJar(key: string, jarRaw: string, filesDir: string, outJar: string): Promise<string> {
     try {
       // 1) 拿到 jar 文件（http 下载 或 本地路径）
@@ -113,7 +112,7 @@ export class JvmSpider extends Spider {
         }
         if (!await this.downloadFile(jarUrl, zipPath)) return '';
       } else {
-        // 本地 jar 路径：直接复制后解压
+        // 本地 jar 路径：直接复制后使用
         try {
           fileIo.accessSync(jarUrl);
           fileIo.copyFileSync(jarUrl, zipPath);
@@ -122,19 +121,18 @@ export class JvmSpider extends Spider {
           return '';
         }
       }
-      // 2) 解压出 classes.dex
-      const outDir: string = filesDir + '/' + key + '_x';
-      fileIo.mkdirSync(outDir, true);
-      await zlib.decompressFile(zipPath, outDir);
-      const dexPath: string = outDir + '/classes.dex';
-      fileIo.accessSync(dexPath);
-      // 3) dex2jar 转换（内嵌 JRE + dex2jar jar）
-      const r: string = jvm.convert(dexPath, outJar);
+      // 2) dex2jar 转换：Dex2jar.from(File) 可直接吃含 classes.dex 的 jar（不必先解压）
+      // 写 .tmp 成功后再 rename —— 失败/OOM 留半成品 jar 会被当「已转换」永久坏掉
+      const tmpJar: string = outJar + '.tmp';
+      try { fileIo.unlinkSync(tmpJar); } catch (_e) {}
+      const r: string = jvm.convert(zipPath, tmpJar);
       if (r.indexOf('"ok":true') >= 0) {
+        fileIo.renameSync(tmpJar, outJar);
         console.info('[JvmSpider] jar converted: ' + jarUrl + ' ' + r);
         return outJar;
       }
       console.error('[JvmSpider] convert failed: ' + r);
+      try { fileIo.unlinkSync(tmpJar); } catch (_e) {}
       return '';
     } catch (e) {
       console.error('[JvmSpider] convertJar exception: ' + formatError(e as Object));
