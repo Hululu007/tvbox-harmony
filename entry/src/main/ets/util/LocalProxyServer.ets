@@ -132,7 +132,8 @@ function parseSidx(b: Uint8Array): SidxInfo | null {
 }
 
 function xmlAttr(s: string, name: string): string {
-  const m: RegExpExecArray | null = new RegExp(name + '="([^"]*)"').exec(s);
+  // 前面必须空白/开头：否则 width 会命中 bandwidth="..."
+  const m: RegExpExecArray | null = new RegExp('(?:^|\\s)' + name + '="([^"]*)"').exec(s);
   return m !== null ? m[1] : '';
 }
 
