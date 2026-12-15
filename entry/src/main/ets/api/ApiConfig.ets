@@ -145,7 +145,11 @@ export class ApiConfig {
     if (api.startsWith('http://') || api.startsWith('https://')) return true;
     if (api.endsWith('.js') || api.includes('.js?')) return true;
     if (isXbpqApi(api)) return true;                          // XBPQ 有专用执行器
-    if (api.startsWith('csp_')) return bean.jar.length > 0;   // 其余 csp 需要 jar
+    // csp_<Java类名>：内嵌 JVM 用 lmw-classes.jar 里的内置 spider 跑，不需要 site.jar。
+    if (api.startsWith('csp_')) {
+      const cls: string = api.substring(4).split(';')[0];
+      return bean.jar.length > 0 || /^[A-Z][A-Za-z0-9_]*$/.test(cls);
+    }
     return bean.type === 1 || bean.type === 2 || bean.type === 4; // CMS/T2/T4
   }
 
