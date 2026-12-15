@@ -17,6 +17,11 @@ let jvmStarted: boolean = false;
 /** 启动 JVM 所需的上下文参数（由 EntryAbility.onCreate 或 JvmTestPage 提供） */
 let jvmCtx: common.UIAbilityContext | null = null;
 
+/** 只保存 context（二分第3组）；JVM 不在启动期启动 */
+export function setJvmContext(ctx: common.UIAbilityContext): void {
+  jvmCtx = ctx;
+}
+
 /** 全局启动 JVM（幂等）。由 EntryAbility.onCreate 调用；也可由诊断页调用。 */
 export function bootstrapJvm(ctx: common.UIAbilityContext): boolean {
   jvmCtx = ctx;
@@ -55,10 +60,8 @@ export class JvmSpider extends Spider {
     this.spiderClass = 'com.github.catvod.spider.' + name;
   }
 
-  /** 确保 JVM 已启动（懒启动：若 EntryAbility 未 bootstrap，这里用保存的 ctx 补一次） */
+  /** 确保 JVM 已启动（二分第3组：暂不启动，只测 setJvmContext 本身） */
   private ensureJvm(): boolean {
-    if (jvmStarted) return true;
-    if (jvmCtx !== null) return bootstrapJvm(jvmCtx);
     return false;
   }
 
