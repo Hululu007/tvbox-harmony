@@ -19,10 +19,10 @@ struct JvmTestPage {
   private context = getContext(this) as common.UIAbilityContext;
 
   aboutToAppear() {
-    // extractNativeLibs 只解压 libs/<abi>/根目录的 so，不解压 jre/ 子目录。
-    // 整个 JRE（.so + modules + conf）放 resfile/，安装后解压到沙箱可读路径。
-    // resfile 在 /data/storage/el1/bundle/ 下，属于 dlopen 允许的命名空间。
-    // libs 根目录由 native 侧从 jreHome 反推（bundle 根 + /libs/arm64-v8a）
+    // jadx 布局：JRE 在 <bundle>/libs/arm64/jre/（真机把 arm64-v8a 规范化为 arm64），
+    // 由 native 从 libjvm_napi.so 同级的 jre 子目录加载（RPATH=$ORIGIN/jre/lib/server）。
+    // resfile 只放 spider class（jvm-host）和 jvm-options.txt。
+    // jreHome/jreDataHome 仍传 resfile/jre：native 用它拼 jvm-options.txt 路径（/../ = resfile）。
     const resfile = this.context.resourceDir;  // .../bundle/entry/resources/resfile
     this.jreHome = resfile + '/jre';
     this.jreDataHome = resfile + '/jre';
@@ -34,25 +34,32 @@ struct JvmTestPage {
     this.result = `jreHome=${this.jreHome}\nclassPath=${this.classPath.substring(0, 80)}…`;
   }
 
-  /** 探测 JRE 文件在真机上的实际位置（extractNativeLibs 是否解压了子目录）*/
+  /** 探测 JRE 文件在真机上的实际位置（jadx 布局：libs/<abi>/jre/）*/
   private probePaths(): string {
-    const lines: string[] = ['jreHome=' + this.jreHome, 'classPath=' + this.classPath.substring(0, 100) + '…', ''];
-    const candidates = [
-      this.jreHome + '/lib/server/libjvm.so',
-      this.jreHome + '/lib/libjli.so',
-      this.jreHome + '/lib/modules',
-      this.jreHome + '/lib/libcxxabi_shim.so',
+    const lines: string[] = [
+      'jreHome(传参)=' + this.jreHome,
+      'classPath=' + this.classPath.substring(0, 100) + '…',
+      '',
     ];
-    for (const p of candidates) {
-      let exists = false;
-      try { exists = fs.accessSync(p); } catch (_e) { exists = false; }
-      lines.push((exists ? '✓ ' : '✗ ') + p);
+    // bundle 根 = bundleCodeDir 去掉末尾 /entry/code 或 /code（真机实测 /data/storage/el1/bundle/libs/arm64/jre）
+    const code = this.context.bundleCodeDir;
+    let bundleRoot = code.replace(/\/entry\/code$/, '').replace(/\/code$/, '');
+    // 真机把 arm64-v8a 规范化为 arm64，两种都探测
+    const abis = ['arm64', 'arm64-v8a'];
+    for (const abi of abis) {
+      const jre = bundleRoot + '/libs/' + abi + '/jre';
+      lines.push('--- ' + jre + ' ---');
+      for (const rel of ['lib/server/libjvm.so', 'lib/modules', 'lib/libjava.so', 'lib/libjimage.so', 'conf/security/java.security']) {
+        let ok = false;
+        try { ok = fs.accessSync(jre + '/' + rel); } catch (_e) { ok = false; }
+        lines.push((ok ? '✓ ' : '✗ ') + rel);
+      }
     }
-    // 也探测 libs 根目录（对照，确认 extractNativeLibs 行为）
-    const libs = this.context.bundleCodeDir.replace('/code', '') + '/libs/arm64-v8a';
-    let rootJvm = false;
-    try { rootJvm = fs.accessSync(libs + '/libjvm.so'); } catch (_e) { rootJvm = false; }
-    lines.push((rootJvm ? '✓ ' : '✗ ') + libs + '/libjvm.so  (libs根目录)');
+    // spider class（resfile/jvm-host）
+    const host = this.context.resourceDir + '/jvm-host';
+    let clsOk = false;
+    try { clsOk = fs.accessSync(host + '/SpiderRunner.class'); } catch (_e) { clsOk = false; }
+    lines.push((clsOk ? '✓ ' : '✗ ') + host + '/SpiderRunner.class');
     return lines.join('\n');
   }
 
