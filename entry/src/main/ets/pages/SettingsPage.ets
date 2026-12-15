@@ -102,6 +102,8 @@ struct SettingsPage {
   @State statusBusy: boolean = false;
   @State statusOnlyFail: boolean = false;
   @State statusDone: number = 0;
+  @State statusOk: number = 0;
+  @State statusFail: number = 0;
   /** 当前检测阶段文案（准备规则 / 检测源 / 完成），面板顶部显示 */
   @State statusStage: string = '';
   /** 本轮检测总数（statusItems 在 onlyFail 时会被裁剪，不能当分母） */
@@ -1349,10 +1351,16 @@ struct SettingsPage {
 
   /** 阶段进度文案：检测源阶段带 X/N 计数，其余阶段只显示阶段名 */
   private stageText(): string {
-    if (this.statusStage === '正在检测源') {
-      return this.statusStage + ' ' + this.statusDone + ' / ' + this.statusTotal;
-    }
+    // 数量统一由下方汇总文字显示，这里只显示阶段名，避免同一数字出现两次
     return this.statusStage;
+  }
+
+  /** 共 X / 已检测 X / 成功 X / 失败 X，只显示一份 */
+  private statusSummaryText(): string {
+    const total: number = this.statusTotal > 0 ? this.statusTotal : this.sourceList.length;
+    if (this.statusDone === 0) return '共 ' + total + ' 个源，尚未检测';
+    return '共 ' + total + ' 个源，已检测 ' + this.statusDone +
+      ' 个，成功 ' + this.statusOk + ' 个，失败 ' + this.statusFail + ' 个';
   }
 
   /** 对所有源跑 homeContent，结果写入 ParseDiagnostic（失败原因也会记录） */
@@ -1610,6 +1618,8 @@ struct SettingsPage {
     this.statusBusy = true;
     this.statusDone = 0;
     this.statusTotal = 0;
+    this.statusOk = 0;
+    this.statusFail = 0;
     this.scanGeneration++;
     const keys: string[] = getApiConfig().getSourceKeys();
     if (keys.length === 0) {
@@ -1719,6 +1729,7 @@ struct SettingsPage {
           }
         }
         this.statusDone++;
+        if (hasOk) { this.statusOk++; } else { this.statusFail++; }
         SourceStage.clear(key);
         this.refreshOneStatus(key, hasOk);
         // 释放该源的 JS/QuickJS 上下文：151 个源各持有一个 VM 会导致内存暴涨、界面卡死。
@@ -1751,11 +1762,17 @@ struct SettingsPage {
       this.sourceList = cfg.getSources();
       this.statusStage = '检测完成';
       const hiddenN: number = hiddenKeys.length;
-      promptAction.showToast({
-        message: '检测完成：可用 ' + okKeys.length + ' / 隐藏 ' + hiddenN + '，已为您打开可用源'
-      } as ToastOptions);
-      // 停留 2 秒展示结果汇总后自动关闭面板回首页，避免用户卡在弹窗里
-      setTimeout((): void => { this.showStatusDialog = false; }, 2000);
+      // 用模态对话框停留展示结果，避免 toast 一闪而过用户不知道什么情况
+      try {
+        this.getUIContext().getPromptAction().showDialog({
+          title: '源检测完成',
+          message: this.statusSummaryText() + '。已隐藏失败源' +
+            (okKeys.length > 0 ? '，并打开首个可用源' : '') + '。',
+          buttons: [{ text: '知道了', color: $r('app.color.brand') }]
+        }).catch((_e: Error): void => {});
+      } catch (_e) {
+        promptAction.showToast({ message: '检测完成：' + this.statusSummaryText() } as ToastOptions);
+      }
     } else if (okKeys.length > 0) {
       // 补测：规则就绪后这些源能用了，把它们从空源集合里移除
       const cfg = getApiConfig();
@@ -1817,9 +1834,7 @@ struct SettingsPage {
             .fontWeight(FontWeight.Medium)
             .width('100%')
         }
-        Text(this.statusBusy
-          ? '已检测 ' + this.statusDone + ' / ' + this.statusTotal
-          : '共 ' + this.statusItems.length + ' 个源' + (this.statusOnlyFail ? '（仅失败）' : ''))
+        Text(this.statusSummaryText())
           .fontSize(DS.smallFont(this.bp))
           .fontColor(Palette.textSecondary(this.isDark))
 
