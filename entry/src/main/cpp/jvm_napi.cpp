@@ -14,6 +14,7 @@
 #include <dlfcn.h>
 #include <sys/stat.h>
 #include <sys/mman.h>
+#include <link.h>
 #include <errno.h>
 #include <cstring>
 #include <stdio.h>
@@ -27,7 +28,11 @@
 // 注意：siglongjmp 跨 JNI 不保证安全，但至少能拿到"崩在 JVM 启动"的信息而非白屏闪退。
 static sigjmp_buf g_jvmCrashJmp;
 static volatile sig_atomic_t g_inJvmStart = 0;
-static void jvmCrashHandler(int sig) {
+static volatile sig_atomic_t g_faultSig = 0;
+static void *g_faultAddr = nullptr;
+static void jvmCrashHandler(int sig, siginfo_t *info, void *) {
+    g_faultSig = sig;
+    g_faultAddr = info ? info->si_addr : nullptr;
     if (g_inJvmStart) siglongjmp(g_jvmCrashJmp, sig);
 }
 
@@ -150,18 +155,27 @@ napi_value JreStart(napi_env env, napi_callback_info info) {
                 vmArgs.nOptions = 6;
                 vmArgs.options = opts;
                 vmArgs.ignoreUnrecognized = JNI_TRUE;
-                // 装信号处理器 + 崩溃防护：SIGSEGV/SIGABRT 不再是白屏闪退
-                signal(SIGSEGV, jvmCrashHandler);
-                signal(SIGABRT, jvmCrashHandler);
-                signal(SIGBUS, jvmCrashHandler);
+                // 装 sigaction + 崩溃防护：SIGSEGV/SIGABRT 不再是白屏闪退，带 fault addr
+                struct sigaction sa{};
+                sa.sa_sigaction = jvmCrashHandler;
+                sigemptyset(&sa.sa_mask);
+                sa.sa_flags = SA_SIGINFO;
+                sigaction(SIGSEGV, &sa, nullptr);
+                sigaction(SIGABRT, &sa, nullptr);
+                sigaction(SIGBUS, &sa, nullptr);
+                g_faultSig = 0;
+                g_faultAddr = nullptr;
                 g_inJvmStart = 1;
                 int sig = sigsetjmp(g_jvmCrashJmp, 1);
                 if (sig != 0) {
                     // JVM 启动时崩溃（最常见：缺 ALLOW_WRITABLE_CODE_MEMORY 权限）
                     g_inJvmStart = 0;
                     g_jvm = nullptr;
-                    ret = err("JVM CRASHED at startup signal=" + std::to_string(sig) +
-                        " (likely ALLOW_WRITABLE_CODE_MEMORY missing or JIT mmap failed)");
+                    char addrBuf[32];
+                    snprintf(addrBuf, sizeof(addrBuf), "%p", g_faultAddr);
+                    ret = err("JVM CRASHED signal=" + std::to_string(sig) +
+                        " faultAddr=" + addrBuf +
+                        " (addr=0/nullptr suggests missing native method or bad libjvm init)");
                 } else {
                     jint rc = create(&g_jvm, reinterpret_cast<void **>(&g_env), &vmArgs);
                     g_inJvmStart = 0;
@@ -279,6 +293,22 @@ napi_value ProbeExecMem(napi_env env, napi_callback_info info) {
 }
 
 /**
+ * diagSoList() —— 列出进程已加载的 .so（确认 libjvm 及依赖是否加载）。
+ */
+static int soCollector(struct dl_phdr_info *info, size_t, void *data) {
+    std::string *out = static_cast<std::string *>(data);
+    if (info->dlpi_name && info->dlpi_name[0]) {
+        *out += std::string(info->dlpi_name) + " ";
+    }
+    return 0;
+}
+napi_value DiagSoList(napi_env env, napi_callback_info info) {
+    std::string sos;
+    dl_iterate_phdr(soCollector, &sos);
+    return napiRet(env, "{\"ok\":true,\"so\":\"" + sos + "\"}");
+}
+
+/**
  * readCrashLog() —— 读 JVM hs_err 崩溃日志（前 4000 字符）。
  */
 napi_value ReadCrashLog(napi_env env, napi_callback_info info) {
@@ -313,6 +343,7 @@ napi_value Init(napi_env env, napi_value exports) {
         {"version", nullptr, Version, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"probeExecMem", nullptr, ProbeExecMem, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"readCrashLog", nullptr, ReadCrashLog, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"diagSoList", nullptr, DiagSoList, nullptr, nullptr, nullptr, napi_default, nullptr},
     };
     napi_define_properties(env, exports, sizeof(desc) / sizeof(desc[0]), desc);
     return exports;

@@ -99,6 +99,13 @@ struct JvmTestPage {
           catch (e) { this.result = '读日志异常: ' + JSON.stringify(e); }
         })
 
+      Button('④ 列出已加载 .so (诊断依赖)')
+        .width('100%').height(44).margin({ bottom: 12 })
+        .onClick(() => {
+          try { this.result = '已加载 .so: ' + jvm.diagSoList(); }
+          catch (e) { this.result = '列so异常: ' + JSON.stringify(e); }
+        })
+
       Scroll() {
         Text(this.result)
           .fontSize(12).fontFamily('monospace')
