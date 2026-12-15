@@ -42,6 +42,12 @@ std::string err(const std::string &msg) {
     return "{\"ok\":false,\"error\":\"" + msg + "\"}";
 }
 
+napi_value napiRet(napi_env env, const std::string &s) {
+    napi_value out;
+    napi_create_string_utf8(env, s.c_str(), NAPI_AUTO_LENGTH, &out);
+    return out;
+}
+
 /**
  * jreStart(jreHome, classPath) —— 创建 JVM。
  * jreHome: JRE 根目录（含 lib/server/libjvm.so）
@@ -68,10 +74,21 @@ napi_value JreStart(napi_env env, napi_callback_info info) {
     if (g_jvm != nullptr) {
         ret = "{\"ok\":true,\"msg\":\"JVM already started\"}";
     } else {
-        // dlopen libjvm.so（RPATH 已在 CMake 设 $ORIGIN/jre/lib/server）
-        void *handle = dlopen("libjvm.so", RTLD_LAZY | RTLD_GLOBAL);
+        // musl 上裸名 dlopen 不走 RUNPATH，DT_NEEDED 按 SONAME 也找不到依赖。
+        // 按依赖顺序绝对路径预加载（AMCL 范式）：libcxxabi_shim → libc++_shared → libjvm
+        const char *deps[] = {"libcxxabi_shim.so", "libc++_shared.so"};
+        for (const char *dep : deps) {
+            std::string p = g_jreHome + "/lib/" + dep;
+            void *h = dlopen(p.c_str(), RTLD_LAZY | RTLD_GLOBAL);
+            if (h == nullptr) {
+                ret = err(std::string("dlopen dep ") + dep + " failed: " + dlerror());
+                return napiRet(env, ret);
+            }
+        }
+        std::string jvmPath = g_jreHome + "/lib/server/libjvm.so";
+        void *handle = dlopen(jvmPath.c_str(), RTLD_LAZY | RTLD_GLOBAL);
         if (handle == nullptr) {
-            ret = err(std::string("dlopen libjvm.so failed: ") + dlerror());
+            ret = err(std::string("dlopen ") + jvmPath + " failed: " + dlerror());
         } else {
             auto create = reinterpret_cast<CreateJavaVMFn>(dlsym(handle, "JNI_CreateJavaVM"));
             if (create == nullptr) {
