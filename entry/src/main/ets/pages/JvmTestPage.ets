@@ -57,7 +57,7 @@ struct JvmTestPage {
   private runTest() {
     try {
       this.result = this.probePaths() + '\n\n启动 JVM...';
-      const r1: string = jvm.jreStart(this.jreHome, this.jreDataHome, this.classPath);
+      const r1: string = jvm.jreStart(this.jreHome, this.jreDataHome, this.classPath, this.context.bundleCodeDir);
       this.result += '\njreStart: ' + r1;
       if (!r1.includes('"ok":true')) return;
       // 花卷 home（真机验证：应返回 6 分类 JSON）

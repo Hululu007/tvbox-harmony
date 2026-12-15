@@ -50,16 +50,17 @@ napi_value napiRet(napi_env env, const std::string &s) {
 }
 
 /**
- * jreStart(jreSoHome, jreDataHome, classPath) —— 创建 JVM。
- * jreSoHome: .so 所在目录（libs/arm64-v8a/jre，extractNativeLibs 解压）
- * jreDataHome: modules/conf 所在目录（resfile/jre，沙箱只读）
- * classPath: SpiderRunner + android stub + spider jar 的 classpath（冒号分隔）
+ * jreStart(jreSoHome, jreDataHome, classPath, bundleCodeDir) —— 创建 JVM。
+ * jreSoHome: resfile/jre（modules/conf）
+ * jreDataHome: resfile/jre
+ * classPath: SpiderRunner + stub + spider jar
+ * bundleCodeDir: context.bundleCodeDir，用于探测 libs/<abi>/ 真实位置
  */
 napi_value JreStart(napi_env env, napi_callback_info info) {
-    size_t argc = 3;
-    napi_value args[3];
+    size_t argc = 4;
+    napi_value args[4];
     napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
-    if (argc < 3) return napiRet(env, err("jreStart needs 3 args"));
+    if (argc < 4) return napiRet(env, err("jreStart needs 4 args"));
 
     // 取字符串参数
     auto getStr = [&](napi_value v) -> std::string {
@@ -72,28 +73,43 @@ napi_value JreStart(napi_env env, napi_callback_info info) {
     g_jreHome = getStr(args[0]);
     g_jreDataHome = getStr(args[1]);
     g_classPath = getStr(args[2]);
+    std::string bundleCodeDir = getStr(args[3]);
 
     std::string ret;
     if (g_jvm != nullptr) {
         ret = "{\"ok\":true,\"msg\":\"JVM already started\"}";
     } else {
-        // dlopen 命名空间实证：应用默认 namespace 只放行 /data/storage/el1/bundle/libs/<abi>/ 下的 so，
-        // resfile 子目录的 so 即使存在也会被 "check ns accessible failed" 拒绝。
-        // 所以全部 38 个 JRE .so 已平铺到 libs/<abi>/ 根目录，从那里加载。
-        // jreHome=.../bundle/entry/resources/resfile/jre → 截 /entry/resources/resfile 得 bundle 根
-        size_t pos = g_jreHome.find("/entry/resources/resfile");
-        std::string bundleRoot = pos == std::string::npos ? g_jreHome : g_jreHome.substr(0, pos);
-        std::string libDir = bundleRoot + "/libs/arm64-v8a";
-        const char *deps[] = {"libcxxabi_shim.so", "libc++_shared.so"};
-        for (const char *dep : deps) {
-            std::string p = libDir + "/" + dep;
+        // dlopen namespace 只放行 libs/<abi>/ 下的 so，但 libs 真实路径因 API/设备而异：
+        // 可能是 bundleCodeDir/libs/<abi>、bundleCodeDir 的父/libs/<abi>、或 module 层。
+        // 构造候选列表逐个试 dlopen(libcxxabi_shim.so)，成功即锁定。
+        std::string bc = bundleCodeDir;
+        std::string parent = bc.substr(0, bc.find_last_of('/'));
+        std::vector<std::string> candidates = {
+            bc + "/libs/arm64-v8a",
+            bc + "/libs/arm64",
+            parent + "/libs/arm64-v8a",
+            parent + "/libs/arm64",
+        };
+        std::string libDir;
+        void *shimHandle = nullptr;
+        std::string tried;
+        for (const std::string &cand : candidates) {
+            std::string p = cand + "/libcxxabi_shim.so";
             void *h = dlopen(p.c_str(), RTLD_LAZY | RTLD_GLOBAL);
-            if (h == nullptr) {
-                ret = err(std::string("dlopen dep ") + dep + " failed: " + dlerror());
-                return napiRet(env, ret);
-            }
+            tried += p + " ";
+            if (h != nullptr) { libDir = cand; shimHandle = h; break; }
         }
-        // libjvm.so 也从 libs 根目录加载（平铺的那份）
+        if (shimHandle == nullptr) {
+            ret = err("no libs dir works, tried: " + tried + " | " + dlerror());
+            return napiRet(env, ret);
+        }
+        // libc++_shared.so 同目录
+        void *h2 = dlopen((libDir + "/libc++_shared.so").c_str(), RTLD_LAZY | RTLD_GLOBAL);
+        if (h2 == nullptr) {
+            ret = err(std::string("dlopen libc++_shared failed: ") + dlerror());
+            return napiRet(env, ret);
+        }
+        // libjvm.so 从 libs 根目录加载
         std::string jvmPath = libDir + "/libjvm.so";
         void *handle = dlopen(jvmPath.c_str(), RTLD_LAZY | RTLD_GLOBAL);
         if (handle == nullptr) {
