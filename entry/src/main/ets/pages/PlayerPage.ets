@@ -1524,7 +1524,10 @@ struct PlayerPage {
       // 绝大多数源的 ts 分片无需鉴权 header，直连可让引擎自带下载器正常拉流�?
       const lowerUrl: string = this.playUrl.toLowerCase();
       const isHls: boolean = lowerUrl.includes('.m3u8') || lowerUrl.includes('m3u8');
-      if (this.playHeaders.size > 0 && !isHls) {
+      // 本地代理地址(proxy:// 转换来的 DASH/mpd)：代理层已带 B站 header，
+      // 播放器再传 createMediaSourceWithUrl 的 header 会触发 DASH CONTAINER_ERR
+      const isLocalProxy: boolean = lowerUrl.includes('127.0.0.1:9979') || lowerUrl.includes('type=mpd');
+      if (this.playHeaders.size > 0 && !isHls && !isLocalProxy) {
         // �?HLS（直链视频）：可能有防盗链，保留自定�?header
         const headerRecord: Record<string, string> = {};
         this.playHeaders.forEach((v: string, k: string) => {
