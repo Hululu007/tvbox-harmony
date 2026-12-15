@@ -24,14 +24,34 @@ public class SpiderRunner {
             // NAPI 线程的上下文类加载器是系统加载器，看不到 classpath 里的 spider jar。
             // 显式用系统类加载器（java.class.path 已含全部 jar），绕过 TCCL 问题。
             ClassLoader cl = ClassLoader.getSystemClassLoader();
+            // 【关键】Init.context() 返回私有字段 c。必须在创建 spider 实例【之前】注入：
+            // 部分 spider（如 Douban）构造函数/init 内部走 InitCheck 校验失败会把 c 置 null。
+            // 走正常 Init.init(ctx) 也会被 InitCheck 拦，直接反射注入绕过校验。
+            try {
+                Class<?> initCls = Class.forName("com.github.catvod.spider.Init", true, cl);
+                Object initObj = initCls.getMethod("get").invoke(null);
+                java.lang.reflect.Field cField = initCls.getDeclaredField("c");
+                cField.setAccessible(true);
+                cField.set(initObj, android.app.Application.getInstance());
+            } catch (Throwable ignore) {
+                // Init 类不在 classpath（非 lmw 系 spider）时跳过
+            }
             Class<?> c = cl.loadClass(spiderClass);
             Object spider = c.getDeclaredConstructor().newInstance();
-            // init(Context, String)
+            // init(Context, String) —— 大部分 spider 在 init 里存 context；
+            // 若 init 内部重置了 Init.c，下面再注入一次兜底。
             Method init = findMethod(c, "init", 2);
             if (init != null) {
                 init.setAccessible(true);
-                init.invoke(spider, null, ext == null ? "" : ext);
+                init.invoke(spider, android.app.Application.getInstance(), ext == null ? "" : ext);
             }
+            try {
+                Class<?> initCls = Class.forName("com.github.catvod.spider.Init", true, cl);
+                Object initObj = initCls.getMethod("get").invoke(null);
+                java.lang.reflect.Field cField = initCls.getDeclaredField("c");
+                cField.setAccessible(true);
+                cField.set(initObj, android.app.Application.getInstance());
+            } catch (Throwable ignore) {}
             Object out;
             switch (method) {
                 case "home": {
@@ -78,6 +98,10 @@ public class SpiderRunner {
         } catch (Throwable t) {
             Throwable u = t;
             while (u.getCause() != null) u = u.getCause();
+            // 诊断：把完整堆栈打到 stdout（真机进 jvm_boot.log），定位 init/home 到底哪步失败
+            StringBuilder sb = new StringBuilder("[SpiderRunner] fail: " + u + "\n");
+            for (StackTraceElement e : u.getStackTrace()) sb.append("  at ").append(e).append('\n');
+            System.out.println(sb);
             return "{\"ok\":false,\"error\":" + quote(String.valueOf(u)) + "}";
         }
     }
