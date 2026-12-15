@@ -70,6 +70,7 @@ struct PlayerPage {
   private castHelper: CastSessionHelper = new CastSessionHelper();
   private preparing: boolean = false;
   private playStarted: boolean = false;
+  private prepRetryCount: number = 0;
   private xComponentController: XComponentController = new XComponentController();
   private surfaceId: string = '';
   @State playHeaders: Map<string, string> = new Map();
@@ -517,7 +518,7 @@ struct PlayerPage {
   }
 
   /** 起播逻辑：seek/倍�?play，带 guard 防止 stateChange �?prepare.then 重复触发 */
-  onPrepared(): void {
+  onPrepared(force: boolean = false): void {
     const player = this.avPlayer;
     if (!player) return;
     if (this.playStarted) {
@@ -525,7 +526,7 @@ struct PlayerPage {
       return;
     }
     const st: string = player.state;
-    if (st !== 'prepared' && st !== 'paused' && st !== 'completed') {
+    if (!force && st !== 'prepared' && st !== 'paused' && st !== 'completed') {
       console.info('[Player] onPrepared skipped (not ready): state=' + st);
       return;
     }
@@ -550,6 +551,17 @@ struct PlayerPage {
       this.startProgressSaveTimer();
     }).catch((err: Error) => {
       this.playStarted = false;
+      if (force) {
+        // 状态还没切到 prepared：短间隔重试（最多 ~12s，看门狗 15s），同时也等 stateChange('prepared')
+        console.info('[Player] play before prepared, retry #' + this.prepRetryCount);
+        if (this.prepRetryCount < 15) {
+          this.prepRetryCount++;
+          setTimeout(() => {
+            if (!this.playStarted && this.avPlayer) this.onPrepared(true);
+          }, 800);
+        }
+        return;
+      }
       console.error('[Player] AVPlayer play failed');
       this.handlePlaybackError();
     });
@@ -571,11 +583,14 @@ struct PlayerPage {
     player.prepare().then(() => {
       this.preparing = false;
       console.info('[Player] AVPlayer prepared');
-      // prepared 状态事件正常会触发 onPrepared 起播�?
-      // 部分源不回调 prepared 事件，这里加兜底：稍后若仍未起播则主动尝�?
+      // prepare() resolve 即资源就绪，立即起播；DASH 的 stateChange('prepared') 事件可能延迟十几秒，
+      // 不能等它（否则会被 15s loading 看门狗判超时切源）
+      if (!this.playStarted) {
+        this.onPrepared(true);
+      }
       setTimeout(() => {
         if (!this.playStarted) {
-          this.onPrepared();
+          this.onPrepared(true);
         }
       }, 1200);
     }).catch((err: Error) => {
@@ -1509,6 +1524,7 @@ struct PlayerPage {
 
     this.hasActuallyPlayed = false;
     this.playStarted = false;
+    this.prepRetryCount = 0;
     this.loading = true;
 
     try {
