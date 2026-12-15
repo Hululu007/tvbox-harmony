@@ -83,6 +83,62 @@ public class SpiderRunner {
         }
     }
 
+    private static final java.util.Set<String> GUARD_WARMED =
+        java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<String, Boolean>());
+
+    /**
+     * guard payload 的「配置中心」远程配置预热：
+     *   merge.c0.f.x()  ->  merge.b0.f.h()  ->  b0.f.p() 下载 api.txt/siteconfig -> 填 b0.f.y
+     * 其它 guard spider 的 init 里调 b0.f.q() 等 8 秒拿这个静态实例；拿不到就抛「远程配置未初始化」。
+     * x() 会阻塞（网络），放后台线程跑，最多等 waitMs 后返回状态；每个 jar 只跑一次。
+     */
+    public static String guardWarmup(String jarPath, long waitMs) {
+        try {
+            if (GUARD_WARMED.contains(jarPath)) return "cached";
+            GUARD_WARMED.add(jarPath);
+            ClassLoader cl = jarLoader(jarPath);
+            injectInitContext(cl);
+            Class<?> cf;
+            try {
+                cf = cl.loadClass("com.github.catvod.spider.merge.c0.f");
+            } catch (Throwable t) {
+                return "no-c0f";
+            }
+            Object inst = null;
+            try { inst = cf.getField("i").get(null); } catch (Throwable ignore) {}
+            if (inst == null) {
+                try { inst = cf.getDeclaredConstructor().newInstance(); } catch (Throwable ignore) {}
+            }
+            if (inst == null) return "no-inst";
+            final Object fInst = inst;
+            final Class<?> fCf = cf;
+            Thread th = new Thread(new Runnable() {
+                public void run() {
+                    try { fCf.getMethod("x").invoke(fInst); } catch (Throwable ignore) {}
+                }
+            }, "guard-warmup");
+            th.setDaemon(true);
+            th.start();
+            Class<?> bf = null;
+            try { bf = cl.loadClass("com.github.catvod.spider.merge.b0.f"); } catch (Throwable ignore) {}
+            long deadline = System.currentTimeMillis() + Math.max(0L, waitMs);
+            while (System.currentTimeMillis() < deadline) {
+                if (bf != null) {
+                    try {
+                        Object y = bf.getField("y").get(null);
+                        if (y != null) return "ready";
+                    } catch (Throwable ignore) {}
+                }
+                Thread.sleep(80);
+            }
+            return "timeout";
+        } catch (Throwable t) {
+            Throwable u = t;
+            while (u.getCause() != null) u = u.getCause();
+            return "err:" + u;
+        }
+    }
+
     private static String callWithLoader(ClassLoader cl, String spiderClass, String method, String ext, String arg1, String arg2) {
         try {
             // NAPI 线程的上下文类加载器是系统加载器，看不到 classpath 里的 spider jar。

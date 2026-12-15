@@ -36,6 +36,8 @@ function shortHash(s: string): string {
  * 12 并发扫描时大量 csp_ 源共享同一个顶层 spider jar，不去重会重复转换 12 次（内存爆）。
  */
 const jarTasks: Map<string, Promise<string>> = new Map();
+/** guard 配置中心远程配置预热只对每个 jar 做一次 */
+const guardWarmed: Set<string> = new Set<string>();
 
 /** 读整个文件；不存在返回空 */
 function readAllBytes(path: string): Uint8Array {
@@ -317,6 +319,12 @@ export class JvmSpider extends Spider {
       if (this.guardMode) {
         if (this.jarPath.length === 0) await this.ensureGuardJar();
         if (this.jarPath.length > 0) {
+          if (!guardWarmed.has(this.jarPath)) {
+            guardWarmed.add(this.jarPath);
+            try {
+              jvm.guardWarmup(this.jarPath, 12000);
+            } catch (_e) {}
+          }
           r = jvm.callJar(this.jarPath, this.guardClass, method, ext, arg1, arg2);
         } else {
           r = jvm.call(this.spiderClass, method, ext, arg1, arg2);

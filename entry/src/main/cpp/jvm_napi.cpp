@@ -493,6 +493,51 @@ napi_value CallJar(napi_env env, napi_callback_info info) {
     return napiRet(env, ret);
 }
 
+/**
+ * guardWarmup(jarPath, waitMs) —— guard payload 的配置中心远程配置预热。
+ * 对应 SpiderRunner.guardWarmup(String, long)：后台跑 merge.c0.f.x()，最多等 waitMs 让 b0.f.y 就绪。
+ */
+napi_value GuardWarmup(napi_env env, napi_callback_info info) {
+    size_t argc = 2;
+    napi_value args[2];
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    std::string jarPath = argc > 0 ? napiGetStr(env, args[0]) : "";
+    int64_t waitMs = 10000;
+    if (argc > 1) {
+        napi_get_value_int64(env, args[1], &waitMs);
+    }
+    std::string ret;
+    if (g_jvm == nullptr || g_env == nullptr) {
+        ret = err("JVM not started, call jreStart first");
+    } else {
+        jclass runner = g_env->FindClass("SpiderRunner");
+        if (runner == nullptr) {
+            g_env->ExceptionClear();
+            ret = err("FindClass SpiderRunner failed");
+        } else {
+            jmethodID mid = g_env->GetStaticMethodID(runner, "guardWarmup", "(Ljava/lang/String;J)Ljava/lang/String;");
+            if (mid == nullptr) {
+                g_env->ExceptionClear();
+                ret = err("GetStaticMethodID guardWarmup failed");
+            } else {
+                jstring jJar = stdToJstring(g_env, jarPath);
+                jstring result = static_cast<jstring>(g_env->CallStaticObjectMethod(runner, mid, jJar, (jlong) waitMs));
+                if (g_env->ExceptionCheck()) {
+                    g_env->ExceptionDescribe();
+                    g_env->ExceptionClear();
+                    ret = err("SpiderRunner.guardWarmup threw exception");
+                } else {
+                    ret = result != nullptr ? jstringToStd(g_env, result) : "null";
+                }
+                g_env->DeleteLocalRef(jJar);
+                if (result != nullptr) g_env->DeleteLocalRef(result);
+            }
+            g_env->DeleteLocalRef(runner);
+        }
+    }
+    return napiRet(env, ret);
+}
+
 napi_value Version(napi_env env, napi_callback_info info) {
     napi_value out;
     napi_create_string_utf8(env, "jvm_napi/0.2.0", NAPI_AUTO_LENGTH, &out);
@@ -626,6 +671,7 @@ napi_value Init(napi_env env, napi_value exports) {
         {"call", nullptr, Call, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"convert", nullptr, Convert, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"callJar", nullptr, CallJar, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"guardWarmup", nullptr, GuardWarmup, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"version", nullptr, Version, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"probeExecMem", nullptr, ProbeExecMem, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"readCrashLog", nullptr, ReadCrashLog, nullptr, nullptr, nullptr, napi_default, nullptr},
