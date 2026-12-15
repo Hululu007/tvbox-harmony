@@ -256,8 +256,9 @@ export class LocalProxyServer {
       if (segUrl.length > 0) {
         let rng: string = reqRange;
         const pinned: string = params['r'] ?? '';
-        if (pinned.length > 0) rng = 'bytes=' + pinned; // EXT-X-MAP init 固定区间，忽略播放器自带的 Range
-        await this.forwardSegment(conn, segUrl, rng, params['ct'] ?? '');
+        const whole: boolean = pinned.length > 0;
+        if (whole) rng = 'bytes=' + pinned; // EXT-X-MAP init 固定区间，忽略播放器自带的 Range
+        await this.forwardSegment(conn, segUrl, rng, params['ct'] ?? '', whole);
         return;
       }
       const siteKey: string = params['siteKey'] ?? '';
@@ -312,8 +313,11 @@ export class LocalProxyServer {
     try { conn.close(); } catch (_) {}
   }
 
-  /** 带 B站 header 请求真实分片（m4s），二进制透传给 AVPlayer */
-  private async forwardSegment(conn: socket.TCPSocketConnection, targetUrl: string, reqRange: string, ctHint: string): Promise<void> {
+  /** 带 B站 header 请求真实分片（m4s），二进制透传给 AVPlayer。
+   *  whole=true: EXT-X-MAP init 小文件 —— 上游仍按 Range 拿，但回 200 + 小 Content-Length、
+   *  不带 Content-Range。否则 HiStreamer 的 MAP 下载器按 Content-Range 的总大小等“全部”，
+   *  永远等不完 → isHeaderReady_ 不置位 → ishlsfmp4: 0 → demuxer 走错路 CONTAINER_ERR */
+  private async forwardSegment(conn: socket.TCPSocketConnection, targetUrl: string, reqRange: string, ctHint: string, whole: boolean): Promise<void> {
     try {
       const cookie: string = await BiliConfig.get();
       const header: Record<string, string> = {
@@ -342,9 +346,11 @@ export class LocalProxyServer {
       const cr: string = String(resp.header['content-range'] ?? resp.header['Content-Range'] ?? '');
       const res: ArrayBuffer = resp.result as ArrayBuffer;
       const body: Uint8Array = new Uint8Array(res);
-      hilog.info(DOMAIN, TAG, 'segment %{public}d ct=%{public}s len=%{public}d req=[%{public}s] cr=[%{public}s]',
-        resp.responseCode, ct, body.length, reqRange, cr);
-      const head: string = httpHeader(resp.responseCode === 200 ? 200 : resp.responseCode, ct, body.length, '', cr);
+      hilog.info(DOMAIN, TAG, 'segment %{public}d ct=%{public}s len=%{public}d req=[%{public}s] whole=%{public}s',
+        resp.responseCode, ct, body.length, reqRange, whole ? '1' : '0');
+      const head: string = whole
+        ? httpHeader(200, ct, body.length, '', '')
+        : httpHeader(resp.responseCode === 200 ? 200 : resp.responseCode, ct, body.length, '', cr);
       const headBytes: Uint8Array = new util.TextEncoder().encode(head);
       const buf: Uint8Array = new Uint8Array(headBytes.length + body.length);
       buf.set(headBytes, 0);
