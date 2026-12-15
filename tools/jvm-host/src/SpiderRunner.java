@@ -20,7 +20,12 @@ public class SpiderRunner {
      * 任何异常都返回 {"ok":false,...}，绝不向外抛。
      */
     public static String call(String spiderClass, String method, String ext, String arg1, String arg2) {
-        return callWithLoader(ClassLoader.getSystemClassLoader(), spiderClass, method, ext, arg1, arg2);
+        return call(spiderClass, method, ext, arg1, arg2, "");
+    }
+
+    /** arg3：categoryContent 的 extend JSON（cateId/area/year/by/class…） */
+    public static String call(String spiderClass, String method, String ext, String arg1, String arg2, String arg3) {
+        return callWithLoader(ClassLoader.getSystemClassLoader(), spiderClass, method, ext, arg1, arg2, arg3);
     }
 
     /**
@@ -28,8 +33,12 @@ public class SpiderRunner {
      * 用 child-first URLClassLoader 加载 jar 内的 spider 类 —— TVBox DexClassLoader 的 JVM 等价物。
      */
     public static String callJar(String jarPath, String spiderClass, String method, String ext, String arg1, String arg2) {
+        return callJar(jarPath, spiderClass, method, ext, arg1, arg2, "");
+    }
+
+    public static String callJar(String jarPath, String spiderClass, String method, String ext, String arg1, String arg2, String arg3) {
         try {
-            return callWithLoader(jarLoader(jarPath), spiderClass, method, ext, arg1, arg2);
+            return callWithLoader(jarLoader(jarPath), spiderClass, method, ext, arg1, arg2, arg3);
         } catch (Throwable t) {
             Throwable u = t;
             while (u.getCause() != null) u = u.getCause();
@@ -139,7 +148,22 @@ public class SpiderRunner {
         }
     }
 
-    private static String callWithLoader(ClassLoader cl, String spiderClass, String method, String ext, String arg1, String arg2) {
+    /** 把 App 传下来的 extend JSON 还原成 HashMap，坏 JSON 当空处理 */
+    private static HashMap<String, String> parseExtMap(String json) {
+        HashMap<String, String> map = new HashMap<String, String>();
+        if (json == null || json.length() == 0) return map;
+        try {
+            org.json.JSONObject o = new org.json.JSONObject(json);
+            java.util.Iterator<String> it = o.keys();
+            while (it.hasNext()) {
+                String k = it.next();
+                map.put(k, String.valueOf(o.get(k)));
+            }
+        } catch (Throwable ignore) {}
+        return map;
+    }
+
+    private static String callWithLoader(ClassLoader cl, String spiderClass, String method, String ext, String arg1, String arg2, String arg3) {
         try {
             // NAPI 线程的上下文类加载器是系统加载器，看不到 classpath 里的 spider jar。
             // 显式用系统类加载器（java.class.path 已含全部 jar），绕过 TCCL 问题。
@@ -186,7 +210,8 @@ public class SpiderRunner {
                     if (m == null) return "{\"ok\":false,\"error\":\"no categoryContent\"}";
                     m.setAccessible(true);
                     // 标准签名 categoryContent(String tid, String pg, boolean filter, Map<String,String> extend)
-                    out = m.invoke(spider, arg1, arg2, true, new java.util.HashMap<String, String>());
+                    // 关键：很多 spider 只看 extend.get("cateId")，不看 tid；必须把筛选参数传下去。
+                    out = m.invoke(spider, arg1, arg2, true, parseExtMap(arg3));
                     break;
                 }
                 case "detail": {

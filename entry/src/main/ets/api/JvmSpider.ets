@@ -318,7 +318,7 @@ export class JvmSpider extends Spider {
   }
 
   /** 调用 JVM spider 方法：先走内置 classpath，类缺失时转站点 jar 再试 */
-  private async call(method: string, arg1: string = '', arg2: string = ''): Promise<string> {
+  private async call(method: string, arg1: string = '', arg2: string = '', arg3: string = ''): Promise<string> {
     let r: string = '';
     try {
       const ext: string = this.sourceBean !== null ? this.sourceBean.ext : '';
@@ -332,21 +332,21 @@ export class JvmSpider extends Spider {
             } catch (_e) {}
           }
           SourceStage.set(this.siteKey, '加载+测试…');
-          r = await jvm.callJarAsync(this.jarPath, this.guardClass, method, ext, arg1, arg2);
+          r = await jvm.callJarAsync(this.jarPath, this.guardClass, method, ext, arg1, arg2, arg3);
         } else {
           SourceStage.set(this.siteKey, '加载+测试…');
-          r = await jvm.callAsync(this.spiderClass, method, ext, arg1, arg2);
+          r = await jvm.callAsync(this.spiderClass, method, ext, arg1, arg2, arg3);
         }
       } else if (this.jarPath.length > 0) {
         SourceStage.set(this.siteKey, '加载+测试…');
-        r = await jvm.callJarAsync(this.jarPath, this.spiderClass, method, ext, arg1, arg2);
+        r = await jvm.callJarAsync(this.jarPath, this.spiderClass, method, ext, arg1, arg2, arg3);
       } else {
         SourceStage.set(this.siteKey, '加载+测试…');
-        r = await jvm.callAsync(this.spiderClass, method, ext, arg1, arg2);
+        r = await jvm.callAsync(this.spiderClass, method, ext, arg1, arg2, arg3);
         if (this.needsJar(r)) {
           await this.ensureJar();
           if (this.jarPath.length > 0) {
-            r = await jvm.callJarAsync(this.jarPath, this.spiderClass, method, ext, arg1, arg2);
+            r = await jvm.callJarAsync(this.jarPath, this.spiderClass, method, ext, arg1, arg2, arg3);
           }
         }
       }
@@ -372,7 +372,11 @@ export class JvmSpider extends Spider {
   async homeContent(filter: boolean): Promise<string> { return await this.call('home'); }
   async homeVideoContent(): Promise<string> { return await this.call('homeVideo'); }
   async categoryContent(tid: string, pg: number, extend: Map<string, string>): Promise<string> {
-    return await this.call('category', tid, String(pg));
+    // 关键：很多 catvod spider 的 categoryContent 读的是 extend.get("cateId")，不是 tid。
+    // 之前只传 tid/pg，筛选与分类参数全部丢失，导致切分类仍是首页推荐或串到默认分类。
+    const extObj: Record<string, string> = {};
+    extend.forEach((v: string, k: string): void => { extObj[k] = v; });
+    return await this.call('category', tid, String(pg), JSON.stringify(extObj));
   }
   async detailContent(ids: string[]): Promise<string> {
     return await this.call('detail', ids.length > 0 ? ids[0] : '');

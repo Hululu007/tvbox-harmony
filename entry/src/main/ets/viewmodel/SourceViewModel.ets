@@ -128,9 +128,14 @@ export class SourceViewModel {
     if (!bean) throw new Error('源不存在');
 
     const t0: number = Date.now();
+    // 很多 catvod spider 从 extend 里取 cateId，而不是只用 tid 形参。
+    // 不补这一项时它们会用默认分类（常见是电视剧），表现为“切分类没变/分类错位”。
+    const fullExtend: Map<string, string> = new Map<string, string>(extend);
+    // 必须无条件覆盖：筛选里若残留上一次分类的 cateId，会直接串到错误分类
+    fullExtend.set('cateId', tid);
     let content: string = '';
     try {
-      content = await spider.categoryContent(tid, page, extend);
+      content = await spider.categoryContent(tid, page, fullExtend);
     } catch (e) {
       recordFail(sourceKey, 'category', formatError(e), t0, 0);
       throw new Error(formatError(e));

@@ -123,8 +123,8 @@ static void JNICALL VmAbort() {
  * filesDir: 可写目录，用于 JVM hs_err 崩溃日志
  */
 napi_value JreStart(napi_env env, napi_callback_info info) {
-    size_t argc = 6;
-    napi_value args[6];
+    size_t argc = 7;
+    napi_value args[7];
     napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
     if (argc < 4) return napiRet(env, err("jreStart needs 4-5 args"));
 
@@ -552,7 +552,7 @@ napi_value GuardWarmup(napi_env env, napi_callback_info info) {
 // 用 napi_create_async_work 把 JNI 调用放到 worker 线程，ArkTS 侧 await Promise。
 struct JvmAsyncJob {
     int kind;  // 0=call 1=callJar 2=convert
-    std::string args[6];
+    std::string args[7];
     std::string result;
     napi_async_work work = nullptr;
     napi_deferred deferred = nullptr;
@@ -568,30 +568,44 @@ static std::string jvmAsyncInvoke(JNIEnv *je, int kind, const std::string *args)
     if (runner == nullptr) { je->ExceptionClear(); return err("FindClass SpiderRunner failed"); }
     std::string out;
     if (kind == 0) {
-        jmethodID mid = je->GetStaticMethodID(runner, "call",
-            "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
+        // 第 6 个参数（extend JSON）非空时走带 arg3 的重载，否则保持旧签名
+        const bool withExt = args[5].length() > 0;
+        const char *sig = withExt
+            ? "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"
+            : "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;";
+        jmethodID mid = je->GetStaticMethodID(runner, "call", sig);
         if (mid == nullptr) { je->ExceptionClear(); if (localClass) je->DeleteLocalRef(runner); return err("GetStaticMethodID call failed"); }
         jstring a0 = stdToJstring(je, args[0]); jstring a1 = stdToJstring(je, args[1]);
         jstring a2 = stdToJstring(je, args[2]); jstring a3 = stdToJstring(je, args[3]);
-        jstring a4 = stdToJstring(je, args[4]);
-        jstring res = static_cast<jstring>(je->CallStaticObjectMethod(runner, mid, a0, a1, a2, a3, a4));
+        jstring a4 = stdToJstring(je, args[4]); jstring a5 = withExt ? stdToJstring(je, args[5]) : nullptr;
+        jstring res = withExt
+            ? static_cast<jstring>(je->CallStaticObjectMethod(runner, mid, a0, a1, a2, a3, a4, a5))
+            : static_cast<jstring>(je->CallStaticObjectMethod(runner, mid, a0, a1, a2, a3, a4));
         if (je->ExceptionCheck()) { je->ExceptionDescribe(); je->ExceptionClear(); out = err("SpiderRunner.call threw exception"); }
         else { out = jstringToStd(je, res); }
         je->DeleteLocalRef(a0); je->DeleteLocalRef(a1); je->DeleteLocalRef(a2);
         je->DeleteLocalRef(a3); je->DeleteLocalRef(a4);
+        if (a5 != nullptr) je->DeleteLocalRef(a5);
         if (res != nullptr) je->DeleteLocalRef(res);
     } else if (kind == 1) {
-        jmethodID mid = je->GetStaticMethodID(runner, "callJar",
-            "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
+        const bool withExt = args[6].length() > 0;
+        const char *sig = withExt
+            ? "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"
+            : "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;";
+        jmethodID mid = je->GetStaticMethodID(runner, "callJar", sig);
         if (mid == nullptr) { je->ExceptionClear(); if (localClass) je->DeleteLocalRef(runner); return err("GetStaticMethodID callJar failed"); }
         jstring a0 = stdToJstring(je, args[0]); jstring a1 = stdToJstring(je, args[1]);
         jstring a2 = stdToJstring(je, args[2]); jstring a3 = stdToJstring(je, args[3]);
         jstring a4 = stdToJstring(je, args[4]); jstring a5 = stdToJstring(je, args[5]);
-        jstring res = static_cast<jstring>(je->CallStaticObjectMethod(runner, mid, a0, a1, a2, a3, a4, a5));
+        jstring a6 = withExt ? stdToJstring(je, args[6]) : nullptr;
+        jstring res = withExt
+            ? static_cast<jstring>(je->CallStaticObjectMethod(runner, mid, a0, a1, a2, a3, a4, a5, a6))
+            : static_cast<jstring>(je->CallStaticObjectMethod(runner, mid, a0, a1, a2, a3, a4, a5));
         if (je->ExceptionCheck()) { je->ExceptionDescribe(); je->ExceptionClear(); out = err("SpiderRunner.callJar threw exception"); }
         else { out = jstringToStd(je, res); }
         je->DeleteLocalRef(a0); je->DeleteLocalRef(a1); je->DeleteLocalRef(a2);
         je->DeleteLocalRef(a3); je->DeleteLocalRef(a4); je->DeleteLocalRef(a5);
+        if (a6 != nullptr) je->DeleteLocalRef(a6);
         if (res != nullptr) je->DeleteLocalRef(res);
     } else {
         jmethodID mid = je->GetStaticMethodID(runner, "convert",
@@ -637,8 +651,8 @@ static void jvmAsyncComplete(napi_env env, napi_status status, void *data) {
 }
 
 static napi_value jvmAsyncStart(napi_env env, napi_callback_info info, int kind, size_t nargs) {
-    size_t argc = 6;
-    napi_value args[6];
+    size_t argc = 7;
+    napi_value args[7];
     napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
     JvmAsyncJob *job = new JvmAsyncJob();
     job->kind = kind;
@@ -654,8 +668,8 @@ static napi_value jvmAsyncStart(napi_env env, napi_callback_info info, int kind,
     return promise;
 }
 
-napi_value CallAsync(napi_env env, napi_callback_info info) { return jvmAsyncStart(env, info, 0, 5); }
-napi_value CallJarAsync(napi_env env, napi_callback_info info) { return jvmAsyncStart(env, info, 1, 6); }
+napi_value CallAsync(napi_env env, napi_callback_info info) { return jvmAsyncStart(env, info, 0, 6); }
+napi_value CallJarAsync(napi_env env, napi_callback_info info) { return jvmAsyncStart(env, info, 1, 7); }
 napi_value ConvertAsync(napi_env env, napi_callback_info info) { return jvmAsyncStart(env, info, 2, 2); }
 
 napi_value Version(napi_env env, napi_callback_info info) {
