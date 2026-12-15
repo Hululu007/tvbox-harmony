@@ -809,7 +809,7 @@ struct PlayerPage {
             const kindKey: PanKind = panHit.kind;
             promptAction.showDialog({
               title: '需要登录网盘',
-              message: '当前资源来自' + kindLabel + '，尚未登录该网盘，请先在【设置 > 网盘配置】完成登录。',
+              message: '当前资源来自' + kindLabel + '，尚未登录该网盘，请先在【设置 > Cookie 配置】完成登录。',
               buttons: [
                 { text: '取消', color: $r('app.color.font_secondary') },
                 { text: '去登录', color: $r('app.color.font_on_brand') }

@@ -29,7 +29,7 @@ export class AliClient implements PanClient {
   async resolve(rawUrl: string): Promise<PanResolveResult> {
     const cred: PanCredential = await PanConfig.get('ali');
     if (cred.token.length === 0) {
-      return emptyResolveResult('阿里云盘未配置：请在【设置】→【网盘配置】填入 refresh_token');
+      return emptyResolveResult('阿里云盘未配置：请在【设置】→【Cookie 配置】填入 refresh_token');
     }
     const parsed: ShareFile = this.extractShareFile(rawUrl);
     if (parsed.shareId.length === 0 || parsed.fileId.length === 0) {

@@ -24,7 +24,7 @@ export class BaiduClient implements PanClient {
   async resolve(rawUrl: string): Promise<PanResolveResult> {
     const cred: PanCredential = await PanConfig.get('baidu');
     if (cred.cookie.length === 0) {
-      return emptyResolveResult('百度网盘未配置：请在【设置】→【网盘配置】填入 BDUSS Cookie');
+      return emptyResolveResult('百度网盘未配置：请在【设置】→【Cookie 配置】填入 BDUSS Cookie');
     }
     const parsed: ShareFile = this.extractShareFile(rawUrl);
     if (parsed.shareId.length === 0 || parsed.fsId.length === 0) {

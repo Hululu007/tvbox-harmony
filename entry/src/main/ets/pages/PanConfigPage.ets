@@ -253,7 +253,7 @@ struct PanConfigPage {
         .accessibilityDescription('返回上一页')
         .onClick(() => this.goBack())
 
-        Text('网盘配置')
+        Text('Cookie 配置')
           .fontSize(18)
           .fontWeight(FontWeight.Bold)
           .fontColor(Palette.textPrimary(this.isDark))
@@ -525,31 +525,39 @@ struct PanConfigPage {
   @Builder
   BiliSection() {
     Column() {
-      Text('哔哩哔哩（DASH 播放）')
-        .fontSize(14).fontWeight(FontWeight.Medium)
-        .fontColor(Palette.textPrimary(this.isDark))
-        .margin({ bottom: 4 })
-      Text('播放哔哩源需 B站 Cookie（含 buvid3）。点下方按钮在内置浏览器登录 bilibili.com，登录成功后点【抓取 Cookie】，跟百度网盘一样。')
-        .fontSize(11).fontColor(Palette.textSecondary(this.isDark))
-        .margin({ bottom: 8 })
-      Row({ space: 12 }) {
-        Text('登录 B站获取 Cookie')
-          .fontSize(14).fontColor(Palette.textPrimary(this.isDark))
-          .backgroundColor($r('app.color.glass_border')).borderRadius(8)
-          .padding({ left: 18, right: 18, top: 8, bottom: 8 })
-          .clickEffect({ level: ClickEffectLevel.LIGHT })
-          .onClick(() => { router.pushUrl({ url: 'pages/BiliLoginPage' }); })
-        if (this.biliCookie.length > 0) {
-          Text('已保存 (' + this.biliCookie.length + ')')
+      this.SectionHeader('bili', '哔哩哔哩', 'DASH 播放 Cookie · 内置浏览器登录获取')
+      if (this.expanded === 'bili') {
+        Column({ space: 10 }) {
+          Text('播放哔哩源需 B站 Cookie（含 buvid3）。点下方按钮在内置浏览器登录 bilibili.com，登录后点右上角【抓取 Cookie】，跟其它网盘一样。')
             .fontSize(12).fontColor(Palette.textSecondary(this.isDark))
-        } else {
-          Text('未配置').fontSize(12).fontColor(Palette.textTertiary(this.isDark))
+            .width('100%')
+          Row({ space: 12 }) {
+            Text('登录 B站获取 Cookie')
+              .fontSize(14).fontWeight(FontWeight.Medium)
+              .fontColor(Palette.textPrimary(this.isDark))
+              .backgroundColor($r('app.color.glass_border'))
+              .borderRadius(8).padding({ left: 16, right: 16, top: 8, bottom: 8 })
+              .clickEffect({ level: ClickEffectLevel.LIGHT })
+              .onClick(() => { router.pushUrl({ url: 'pages/BiliLoginPage' }); })
+            if (this.biliCookie.length > 0) {
+              Text('已保存 (' + this.biliCookie.length + ')')
+                .fontSize(12).fontColor(Palette.textSecondary(this.isDark))
+            } else {
+              Text('未配置').fontSize(12).fontColor(Palette.textTertiary(this.isDark))
+            }
+          }
+          .width('100%').justifyContent(FlexAlign.Start)
         }
-      }.width('100%').justifyContent(FlexAlign.Start)
+        .padding({ left: 12, right: 12, top: 4, bottom: 12 })
+        .alignItems(HorizontalAlign.Start)
+        .transition(TransitionEffect.OPACITY.combine(TransitionEffect.translate({ y: -8 })).animation({ duration: 240, curve: Curve.EaseOut }))
+      }
     }
-    .alignItems(HorizontalAlign.Start).width('100%')
-    .padding(14).borderRadius(12)
+    .width('100%')
     .backgroundColor(Palette.glass(this.isDark))
+    .backgroundBlurStyle(BlurStyle.Regular, { colorMode: this.isDark ? ThemeColorMode.DARK : ThemeColorMode.LIGHT })
+    .borderRadius(16)
+    .border({ width: 1, color: Palette.glassBorder(this.isDark) })
   }
 
   @Builder

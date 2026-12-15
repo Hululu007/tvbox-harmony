@@ -23,7 +23,7 @@ export class S115Client implements PanClient {
   async resolve(rawUrl: string): Promise<PanResolveResult> {
     const cred: PanCredential = await PanConfig.get('s115');
     if (cred.cookie.length === 0) {
-      return emptyResolveResult('115 网盘未配置：请在【设置】→【网盘配置】填入 Cookie');
+      return emptyResolveResult('115 网盘未配置：请在【设置】→【Cookie 配置】填入 Cookie');
     }
     const pickCode: string = this.extractPickCode(rawUrl);
     if (pickCode.length === 0) {

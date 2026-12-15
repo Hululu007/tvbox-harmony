@@ -37,7 +37,7 @@ export class QuarkClient implements PanClient {
   async resolve(rawUrl: string): Promise<PanResolveResult> {
     const cred: PanCredential = await PanConfig.get(this.kind);
     if (cred.cookie.length === 0) {
-      return emptyResolveResult((this.kind === 'quark' ? '夸克' : 'UC') + '网盘未配置：请在【设置】→【网盘配置】填入 Cookie');
+      return emptyResolveResult((this.kind === 'quark' ? '夸克' : 'UC') + '网盘未配置：请在【设置】→【Cookie 配置】填入 Cookie');
     }
     const parsed: ShareFile = this.extractShareFile(rawUrl);
     if (parsed.shareId.length === 0) {

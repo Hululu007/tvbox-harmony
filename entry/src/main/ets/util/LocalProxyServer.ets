@@ -12,9 +12,11 @@
  * 端口 9979（仅 127.0.0.1，避免局域网暴露），二进制用 ArrayBuffer 收发。
  */
 import { socket } from '@kit.NetworkKit';
+import { http } from '@kit.NetworkKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { util } from '@kit.ArkTS';
 import jvm from 'libjvm_napi.so';
+import { BiliConfig } from '../utils/BiliConfig';
 
 const TAG = 'LocalProxyServer';
 const DOMAIN = 0x0001;
@@ -118,6 +120,13 @@ export class LocalProxyServer {
           catch (_) { params[p.slice(0, eq)] = p.slice(eq + 1); }
         }
       }
+      // 分片转发：MPD 里的 BaseURL 被改写成 /proxy?url=<encoded>，
+      // 这里带 B站 Referer/UA/Cookie 请求真实分片（AVPlayer 自己请求 m4s 会 403）
+      const segUrl: string = params['url'] ?? '';
+      if (segUrl.length > 0) {
+        await this.forwardSegment(conn, segUrl);
+        return;
+      }
       const siteKey: string = params['siteKey'] ?? '';
       const jarPath: string = siteJars.get(siteKey) ?? '';
       const paramsJson: string = JSON.stringify(params);
@@ -149,7 +158,23 @@ export class LocalProxyServer {
       const contentType: string = String(obj['contentType'] ?? 'application/octet-stream');
       const location: string = String(obj['location'] ?? '');
       const b64: string = String(obj['bodyBase64'] ?? '');
-      const body: Uint8Array = b64.length > 0 ? new util.Base64Helper().decodeSync(b64) : new Uint8Array(0);
+      let body: Uint8Array = b64.length > 0 ? new util.Base64Helper().decodeSync(b64) : new Uint8Array(0);
+      // DASH MPD：把分片直链改写成走本地代理，由代理带 header 转发，避免 AVPlayer 拉 m4s 403
+      if (body.length > 0 && (contentType.indexOf('dash+xml') >= 0 || contentType.indexOf('mpd') >= 0)) {
+        try {
+          let mpd: string = new util.TextDecoder().decodeToString(body);
+          const localBase: string = 'http://127.0.0.1:' + PORT + '/proxy?url=';
+          mpd = mpd.replace(/<BaseURL>([\s\S]*?)<\/BaseURL>/g,
+            (_m: string, raw: string): string => {
+              const real: string = raw.replace(/&amp;/g, '&');
+              return '<BaseURL>' + localBase + encodeURIComponent(real) + '</BaseURL>';
+            });
+          body = new util.TextEncoder().encodeInto(mpd);
+          hilog.info(DOMAIN, TAG, 'mpd BaseURL rewritten to local proxy');
+        } catch (e) {
+          hilog.warn(DOMAIN, TAG, 'mpd rewrite failed: %{public}s', String(e));
+        }
+      }
       hilog.info(DOMAIN, TAG, 'proxy do=%{public}s status=%{public}d ct=%{public}s len=%{public}d',
         params['do'] ?? '', status, contentType, body.length);
       const head: string = httpHeader(status, contentType, body.length, location);
@@ -168,6 +193,41 @@ export class LocalProxyServer {
       hilog.error(DOMAIN, TAG, 'handle: %{public}s', String(e));
     }
     try { conn.close(); } catch (_) {}
+  }
+
+  /** 带 B站 header 请求真实分片（m4s），二进制透传给 AVPlayer */
+  private async forwardSegment(conn: socket.TCPSocketConnection, targetUrl: string): Promise<void> {
+    try {
+      const cookie: string = await BiliConfig.get();
+      const header: Record<string, string> = {
+        'Referer': 'https://www.bilibili.com',
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36'
+      };
+      if (cookie.length > 0) header['Cookie'] = cookie;
+      const client = http.createHttp();
+      const resp: http.HttpResponse = await client.request(targetUrl, {
+        method: http.RequestMethod.GET,
+        header: header,
+        expectDataType: http.HttpDataType.ARRAY_BUFFER,
+        usingCache: false,
+        connectTimeout: 15000,
+        readTimeout: 30000
+      });
+      const ct: string = String(resp.header['content-type'] ?? resp.header['Content-Type'] ?? 'video/mp4');
+      const res: ArrayBuffer = resp.result as ArrayBuffer;
+      const body: Uint8Array = new Uint8Array(res);
+      hilog.info(DOMAIN, TAG, 'segment %{public}d ct=%{public}s len=%{public}d', resp.responseCode, ct, body.length);
+      const head: string = httpHeader(resp.responseCode === 200 ? 200 : resp.responseCode, ct, body.length, '');
+      const headBytes: Uint8Array = new util.TextEncoder().encode(head);
+      const buf: Uint8Array = new Uint8Array(headBytes.length + body.length);
+      buf.set(headBytes, 0);
+      buf.set(body, headBytes.length);
+      try { await conn.send({ data: buf.buffer as ArrayBuffer } as socket.TCPSendOptions); }
+      catch (e) { hilog.warn(DOMAIN, TAG, 'segment send failed: %{public}s', String(e)); }
+    } catch (e) {
+      hilog.error(DOMAIN, TAG, 'segment forward failed: %{public}s', String(e));
+      await this.sendText(conn, httpHeader(502, 'text/plain', 2, '') + 'SEG');
+    }
   }
 
   private async sendText(conn: socket.TCPSocketConnection, data: string): Promise<void> {

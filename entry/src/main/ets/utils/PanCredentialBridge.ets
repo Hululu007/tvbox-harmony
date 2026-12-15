@@ -1,5 +1,5 @@
 /**
- * PanCredentialBridge - 把「设置 > 网盘配置」里的凭证写进内嵌 JVM。
+ * PanCredentialBridge - 把「设置 > Cookie 配置」里的凭证写进内嵌 JVM。
  *
  * Guard spider 是这样读凭证的：
  *   newwex 的 merge.y0.e.I("Wex_quark_cookie", "")
