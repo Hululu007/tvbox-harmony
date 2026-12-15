@@ -4,6 +4,7 @@
  */
 import { BusinessError } from '@kit.BasicServicesKit';
 import common from '@ohos.app.ability.common';
+import { fileIo as fs } from '@kit.CoreFileKit';
 import jvm from 'libjvm_napi.so';
 
 @Entry
@@ -28,9 +29,31 @@ struct JvmTestPage {
     this.result = `jreHome=${this.jreHome}\nclassPath=${this.classPath.substring(0, 80)}…`;
   }
 
+  /** 探测 JRE 文件在真机上的实际位置（extractNativeLibs 是否解压了子目录）*/
+  private probePaths(): string {
+    const lines: string[] = ['jreHome=' + this.jreHome, 'classPath=' + this.classPath.substring(0, 100) + '…', ''];
+    const candidates = [
+      this.jreHome + '/lib/server/libjvm.so',
+      this.jreHome + '/lib/libjli.so',
+      this.jreHome + '/lib/modules',
+      this.jreHome + '/lib/libcxxabi_shim.so',
+    ];
+    for (const p of candidates) {
+      let exists = false;
+      try { exists = fs.accessSync(p); } catch (_e) { exists = false; }
+      lines.push((exists ? '✓ ' : '✗ ') + p);
+    }
+    // 也探测 libs 根目录（看 extractNativeLibs 是否只解压了根目录 so）
+    const libs = this.jreHome.replace('/jre', '');
+    let rootJvm = false;
+    try { rootJvm = fs.accessSync(libs + '/libjvm.so'); } catch (_e) { rootJvm = false; }
+    lines.push((rootJvm ? '✓ ' : '✗ ') + libs + '/libjvm.so  (libs根目录)');
+    return lines.join('\n');
+  }
+
   private runTest() {
     try {
-      this.result = '启动 JVM...';
+      this.result = this.probePaths() + '\n\n启动 JVM...';
       const r1: string = jvm.jreStart(this.jreHome, this.classPath);
       this.result += '\njreStart: ' + r1;
       if (!r1.includes('"ok":true')) return;
