@@ -55,3 +55,17 @@ cp lib/*.jar <resfile>/jvm-host/lib/
 - HAP 体积 179MB（完整 JRE）；可用 jlink 裁剪到 ~50MB，但需在 arm64 机器上跑 jlink
 - 花卷 category/detail 需要正确的网盘 ext 配置（继承 Pan 类），home 已验证
 - 53% 的 spider 能在纯 JVM 跑（emby-tvbox 实测），其余依赖 Android UI 类
+
+
+## dex2jar 补丁（必须）
+
+运行时 jar 转换走内置 dex2jar 2.4，但 R8 产物里 `new-instance X` + `invoke-direct Super.<init>`
+会让 dex2jar 把 new 的类型换成超类（abstract 类 → InstantiationError；TypeToken 匿名子类 →
+IllegalStateException）。补丁源码与脚本在 `dex2jar-patch/`（改 InvokeExpr/NewTransformer/IR2JConverter
+3 处），打包运行时资产后必须执行：
+
+```bash
+bash tools/jvm-host/dex2jar-patch/apply.sh   # 给 resfile/jvm-host/lib 的 dex-ir/dex-translator jar 打补丁
+```
+
+补丁后 85 个 guard 类 homeContent 从 1 OK → 63 OK。
