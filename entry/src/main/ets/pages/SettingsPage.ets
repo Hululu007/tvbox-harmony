@@ -151,6 +151,12 @@ struct SettingsPage {
   @State parseList: ParseBean[] = [];
   @State liveUrl: string = '';
   @State loading: boolean = false;
+  /** 加载配置的实时进度文案（对话框内显示，避免只转圈让用户以为卡死） */
+  @State loadHint: string = '';
+  /** 配置地址输入的即时校验提示 */
+  @State inputUrlHint: string = '';
+  /** 本轮加载最近一次失败原因（用于失败时给出可操作提示） */
+  private lastLoadErr: string = '';
 
   // 弹窗显隐控制
   @State showConfigUrlDialog: boolean = false;
@@ -825,13 +831,53 @@ struct SettingsPage {
     promptAction.showToast({ message: '已保存，重进首页生效' } as ToastOptions);
   }
 
+  /** 把底层错误翻译成用户能看懂、且知道下一步怎么做的话 */
+  private friendlyLoadError(err: string): string {
+    const e: string = err.toLowerCase();
+    if (e.includes('timeout') || e.includes('超时')) {
+      return '连接超时——换个网络试试，或换一个配置地址';
+    }
+    if (e.includes('http 404') || e.includes('http 403') || e.includes('http 410')) {
+      return '地址失效或被拒绝（' + err + '）——请更换配置地址';
+    }
+    if (e.includes('http 4') || e.includes('http 5')) {
+      return '服务器返回错误（' + err + '）——稍后重试或换个地址';
+    }
+    if (e.includes('json') || e.includes('格式') || e.includes('unexpected token')) {
+      return '配置内容格式不对——确认粘贴的是订阅地址，不是网页或空文件';
+    }
+    if (e.includes('dns') || e.includes('enotfound') || e.includes('连接') || e.includes('socket')) {
+      return '连不上服务器——检查网络，或确认地址能否在浏览器打开';
+    }
+    return err.length > 0 ? err : '未知错误，请检查地址后重试';
+  }
+
+  /** 输入即时校验：返回提示文字；空串表示看起来正常 */
+  private validateConfigInput(raw: string): string {
+    const parts: string[] = raw.split('\n').map((s: string): string => s.trim()).filter((s: string): boolean => s.length > 0);
+    if (parts.length === 0) return '';
+    if (parts.length > 10) return '最多 10 条地址，当前 ' + parts.length + ' 条';
+    for (let i = 0; i < parts.length; i++) {
+      const u: string = parts[i];
+      const isUrl: boolean = u.startsWith('http://') || u.startsWith('https://');
+      const isJson: boolean = u.startsWith('{') || u.startsWith('[');
+      if (!isUrl && !isJson) {
+        return '第 ' + (i + 1) + ' 行不像地址（应以 http:// 或 https:// 开头，或直接粘贴 JSON）';
+      }
+      if (/\s/.test(u)) return '第 ' + (i + 1) + ' 行含空格，请检查是否粘贴完整';
+    }
+    return '';
+  }
+
   /** 尝试加载单个 URL。不额外重试：底层 httpGet 已内置 3 次×20s 重试，
-   *  这里再套 3 次会把单 URL 拖到 190s，用户以为卡死。 */
-  private async tryLoadOnce(url: string): Promise<boolean> {
+   *  这里再套 3 次会把单 URL 拖到 190s，用户以为卡死。返回 '' 表示成功，否则为错误原因。 */
+  private async tryLoadOnce(url: string): Promise<string> {
+    this.loadHint = '正在下载配置…（约几秒到几十秒，请勿退出）';
     try {
-      return await getApiConfig().loadConfig(url);
-    } catch (_e) {
-      return false;
+      const ok: boolean = await getApiConfig().loadConfig(url);
+      return ok ? '' : '配置返回空内容';
+    } catch (e) {
+      return formatError(e as Object);
     }
   }
 
@@ -847,6 +893,11 @@ struct SettingsPage {
       const t: string = p.trim();
       if (t.length > 0 && urls.indexOf(t) < 0) urls.push(t);
     }
+    const checkHint: string = this.validateConfigInput(raw);
+    if (checkHint.length > 0 && checkHint.indexOf('最多') < 0) {
+      promptAction.showToast({ message: checkHint } as ToastOptions);
+      return;
+    }
     if (urls.length === 0) {
       promptAction.showToast({ message: '请输入配置地址' } as ToastOptions);
       return;
@@ -856,6 +907,10 @@ struct SettingsPage {
       return;
     }
     this.loading = true;
+    this.lastLoadErr = '';
+    this.loadHint = urls.length > 1
+      ? '正在加载第 1/' + urls.length + ' 个配置地址…'
+      : '正在连接配置地址…';
     try {
       let successUrl: string = '';
       if (urls.length > 1) {
@@ -865,6 +920,8 @@ struct SettingsPage {
           successUrl = urls.join('\n');
           this.failedConfigUrls = getApiConfig().getLastFailedConfigUrls();
           await PreferencesUtil.put('failed_config_urls', JSON.stringify(this.failedConfigUrls));
+        } else {
+          this.lastLoadErr = '全部 ' + urls.length + ' 个地址都加载失败';
         }
       } else {
         // 单配置模式：备选队列 + 失效自动切换
@@ -876,13 +933,17 @@ struct SettingsPage {
           }
         }
         const failedInSingle: string[] = [];
-        for (const candidate of queue) {
-          const ok: boolean = await this.tryLoadOnce(candidate);
-          if (ok) { successUrl = candidate; break; }
-          failedInSingle.push(candidate);
-          if (this.historyAutoSwitch && queue.length > 1) {
-            promptAction.showToast({ message: '尝试下一个历史地址' } as ToastOptions);
+        for (let qi = 0; qi < queue.length; qi++) {
+          const candidate: string = queue[qi];
+          if (qi === 0) {
+            this.loadHint = '正在下载配置…（若较慢请稍候，勿退出）';
+          } else {
+            this.loadHint = '主地址不可用，正在尝试备用地址（' + (qi + 1) + '/' + queue.length + '）…';
           }
+          const err: string = await this.tryLoadOnce(candidate);
+          if (err.length === 0) { successUrl = candidate; break; }
+          this.lastLoadErr = err;
+          failedInSingle.push(candidate);
         }
         if (successUrl.length > 0) {
           this.failedConfigUrls = failedInSingle;
@@ -922,6 +983,7 @@ struct SettingsPage {
         }
         this.showConfigUrlDialog = false;
         this.showHistoryDialog = false;
+        this.loadHint = '配置加载成功，正在检测可用源…';
         promptAction.showToast({ message: '配置加载成功，正在检测可用源' } as ToastOptions);
         // 加载配置后弹出全源检测界面，自动检测并记录正确的源（不再直接返回首页）
         this.scanTimerId = setTimeout((): void => {
@@ -930,11 +992,16 @@ struct SettingsPage {
           this.scanAllSources();
         }, 300);
       } else {
-        promptAction.showToast({ message: '配置加载失败' } as ToastOptions);
+        // 失败时保留对话框、保留用户输入，给出可操作的具体原因
+        this.loadHint = '';
+        promptAction.showToast({ message: this.friendlyLoadError(this.lastLoadErr) } as ToastOptions);
       }
     } catch (e) {
-      promptAction.showToast({ message: formatError(e) } as ToastOptions);
-      hilog.error(DOMAIN, TAG, 'loadConfig failed: %{public}s', formatError(e));
+      const emsg: string = formatError(e);
+      this.loadHint = '';
+      this.lastLoadErr = emsg;
+      promptAction.showToast({ message: this.friendlyLoadError(emsg) } as ToastOptions);
+      hilog.error(DOMAIN, TAG, 'loadConfig failed: %{public}s', emsg);
     } finally {
       this.loading = false;
     }
@@ -2451,11 +2518,12 @@ struct SettingsPage {
               .copyOption(CopyOptions.LocalDevice)
               .onChange((val: string): void => {
                 this.inputConfigUrl = val;
+                this.inputUrlHint = this.validateConfigInput(val);
               })
 
-            Text('每行一个配置地址（最多 10 条），加载后合并所有源')
+            Text(this.inputUrlHint.length > 0 ? this.inputUrlHint : '每行一个配置地址（最多 10 条），加载后合并所有源')
               .fontSize(DS.smallFont(this.bp) - 1)
-              .fontColor(Palette.textTertiary(this.isDark))
+              .fontColor(this.inputUrlHint.length > 0 ? $r('app.color.warning') : Palette.textTertiary(this.isDark))
               .width('100%')
               .margin({ top: 8 })
 
@@ -2503,11 +2571,19 @@ struct SettingsPage {
             }
 
             if (this.loading) {
-              LoadingProgress()
-                .width(28)
-                .height(28)
-                .color(Palette.textPrimary(this.isDark))
-                .margin({ top: 16 })
+              Row() {
+                LoadingProgress()
+                  .width(24)
+                  .height(24)
+                  .color(Palette.textPrimary(this.isDark))
+                Text(this.loadHint.length > 0 ? this.loadHint : '正在加载…')
+                  .fontSize(DS.smallFont(this.bp))
+                  .fontColor(Palette.textSecondary(this.isDark))
+                  .margin({ left: 10 })
+                  .layoutWeight(1)
+              }
+              .width('100%')
+              .margin({ top: 16 })
             }
 
             // 局域网扫码配置：手机同网段扫码打开网页，填接口地址推送到电视输入框
