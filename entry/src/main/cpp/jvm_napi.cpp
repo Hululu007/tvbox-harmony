@@ -157,6 +157,7 @@ napi_value JreStart(napi_env env, napi_callback_info info) {
         std::string parent = bc.substr(0, bc.find_last_of('/'));
         std::vector<std::string> candidates = {
             bc + "/libs/arm64-v8a/jre/lib/server", parent + "/libs/arm64-v8a/jre/lib/server",
+            bc + "/libs/arm64/jre/lib/server",     parent + "/libs/arm64/jre/lib/server",  // 真机 abi 规范化为 arm64
             bc + "/libs/arm64-v8a", bc + "/libs/arm64",  // 兼容旧布局
             parent + "/libs/arm64-v8a", parent + "/libs/arm64",
         };
@@ -192,9 +193,6 @@ napi_value JreStart(napi_env env, napi_callback_info info) {
             }
             closedir(dirp);
         }
-        // 【jadx 关键】java.home 从 libjvm.so 实际路径反推（向上两级 = <jre>），
-        // 与 HotSpot 自身推导一致，避免传入的 resfile/jre（错误布局）误导。
-        std::string jreHomeActual = libDir.substr(0, libDir.rfind("/lib/server"));
         // libjvm_napi.so 已 NEEDED libjvm.so（链接成功），但 JNI_CreateJavaVM 是
         // SUNWprivate_1.1 私有版本符号，RTLD_DEFAULT 的 dlsym 搜不到。
         // 用 dlopen(libjvm.so) 拿句柄再 dlvsym 取私有版本符号。
@@ -211,7 +209,20 @@ napi_value JreStart(napi_env env, napi_callback_info info) {
             ret = err(std::string("dlvsym JNI_CreateJavaVM failed: ") +
                 (handle == nullptr ? dlerror() : "symbol not found"));
         } else {
-                // java.home 指向 resfile/jre（有 modules/conf），libjvm.so 从 libs/jre dlopen
+                // 【jadx 关键】java.home 从 libjvm.so 实际加载路径用 dladdr 反推，
+                // 与 HotSpot 自身推导一致（<home>/lib/server/libjvm.so 向上两级）。
+                // 真机 abi 目录会规范化为 libs/arm64，不能用字符串猜。
+                std::string jreHomeActual;
+                {
+                    Dl_info li{};
+                    if (dladdr(reinterpret_cast<void *>(create), &li) != 0 && li.dli_fname != nullptr) {
+                        std::string p = li.dli_fname;   // .../jre/lib/server/libjvm.so
+                        size_t s = p.rfind("/lib/server/");
+                        if (s != std::string::npos) jreHomeActual = p.substr(0, s);
+                    }
+                    if (jreHomeActual.empty()) jreHomeActual = libDir;  // 兜底
+                }
+                // java.home 指向裁剪 JRE（有 modules/conf），libjvm.so 从 jre/lib/server dlopen
                 std::string homeOpt = "-Djava.home=" + jreHomeActual;
                 std::string cpOpt = "-Djava.class.path=" + g_classPath;
                 // 【jadx 经验·平台约定】/tmp 只读，user.home 默认 "?"；显式指定可写目录
