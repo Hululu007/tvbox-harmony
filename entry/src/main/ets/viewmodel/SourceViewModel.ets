@@ -99,15 +99,8 @@ export class SourceViewModel {
       }
     }
 
-    // 用 filter.init 作为每个分类的默认 filterSelect，避免所有分类都返回相同的默认列表
-    // (与 Android TVBox 一致：categoryContent 首次调用会带上 init 值)
-    for (const sd of result.sort.sortList) {
-      for (const fi of sd.filters) {
-        if (fi.init && fi.init.length > 0 && !sd.filterSelect.has(fi.key)) {
-          sd.filterSelect.set(fi.key, fi.init);
-        }
-      }
-    }
+    // 对齐 TVBox：filterSelect 默认必须为空，只有用户在筛选面板点选后才 put。
+    // 预填 init（通常是"全部"）会让 categoryContent 首屏就带上筛选，分类内容串掉。
 
     if (bean.categories && bean.categories.length > 0) {
       applyCategoryOrder(result.sort, bean.categories);
@@ -128,14 +121,11 @@ export class SourceViewModel {
     if (!bean) throw new Error('源不存在');
 
     const t0: number = Date.now();
-    // 很多 catvod spider 从 extend 里取 cateId，而不是只用 tid 形参。
-    // 不补这一项时它们会用默认分类（常见是电视剧），表现为“切分类没变/分类错位”。
-    const fullExtend: Map<string, string> = new Map<string, string>(extend);
-    // 必须无条件覆盖：筛选里若残留上一次分类的 cateId，会直接串到错误分类
-    fullExtend.set('cateId', tid);
+    // 对齐 TVBox：categoryContent(tid, pg, true, sortData.filterSelect)，
+    // 不注入 cateId、不预填筛选值。
     let content: string = '';
     try {
-      content = await spider.categoryContent(tid, page, fullExtend);
+      content = await spider.categoryContent(tid, page, extend);
     } catch (e) {
       recordFail(sourceKey, 'category', formatError(e), t0, 0);
       throw new Error(formatError(e));

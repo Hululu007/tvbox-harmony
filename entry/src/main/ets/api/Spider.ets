@@ -76,14 +76,17 @@ export class Spider {
     const isXml: boolean = this.sourceBean !== null && this.sourceBean !== undefined && this.sourceBean.type === 0;
     const buildUrl = (paramName: string): string => {
       let u: string;
-      if (isXml) {
-        u = `${this.cmsBase()}?ac=xml&${paramName}=${tid}&pg=${pg}`;
-      } else {
-        u = `${this.cmsBase()}?ac=detail&${paramName}=${tid}&pg=${pg}`;
-      }
+      // 对齐 TVBox：type 0(XML) 用 ac=videolist，type 1(JSON) 用 ac=detail
+      u = `${this.cmsBase()}?ac=${isXml ? 'videolist' : 'detail'}&${paramName}=${tid}&pg=${pg}`;
       extend.forEach((v: string, k: string) => {
         u += `&${k}=${encodeURIComponent(v)}`;
       });
+      // TVBox 同时把筛选表作为 f=<JSON> 传给 CMS 接口
+      if (extend.size > 0) {
+        const fObj: Record<string, string> = {};
+        extend.forEach((v: string, k: string): void => { fObj[k] = v; });
+        u += `&f=${encodeURIComponent(JSON.stringify(fObj))}`;
+      }
       return u;
     };
     // 优先使用标准 CMS 参数 t=；若返回空列表则回退 tid=（兼容部分不规范源）

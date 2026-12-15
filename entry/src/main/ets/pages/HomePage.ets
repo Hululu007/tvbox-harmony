@@ -556,15 +556,6 @@ struct HomePage {
           if (v && v.length > 0) extend.set(k, v);
         });
       }
-      // 棣栦釜鍒嗙被(濡?鎴戠殑璞嗙摚)鏃犵瓫閫夋椂锛屽唴瀹规潵鑷?getHomeContent 缂撳瓨锛岄伩鍏嶇┖鐧?
-      if (isRefresh && tid === this.homeTid && extend.size === 0 && this.homeVideoList.length > 0) {
-        this.videoList = this.homeVideoList;
-        this.refreshRows();
-        this.currentPage = 1;
-        this.pagecount = 1;
-        this.loading = false;
-        return;
-      }
       const result = await SourceViewModel.getCategoryContent(this.sourceKey, tid, page, extend);
       if (isRefresh) {
         this.videoList = result.videoList;
@@ -647,14 +638,6 @@ struct HomePage {
     this.currentTidIndex = index;
     this.currentTid = this.sortList[index].id;
     this.scroller.scrollTo({ xOffset: 0, yOffset: 0 });
-    // 首个分类(如"我的豆瓣")内容来自首页推荐，切回时用缓存恢复，避免空白
-    if (this.currentTid === this.homeTid && this.homeVideoList.length > 0) {
-      this.videoList = this.homeVideoList;
-      this.refreshRows();
-      this.currentPage = 1;
-      this.hasError = false;
-      return;
-    }
     this.loadCategoryContent(this.currentTid, 1, true);
   }
 
