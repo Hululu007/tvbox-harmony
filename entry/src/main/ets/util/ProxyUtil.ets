@@ -20,6 +20,11 @@ export function toLocalProxyUrl(url: string, siteKey: string): string {
   if (siteKey.length > 0 && out.indexOf('siteKey=') < 0) {
     out += '&siteKey=' + encodeURIComponent(siteKey);
   }
+  // DASH(mpd) 源改走本地 HLS 桥：AVPlayer 的 DASH demuxer 在 B站 SegmentBase mpd 上 prepare 失败，
+  // 所以 /proxy.m3u8?...&hls=main 让本地代理把 mpd 翻成 m3u8（AVPlayer 走成熟的 HLS 栈）
+  if (out.indexOf('type=mpd') >= 0) {
+    out = out.replace('127.0.0.1:9979/proxy?', '127.0.0.1:9979/proxy.m3u8?') + '&hls=main';
+  }
   return out;
 }
 

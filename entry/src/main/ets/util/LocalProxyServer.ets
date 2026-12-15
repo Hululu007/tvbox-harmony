@@ -62,6 +62,119 @@ function httpHeader(status: number, contentType: string, len: number, location: 
   return h;
 }
 
+// ===== DASH(mpd) → HLS(m3u8) 桥 =====
+// AVPlayer 的 DASH demuxer 在 B站 SegmentBase(on-demand) mpd 上 prepare 失败
+// （hilog: FfmpegDemuxerPlugin hasVid=0 / StreamDemuxer Seek to 0 fail / Parse meta failed -7），
+// 而 HLS 栈成熟。这里把 mpd（单 m4s + sidx 索引）翻译成 EXT-X-BYTERANGE 的 HLS：
+//   主 m3u8（video + audio 轨组）→ 媒体 m3u8（EXT-X-MAP init + BYTERANGE 每段）
+// 分片仍走 /proxy?url= 带 B站 header/Range 转发。
+
+interface SidxRef { size: number; dur: number; }
+interface SidxInfo { timescale: number; firstOffset: number; boxSize: number; refs: SidxRef[]; }
+interface HlsRep {
+  mime: string; codecs: string; bandwidth: number; width: number; height: number;
+  baseUrl: string; initStart: number; initEnd: number; indexStart: number; indexEnd: number;
+}
+interface HlsEntry {
+  video: HlsRep | null; audio: HlsRep | null;
+  videoSidx: SidxInfo | null; audioSidx: SidxInfo | null;
+}
+const hlsCache: Map<string, HlsEntry> = new Map();
+
+function readU32(b: Uint8Array, o: number): number {
+  return ((b[o] << 24) | (b[o + 1] << 16) | (b[o + 2] << 8) | b[o + 3]) >>> 0;
+}
+
+function readU16(b: Uint8Array, o: number): number {
+  return (b[o] << 8) | b[o + 1];
+}
+
+function fourCC(b: Uint8Array, o: number): string {
+  return String.fromCharCode(b[o], b[o + 1], b[o + 2], b[o + 3]);
+}
+
+/** 解析 m4s 的 sidx box（ISO 14496-12 8.16.3）：version/timescale/first_offset/每段 (size,dur) */
+function parseSidx(b: Uint8Array): SidxInfo | null {
+  let pos: number = 0;
+  while (pos + 8 <= b.length) {
+    const size: number = readU32(b, pos);
+    const type: string = fourCC(b, pos + 4);
+    if (type === 'sidx') {
+      let o: number = pos + 8;
+      const version: number = b[o];
+      o += 4; // version + flags
+      o += 4; // reference_id
+      const timescale: number = readU32(b, o); o += 4;
+      let firstOffset: number = 0;
+      if (version === 0) {
+        o += 4; // earliest_presentation_time (32)
+        firstOffset = readU32(b, o); o += 4;
+      } else {
+        o += 8; // earliest_presentation_time (64)
+        firstOffset = readU32(b, o + 4); o += 8;
+      }
+      o += 2; // reserved
+      const count: number = readU16(b, o); o += 2;
+      const refs: SidxRef[] = [];
+      for (let i = 0; i < count; i++) {
+        if (o + 12 > b.length) break;
+        const w1: number = readU32(b, o);
+        const dur: number = readU32(b, o + 4);
+        o += 12;
+        refs.push({ size: w1 & 0x7fffffff, dur: dur });
+      }
+      return { timescale: timescale, firstOffset: firstOffset, boxSize: size, refs: refs };
+    }
+    if (size < 8) break;
+    pos += size;
+  }
+  return null;
+}
+
+function xmlAttr(s: string, name: string): string {
+  const m: RegExpExecArray | null = new RegExp(name + '="([^"]*)"').exec(s);
+  return m !== null ? m[1] : '';
+}
+
+/** 从 B站 mpd 里取各 Representation（video 取最高码率 / audio 取最高码率）+ BaseURL/init/indexRange */
+function parseHlsReps(mpd: string): HlsEntry {
+  let video: HlsRep | null = null;
+  let audio: HlsRep | null = null;
+  const re: RegExp = /<Representation\b[^>]*>[\s\S]*?<\/Representation>/g;
+  let m: RegExpExecArray | null = re.exec(mpd);
+  while (m !== null) {
+    const whole: string = m[0];
+    const gt: number = whole.indexOf('>');
+    const head: string = gt > 0 ? whole.substring(0, gt) : '';
+    const repBody: string = whole.substring(gt + 1);
+    const mime: string = xmlAttr(head, 'mimeType');
+    const bu: RegExpExecArray | null = /<BaseURL>([\s\S]*?)<\/BaseURL>/.exec(repBody);
+    const sb: RegExpExecArray | null = /indexRange="(\d+)-(\d+)"/.exec(repBody);
+    const inz: RegExpExecArray | null = /<Initialization[^>]*range="(\d+)-(\d+)"/.exec(repBody);
+    if (bu !== null) {
+      const r: HlsRep = {
+        mime: mime.length > 0 ? mime : 'video/mp4',
+        codecs: xmlAttr(head, 'codecs'),
+        bandwidth: Number(xmlAttr(head, 'bandwidth')),
+        width: Number(xmlAttr(head, 'width')),
+        height: Number(xmlAttr(head, 'height')),
+        baseUrl: bu[1].replace(/&amp;/g, '&').trim(),
+        initStart: inz !== null ? Number(inz[1]) : 0,
+        initEnd: inz !== null ? Number(inz[2]) : -1,
+        indexStart: sb !== null ? Number(sb[1]) : -1,
+        indexEnd: sb !== null ? Number(sb[2]) : -1
+      };
+      if (mime.indexOf('video/') === 0) {
+        if (video === null || r.bandwidth > video.bandwidth) video = r;
+      } else if (mime.indexOf('audio/') === 0) {
+        if (audio === null || r.bandwidth > audio.bandwidth) audio = r;
+      }
+    }
+    m = re.exec(mpd);
+  }
+  return { video: video, audio: audio, videoSidx: null, audioSidx: null };
+}
+
 export class LocalProxyServer {
   private server: socket.TCPSocketServer | null = null;
   private running: boolean = false;
@@ -130,11 +243,20 @@ export class LocalProxyServer {
           reqRange = line.substring(ci + 1).trim();
         }
       }
-      // 分片转发：MPD 里的 BaseURL 被改写成 /proxy?url=<encoded>，
-      // 这里带 B站 Referer/UA/Cookie 请求真实分片（AVPlayer 自己请求 m4s 会 403）
+      // HLS 桥：/proxy.m3u8?...&hls=main|video|audio
+      const hlsMode: string = params['hls'] ?? '';
+      if (hlsMode.length > 0) {
+        await this.handleHls(conn, params, hlsMode);
+        return;
+      }
+      // 分片转发：m3u8 里每段/init 指向 /proxy?url=<encoded>&ct=<mime>[&r=<start>-<end>]，
+      // 带 B站 Referer/UA/Cookie 请求真实 m4s 分片（AVPlayer 自己请求会 403）
       const segUrl: string = params['url'] ?? '';
       if (segUrl.length > 0) {
-        await this.forwardSegment(conn, segUrl, reqRange, params['ct'] ?? '');
+        let rng: string = reqRange;
+        const pinned: string = params['r'] ?? '';
+        if (pinned.length > 0) rng = 'bytes=' + pinned; // EXT-X-MAP init 固定区间，忽略播放器自带的 Range
+        await this.forwardSegment(conn, segUrl, rng, params['ct'] ?? '');
         return;
       }
       const siteKey: string = params['siteKey'] ?? '';
@@ -169,40 +291,6 @@ export class LocalProxyServer {
       const location: string = String(obj['location'] ?? '');
       const b64: string = String(obj['bodyBase64'] ?? '');
       let body: Uint8Array = b64.length > 0 ? new util.Base64Helper().decodeSync(b64) : new Uint8Array(0);
-      // DASH MPD：把分片直链改写成走本地代理，由代理带 header 转发，避免 AVPlayer 拉 m4s 403
-      if (body.length > 0 && (contentType.indexOf('dash+xml') >= 0 || contentType.indexOf('mpd') >= 0)) {
-        try {
-          let mpd: string = new util.TextDecoder().decodeToString(body);
-          // B站 MPD 的 AdaptationSet 只有 <ContentComponent contentType="video"/> 子元素，
-          // 没有 contentType/mimeType 属性；AVPlayer DASH 解析器认不出视频轨（hasVid=0 → CONTAINER_ERR）
-          mpd = mpd.replace(/<AdaptationSet>\s*<ContentComponent contentType="(video|audio)"\s*\/>/g,
-            (m: string, kind: string): string =>
-              '<AdaptationSet contentType="' + kind + '" mimeType="' + kind + '/mp4">' +
-              '<ContentComponent contentType="' + kind + '"/>');
-          // B站 MPD 把 3 档音频各拆成一个独立 AdaptationSet（每套只 1 个 Representation），
-          // 规范做法是 1 个 AdaptationSet 放 3 个 Representation；多余音频 AdaptationSet 会让
-          // AVPlayer DASH 解析器轨识别混乱（hasVid=0）。这里先只保留第一个音频 AdaptationSet。
-          // 对照实验：先去掉所有音频 AdaptationSet，看单轨(video-only) DASH 能否 prepare/播放
-          mpd = mpd.replace(/<AdaptationSet contentType="audio"[\s\S]*?<\/AdaptationSet>/g, '');
-          const localBase: string = 'http://127.0.0.1:' + PORT + '/proxy?url=';
-          // 按 Representation 分组改写 BaseURL，并把 mimeType 作为 &ct= 带给分片代理
-          // （B站分片返回 application/octet-stream，AVPlayer 据此无法识别容器 → CONTAINER_ERR）
-          mpd = mpd.replace(/<Representation\b[^>]*>[\s\S]*?<\/Representation>/g,
-            (rep: string): string => {
-              const mm: RegExpExecArray | null = /mimeType="([^"]+)"/.exec(rep);
-              const mime: string = mm !== null ? mm[1] : 'video/mp4';
-              return rep.replace(/<BaseURL>([\s\S]*?)<\/BaseURL>/g,
-                (_m: string, raw: string): string => {
-                  const real: string = raw.replace(/&amp;/g, '&');
-                  return '<BaseURL>' + localBase + encodeURIComponent(real) + '&amp;ct=' + encodeURIComponent(mime) + '</BaseURL>';
-                });
-            });
-          body = new util.TextEncoder().encodeInto(mpd);
-          hilog.info(DOMAIN, TAG, 'mpd BaseURL rewritten to local proxy');
-        } catch (e) {
-          hilog.warn(DOMAIN, TAG, 'mpd rewrite failed: %{public}s', String(e));
-        }
-      }
       hilog.info(DOMAIN, TAG, 'proxy do=%{public}s status=%{public}d ct=%{public}s len=%{public}d',
         params['do'] ?? '', status, contentType, body.length);
       const head: string = httpHeader(status, contentType, body.length, location, '');
@@ -266,6 +354,194 @@ export class LocalProxyServer {
     } catch (e) {
       hilog.error(DOMAIN, TAG, 'segment forward failed url=%{public}s err=%{public}s', targetUrl.substring(0, Math.min(120, targetUrl.length)), JSON.stringify(e));
       await this.sendText(conn, httpHeader(502, 'text/plain', 2, '', '') + 'SEG');
+    }
+  }
+
+  /** 带 B站 header 拉取字节（sidx 索引用） */
+  private async hlsGetBytes(url: string, range: string): Promise<Uint8Array | null> {
+    try {
+      const cookie: string = await BiliConfig.get();
+      const header: Record<string, string> = {
+        'Referer': 'https://www.bilibili.com',
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36'
+      };
+      if (cookie.length > 0) header['Cookie'] = cookie;
+      if (range.length > 0) header['Range'] = range;
+      const client = http.createHttp();
+      const resp: http.HttpResponse = await client.request(url, {
+        method: http.RequestMethod.GET,
+        header: header,
+        expectDataType: http.HttpDataType.ARRAY_BUFFER,
+        usingCache: false,
+        connectTimeout: 15000,
+        readTimeout: 30000
+      });
+      if (resp.responseCode < 200 || resp.responseCode >= 300) {
+        hilog.error(DOMAIN, TAG, 'hlsGetBytes http=%{public}d', resp.responseCode);
+        return null;
+      }
+      return new Uint8Array(resp.result as ArrayBuffer);
+    } catch (e) {
+      hilog.error(DOMAIN, TAG, 'hlsGetBytes failed: %{public}s', String(e));
+      return null;
+    }
+  }
+
+  private async hlsError(conn: socket.TCPSocketConnection, status: number, msg: string): Promise<void> {
+    hilog.error(DOMAIN, TAG, 'hls error %{public}d: %{public}s', status, msg);
+    await this.sendText(conn, httpHeader(status, 'text/plain', msg.length, '', '') + msg);
+  }
+
+  private async sendBinary(conn: socket.TCPSocketConnection, head: string, body: Uint8Array): Promise<void> {
+    const headBytes: Uint8Array = new util.TextEncoder().encode(head);
+    const buf: Uint8Array = new Uint8Array(headBytes.length + body.length);
+    buf.set(headBytes, 0);
+    buf.set(body, headBytes.length);
+    try { await conn.send({ data: buf.buffer as ArrayBuffer } as socket.TCPSendOptions); }
+    catch (e) { hilog.warn(DOMAIN, TAG, 'send bin failed: %{public}s', String(e)); }
+  }
+
+  /** 原始 query（去掉 hls/url/r/ct）重新拼成子 playlist 的 query */
+  private hlsQuery(params: Record<string, string>): string {
+    const pairs: string[] = [];
+    for (const k of Object.keys(params)) {
+      if (k === 'hls' || k === 'url' || k === 'r' || k === 'ct') continue;
+      pairs.push(k + '=' + encodeURIComponent(params[k]));
+    }
+    return pairs.join('&');
+  }
+
+  private buildHlsMaster(params: Record<string, string>, entry: HlsEntry): string {
+    const q: string = this.hlsQuery(params);
+    const base: string = 'http://127.0.0.1:' + PORT + '/proxy.m3u8?' + q;
+    const v: HlsRep = entry.video as HlsRep;
+    let out: string = '#EXTM3U\n#EXT-X-VERSION:7\n';
+    let bw: number = v.bandwidth;
+    let codecs: string = v.codecs;
+    if (entry.audio !== null) {
+      const a: HlsRep = entry.audio;
+      out += '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="Audio",DEFAULT=YES,AUTOSELECT=YES,URI="' + base + '&hls=audio"\n';
+      bw += a.bandwidth;
+      if (a.codecs.length > 0) codecs = codecs.length > 0 ? codecs + ',' + a.codecs : a.codecs;
+    }
+    out += '#EXT-X-STREAM-INF:BANDWIDTH=' + bw;
+    if (v.width > 0 && v.height > 0) out += ',RESOLUTION=' + v.width + 'x' + v.height;
+    if (codecs.length > 0) out += ',CODECS="' + codecs + '"';
+    if (entry.audio !== null) out += ',AUDIO="aud"';
+    out += '\n' + base + '&hls=video\n';
+    hilog.info(DOMAIN, TAG, 'hls master: bw=%{public}d %{public}dx%{public}d codecs=%{public}s audio=%{public}s',
+      bw, v.width, v.height, codecs, entry.audio !== null ? 'yes' : 'no');
+    return out;
+  }
+
+  private buildHlsMedia(rep: HlsRep, sidx: SidxInfo): string {
+    const segBase: string = 'http://127.0.0.1:' + PORT + '/proxy?url=' + encodeURIComponent(rep.baseUrl) +
+      '&ct=' + encodeURIComponent(rep.mime);
+    const mapUrl: string = segBase + '&r=' + rep.initStart + '-' + rep.initEnd;
+    const lines: string[] = [];
+    const off0: number = rep.indexStart + sidx.boxSize + sidx.firstOffset;
+    let off: number = off0;
+    let maxDur: number = 0;
+    for (const rf of sidx.refs) {
+      const d: number = rf.dur / sidx.timescale;
+      if (d > maxDur) maxDur = d;
+      lines.push('#EXTINF:' + d.toFixed(3) + ',');
+      lines.push('#EXT-X-BYTERANGE:' + rf.size + '@' + off);
+      lines.push(segBase);
+      off += rf.size;
+    }
+    let out: string = '#EXTM3U\n#EXT-X-VERSION:7\n';
+    out += '#EXT-X-TARGETDURATION:' + Math.ceil(maxDur) + '\n';
+    out += '#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:VOD\n';
+    out += '#EXT-X-MAP:URI="' + mapUrl + '"\n';
+    out += lines.join('\n') + '\n';
+    out += '#EXT-X-ENDLIST\n';
+    hilog.info(DOMAIN, TAG, 'hls media %{public}s: segs=%{public}d ts=%{public}d off0=%{public}d end=%{public}d maxdur=%{public}s',
+      rep.mime, sidx.refs.length, sidx.timescale, off0, off - 1, maxDur.toFixed(3));
+    return out;
+  }
+
+  /** /proxy.m3u8?...&hls=main|video|audio → DASH mpd 翻译成 HLS 播放列表 */
+  private async handleHls(conn: socket.TCPSocketConnection, params: Record<string, string>, mode: string): Promise<void> {
+    try {
+      const jvmParams: Record<string, string> = {};
+      for (const k of Object.keys(params)) {
+        if (k !== 'hls') jvmParams[k] = params[k];
+      }
+      const key: string = JSON.stringify(jvmParams);
+      let entry: HlsEntry | null = hlsCache.get(key) ?? null;
+      if (entry === null) {
+        const jarPath: string = siteJars.get(params['siteKey'] ?? '') ?? '';
+        const ret: string = jvm.callProxy(jarPath, JSON.stringify(jvmParams));
+        let obj: Record<string, Object>;
+        try {
+          obj = JSON.parse(ret) as Record<string, Object>;
+        } catch (_) {
+          await this.hlsError(conn, 502, 'hls: bad json from jvm');
+          return;
+        }
+        if (obj['ok'] !== true) {
+          const em: string = String(obj['error'] ?? 'proxy failed');
+          await this.hlsError(conn, 502, 'hls: ' + em);
+          return;
+        }
+        const b64: string = String(obj['bodyBase64'] ?? '');
+        const mpdBuf: Uint8Array = b64.length > 0 ? new util.Base64Helper().decodeSync(b64) : new Uint8Array(0);
+        if (mpdBuf.length === 0) {
+          await this.hlsError(conn, 502, 'hls: empty mpd');
+          return;
+        }
+        const mpdText: string = new util.TextDecoder().decodeToString(mpdBuf);
+        entry = parseHlsReps(mpdText);
+        if (entry.video === null) {
+          await this.hlsError(conn, 502, 'hls: mpd has no video representation');
+          return;
+        }
+        hilog.info(DOMAIN, TAG, 'hls mpd parsed: video bw=%{public}d %{public}dx%{public}d codecs=%{public}s audio=%{public}s',
+          entry.video.bandwidth, entry.video.width, entry.video.height, entry.video.codecs,
+          entry.audio !== null ? 'yes' : 'no');
+        if (hlsCache.size > 12) hlsCache.clear();
+        hlsCache.set(key, entry);
+      }
+      let text: string = '';
+      if (mode === 'main') {
+        text = this.buildHlsMaster(params, entry);
+      } else if (mode === 'video' || mode === 'audio') {
+        const isAudio: boolean = mode === 'audio';
+        const rep: HlsRep | null = isAudio ? entry.audio : entry.video;
+        if (rep === null) {
+          await this.hlsError(conn, 404, 'hls: no ' + mode + ' track');
+          return;
+        }
+        let sidx: SidxInfo | null = isAudio ? entry.audioSidx : entry.videoSidx;
+        if (sidx === null) {
+          if (rep.indexStart < 0 || rep.indexEnd < rep.indexStart) {
+            await this.hlsError(conn, 502, 'hls: no indexRange for ' + mode);
+            return;
+          }
+          const sbytes: Uint8Array | null = await this.hlsGetBytes(rep.baseUrl,
+            'bytes=' + rep.indexStart + '-' + rep.indexEnd);
+          if (sbytes === null) {
+            await this.hlsError(conn, 502, 'hls: sidx fetch failed for ' + mode);
+            return;
+          }
+          sidx = parseSidx(sbytes);
+          if (sidx === null || sidx.refs.length === 0) {
+            await this.hlsError(conn, 502, 'hls: sidx parse failed for ' + mode);
+            return;
+          }
+          if (isAudio) entry.audioSidx = sidx; else entry.videoSidx = sidx;
+        }
+        text = this.buildHlsMedia(rep, sidx);
+      } else {
+        await this.hlsError(conn, 404, 'hls: unknown mode=' + mode);
+        return;
+      }
+      const body: Uint8Array = new util.TextEncoder().encodeInto(text);
+      await this.sendBinary(conn, httpHeader(200, 'application/vnd.apple.mpegurl', body.length, '', ''), body);
+    } catch (e) {
+      hilog.error(DOMAIN, TAG, 'handleHls failed: %{public}s', JSON.stringify(e));
+      try { await this.hlsError(conn, 500, 'hls: exception'); } catch (_) {}
     }
   }
 
