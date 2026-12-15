@@ -12,9 +12,20 @@
  */
 #include <napi/native_api.h>
 #include <dlfcn.h>
+#include <sys/stat.h>
+#include <signal.h>
+#include <setjmp.h>
 #include <jni.h>
 #include <string>
 #include <vector>
+
+// JNI_CreateJavaVM 崩溃防护：native SIGSEGV 会直接闪退，用 sigsetjmp 兜住写错误。
+// 注意：siglongjmp 跨 JNI 不保证安全，但至少能拿到"崩在 JVM 启动"的信息而非白屏闪退。
+static sigjmp_buf g_jvmCrashJmp;
+static volatile sig_atomic_t g_inJvmStart = 0;
+static void jvmCrashHandler(int sig) {
+    if (g_inJvmStart) siglongjmp(g_jvmCrashJmp, sig);
+}
 
 namespace {
 
@@ -79,46 +90,28 @@ napi_value JreStart(napi_env env, napi_callback_info info) {
     if (g_jvm != nullptr) {
         ret = "{\"ok\":true,\"msg\":\"JVM already started\"}";
     } else {
-        // dlopen namespace 只放行 libs/<abi>/ 下的 so，但 libs 真实路径因 API/设备而异：
-        // 可能是 bundleCodeDir/libs/<abi>、bundleCodeDir 的父/libs/<abi>、或 module 层。
-        // 构造候选列表逐个试 dlopen(libcxxabi_shim.so)，成功即锁定。
+        // libjvm_napi.so 已直接链接 libjvm.so（见 CMakeLists），JVM 及依赖随本 so 加载，
+        // DT_NEEDED:libjvm.so 按 SONAME 解析（修 musl shortname 坑）。
+        // 这里只需 dlsym 从全局符号表取 JNI_CreateJavaVM。
         std::string bc = bundleCodeDir;
         std::string parent = bc.substr(0, bc.find_last_of('/'));
         std::vector<std::string> candidates = {
-            bc + "/libs/arm64-v8a",
-            bc + "/libs/arm64",
-            parent + "/libs/arm64-v8a",
-            parent + "/libs/arm64",
+            bc + "/libs/arm64-v8a", bc + "/libs/arm64",
+            parent + "/libs/arm64-v8a", parent + "/libs/arm64",
         };
         std::string libDir;
-        void *shimHandle = nullptr;
-        std::string tried;
         for (const std::string &cand : candidates) {
-            std::string p = cand + "/libcxxabi_shim.so";
-            void *h = dlopen(p.c_str(), RTLD_LAZY | RTLD_GLOBAL);
-            tried += p + " ";
-            if (h != nullptr) { libDir = cand; shimHandle = h; break; }
+            struct stat st;
+            if (stat((cand + "/libjvm.so").c_str(), &st) == 0) { libDir = cand; break; }
         }
-        if (shimHandle == nullptr) {
-            ret = err("no libs dir works, tried: " + tried + " | " + dlerror());
-            return napiRet(env, ret);
-        }
-        // libc++_shared.so 同目录
-        void *h2 = dlopen((libDir + "/libc++_shared.so").c_str(), RTLD_LAZY | RTLD_GLOBAL);
-        if (h2 == nullptr) {
-            ret = err(std::string("dlopen libc++_shared failed: ") + dlerror());
-            return napiRet(env, ret);
-        }
-        // libjvm.so 从 libs 根目录加载
-        std::string jvmPath = libDir + "/libjvm.so";
-        void *handle = dlopen(jvmPath.c_str(), RTLD_LAZY | RTLD_GLOBAL);
-        if (handle == nullptr) {
-            ret = err(std::string("dlopen ") + jvmPath + " failed: " + dlerror());
+        std::string tried;
+        for (const std::string &c : candidates) tried += c + " ";
+        if (libDir.empty()) return napiRet(env, err("libjvm.so not found in: " + tried));
+        void *handle = RTLD_DEFAULT;
+        auto create = reinterpret_cast<CreateJavaVMFn>(dlsym(handle, "JNI_CreateJavaVM"));
+        if (create == nullptr) {
+            ret = err("dlsym JNI_CreateJavaVM failed (libjvm not linked?)");
         } else {
-            auto create = reinterpret_cast<CreateJavaVMFn>(dlsym(handle, "JNI_CreateJavaVM"));
-            if (create == nullptr) {
-                ret = err("dlsym JNI_CreateJavaVM failed");
-            } else {
                 // java.home 指向 resfile/jre（有 modules/conf），libjvm.so 从 libs/jre dlopen
                 std::string homeOpt = "-Djava.home=" + g_jreDataHome;
                 std::string cpOpt = "-Djava.class.path=" + g_classPath;
@@ -133,16 +126,30 @@ napi_value JreStart(napi_env env, napi_callback_info info) {
                 vmArgs.nOptions = 4;
                 vmArgs.options = opts;
                 vmArgs.ignoreUnrecognized = JNI_TRUE;
-                jint rc = create(&g_jvm, reinterpret_cast<void **>(&g_env), &vmArgs);
-                if (rc != JNI_OK || g_env == nullptr) {
-                    ret = err("JNI_CreateJavaVM failed rc=" + std::to_string(rc));
+                // 装信号处理器 + 崩溃防护：SIGSEGV/SIGABRT 不再是白屏闪退
+                signal(SIGSEGV, jvmCrashHandler);
+                signal(SIGABRT, jvmCrashHandler);
+                signal(SIGBUS, jvmCrashHandler);
+                g_inJvmStart = 1;
+                int sig = sigsetjmp(g_jvmCrashJmp, 1);
+                if (sig != 0) {
+                    // JVM 启动时崩溃（最常见：缺 ALLOW_WRITABLE_CODE_MEMORY 权限）
+                    g_inJvmStart = 0;
                     g_jvm = nullptr;
+                    ret = err("JVM CRASHED at startup signal=" + std::to_string(sig) +
+                        " (likely ALLOW_WRITABLE_CODE_MEMORY missing or JIT mmap failed)");
                 } else {
-                    ret = "{\"ok\":true,\"msg\":\"JVM started\"}";
+                    jint rc = create(&g_jvm, reinterpret_cast<void **>(&g_env), &vmArgs);
+                    g_inJvmStart = 0;
+                    if (rc != JNI_OK || g_env == nullptr) {
+                        ret = err("JNI_CreateJavaVM failed rc=" + std::to_string(rc));
+                        g_jvm = nullptr;
+                    } else {
+                        ret = "{\"ok\":true,\"msg\":\"JVM started\"}";
+                    }
                 }
             }
         }
-    }
     napi_value out;
     napi_create_string_utf8(env, ret.c_str(), NAPI_AUTO_LENGTH, &out);
     return out;

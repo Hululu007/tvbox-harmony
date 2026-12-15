@@ -31,12 +31,18 @@ set(JVM_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/ohos-jdk)
 add_library(jvm_napi SHARED jvm_napi.cpp)
 target_include_directories(jvm_napi PRIVATE
     ${JVM_DIR}/include ${JVM_DIR}/include/linux)
-# 不链接 libjvm.so（走 dlopen 动态加载），只链 NAPI
-target_link_libraries(jvm_napi PUBLIC libace_napi.z.so ${CMAKE_DL_LIBS})
-# libjvm.so 运行时从 $ORIGIN/jre/lib/server 加载
+# 不纯靠 dlopen：musl 不给绝对路径 dlopen 的库分配 shortname，
+# 导致 libjava.so 的 DT_NEEDED:libjvm.so 按 SONAME 找不到（jadx 踩坑）。
+# 让 libjvm_napi.so 直接链接 libjvm.so（记录 SONAME）+ INSTALL_RPATH。
+# JNI_CreateJavaVM 仍用 dlsym 从已加载的句柄取。
+set(JVM_LIB_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../../libs/arm64-v8a)
+target_link_directories(jvm_napi PRIVATE ${JVM_LIB_DIR})
+target_link_libraries(jvm_napi PUBLIC libace_napi.z.so ${CMAKE_DL_LIBS} -l:libjvm.so)
+# libjvm.so 及依赖都在 libs/arm64-v8a/（与 libjvm_napi.so 同目录）
 set_target_properties(jvm_napi PROPERTIES
     PREFIX "lib" SUFFIX ".so"
-    SKIP_BUILD_RPATH TRUE BUILD_WITH_INSTALL_RPATH TRUE INSTALL_RPATH "$ORIGIN/jre/lib/server:$ORIGIN/jre/lib")
+    SKIP_BUILD_RPATH TRUE BUILD_WITH_INSTALL_RPATH TRUE
+    INSTALL_RPATH "$ORIGIN")
 
 # dexvm (Apache-2.0)：Rust 编出的 C ABI 库 → NAPI 暴露给 ArkTS
 set(DEXVM_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/dexvm)

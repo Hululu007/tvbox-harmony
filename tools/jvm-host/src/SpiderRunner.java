@@ -21,7 +21,10 @@ public class SpiderRunner {
      */
     public static String call(String spiderClass, String method, String ext, String arg1, String arg2) {
         try {
-            Class<?> c = Class.forName(spiderClass);
+            // NAPI 线程的上下文类加载器是系统加载器，看不到 classpath 里的 spider jar。
+            // 显式用系统类加载器（java.class.path 已含全部 jar），绕过 TCCL 问题。
+            ClassLoader cl = ClassLoader.getSystemClassLoader();
+            Class<?> c = cl.loadClass(spiderClass);
             Object spider = c.getDeclaredConstructor().newInstance();
             // init(Context, String)
             Method init = findMethod(c, "init", 2);
