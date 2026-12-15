@@ -381,6 +381,118 @@ napi_value Call(napi_env env, napi_callback_info info) {
     return out;
 }
 
+/** 共用：取 napi 字符串数组 */
+static std::string napiGetStr(napi_env env, napi_value v) {
+    size_t len = 0;
+    napi_get_value_string_utf8(env, v, nullptr, 0, &len);
+    std::string s(len, '\0');
+    napi_get_value_string_utf8(env, v, &s[0], len + 1, &len);
+    return s;
+}
+
+/**
+ * convert(dexPath, outJarPath) —— 用内置 dex2jar 把站点 jar 解出的 classes.dex 转成 class jar。
+ * 返回 {"ok":true,"ms":N} 或 {"ok":false,"error":"..."}。
+ */
+napi_value Convert(napi_env env, napi_callback_info info) {
+    size_t argc = 2;
+    napi_value args[2];
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    std::string dexPath = argc > 0 ? napiGetStr(env, args[0]) : "";
+    std::string outJar = argc > 1 ? napiGetStr(env, args[1]) : "";
+    std::string ret;
+    if (g_jvm == nullptr || g_env == nullptr) {
+        ret = err("JVM not started, call jreStart first");
+    } else {
+        jclass runner = g_env->FindClass("SpiderRunner");
+        if (runner == nullptr) {
+            g_env->ExceptionClear();
+            ret = err("FindClass SpiderRunner failed");
+        } else {
+            jmethodID mid = g_env->GetStaticMethodID(runner, "convert",
+                "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
+            if (mid == nullptr) {
+                g_env->ExceptionClear();
+                ret = err("GetStaticMethodID convert failed");
+            } else {
+                jstring jDex = stdToJstring(g_env, dexPath);
+                jstring jOut = stdToJstring(g_env, outJar);
+                jstring result = static_cast<jstring>(g_env->CallStaticObjectMethod(runner, mid, jDex, jOut));
+                if (g_env->ExceptionCheck()) {
+                    g_env->ExceptionDescribe();
+                    g_env->ExceptionClear();
+                    ret = err("SpiderRunner.convert threw exception");
+                } else {
+                    ret = jstringToStd(g_env, result);
+                }
+                g_env->DeleteLocalRef(jDex);
+                g_env->DeleteLocalRef(jOut);
+                if (result != nullptr) g_env->DeleteLocalRef(result);
+            }
+            g_env->DeleteLocalRef(runner);
+        }
+    }
+    return napiRet(env, ret);
+}
+
+/**
+ * callJar(jarPath, spiderClass, method, ext, arg1, arg2) —— 用 child-first URLClassLoader
+ * 加载站点自带 jar（dex2jar 转换产物）里的 spider 类并调用（TVBox DexClassLoader 的 JVM 等价物）。
+ */
+napi_value CallJar(napi_env env, napi_callback_info info) {
+    size_t argc = 6;
+    napi_value args[6];
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    std::string jarPath = argc > 0 ? napiGetStr(env, args[0]) : "";
+    std::string spiderClass = argc > 1 ? napiGetStr(env, args[1]) : "";
+    std::string method = argc > 2 ? napiGetStr(env, args[2]) : "home";
+    std::string ext = argc > 3 ? napiGetStr(env, args[3]) : "";
+    std::string arg1 = argc > 4 ? napiGetStr(env, args[4]) : "";
+    std::string arg2 = argc > 5 ? napiGetStr(env, args[5]) : "";
+    std::string ret;
+    if (g_jvm == nullptr || g_env == nullptr) {
+        ret = err("JVM not started, call jreStart first");
+    } else {
+        jclass runner = g_env->FindClass("SpiderRunner");
+        if (runner == nullptr) {
+            g_env->ExceptionClear();
+            ret = err("FindClass SpiderRunner failed");
+        } else {
+            jmethodID mid = g_env->GetStaticMethodID(runner, "callJar",
+                "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
+            if (mid == nullptr) {
+                g_env->ExceptionClear();
+                ret = err("GetStaticMethodID callJar failed");
+            } else {
+                jstring jJar = stdToJstring(g_env, jarPath);
+                jstring jSpider = stdToJstring(g_env, spiderClass);
+                jstring jMethod = stdToJstring(g_env, method);
+                jstring jExt = stdToJstring(g_env, ext);
+                jstring jA1 = stdToJstring(g_env, arg1);
+                jstring jA2 = stdToJstring(g_env, arg2);
+                jstring result = static_cast<jstring>(g_env->CallStaticObjectMethod(
+                    runner, mid, jJar, jSpider, jMethod, jExt, jA1, jA2));
+                if (g_env->ExceptionCheck()) {
+                    g_env->ExceptionDescribe();
+                    g_env->ExceptionClear();
+                    ret = err("SpiderRunner.callJar threw exception");
+                } else {
+                    ret = jstringToStd(g_env, result);
+                }
+                g_env->DeleteLocalRef(jJar);
+                g_env->DeleteLocalRef(jSpider);
+                g_env->DeleteLocalRef(jMethod);
+                g_env->DeleteLocalRef(jExt);
+                g_env->DeleteLocalRef(jA1);
+                g_env->DeleteLocalRef(jA2);
+                if (result != nullptr) g_env->DeleteLocalRef(result);
+            }
+            g_env->DeleteLocalRef(runner);
+        }
+    }
+    return napiRet(env, ret);
+}
+
 napi_value Version(napi_env env, napi_callback_info info) {
     napi_value out;
     napi_create_string_utf8(env, "jvm_napi/0.2.0", NAPI_AUTO_LENGTH, &out);
@@ -512,6 +624,8 @@ napi_value Init(napi_env env, napi_value exports) {
     napi_property_descriptor desc[] = {
         {"jreStart", nullptr, JreStart, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"call", nullptr, Call, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"convert", nullptr, Convert, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"callJar", nullptr, CallJar, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"version", nullptr, Version, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"probeExecMem", nullptr, ProbeExecMem, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"readCrashLog", nullptr, ReadCrashLog, nullptr, nullptr, nullptr, napi_default, nullptr},

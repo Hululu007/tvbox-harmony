@@ -1640,7 +1640,13 @@ struct SettingsPage {
         try {
           // 单源硬超时：底层 HttpUtil 单次 20s×2 重试 + homeVideoContent 串行，
           // 12 个 worker 被卡死源占满时 Promise.all 永不返回、statusBusy 永真。
-          const TIMEOUT_MS: number = 15000;
+          // csp_ 源走内嵌 JVM，类不在内置 jar 时要现场「下载站点 jar → 解压 → dex2jar 转换」
+          // （首次转换 7MB dex 可达 1-3 分钟），给更长超时否则转换未完成就被判超时。
+          let TIMEOUT_MS: number = 15000;
+          try {
+            const sb = getApiConfig().getSource(key);
+            if (sb !== null && sb.api.startsWith('csp_')) { TIMEOUT_MS = 240000; }
+          } catch (_e) {}
           let timerId: number = -1;
           const timeoutP: Promise<HomeResult> = new Promise<HomeResult>(
             (_resolve: (v: HomeResult) => void, reject: (e: Object) => void): void => {

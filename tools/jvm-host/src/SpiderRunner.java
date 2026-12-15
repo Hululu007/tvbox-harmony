@@ -20,22 +20,78 @@ public class SpiderRunner {
      * 任何异常都返回 {"ok":false,...}，绝不向外抛。
      */
     public static String call(String spiderClass, String method, String ext, String arg1, String arg2) {
+        return callWithLoader(ClassLoader.getSystemClassLoader(), spiderClass, method, ext, arg1, arg2);
+    }
+
+    /**
+     * 站点自带 jar（dex2jar 转换后的 class jar）专用入口：
+     * 用 child-first URLClassLoader 加载 jar 内的 spider 类 —— TVBox DexClassLoader 的 JVM 等价物。
+     */
+    public static String callJar(String jarPath, String spiderClass, String method, String ext, String arg1, String arg2) {
+        try {
+            return callWithLoader(jarLoader(jarPath), spiderClass, method, ext, arg1, arg2);
+        } catch (Throwable t) {
+            Throwable u = t;
+            while (u.getCause() != null) u = u.getCause();
+            return "{\"ok\":false,\"error\":" + quote(String.valueOf(u)) + "}";
+        }
+    }
+
+    private static final java.util.concurrent.ConcurrentHashMap<String, ClassLoader> JAR_LOADERS =
+        new java.util.concurrent.ConcurrentHashMap<>();
+
+    private static ClassLoader jarLoader(String jarPath) throws Exception {
+        ClassLoader existing = JAR_LOADERS.get(jarPath);
+        if (existing != null) return existing;
+        synchronized (JAR_LOADERS) {
+            existing = JAR_LOADERS.get(jarPath);
+            if (existing != null) return existing;
+            java.net.URL url = new java.io.File(jarPath).toURI().toURL();
+            ClassLoader loader = new ChildFirstLoader(new java.net.URL[]{url}, ClassLoader.getSystemClassLoader());
+            JAR_LOADERS.put(jarPath, loader);
+            return loader;
+        }
+    }
+
+    /** 先查自己 jar、再回退系统 classpath —— 等价于 TVBox 的 DexClassLoader 隔离语义 */
+    static class ChildFirstLoader extends java.net.URLClassLoader {
+        ChildFirstLoader(java.net.URL[] urls, ClassLoader parent) { super(urls, parent); }
+        @Override
+        protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+            synchronized (getClassLoadingLock(name)) {
+                Class<?> c = findLoadedClass(name);
+                if (c == null) {
+                    try { c = findClass(name); } catch (ClassNotFoundException ignore) {}
+                }
+                if (c == null) return super.loadClass(name, resolve);
+                if (resolve) resolveClass(c);
+                return c;
+            }
+        }
+    }
+
+    /** dex2jar 转换：dex → class jar（内嵌 JRE 用 jdk.zipfs 写 jar） */
+    public static String convert(String dexPath, String outJarPath) {
+        try {
+            long t0 = System.currentTimeMillis();
+            com.googlecode.d2j.dex.Dex2jar.from(new java.io.File(dexPath)).to(java.nio.file.Paths.get(outJarPath));
+            return "{\"ok\":true,\"ms\":" + (System.currentTimeMillis() - t0) + "}";
+        } catch (Throwable t) {
+            Throwable u = t;
+            while (u.getCause() != null) u = u.getCause();
+            return "{\"ok\":false,\"error\":" + quote(String.valueOf(u)) + "}";
+        }
+    }
+
+    private static String callWithLoader(ClassLoader cl, String spiderClass, String method, String ext, String arg1, String arg2) {
         try {
             // NAPI 线程的上下文类加载器是系统加载器，看不到 classpath 里的 spider jar。
             // 显式用系统类加载器（java.class.path 已含全部 jar），绕过 TCCL 问题。
-            ClassLoader cl = ClassLoader.getSystemClassLoader();
+            // （callJar 传入的是 child-first URLClassLoader，可加载站点自带 jar 的类）
             // 【关键】Init.context() 返回私有字段 c。必须在创建 spider 实例【之前】注入：
             // 部分 spider（如 Douban）构造函数/init 内部走 InitCheck 校验失败会把 c 置 null。
             // 走正常 Init.init(ctx) 也会被 InitCheck 拦，直接反射注入绕过校验。
-            try {
-                Class<?> initCls = Class.forName("com.github.catvod.spider.Init", true, cl);
-                Object initObj = initCls.getMethod("get").invoke(null);
-                java.lang.reflect.Field cField = initCls.getDeclaredField("c");
-                cField.setAccessible(true);
-                cField.set(initObj, android.app.Application.getInstance());
-            } catch (Throwable ignore) {
-                // Init 类不在 classpath（非 lmw 系 spider）时跳过
-            }
+            injectInitContext(cl);
             Class<?> c = cl.loadClass(spiderClass);
             Object spider = c.getDeclaredConstructor().newInstance();
             // init(Context, String) —— 大部分 spider 在 init 里存 context；
@@ -45,13 +101,7 @@ public class SpiderRunner {
                 init.setAccessible(true);
                 init.invoke(spider, android.app.Application.getInstance(), ext == null ? "" : ext);
             }
-            try {
-                Class<?> initCls = Class.forName("com.github.catvod.spider.Init", true, cl);
-                Object initObj = initCls.getMethod("get").invoke(null);
-                java.lang.reflect.Field cField = initCls.getDeclaredField("c");
-                cField.setAccessible(true);
-                cField.set(initObj, android.app.Application.getInstance());
-            } catch (Throwable ignore) {}
+            injectInitContext(cl);
             Object out;
             switch (method) {
                 case "home": {
@@ -117,6 +167,43 @@ public class SpiderRunner {
             for (StackTraceElement e : u.getStackTrace()) sb.append("  at ").append(e).append('\n');
             System.out.println(sb);
             return "{\"ok\":false,\"error\":" + quote(String.valueOf(u)) + "}";
+        }
+    }
+
+    /**
+     * 通用 Init.context 注入（跨不同 spider jar 的 Init 版本）：
+     * 1) lmw 系：Init.get() 单例 + 私有字段 c
+     * 2) 混淆 jar（如 XYQ）：找类型为 android.app.Application 的静态字段直接赋值
+     * 3) 兜底：静态 Init.init(Context)
+     */
+    private static void injectInitContext(ClassLoader cl) {
+        try {
+            Class<?> initCls = Class.forName("com.github.catvod.spider.Init", true, cl);
+            Object ctx = android.app.Application.getInstance();
+            boolean done = false;
+            try {
+                Object initObj = initCls.getMethod("get").invoke(null);
+                java.lang.reflect.Field cField = initCls.getDeclaredField("c");
+                cField.setAccessible(true);
+                cField.set(initObj, ctx);
+                done = true;
+            } catch (Throwable ignore) {}
+            if (!done) {
+                for (java.lang.reflect.Field f : initCls.getDeclaredFields()) {
+                    if (f.getType().getName().equals("android.app.Application")) {
+                        f.setAccessible(true);
+                        try { f.set(null, ctx); done = true; } catch (Throwable ignore) {}
+                    }
+                }
+            }
+            if (!done) {
+                try {
+                    java.lang.reflect.Method im = initCls.getMethod("init", android.content.Context.class);
+                    im.invoke(null, ctx);
+                } catch (Throwable ignore) {}
+            }
+        } catch (Throwable ignore) {
+            // Init 类不在 classpath 时跳过
         }
     }
 

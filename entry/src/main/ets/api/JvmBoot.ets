@@ -23,7 +23,13 @@ export function bootJvmAsync(ctx: common.UIAbilityContext, delayMs: number = 150
       const host: string = resfile + '/jvm-host';
       const jars: string = host + '/lib/lmw-classes.jar:' + host + '/lib/json.jar:' +
         host + '/lib/gson.jar:' + host + '/lib/okhttp.jar:' + host + '/lib/okio.jar:' +
-        host + '/lib/kotlin-stdlib.jar';
+        host + '/lib/kotlin-stdlib.jar:' +
+        // dex2jar 工具链（站点 jar 运行时动态转换：classes.dex → class jar）
+        host + '/lib/dex-translator-v2.4.jar:' + host + '/lib/dex-reader-v2.4.jar:' +
+        host + '/lib/dex-reader-api-v2.4.jar:' + host + '/lib/dex-ir-v2.4.jar:' +
+        host + '/lib/asm-9.5.jar:' + host + '/lib/asm-commons-9.5.jar:' +
+        host + '/lib/asm-tree-9.5.jar:' + host + '/lib/asm-util-9.5.jar:' +
+        host + '/lib/asm-analysis-9.5.jar';
       const classPath: string = host + ':' + jars;
       const r: string = jvm.jreStart(resfile + '/jre', resfile + '/jre', classPath,
         ctx.bundleCodeDir, 0, ctx.filesDir);
