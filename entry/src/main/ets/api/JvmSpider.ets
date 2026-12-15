@@ -418,7 +418,16 @@ export class JvmSpider extends Spider {
       const headers: Map<string, string> = new Map();
       const h = parsed['header'];
       if (h !== undefined && h !== null) {
-        const hr = h as Record<string, Object>;
+        // JVM 源的 header 是 JSON 字符串（如 "{\"User-Agent\":\"...\",\"Referer\":\"...\"}"），
+        // 不是对象。直接 Object.keys(string) 会得到 ["0","1",...] 字符索引，
+        // 生成 176 个畸形 header → AVPlayer 的 mediaserver native 崩溃 "Service Died"。
+        let hr: Record<string, Object>;
+        if (typeof h === 'string') {
+          try { hr = JSON.parse(h as string) as Record<string, Object>; }
+          catch (_) { hr = {}; }
+        } else {
+          hr = h as Record<string, Object>;
+        }
         for (const k of Object.keys(hr)) headers.set(k, String(hr[k]));
       }
       const parse: number = parsed['parse'] !== undefined ? Number(parsed['parse']) : 0;
