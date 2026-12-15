@@ -25,3 +25,4 @@ scripts/dexvm-poc/fixtures/jars/
 # === JVM 内嵌运行时资产（可重新拉取，见 tools/jvm-host/README）===
 /entry/libs/arm64-v8a/jre/
 /entry/src/main/resources/resfile/jvm-host/
+/entry/src/main/resources/resfile/jre/

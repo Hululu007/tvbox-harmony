@@ -21,6 +21,7 @@ namespace {
 JavaVM *g_jvm = nullptr;
 JNIEnv *g_env = nullptr;
 std::string g_jreHome;
+std::string g_jreDataHome;
 std::string g_classPath;
 
 // JNI_CreateJavaVM 函数指针（从 libjvm.so 动态取）
@@ -49,15 +50,16 @@ napi_value napiRet(napi_env env, const std::string &s) {
 }
 
 /**
- * jreStart(jreHome, classPath) —— 创建 JVM。
- * jreHome: JRE 根目录（含 lib/server/libjvm.so）
+ * jreStart(jreSoHome, jreDataHome, classPath) —— 创建 JVM。
+ * jreSoHome: .so 所在目录（libs/arm64-v8a/jre，extractNativeLibs 解压）
+ * jreDataHome: modules/conf 所在目录（resfile/jre，沙箱只读）
  * classPath: SpiderRunner + android stub + spider jar 的 classpath（冒号分隔）
  */
 napi_value JreStart(napi_env env, napi_callback_info info) {
-    size_t argc = 2;
-    napi_value args[2];
+    size_t argc = 3;
+    napi_value args[3];
     napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
-    if (argc < 2) return napi_value();
+    if (argc < 3) return napiRet(env, err("jreStart needs 3 args"));
 
     // 取字符串参数
     auto getStr = [&](napi_value v) -> std::string {
@@ -68,7 +70,8 @@ napi_value JreStart(napi_env env, napi_callback_info info) {
         return s;
     };
     g_jreHome = getStr(args[0]);
-    g_classPath = getStr(args[1]);
+    g_jreDataHome = getStr(args[1]);
+    g_classPath = getStr(args[2]);
 
     std::string ret;
     if (g_jvm != nullptr) {
@@ -94,7 +97,8 @@ napi_value JreStart(napi_env env, napi_callback_info info) {
             if (create == nullptr) {
                 ret = err("dlsym JNI_CreateJavaVM failed");
             } else {
-                std::string homeOpt = "-Djava.home=" + g_jreHome;
+                // java.home 指向 resfile/jre（有 modules/conf），libjvm.so 从 libs/jre dlopen
+                std::string homeOpt = "-Djava.home=" + g_jreDataHome;
                 std::string cpOpt = "-Djava.class.path=" + g_classPath;
                 JavaVMOption opts[] = {
                     const_cast<char *>(homeOpt.c_str()),

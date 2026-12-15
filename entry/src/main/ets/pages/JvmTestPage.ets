@@ -12,15 +12,17 @@ import jvm from 'libjvm_napi.so';
 struct JvmTestPage {
   @State result: string = '未开始';
   @State jreHome: string = '';
+  @State jreDataHome: string = '';
   @State classPath: string = '';
   private context = getContext(this) as common.UIAbilityContext;
 
   aboutToAppear() {
-    // libjvm.so 在 /data/storage/el1/bundle/libs/arm64-v8a/jre/
-    // SpiderRunner class + jar 在 resfile/jvm-host/
-    const libs = this.context.bundleCodeDir.replace('/code', '') + '/libs/arm64-v8a';
+    // extractNativeLibs 只解压 libs/<abi>/根目录的 so，不解压 jre/ 子目录。
+    // 整个 JRE（.so + modules + conf）放 resfile/，安装后解压到沙箱可读路径。
+    // resfile 在 /data/storage/el1/bundle/ 下，属于 dlopen 允许的命名空间。
     const resfile = this.context.resourceDir;
-    this.jreHome = libs + '/jre';
+    this.jreHome = resfile + '/jre';
+    this.jreDataHome = resfile + '/jre';
     const host = resfile + '/jvm-host';
     const jars = host + '/lib/lmw-classes.jar:' + host + '/lib/json.jar:' +
       host + '/lib/gson.jar:' + host + '/lib/okhttp.jar:' + host + '/lib/okio.jar:' +
@@ -43,8 +45,8 @@ struct JvmTestPage {
       try { exists = fs.accessSync(p); } catch (_e) { exists = false; }
       lines.push((exists ? '✓ ' : '✗ ') + p);
     }
-    // 也探测 libs 根目录（看 extractNativeLibs 是否只解压了根目录 so）
-    const libs = this.jreHome.replace('/jre', '');
+    // 也探测 libs 根目录（对照，确认 extractNativeLibs 行为）
+    const libs = this.context.bundleCodeDir.replace('/code', '') + '/libs/arm64-v8a';
     let rootJvm = false;
     try { rootJvm = fs.accessSync(libs + '/libjvm.so'); } catch (_e) { rootJvm = false; }
     lines.push((rootJvm ? '✓ ' : '✗ ') + libs + '/libjvm.so  (libs根目录)');
@@ -54,7 +56,7 @@ struct JvmTestPage {
   private runTest() {
     try {
       this.result = this.probePaths() + '\n\n启动 JVM...';
-      const r1: string = jvm.jreStart(this.jreHome, this.classPath);
+      const r1: string = jvm.jreStart(this.jreHome, this.jreDataHome, this.classPath);
       this.result += '\njreStart: ' + r1;
       if (!r1.includes('"ok":true')) return;
       // 花卷 home（真机验证：应返回 6 分类 JSON）
