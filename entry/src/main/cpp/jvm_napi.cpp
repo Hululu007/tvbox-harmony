@@ -300,7 +300,11 @@ napi_value ProbeJre(napi_env env, napi_callback_info info) {
     napi_value args[1];
     napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
     if (argc < 1) return napiRet(env, err("probeJre needs jreHome"));
-    std::string jre = getStr(args[0]);
+    // getStr 是 JreStart 局部 lambda，这里单独取
+    size_t len = 0;
+    napi_get_value_string_utf8(env, args[0], nullptr, 0, &len);
+    std::string jre(len, '\0');
+    napi_get_value_string_utf8(env, args[0], const_cast<char *>(jre.data()), len + 1, &len);
     std::string ret = "{";
     // modules 读取 + magic 校验（jimage 文件头应为 "jimage\x01"）
     std::string mp = jre + "/lib/modules";
