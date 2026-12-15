@@ -183,7 +183,7 @@ export class LocalProxyServer {
               return rep.replace(/<BaseURL>([\s\S]*?)<\/BaseURL>/g,
                 (_m: string, raw: string): string => {
                   const real: string = raw.replace(/&amp;/g, '&');
-                  return '<BaseURL>' + localBase + encodeURIComponent(real) + '&ct=' + encodeURIComponent(mime) + '</BaseURL>';
+                  return '<BaseURL>' + localBase + encodeURIComponent(real) + '&amp;ct=' + encodeURIComponent(mime) + '</BaseURL>';
                 });
             });
           body = new util.TextEncoder().encodeInto(mpd);
