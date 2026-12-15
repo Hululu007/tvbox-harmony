@@ -173,6 +173,12 @@ export class LocalProxyServer {
       if (body.length > 0 && (contentType.indexOf('dash+xml') >= 0 || contentType.indexOf('mpd') >= 0)) {
         try {
           let mpd: string = new util.TextDecoder().decodeToString(body);
+          // B站 MPD 的 AdaptationSet 只有 <ContentComponent contentType="video"/> 子元素，
+          // 没有 contentType/mimeType 属性；AVPlayer DASH 解析器认不出视频轨（hasVid=0 → CONTAINER_ERR）
+          mpd = mpd.replace(/<AdaptationSet>\s*<ContentComponent contentType="(video|audio)"\s*\/>/g,
+            (m: string, kind: string): string =>
+              '<AdaptationSet contentType="' + kind + '" mimeType="' + kind + '/mp4">' +
+              '<ContentComponent contentType="' + kind + '"/>');
           const localBase: string = 'http://127.0.0.1:' + PORT + '/proxy?url=';
           // 按 Representation 分组改写 BaseURL，并把 mimeType 作为 &ct= 带给分片代理
           // （B站分片返回 application/octet-stream，AVPlayer 据此无法识别容器 → CONTAINER_ERR）
@@ -242,7 +248,8 @@ export class LocalProxyServer {
       const cr: string = String(resp.header['content-range'] ?? resp.header['Content-Range'] ?? '');
       const res: ArrayBuffer = resp.result as ArrayBuffer;
       const body: Uint8Array = new Uint8Array(res);
-      hilog.info(DOMAIN, TAG, 'segment %{public}d ct=%{public}s len=%{public}d', resp.responseCode, ct, body.length);
+      hilog.info(DOMAIN, TAG, 'segment %{public}d ct=%{public}s len=%{public}d req=[%{public}s] cr=[%{public}s]',
+        resp.responseCode, ct, body.length, reqRange, cr);
       const head: string = httpHeader(resp.responseCode === 200 ? 200 : resp.responseCode, ct, body.length, '', cr);
       const headBytes: Uint8Array = new util.TextEncoder().encode(head);
       const buf: Uint8Array = new Uint8Array(headBytes.length + body.length);
