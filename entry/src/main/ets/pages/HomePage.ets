@@ -7,6 +7,7 @@ import { router, promptAction } from '@kit.ArkUI';
 import { curves } from '@kit.ArkUI';
 import { getApiConfig } from '../api/ApiConfig';
 import { waitJvmBoot } from '../api/JvmBoot';
+import { DoubanRecommend, DOUBAN_SOURCE_KEY } from '../utils/DoubanRecommend';
 import { SourceViewModel } from '../viewmodel/SourceViewModel';
 import { AbsXml, VodItem, emptyAbsXml, HomeResult } from '../model/Movie';
 import { MovieSort, SortData, SortFilter, applyCustomOrder } from '../model/MovieSort';
@@ -548,6 +549,22 @@ struct HomePage {
           this.errorMsg = '首页无数据，请检查源配置';
         }
       }
+      // 推荐页统一用豆瓣热门数据（与当前源无关），避免有的源首页有数据、有的空白。
+      // 分类页仍走当前源的 categoryContent，不受影响。
+      try {
+        const doubanList: VodItem[] = await DoubanRecommend.getRecommend();
+        if (seq !== this.homeLoadSeq) return;
+        if (doubanList.length > 0) {
+          this.homeVideoList = doubanList;
+          if (this.isRecommendTab) {
+            this.videoList = doubanList;
+            this.refreshRows();
+            this.hasError = false;
+            this.currentPage = 1;
+            this.pagecount = 1;
+          }
+        }
+      } catch (_e) {}
     } catch (e) {
       if (seq !== this.homeLoadSeq) return;
       this.hasError = true;
@@ -745,6 +762,19 @@ struct HomePage {
   goCollect() {
     this.animateFilter(false);
     router.pushUrl({ url: 'pages/FavoritePage' });
+  }
+
+  /** 推荐页的豆瓣条目走搜索页按片名跨源搜索；其它源条目走详情播放 */
+  openItem(item: VodItem): void {
+    if (item.sourceKey === DOUBAN_SOURCE_KEY) {
+      this.goSearchByName(item.name);
+      return;
+    }
+    this.goDetail(item);
+  }
+
+  goSearchByName(name: string): void {
+    router.pushUrl({ url: 'pages/SearchPage', params: { keyword: name } });
   }
 
   goDetail(item: VodItem) {
@@ -1064,7 +1094,7 @@ struct HomePage {
           .borderRadius(16)
           .clip(true)
           .accessibilityDescription('轮播推荐：' + item.name)
-          .onClick(() => this.goDetail(item))
+          .onClick(() => this.openItem(item))
         }, (item: VodItem): string => 'banner_' + item.id + '_' + item.sourceKey)
       }
       .autoPlay(true)
@@ -1115,7 +1145,7 @@ struct HomePage {
                 VodCard({
                   item: item,
                   bp: this.bp,
-                  onItemClick: (vod: VodItem): void => { this.goDetail(vod) }
+                  onItemClick: (vod: VodItem): void => { this.openItem(vod) }
                 })
               }
               .layoutWeight(1)

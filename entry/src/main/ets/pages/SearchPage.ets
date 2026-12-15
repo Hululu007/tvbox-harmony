@@ -73,6 +73,17 @@ struct SearchPage {
     this.initSafeArea();
     this.loadSearchHistory();
     this.loadHotWords();
+    // 从首页推荐（豆瓣条目）跳转过来时带 keyword，直接发起跨源搜索
+    try {
+      const params: Record<string, Object> | null = router.getParams() as Record<string, Object> | null;
+      if (params !== null && params !== undefined) {
+        const kw: string = String(params['keyword'] ?? '').trim();
+        if (kw.length > 0) {
+          this.keyword = kw;
+          setTimeout((): void => { this.doSearch(); }, 0);
+        }
+      }
+    } catch (_e) {}
   }
 
   private async loadHotWords(): Promise<void> {
