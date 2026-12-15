@@ -25,6 +25,7 @@ import { common, bundleManager } from '@kit.AbilityKit';
 import { window } from '@kit.ArkUI';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { ParseRecord, getSourceRecords, summarize, kindLabel, clearRecords, recordFail, decideHiddenKeys } from '../api/ParseDiagnostic';
+import { LanConfigServer, getLanIp } from '../utils/LanConfigServer';
 interface SourceStatusItem {
   key: string;
   name: string;
@@ -153,6 +154,9 @@ struct SettingsPage {
 
   // 弹窗显隐控制
   @State showConfigUrlDialog: boolean = false;
+  @State lanIp: string = '';
+  @State showLanQr: boolean = false;
+  private lanServer: LanConfigServer | null = null;
   @State showHistoryDialog: boolean = false;
   @State showSourceDialog: boolean = false;
   @State showLiveDialog: boolean = false;
@@ -209,6 +213,7 @@ struct SettingsPage {
   }
 
   aboutToDisappear(): void {
+    this.stopLanConfig();
     if (this.kbWin && this.kbCb) {
       try { this.kbWin.off('keyboardHeightChange', this.kbCb); } catch (_eOffKb) {}
       this.kbCb = null;
@@ -624,6 +629,32 @@ struct SettingsPage {
     if (keep !== 'live' && this.showLiveDialog) this.showLiveDialog = false;
     if (keep !== 'parse' && this.showParseDialog) this.showParseDialog = false;
     if (keep !== 'sort' && this.showSortDialog) this.showSortDialog = false;
+  }
+
+  /** 启动局域网配置服务，返回二维码地址（失败返回空串） */
+  async startLanConfig(): Promise<string> {
+    if (!this.lanServer) {
+      this.lanServer = new LanConfigServer((url: string): void => {
+        // 手机网页推送来的地址填入输入框；用户仍需在电视上点"加载"确认
+        this.inputConfigUrl = url;
+        promptAction.showToast({ message: '收到配置地址，请点"加载"' } as ToastOptions);
+      });
+    }
+    const ok = await this.lanServer.start();
+    if (!ok) {
+      promptAction.showToast({ message: '局域网服务启动失败（端口被占用？）' } as ToastOptions);
+      return '';
+    }
+    const ip = await getLanIp();
+    this.lanIp = ip;
+    this.showLanQr = true;
+    return ip.length > 0 ? `http://${ip}:9978/` : '';
+  }
+
+  /** 关闭局域网配置服务 */
+  async stopLanConfig(): Promise<void> {
+    this.showLanQr = false;
+    if (this.lanServer) await this.lanServer.stop();
   }
 
   openConfigUrlDialog(): void {
@@ -2463,6 +2494,31 @@ struct SettingsPage {
                 .height(28)
                 .color(Palette.textPrimary(this.isDark))
                 .margin({ top: 16 })
+            }
+
+            // 局域网扫码配置：手机同网段扫码打开网页，填接口地址推送到电视输入框
+            if (!this.showLanQr) {
+              Button('📱 扫码配置（手机推送地址）')
+                .fontSize(12)
+                .fontColor(Palette.textSecondary(this.isDark))
+                .backgroundColor(($r('app.color.comp_background_chip')))
+                .borderRadius(8)
+                .height(32)
+                .width('100%')
+                .margin({ top: 10 })
+                .onClick(() => { this.startLanConfig(); })
+            } else {
+              Column() {
+                QRCode(this.lanIp.length > 0 ? ('http://' + this.lanIp + ':9978/') : '')
+                  .width(140).height(140).color('#1a2233')
+                  .backgroundColor('#ffffff').padding(8).borderRadius(8)
+                Text(this.lanIp.length > 0 ? ('手机扫码或访问 http://' + this.lanIp + ':9978/') : '未获取到局域网 IP，请确认已连 Wi-Fi')
+                  .fontSize(12).fontColor(Palette.textSecondary(this.isDark)).margin({ top: 8 })
+                Button('关闭扫码')
+                  .fontSize(12).height(30).margin({ top: 8 })
+                  .onClick(() => { this.stopLanConfig(); })
+              }
+              .width('100%').margin({ top: 12 })
             }
 
             Row() {
