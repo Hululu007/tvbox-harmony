@@ -10,7 +10,6 @@ import { syncCredentialToBackend } from '../util/BackendSync';
 import { Palette } from '../utils/ThemeManager';
 import { getTopSafeAreaVp, getTopSafeAreaSync, getBottomSafeAreaVp, getLeftSafeAreaVp, getRightSafeAreaVp, getBreakpoint, Breakpoint, BP_SM } from '../utils/ScreenAdapter';
 import { BiliConfig } from '../utils/BiliConfig';
-import { resetPanCredentialSync, syncPanCredentialsToJvm } from '../utils/PanCredentialBridge';
 
 interface ToastOpt { message: string; duration?: number; }
 
@@ -530,35 +529,23 @@ struct PanConfigPage {
         .fontSize(14).fontWeight(FontWeight.Medium)
         .fontColor(Palette.textPrimary(this.isDark))
         .margin({ bottom: 4 })
-      Text('播放哔哩源需 B站 Cookie（含 buvid3），否则 DASH 流为空。浏览器登录 bilibili.com 后从开发者工具复制完整 Cookie。')
+      Text('播放哔哩源需 B站 Cookie（含 buvid3）。点下方按钮在内置浏览器登录 bilibili.com，登录成功后点【抓取 Cookie】，跟百度网盘一样。')
         .fontSize(11).fontColor(Palette.textSecondary(this.isDark))
         .margin({ bottom: 8 })
-      TextArea({ text: this.biliCookie, placeholder: '粘贴 B站 Cookie（SESSDATA / buvid3 等）' })
-        .fontSize(13).fontColor(Palette.textPrimary(this.isDark))
-        .backgroundColor($r('app.color.comp_background_elevated'))
-        .borderRadius(8).padding(10).width('100%').height(72)
-        .onChange((v: string) => { this.biliCookie = v; })
       Row({ space: 12 }) {
-        Text('保存').fontSize(14).fontColor(Palette.textPrimary(this.isDark))
+        Text('登录 B站获取 Cookie')
+          .fontSize(14).fontColor(Palette.textPrimary(this.isDark))
           .backgroundColor($r('app.color.glass_border')).borderRadius(8)
           .padding({ left: 18, right: 18, top: 8, bottom: 8 })
-          .onClick(async () => {
-            await BiliConfig.set(this.biliCookie);
-            resetPanCredentialSync();
-            await syncPanCredentialsToJvm();
-            this.toast('B站 Cookie 已保存到本地并同步到 JVM');
-          })
-        Text('清除').fontSize(14).fontColor(Palette.textPrimary(this.isDark))
-          .backgroundColor($r('app.color.overlay_subtle')).borderRadius(8)
-          .padding({ left: 18, right: 18, top: 8, bottom: 8 })
-          .onClick(async () => {
-            await BiliConfig.clear();
-            this.biliCookie = '';
-            resetPanCredentialSync();
-            await syncPanCredentialsToJvm();
-            this.toast('B站 Cookie 已清除');
-          })
-      }.width('100%').justifyContent(FlexAlign.Start).margin({ top: 8 })
+          .clickEffect({ level: ClickEffectLevel.LIGHT })
+          .onClick(() => { router.pushUrl({ url: 'pages/BiliLoginPage' }); })
+        if (this.biliCookie.length > 0) {
+          Text('已保存 (' + this.biliCookie.length + ')')
+            .fontSize(12).fontColor(Palette.textSecondary(this.isDark))
+        } else {
+          Text('未配置').fontSize(12).fontColor(Palette.textTertiary(this.isDark))
+        }
+      }.width('100%').justifyContent(FlexAlign.Start)
     }
     .alignItems(HorizontalAlign.Start).width('100%')
     .padding(14).borderRadius(12)
