@@ -153,6 +153,84 @@ public class SpiderRunner {
      * Guard spider 用 merge.y0.e.I("Wex_quark_cookie", "") 这种方式读凭证，
      * 我们之前没写入，导致所有网盘类资源解析都拿不到 Cookie。
      */
+    /**
+     * 通用本地代理入口（对齐 TVBox 的 ProxyOrigin.proxy / JarLoader.proxyInvoke）。
+     * 参数 paramsJson 是 query 键值 JSON，含 do=动作 以及各 spider 需要的 bvid/aid/cid/qn/media 等。
+     * jarPath 指定从哪个 jar 找 ProxyOrigin；为空则尝试系统 classpath 及所有已加载 jar。
+     * 返回 JSON：{"ok":true,"status":200|302,"contentType":"...","location":"...","bodyBase64":"..."}
+     * body 用 base64 承载二进制（mpd/ts/m3u8 都可能），避免 JSON 转义损坏。
+     */
+    public static String callProxy(String jarPath, String paramsJson) {
+        try {
+            org.json.JSONObject p = new org.json.JSONObject(paramsJson == null ? "{}" : paramsJson);
+            java.util.Map<String, String> map = new java.util.HashMap<String, String>();
+            java.util.Iterator<String> it = p.keys();
+            while (it.hasNext()) {
+                String k = it.next();
+                Object v = p.get(k);
+                map.put(k, v == null || v == org.json.JSONObject.NULL ? "" : String.valueOf(v));
+            }
+            java.lang.reflect.Method proxyMethod = null;
+            // 1) 指定 jar：优先 ProxyOrigin.proxy，其次任意 spider 的 proxy(Map)
+            if (jarPath != null && jarPath.length() > 0) {
+                ClassLoader cl = jarLoader(jarPath);
+                proxyMethod = findProxyMethod(cl, "com.github.catvod.spider.ProxyOrigin");
+                if (proxyMethod == null) proxyMethod = findProxyMethod(cl, "com.github.catvod.spider.Proxy");
+            }
+            // 2) 系统 classpath
+            if (proxyMethod == null) proxyMethod = findProxyMethod(ClassLoader.getSystemClassLoader(), "com.github.catvod.spider.ProxyOrigin");
+            // 3) 遍历所有已加载 jar，找任一 ProxyOrigin（对齐 TVBox proxyInvoke 遍历 proxyMethods）
+            if (proxyMethod == null) {
+                for (ClassLoader cl : JAR_LOADERS.values()) {
+                    proxyMethod = findProxyMethod(cl, "com.github.catvod.spider.ProxyOrigin");
+                    if (proxyMethod != null) break;
+                }
+            }
+            if (proxyMethod == null) return "{\"ok\":false,\"error\":\"no proxy method in any jar\"}";
+            Object[] rs = (Object[]) proxyMethod.invoke(null, (Object) map);
+            if (rs == null || rs.length < 3) return "{\"ok\":false,\"error\":\"empty proxy result\"}";
+            int status = rs[0] instanceof Number ? ((Number) rs[0]).intValue() : 200;
+            String contentType = rs[1] == null ? "application/octet-stream" : String.valueOf(rs[1]);
+            java.io.InputStream is = (java.io.InputStream) rs[2];
+            byte[] body = is == null ? new byte[0] : readAll(is);
+            String loc = "";
+            // rs[3] 可能是 header map，里面含 Location（302 重定向）
+            if (rs.length > 3 && rs[3] instanceof java.util.Map) {
+                java.util.Map<?,?> h = (java.util.Map<?,?>) rs[3];
+                Object lv = h.get("Location");
+                if (lv == null) lv = h.get("location");
+                if (lv != null) loc = String.valueOf(lv);
+            }
+            org.json.JSONObject out = new org.json.JSONObject();
+            out.put("ok", true);
+            out.put("status", status);
+            out.put("contentType", contentType);
+            out.put("location", loc);
+            out.put("bodyBase64", android.util.Base64.encodeToString(body, android.util.Base64.NO_WRAP));
+            return out.toString();
+        } catch (Throwable t) {
+            Throwable u = t; while (u.getCause() != null) u = u.getCause();
+            return "{\"ok\":false,\"error\":" + quote(String.valueOf(u)) + "}";
+        }
+    }
+
+    private static java.lang.reflect.Method findProxyMethod(ClassLoader cl, String className) {
+        try {
+            Class<?> c = cl.loadClass(className);
+            java.lang.reflect.Method m = c.getMethod("proxy", java.util.Map.class);
+            if (java.lang.reflect.Modifier.isStatic(m.getModifiers())) return m;
+        } catch (Throwable ignore) {}
+        return null;
+    }
+
+    private static byte[] readAll(java.io.InputStream is) throws java.io.IOException {
+        java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+        byte[] buf = new byte[8192];
+        int n;
+        while ((n = is.read(buf)) > 0) bos.write(buf, 0, n);
+        return bos.toByteArray();
+    }
+
     public static String setPanCredentials(String json) {
         try {
             org.json.JSONObject o = new org.json.JSONObject(json == null ? "{}" : json);

@@ -1,0 +1,184 @@
+/**
+ * LocalProxyServer — 通用本地代理服务（对齐 TVBox 的 RemoteServer /proxy）。
+ *
+ * catvod 的 spider（尤其 Guard/JVM 源，如 biliys）playerContent 返回的 url 是
+ *   proxy://do=xxx&type=mpd&...
+ * 这种「本地代理协议」不能直接喂给 AVPlayer。TVBox 会把它换成
+ *   http://127.0.0.1:<port>/proxy?do=xxx&...
+ * 由本地 HTTP 服务调用 jar 里的 com.github.catvod.spider.ProxyOrigin.proxy(Map)
+ * 拿到真实数据（mpd/m3u8/ts/重定向）再转发给播放器。
+ *
+ * 本模块用 @ohos.net.socket TCPSocketServer 实现最小 HTTP/1.1，
+ * 端口 9979（仅 127.0.0.1，避免局域网暴露），二进制用 ArrayBuffer 收发。
+ */
+import { socket } from '@kit.NetworkKit';
+import { hilog } from '@kit.PerformanceAnalysisKit';
+import { util } from '@kit.ArkTS';
+import jvm from 'libjvm_napi.so';
+
+const TAG = 'LocalProxyServer';
+const DOMAIN = 0x0001;
+const PORT = 9979;
+const HOST = '127.0.0.1';
+
+/** 对外暴露的本地代理基址，供 proxy:// → http:// 转换 */
+export const LOCAL_PROXY_BASE: string = 'http://' + HOST + ':' + PORT + '/proxy?';
+
+/** siteKey -> jarPath 注册（jar 由 JvmSpider 初始化时登记） */
+const siteJars: Map<string, string> = new Map();
+
+/** 注册源的 jar 路径，供 proxy 找到正确的 ProxyOrigin */
+export function registerProxyJar(siteKey: string, jarPath: string): void {
+  if (siteKey.length > 0 && jarPath.length > 0) siteJars.set(siteKey, jarPath);
+}
+
+function queryParam(url: string, key: string): string {
+  const q: number = url.indexOf('?');
+  if (q < 0) return '';
+  const pairs: string[] = url.slice(q + 1).split('&');
+  for (const p of pairs) {
+    const eq: number = p.indexOf('=');
+    if (eq < 0) continue;
+    if (p.slice(0, eq) === key) {
+      try { return decodeURIComponent(p.slice(eq + 1)); } catch (_) { return p.slice(eq + 1); }
+    }
+  }
+  return '';
+}
+
+function httpHeader(status: number, contentType: string, len: number, location: string): string {
+  const reason: string = status === 200 ? 'OK' : status === 302 ? 'Found' : status === 404 ? 'Not Found' : 'Error';
+  let h: string = 'HTTP/1.1 ' + status + ' ' + reason + '\r\n';
+  h += 'Content-Type: ' + contentType + '\r\n';
+  h += 'Content-Length: ' + len + '\r\n';
+  if (location.length > 0) h += 'Location: ' + location + '\r\n';
+  h += 'Access-Control-Allow-Origin: *\r\n';
+  h += 'Cache-Control: no-cache\r\n';
+  h += 'Connection: close\r\n\r\n';
+  return h;
+}
+
+export class LocalProxyServer {
+  private server: socket.TCPSocketServer | null = null;
+  private running: boolean = false;
+
+  isRunning(): boolean { return this.running; }
+
+  async start(): Promise<boolean> {
+    if (this.running) return true;
+    try {
+      this.server = socket.constructTCPSocketServerInstance();
+      this.server.on('connect', (conn: socket.TCPSocketConnection) => {
+        conn.on('message', (info: socket.SocketMessageInfo) => {
+          let raw: string = '';
+          if (typeof info.message === 'string') raw = info.message as string;
+          else if (info.message instanceof ArrayBuffer) {
+            try { raw = String.fromCharCode(...new Uint8Array(info.message as ArrayBuffer)); } catch (_) { raw = ''; }
+          }
+          this.handleRequest(conn, raw);
+        });
+        conn.on('error', () => { try { conn.close(); } catch (_) {} });
+      });
+      await this.server.listen({ address: HOST, port: PORT });
+      this.running = true;
+      hilog.info(DOMAIN, TAG, 'listening on %{public}s:%{public}d', HOST, PORT);
+      return true;
+    } catch (e) {
+      hilog.error(DOMAIN, TAG, 'start failed: %{public}s', JSON.stringify(e));
+      this.server = null;
+      return false;
+    }
+  }
+
+  async stop(): Promise<void> {
+    try { if (this.server) await this.server.close(); } catch (_) {}
+    this.server = null;
+    this.running = false;
+  }
+
+  private async handleRequest(conn: socket.TCPSocketConnection, raw: string): Promise<void> {
+    try {
+      const line: string = raw.split('\r\n')[0];
+      const parts: string[] = line.split(' ');
+      const path: string = parts.length >= 2 ? parts[1] : '/';
+      if (!path.startsWith('/proxy')) {
+        await this.sendText(conn, httpHeader(404, 'text/plain', 2, '') + 'NO');
+        try { conn.close(); } catch (_) {}
+        return;
+      }
+      // 拼出要给 JVM 的 params JSON：把 query 的所有键值原样透传
+      const q: number = path.indexOf('?');
+      const params: Record<string, string> = {};
+      if (q >= 0) {
+        const pairs: string[] = path.slice(q + 1).split('&');
+        for (const p of pairs) {
+          const eq: number = p.indexOf('=');
+          if (eq <= 0) continue;
+          try { params[p.slice(0, eq)] = decodeURIComponent(p.slice(eq + 1)); }
+          catch (_) { params[p.slice(0, eq)] = p.slice(eq + 1); }
+        }
+      }
+      const siteKey: string = params['siteKey'] ?? '';
+      const jarPath: string = siteJars.get(siteKey) ?? '';
+      const paramsJson: string = JSON.stringify(params);
+      let ret: string = '';
+      try {
+        ret = jvm.callProxy(jarPath, paramsJson);
+      } catch (e) {
+        hilog.error(DOMAIN, TAG, 'jvm.callProxy threw: %{public}s', String(e));
+        await this.sendText(conn, httpHeader(500, 'text/plain', 2, '') + 'ERR');
+        try { conn.close(); } catch (_) {}
+        return;
+      }
+      let obj: Record<string, Object>;
+      try { obj = JSON.parse(ret) as Record<string, Object>; }
+      catch (_) {
+        await this.sendText(conn, httpHeader(502, 'text/plain', 2, '') + 'JSON');
+        try { conn.close(); } catch (_) {}
+        return;
+      }
+      const ok: boolean = obj['ok'] === true;
+      if (!ok) {
+        const msg: string = String(obj['error'] ?? 'proxy failed');
+        hilog.error(DOMAIN, TAG, 'proxy failed: %{public}s', msg);
+        await this.sendText(conn, httpHeader(502, 'text/plain', msg.length, '') + msg);
+        try { conn.close(); } catch (_) {}
+        return;
+      }
+      const status: number = Number(obj['status'] ?? 200);
+      const contentType: string = String(obj['contentType'] ?? 'application/octet-stream');
+      const location: string = String(obj['location'] ?? '');
+      const b64: string = String(obj['bodyBase64'] ?? '');
+      const body: Uint8Array = b64.length > 0 ? new util.Base64Helper().decodeSync(b64) : new Uint8Array(0);
+      hilog.info(DOMAIN, TAG, 'proxy do=%{public}s status=%{public}d ct=%{public}s len=%{public}d',
+        params['do'] ?? '', status, contentType, body.length);
+      const head: string = httpHeader(status, contentType, body.length, location);
+      if (body.length === 0) {
+        await this.sendText(conn, head);
+      } else {
+        // 头 + 二进制 body 拼到一个 ArrayBuffer 一次发出，避免多次 send 乱序
+        const headBytes: Uint8Array = new util.TextEncoder().encode(head);
+        const buf: Uint8Array = new Uint8Array(headBytes.length + body.length);
+        buf.set(headBytes, 0);
+        buf.set(body, headBytes.length);
+        try { await conn.send({ data: buf.buffer as ArrayBuffer } as socket.TCPSendOptions); }
+        catch (e) { hilog.warn(DOMAIN, TAG, 'send bin failed: %{public}s', String(e)); }
+      }
+    } catch (e) {
+      hilog.error(DOMAIN, TAG, 'handle: %{public}s', String(e));
+    }
+    try { conn.close(); } catch (_) {}
+  }
+
+  private async sendText(conn: socket.TCPSocketConnection, data: string): Promise<void> {
+    try { await conn.send({ data: data } as socket.TCPSendOptions); }
+    catch (e) { hilog.warn(DOMAIN, TAG, 'send text failed: %{public}s', String(e)); }
+  }
+}
+
+/** 单例 */
+let instance: LocalProxyServer | null = null;
+export function getLocalProxyServer(): LocalProxyServer {
+  if (instance === null) instance = new LocalProxyServer();
+  return instance;
+}

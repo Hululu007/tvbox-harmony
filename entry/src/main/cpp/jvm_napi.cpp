@@ -799,6 +799,47 @@ napi_value ReadCrashLog(napi_env env, napi_callback_info info) {
     return napiRet(env, ret);
 }
 
+static napi_value CallProxy(napi_env env, napi_callback_info info) {
+    size_t argc = 2;
+    napi_value args[2];
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    std::string ret;
+    if (g_jvm == nullptr || g_env == nullptr) {
+        ret = err("JVM not started, call jreStart first");
+    } else {
+        jclass runner = g_env->FindClass("SpiderRunner");
+        if (runner == nullptr) {
+            g_env->ExceptionClear();
+            ret = err("FindClass SpiderRunner failed");
+        } else {
+            jmethodID mid = g_env->GetStaticMethodID(runner, "callProxy",
+                "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
+            if (mid == nullptr) {
+                g_env->ExceptionClear();
+                g_env->DeleteLocalRef(runner);
+                ret = err("GetStaticMethodID callProxy failed");
+            } else {
+                std::string jarPath = argc > 0 ? napiGetStr(env, args[0]) : std::string("");
+                std::string params = argc > 1 ? napiGetStr(env, args[1]) : std::string("{}");
+                jstring jJar = stdToJstring(g_env, jarPath);
+                jstring jParams = stdToJstring(g_env, params);
+                jstring res = static_cast<jstring>(g_env->CallStaticObjectMethod(runner, mid, jJar, jParams));
+                if (g_env->ExceptionCheck()) {
+                    g_env->ExceptionDescribe(); g_env->ExceptionClear();
+                    ret = err("SpiderRunner.callProxy threw exception");
+                } else {
+                    ret = jstringToStd(g_env, res);
+                }
+                if (res != nullptr) g_env->DeleteLocalRef(res);
+                if (jJar != nullptr) g_env->DeleteLocalRef(jJar);
+                if (jParams != nullptr) g_env->DeleteLocalRef(jParams);
+                g_env->DeleteLocalRef(runner);
+            }
+        }
+    }
+    return napiRet(env, ret);
+}
+
 static napi_value SetPanCredentials(napi_env env, napi_callback_info info) {
     size_t argc = 1;
     napi_value args[1];
@@ -845,6 +886,7 @@ napi_value Init(napi_env env, napi_value exports) {
         {"callJar", nullptr, CallJar, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"guardWarmup", nullptr, GuardWarmup, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"setPanCredentials", nullptr, SetPanCredentials, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"callProxy", nullptr, CallProxy, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"callAsync", nullptr, CallAsync, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"callJarAsync", nullptr, CallJarAsync, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"convertAsync", nullptr, ConvertAsync, nullptr, nullptr, nullptr, napi_default, nullptr},

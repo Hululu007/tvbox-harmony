@@ -21,6 +21,8 @@ import { SourceBean } from '../model/SourceBean';
 import { Spider } from './Spider';
 import { formatError, isPublicHttpUrl } from '../utils/HttpUtil';
 import { SourceStage } from './SourceStage';
+import { toLocalProxyUrl } from '../util/ProxyUtil';
+import { registerProxyJar } from '../util/LocalProxyServer';
 
 /** FNV-1a 哈希，把 jar URL 映射成缓存文件名 */
 function shortHash(s: string): string {
@@ -421,7 +423,11 @@ export class JvmSpider extends Spider {
       }
       const parse: number = parsed['parse'] !== undefined ? Number(parsed['parse']) : 0;
       const jx: number = parsed['jx'] !== undefined ? Number(parsed['jx']) : 0;
-      return { url: url, header: headers, parse: parse, jx: jx };
+      // 注册本源 jar，供本地代理服务找到 ProxyOrigin；并转换 proxy:// → http://
+      if (this.jarPath.length > 0) registerProxyJar(this.siteKey, this.jarPath);
+      const playableUrl: string = toLocalProxyUrl(url, this.siteKey);
+      if (playableUrl !== url) console.info('[JvmSpider] proxy url converted: ' + playableUrl.substring(0, Math.min(160, playableUrl.length)));
+      return { url: playableUrl, header: headers, parse: parse, jx: jx };
     } catch (_e) {
       return super.playerContent(flag, id);
     }

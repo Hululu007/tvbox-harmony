@@ -2,11 +2,26 @@
  * 代理工具
  * 处理 proxy:// 协议、本地代理 URL 构建
  */
+import { util } from '@kit.ArkTS';
 import { base64UrlSafeEncode, base64UrlSafeDecode } from './AESUtil';
 import { ProxyRule } from '../model/ProxyRule';
 
 const PROXY_PREFIX: string = 'proxy://';
 const LOCAL_PROXY_BASE: string = 'http://127.0.0.1:9978/proxy?do=';
+
+/**
+ * 把 catvod 的 proxy:// 协议转成通用本地代理地址。
+ *   proxy://do=biliys&type=mpd&...  ->  http://127.0.0.1:9979/proxy?do=biliys&type=mpd&...
+ * siteKey 用于让代理服务找到该源对应的 jar（对齐 TVBox attachProxySiteKey）。
+ */
+export function toLocalProxyUrl(url: string, siteKey: string): string {
+  if (!isProxyUrl(url)) return url;
+  let out: string = 'http://127.0.0.1:9979/proxy?' + url.substring(PROXY_PREFIX.length);
+  if (siteKey.length > 0 && out.indexOf('siteKey=') < 0) {
+    out += '&siteKey=' + encodeURIComponent(siteKey);
+  }
+  return out;
+}
 
 /** 检查 URL 是否为 proxy:// 协议 */
 export function isProxyUrl(url: string): boolean {
@@ -35,7 +50,7 @@ export function parseProxyUrl(proxyUrl: string): Record<string, string> {
 export function buildLiveProxyUrl(liveUrl: string): string {
   if (liveUrl.startsWith('http://127.0.0.1')) return liveUrl;
   if (liveUrl.startsWith('http')) {
-    const encoded: string = base64UrlSafeEncode(new TextEncoder().encode(liveUrl));
+    const encoded: string = base64UrlSafeEncode(new util.TextEncoder().encode(liveUrl));
     return LOCAL_PROXY_BASE + 'live&type=txt&ext=' + encoded;
   }
   return liveUrl;
