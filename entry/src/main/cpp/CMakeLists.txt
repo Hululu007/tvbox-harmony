@@ -35,14 +35,16 @@ target_include_directories(jvm_napi PRIVATE
 # 导致 libjava.so 的 DT_NEEDED:libjvm.so 按 SONAME 找不到（jadx 踩坑）。
 # 让 libjvm_napi.so 直接链接 libjvm.so（记录 SONAME）+ INSTALL_RPATH。
 # JNI_CreateJavaVM 仍用 dlsym 从已加载的句柄取。
-set(JVM_LIB_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../../libs/arm64-v8a)
+# 【jadx 方式】libjvm.so 在 jre/lib/server/（java.home 由 HotSpot 从 .so 路径推导）。
+# 必须用 -L/-l（basename），不能写 .so 绝对路径——否则 hvigor 会复制到 libs 根，
+# HAP 平白增大 15MB 且 musl 可能加载错误副本、java.home 推导到错误目录。
+set(JVM_LIB_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../../libs/arm64-v8a/jre/lib/server)
 target_link_directories(jvm_napi PRIVATE ${JVM_LIB_DIR})
-target_link_libraries(jvm_napi PUBLIC libace_napi.z.so ${CMAKE_DL_LIBS} -l:libjvm.so)
-# libjvm.so 及依赖都在 libs/arm64-v8a/（与 libjvm_napi.so 同目录）
+target_link_libraries(jvm_napi PUBLIC libace_napi.z.so ${CMAKE_DL_LIBS} -ljvm)
 set_target_properties(jvm_napi PROPERTIES
     PREFIX "lib" SUFFIX ".so"
     SKIP_BUILD_RPATH TRUE BUILD_WITH_INSTALL_RPATH TRUE
-    INSTALL_RPATH "$ORIGIN")
+    INSTALL_RPATH "$ORIGIN/jre/lib/server:$ORIGIN/jre/lib")
 
 # dexvm (Apache-2.0)：Rust 编出的 C ABI 库 → NAPI 暴露给 ArkTS
 set(DEXVM_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/dexvm)
