@@ -18,7 +18,7 @@ export interface DoubanCategory {
   items: VodItem[];
 }
 
-const CACHE_KEY: string = 'douban_recommend_categories_cache';
+const CACHE_KEY: string = 'douban_recommend_categories_v2_cache';
 const CACHE_TS_KEY: string = 'douban_recommend_cache_ts';
 const TTL_MS: number = 6 * 60 * 60 * 1000;
 const DOMAIN: number = 0x0001;
@@ -84,11 +84,15 @@ export class DoubanRecommend {
       }
     } catch (_e) {}
 
+    // 豆瓣 tv 没有「豆瓣高分」标签（返回 0 条），用有数据的综艺/纪录片/动画电影替代。
+    // 每组 10 条，全部实测有数据。
     const catDefs: Array<[string, string, boolean]> = [
       ['热门电影', 'https://movie.douban.com/j/search_subjects?type=movie&tag=%E7%83%AD%E9%97%A8&sort=recommend&page_limit=10&page_start=0', true],
       ['热门电视剧', 'https://movie.douban.com/j/search_subjects?type=tv&tag=%E7%83%AD%E9%97%A8&sort=recommend&page_limit=10&page_start=0', false],
       ['高分电影', 'https://movie.douban.com/j/search_subjects?type=movie&tag=%E8%B1%86%E7%93%A3%E9%AB%98%E5%88%86&sort=recommend&page_limit=10&page_start=0', true],
-      ['高分电视剧', 'https://movie.douban.com/j/search_subjects?type=tv&tag=%E8%B1%86%E7%93%A3%E9%AB%98%E5%88%86&sort=recommend&page_limit=10&page_start=0', false]
+      ['综艺', 'https://movie.douban.com/j/search_subjects?type=tv&tag=%E7%BB%BC%E8%89%BA&sort=recommend&page_limit=10&page_start=0', false],
+      ['动画电影', 'https://movie.douban.com/j/search_subjects?type=movie&tag=%E5%8A%A8%E7%94%BB&sort=recommend&page_limit=10&page_start=0', true],
+      ['纪录片', 'https://movie.douban.com/j/search_subjects?type=tv&tag=%E7%BA%AA%E5%BD%95%E7%89%87&sort=recommend&page_limit=10&page_start=0', false]
     ];
     const cats: DoubanCategory[] = [];
     for (const def of catDefs) {

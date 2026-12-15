@@ -227,6 +227,8 @@ struct SearchPage {
           const nmNoSpace: string = nmLower.replace(/\s+/g, '');
           if (nm.length === 0) { continue; }
           if (nmNoSpace.indexOf(kwNoSpace) >= 0 || nmLower.indexOf(kwLower) >= 0) {
+            // 标记命中的源，左侧来源筛选按此字段过滤右侧结果
+            v.sourceKey = key;
             list.push(v);
           }
         }
@@ -314,7 +316,10 @@ struct SearchPage {
     .animation({ duration: 180, curve: Curve.EaseOut })
     .clickEffect({ level: ClickEffectLevel.LIGHT })
     .onClick(() => {
-      this.getUIContext()?.animateTo({ duration: 180, curve: Curve.EaseOut }, () => { this.selectedSourceKey = key; });
+      this.getUIContext()?.animateTo({ duration: 180, curve: Curve.EaseOut }, () => {
+        this.selectedSourceKey = key;
+        this.filterDirty = true; // 必须标脏，否则 filteredResults() 仍返回上一次的缓存
+      });
     })
   }
 
