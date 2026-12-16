@@ -28,6 +28,7 @@ const ALL_SOURCE_KEY: string = '__ALL__';
 struct SearchPage {
   @State keyword: string = '';
   @State searchResults: VodItem[] = [];
+  @State filteredList: VodItem[] = [];
   @State loading: boolean = false;
   @State hasSearched: boolean = false;
   @State errorMsg: string = '';
@@ -176,7 +177,7 @@ struct SearchPage {
       this.errorMsg = '暂无可用的搜索源';
       this.hasSearched = true;
       this.searchResults = [];
-      this.filterDirty = true;
+      this.refreshFiltered();
       this.hitCounts = new Map();
       return;
     }
@@ -185,10 +186,10 @@ struct SearchPage {
       this.loading = true;
       this.hasSearched = true;
       this.searchResults = [];
-      this.filterDirty = true;
+      this.refreshFiltered();
       this.hitCounts = new Map();
       this.selectedSourceKey = ALL_SOURCE_KEY;
-      this.filterDirty = true;
+      this.refreshFiltered();
       this.syncVisibleSourceKeys();
     });
     this.saveSearchHistory(kw).then((): void => {}).catch((): void => {});
@@ -206,7 +207,7 @@ struct SearchPage {
         const merged: VodItem[] = this.searchResults.slice();
         for (const v of pendingResults) { merged.push(v); }
         this.searchResults = merged;
-        this.filterDirty = true;
+        this.refreshFiltered();
         const counts: Map<string, number> = new Map(this.hitCounts);
         pendingCounts.forEach((v: number, k: string): void => { counts.set(k, v); });
         this.hitCounts = counts;
@@ -254,25 +255,15 @@ struct SearchPage {
       });
   }
 
-  /** 结果过滤缓存：一次 build 内原来要调 4~5 次 filteredResults()，
-   *  每次都新分配一个 filter 数组（选中具体源时），Grid 还全量渲染。 */
-  private cachedFiltered: VodItem[] = [];
-  private filterDirty: boolean = true;
-
-  /** 搜索结果或选中源变化时调一次，build 只读缓存 */
+  /** 过滤后的结果必须是 @State：普通私有字段变化不会触发 Grid 重绘，
+   *  之前在 build 里惰性刷缓存，标题条数更新了但卡片只画一部分。 */
   private refreshFiltered(): void {
     if (this.selectedSourceKey === ALL_SOURCE_KEY) {
-      this.cachedFiltered = this.searchResults;
+      this.filteredList = this.searchResults.slice();
     } else {
       const key: string = this.selectedSourceKey;
-      this.cachedFiltered = this.searchResults.filter((v: VodItem): boolean => v.sourceKey === key);
+      this.filteredList = this.searchResults.filter((v: VodItem): boolean => v.sourceKey === key);
     }
-    this.filterDirty = false;
-  }
-
-  filteredResults(): VodItem[] {
-    if (this.filterDirty) this.refreshFiltered();
-    return this.cachedFiltered;
   }
 
   totalHits(): number { return this.searchResults.length; }
@@ -318,7 +309,7 @@ struct SearchPage {
     .onClick(() => {
       this.getUIContext()?.animateTo({ duration: 180, curve: Curve.EaseOut }, () => {
         this.selectedSourceKey = key;
-        this.filterDirty = true; // 必须标脏，否则 filteredResults() 仍返回上一次的缓存
+        this.refreshFiltered(); // 必须立即更新 @State，否则 Grid 不重绘
       });
     })
   }
@@ -337,7 +328,7 @@ struct SearchPage {
     // 当前选中的源如果没结果被移除，回到"全部来源"
     if (this.selectedSourceKey !== ALL_SOURCE_KEY && out.indexOf(this.selectedSourceKey) < 0) {
       this.selectedSourceKey = ALL_SOURCE_KEY;
-      this.filterDirty = true;
+      this.refreshFiltered();
     }
   }
 
@@ -383,14 +374,14 @@ struct SearchPage {
         Column() {
           if (this.loading && this.searchResults.length === 0) {
             LoadingIndicator()
-          } else if (this.hasSearched && this.filteredResults().length === 0) {
+          } else if (this.hasSearched && this.filteredList.length === 0) {
             EmptyState({ text: this.errorMsg.length > 0 ? this.errorMsg : '未找到相关内容', onRetry: (): void => { this.doSearch() } })
-          } else if (this.filteredResults().length > 0) {
+          } else if (this.filteredList.length > 0) {
             Column() {
               Row() {
                 Text(this.selectedSourceKey === ALL_SOURCE_KEY
-                  ? '搜索结果: ' + this.filteredResults().length + ' 条'
-                  : (this.sourceNames.get(this.selectedSourceKey) ?? this.selectedSourceKey) + ': ' + this.filteredResults().length + ' 条')
+                  ? '搜索结果: ' + this.filteredList.length + ' 条'
+                  : (this.sourceNames.get(this.selectedSourceKey) ?? this.selectedSourceKey) + ': ' + this.filteredList.length + ' 条')
                   .fontSize(12)
                   .fontColor(Palette.textSecondary(this.isDark))
                   .layoutWeight(1)
@@ -404,7 +395,7 @@ struct SearchPage {
               .padding({ left: 12, right: 12, top: 8, bottom: 4 })
 
               Grid() {
-                ForEach(this.filteredResults(), (item: VodItem, index: number) => {
+                ForEach(this.filteredList, (item: VodItem, index: number) => {
                   GridItem() {
                     VodCard({ item: item, bp: this.bp, onItemClick: (vod: VodItem): void => { this.goDetail(vod) } })
                   }
