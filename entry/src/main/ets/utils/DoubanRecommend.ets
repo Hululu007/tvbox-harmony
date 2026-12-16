@@ -72,8 +72,27 @@ function parseSubjects(body: string, isMovie: boolean): VodItem[] {
 }
 
 export class DoubanRecommend {
+  // 内存缓存 + in-flight 去重：HomePage 的 JVM 就绪重试/切源/onPageShow 可能并发调用，
+  // 之前会各自串行拉取 6 个豆瓣接口，既慢又浪费流量。
+  private static memoryCache: DoubanCategory[] | null = null;
+  private static inflight: Promise<DoubanCategory[]> | null = null;
+
   /** 推荐页分组：热门电影 / 热门剧集 / 高分电影 / 高分剧集，每组 10 条。6 小时缓存。 */
   static async getCategories(): Promise<DoubanCategory[]> {
+    if (DoubanRecommend.inflight !== null) return await DoubanRecommend.inflight;
+    if (DoubanRecommend.memoryCache !== null) return DoubanRecommend.memoryCache;
+    const task: Promise<DoubanCategory[]> = DoubanRecommend.fetchCategories();
+    DoubanRecommend.inflight = task;
+    try {
+      const cats: DoubanCategory[] = await task;
+      if (DoubanRecommend.memoryCache === null && cats.length > 0) DoubanRecommend.memoryCache = cats;
+      return cats;
+    } finally {
+      DoubanRecommend.inflight = null;
+    }
+  }
+
+  private static async fetchCategories(): Promise<DoubanCategory[]> {
     try {
       const raw: string = await PreferencesUtil.get(CACHE_KEY, '');
       const tsStr: string = await PreferencesUtil.get(CACHE_TS_KEY, '');
@@ -94,18 +113,22 @@ export class DoubanRecommend {
       ['动画电影', 'https://movie.douban.com/j/search_subjects?type=movie&tag=%E5%8A%A8%E7%94%BB&sort=recommend&page_limit=10&page_start=0', true],
       ['纪录片', 'https://movie.douban.com/j/search_subjects?type=tv&tag=%E7%BA%AA%E5%BD%95%E7%89%87&sort=recommend&page_limit=10&page_start=0', false]
     ];
+    // 6 组并发拉取：原来串行 await，任一超时会成倍拖慢首页推荐区
+    const fetched: Array<DoubanCategory | null> = await Promise.all(
+      catDefs.map(async (def: [string, string, boolean]): Promise<DoubanCategory | null> => {
+        try {
+          const headers: Map<string, string> = new Map();
+          headers.set('User-Agent', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15');
+          headers.set('Referer', 'https://movie.douban.com/');
+          const body: string = await httpGet(def[1], headers);
+          return { name: def[0], items: parseSubjects(body, def[2]) };
+        } catch (e) {
+          hilog.warn(DOMAIN, TAG, 'fetch %{public}s failed: %{public}s', def[0], JSON.stringify(e) ?? '');
+          return null;
+        }
+      }));
     const cats: DoubanCategory[] = [];
-    for (const def of catDefs) {
-      try {
-        const headers: Map<string, string> = new Map();
-        headers.set('User-Agent', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15');
-        headers.set('Referer', 'https://movie.douban.com/');
-        const body: string = await httpGet(def[1], headers);
-        cats.push({ name: def[0], items: parseSubjects(body, def[2]) });
-      } catch (e) {
-        hilog.warn(DOMAIN, TAG, 'fetch %{public}s failed: %{public}s', def[0], JSON.stringify(e) ?? '');
-      }
-    }
+    for (const c of fetched) { if (c !== null) cats.push(c); }
     if (cats.length > 0) {
       try {
         await PreferencesUtil.put(CACHE_KEY, JSON.stringify(cats));
