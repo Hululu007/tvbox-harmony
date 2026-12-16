@@ -20,7 +20,7 @@ import { T2Spider } from './T2Spider';
 import { CspSpider } from './CspSpider';
 import { XbpqSpider } from './XbpqSpider';
 import { GuardRuleSpider, hasGuardRule, clearGuardSpiders } from './GuardRuleSpider';
-import { JvmSpider } from './JvmSpider';
+import { JvmSpider, clearJvmCaches } from './JvmSpider';
 import { GuardDexEngine, GuardDexResult } from './GuardDexEngine';
 import { regenerateAllGuardRules, loadPersistedRules, hasRuntimeRuleFor, AutoBatchResult } from './GuardAutoRule';
 import { loadUserRules, GuardRuleStoreResult } from './GuardRuleStore';
@@ -743,6 +743,7 @@ export class ApiConfig {
     // 不清则换配置后规则解析仍指向旧域名。
     clearGuardSpiders();
     clearEngineCache();      // drpy 引擎源码缓存（单份可达 1MB）
+    clearJvmCaches();        // JVM 预热标记/在途转换任务（换配置后重新建立）
     GuardDexEngine.clearCache(); // 实验路径的 dex VM 缓存（每 jar 数 MB）
     // 先 destroy 所有 JS/QuickJS 上下文再清 Map，换配置时释放旧 VM，避免内存泄漏
     this.spiders.forEach((sp: Spider): void => { try { sp.destroy(); } catch (_e) {} });

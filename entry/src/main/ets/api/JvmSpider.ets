@@ -39,6 +39,12 @@ function shortHash(s: string): string {
  * 12 并发扫描时大量 csp_ 源共享同一个顶层 spider jar，不去重会重复转换 12 次（内存爆）。
  */
 const jarTasks: Map<string, Promise<string>> = new Map();
+
+/** 配置切换时清掉模块级 JVM 缓存（预热标记/在途转换任务），避免跨配置常驻 */
+export function clearJvmCaches(): void {
+  guardWarmed.clear();
+  jarTasks.clear();
+}
 /** guard 配置中心远程配置预热只对每个 jar 做一次 */
 const guardWarmed: Set<string> = new Set<string>();
 
