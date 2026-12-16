@@ -23,12 +23,19 @@ const JVM_PREF_KEYS: Record<PanKind, string> = {
 };
 
 let lastSynced: string = '';
+let lastChecked: number = 0;
 
 /** 把当前所有已配置凭证同步到 JVM；JVM 未启动时静默跳过，下次调用再补。 */
 export async function syncPanCredentialsToJvm(): Promise<void> {
+  // 每次 getHomeContent/getCategory 都会调到这里；凭证未变且最近检查过就直接短路
+  const now: number = Date.now();
+  if (lastSynced.length > 0 && now - lastChecked < 5000) return;
+  lastChecked = now;
   const obj: Record<string, string> = {};
   for (const kind of PanConfig.kinds()) {
-    const cred = await PanConfig.get(kind);
+    let cred = PanConfig.getSync(kind); // 启动时 PanConfig.loadAll() 已预热内存缓存
+    // 缓存未预热完成时回退异步读取，避免把空 Cookie 同步到 JVM 覆盖已有凭证
+    if (cred.token.length === 0 && cred.cookie.length === 0) cred = await PanConfig.get(kind);
     const value: string = kind === 'ali' ? cred.token : cred.cookie;
     // 空串也要写：用户在设置页清空凭证后，必须把 JVM 里的旧 Cookie 抹掉
     obj[JVM_PREF_KEYS[kind]] = value;
@@ -57,4 +64,5 @@ export async function syncPanCredentialsToJvm(): Promise<void> {
 /** 凭证变更后强制重新同步（设置页保存后调用） */
 export function resetPanCredentialSync(): void {
   lastSynced = '';
+  lastChecked = 0;
 }
