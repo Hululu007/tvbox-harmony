@@ -481,9 +481,13 @@ export function fillUrl(tpl: string, site: string, id: string, pg: number, wd: s
 
 /** 详情页里的播放列表解析：从 HTML 抽 vod_play_from / vod_play_url */
 export function parsePlayList(html: string, rule: GuardPlayRule, base?: string): string[] {
+  if (!html || html.length === 0) return [];
+  return parsePlayListFromRoot(parseHtml(html), rule, base);
+}
+
+/** 复用调用方已解析的 root，避免同一详情 HTML 被重复 parseHtml */
+export function parsePlayListFromRoot(root: HtmlNode, rule: GuardPlayRule, base?: string): string[] {
   const out: string[] = [];
-  if (!html || html.length === 0) return out;
-  const root = parseHtml(html);
   const froms: string[] = [];
   if (rule.fromItem && rule.fromItem.length > 0) {
     for (const n of querySelectorAll(root, rule.fromItem)) {

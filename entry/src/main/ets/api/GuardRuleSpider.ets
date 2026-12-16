@@ -13,10 +13,10 @@ import { httpGet, formatError } from '../utils/HttpUtil';
 import {
   GuardRule, GuardField, GuardVideo, GuardCategory, GuardListRule, GuardPlayRule,
   emptyField, pickField, parseCssList, parseCssCategories, parseJsonList,
-  buildHomeJson, buildListJson, buildDetailJson, makeDetailVod, fillUrl, parsePlayList
+  buildHomeJson, buildListJson, buildDetailJson, makeDetailVod, fillUrl, parsePlayListFromRoot
 } from './GuardRule';
 import { GUARD_RULES_JSON } from './GuardRulesData';
-import { parseHtml, querySelector } from '../utils/HtmlDom';
+import { HtmlNode, parseHtml, querySelector } from '../utils/HtmlDom';
 
 const DEFAULT_UA: string = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
 
@@ -328,27 +328,31 @@ export class GuardRuleSpider extends Spider {
 
     const vod = makeDetailVod(id);
     if (r.mode === 'json') {
-      vod.vod_name = postProcessJson(body, r.detail.name);
-      vod.vod_pic = postProcessJson(body, r.detail.pic);
-      vod.vod_content = postProcessJson(body, r.detail.desc);
-      vod.vod_remarks = postProcessJson(body, r.detail.remarks);
-      vod.vod_year = postProcessJson(body, r.detail.year);
-      vod.vod_area = postProcessJson(body, r.detail.area);
-      vod.vod_director = postProcessJson(body, r.detail.director);
-      vod.vod_actor = postProcessJson(body, r.detail.actor);
+      // 整份 body 只 JSON.parse + stringify 一次，8 个字段复用同一份单条目 JSON
+      let rootObj: Object | null = null;
+      try { rootObj = JSON.parse(body) as Object; } catch (_e) { rootObj = null; }
+      const oneItem: string = rootObj !== null ? '[' + JSON.stringify(rootObj) + ']' : '';
+      vod.vod_name = postProcessJsonOnce(oneItem, r.detail.name);
+      vod.vod_pic = postProcessJsonOnce(oneItem, r.detail.pic);
+      vod.vod_content = postProcessJsonOnce(oneItem, r.detail.desc);
+      vod.vod_remarks = postProcessJsonOnce(oneItem, r.detail.remarks);
+      vod.vod_year = postProcessJsonOnce(oneItem, r.detail.year);
+      vod.vod_area = postProcessJsonOnce(oneItem, r.detail.area);
+      vod.vod_director = postProcessJsonOnce(oneItem, r.detail.director);
+      vod.vod_actor = postProcessJsonOnce(oneItem, r.detail.actor);
     } else {
-      // css 模式：详情字段直接对整页查询
-      const html = body;
-      vod.vod_name = pickHtmlField(html, r.detail.name);
-      vod.vod_pic = pickHtmlFieldPre(html, r.detail.pic, this.baseUrl);
-      vod.vod_content = pickHtmlField(html, r.detail.desc);
-      vod.vod_remarks = pickHtmlField(html, r.detail.remarks);
-      vod.vod_year = pickHtmlField(html, r.detail.year);
-      vod.vod_area = pickHtmlField(html, r.detail.area);
-      vod.vod_director = pickHtmlField(html, r.detail.director);
-      vod.vod_actor = pickHtmlField(html, r.detail.actor);
+      // css 模式：整页 HTML 只 parseHtml 一次，8 个字段 + 播放列表复用同一个 root
+      const root = parseHtml(body);
+      vod.vod_name = pickHtmlFieldFromRoot(root, r.detail.name);
+      vod.vod_pic = pickHtmlFieldPreFromRoot(root, r.detail.pic, this.baseUrl);
+      vod.vod_content = pickHtmlFieldFromRoot(root, r.detail.desc);
+      vod.vod_remarks = pickHtmlFieldFromRoot(root, r.detail.remarks);
+      vod.vod_year = pickHtmlFieldFromRoot(root, r.detail.year);
+      vod.vod_area = pickHtmlFieldFromRoot(root, r.detail.area);
+      vod.vod_director = pickHtmlFieldFromRoot(root, r.detail.director);
+      vod.vod_actor = pickHtmlFieldFromRoot(root, r.detail.actor);
 
-      const play = parsePlayList(body, r.play, this.baseUrl);
+      const play = parsePlayListFromRoot(root, r.play, this.baseUrl);
       if (play.length >= 2) {
         vod.vod_play_from = play[0];
         vod.vod_play_url = play[1];
@@ -374,14 +378,22 @@ export class GuardRuleSpider extends Spider {
 /** 详情字段（css 模式，整页作为查询根） */
 function pickHtmlField(html: string, f: GuardField): string {
   if (!f || !f.sel || f.sel.length === 0) return '';
-  const root = parseHtml(html);
+  return pickHtmlFieldFromRoot(parseHtml(html), f);
+}
+
+function pickHtmlFieldFromRoot(root: HtmlNode, f: GuardField): string {
+  if (!f || !f.sel || f.sel.length === 0) return '';
   // 注意：把 root 传给 pickField，由它内部按 f.sel 查询；
   // 不能先 querySelector 拿到节点再传（那样会在该节点内再查一次同名选择器，永远查不到）。
   return pickField(root, f);
 }
 
 function pickHtmlFieldPre(html: string, f: GuardField, base: string): string {
-  const v = pickHtmlField(html, f);
+  return pickHtmlFieldPreFromRoot(parseHtml(html), f, base);
+}
+
+function pickHtmlFieldPreFromRoot(root: HtmlNode, f: GuardField, base: string): string {
+  const v = pickHtmlFieldFromRoot(root, f);
   if (v.length === 0) return '';
   if (v.startsWith('http')) return v;
   if (v.startsWith('//')) return 'https:' + v;
@@ -392,14 +404,14 @@ function pickHtmlFieldPre(html: string, f: GuardField, base: string): string {
 /** 详情字段（json 模式） */
 function postProcessJson(body: string, f: GuardField): string {
   if (!f || !f.sel || f.sel.length === 0) return '';
-  let root: Object | null = null;
-  try {
-    root = JSON.parse(body) as Object;
-  } catch (_e) {
-    return '';
-  }
-  // 复用 parseJsonList 的取值能力：构造单条目
-  const single = parseJsonList('[' + JSON.stringify(root) + ']', '', f, emptyField(), emptyField(), emptyField());
+  let rootObj: Object | null = null;
+  try { rootObj = JSON.parse(body) as Object; } catch (_e) { return ''; }
+  return postProcessJsonOnce('[' + JSON.stringify(rootObj) + ']', f);
+}
+
+function postProcessJsonOnce(oneItemJson: string, f: GuardField): string {
+  if (!f || !f.sel || f.sel.length === 0 || oneItemJson.length === 0) return '';
+  const single = parseJsonList(oneItemJson, '', f, emptyField(), emptyField(), emptyField());
   return single.length > 0 ? single[0].id : '';
 }
 
