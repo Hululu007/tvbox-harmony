@@ -1745,6 +1745,8 @@ struct SettingsPage {
         const t0: number = Date.now();
         SourceStage.set(key, '排队…');
         let videoCount: number = 0;
+        let timedOut: boolean = false;
+        let homeP: Promise<HomeResult> | null = null;
         try {
           // 单源硬超时：底层 HttpUtil 单次 20s×2 重试 + homeVideoContent 串行，
           // 12 个 worker 被卡死源占满时 Promise.all 永不返回、statusBusy 永真。
@@ -1759,14 +1761,16 @@ struct SettingsPage {
           const timeoutP: Promise<HomeResult> = new Promise<HomeResult>(
             (_resolve: (v: HomeResult) => void, reject: (e: Object) => void): void => {
               timerId = setTimeout((): void => {
+                timedOut = true;
                 reject(new Error('检测超时(' + TIMEOUT_MS / 1000 + 's)'));
               }, TIMEOUT_MS);
             });
+          homeP = SourceViewModel.getHomeContent(key);
+          // 超时后底层仍在跑：挂 catch 防止 unhandled rejection，等它 settle 后再释放上下文
+          homeP.then((): void => {}, (): void => {});
           let home: HomeResult | null = null;
           try {
-            home = await Promise.race<HomeResult>([
-              SourceViewModel.getHomeContent(key), timeoutP
-            ]);
+            home = await Promise.race<HomeResult>([homeP, timeoutP]);
             videoCount = home && home.list ? home.list.videoList.length : 0;
           } finally {
             if (timerId >= 0) { clearTimeout(timerId); }
@@ -1813,8 +1817,13 @@ struct SettingsPage {
         SourceStage.clear(key);
         this.refreshOneStatus(key, hasOk);
         // 释放该源的 JS/QuickJS 上下文：151 个源各持有一个 VM 会导致内存暴涨、界面卡死。
-        // spider 缓存会在下次访问时按需重建，不影响功能。
-        try { getApiConfig().clearSpider(key); } catch (_ce) {}
+        // 超时的源底层请求仍在跑，必须等它 settle 再释放，否则 native 上下文可能被提前销毁。
+        const releaseSpider = (): void => { try { getApiConfig().clearSpider(key); } catch (_ce) {} };
+        if (timedOut && homeP !== null) {
+          homeP.then(releaseSpider, releaseSpider);
+        } else {
+          releaseSpider();
+        }
       }
     };
     // 每个 worker 包一层：任何未预期异常都记录为失败并吞掉，
