@@ -253,7 +253,7 @@ struct SearchPage {
         if (this.searchResults.length === 0 && this.errorMsg.length === 0) {
           this.errorMsg = '未找到相关内容';
         }
-      });
+      }, (): boolean => gen !== this.searchGen);
   }
 
   /** 过滤后的结果必须是 @State：普通私有字段变化不会触发 Grid 重绘，

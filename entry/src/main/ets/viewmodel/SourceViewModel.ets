@@ -254,7 +254,8 @@ export class SourceViewModel {
     keyword: string,
     timeoutMs: number,
     onEach: (key: string, xml: AbsXml, err: string) => void,
-    onDone: () => void
+    onDone: () => void,
+    shouldCancel?: () => boolean
   ): void {
     let remaining: number = sourceKeys.length;
     if (remaining === 0) { onDone(); return; }
@@ -270,11 +271,13 @@ export class SourceViewModel {
     };
     const worker = async (): Promise<void> => {
       while (true) {
+        if (shouldCancel !== undefined && shouldCancel()) break; // 退页后不再发起新源请求
         const i: number = cursor++;
         if (i >= sourceKeys.length) break;
         const key: string = sourceKeys[i];
         try {
           const xml: AbsXml = await SourceViewModel.searchWithTimeout(key, keyword, timeoutMs);
+          if (shouldCancel !== undefined && shouldCancel()) { config.clearSpider(key); break; }
           try { onEach(key, xml, ''); } catch (_e) {}
         } catch (e) {
           try { onEach(key, emptyAbsXml(), formatError(e as Object)); } catch (_e) {}

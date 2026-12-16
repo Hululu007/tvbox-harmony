@@ -323,7 +323,7 @@ struct DetailPage {
           this.hasError = true;
           this.errorMsg = '未搜索到「' + keyword + '」的可播放资源';
         }
-      });
+      }, (): boolean => gen !== this.aggregateGen);
   }
 
   goSearchResult(item: VodItem) {
