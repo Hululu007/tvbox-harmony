@@ -161,7 +161,7 @@ export class SourceViewModel {
     return result;
   }
 
-  static async getDetailContent(sourceKey: string, ids: string[]): Promise<VodInfo | null> {
+  static async getDetailContent(sourceKey: string, ids: string[], timeoutMs: number = 12000): Promise<VodInfo | null> {
     const config = getApiConfig();
     const spider = config.getSpider(sourceKey);
     const bean = config.getSource(sourceKey);
@@ -169,8 +169,23 @@ export class SourceViewModel {
 
     const t0: number = Date.now();
     let content: string = '';
+    let detailTimer: number = -1;
     try {
-      content = await spider.detailContent(ids);
+      // 详情请求必须有上限：JVM 源的同步 OkHttp 调用在部分失效站点会长时间不返回，
+      // 之前没有超时会一直停在详情页白屏 LoadingIndicator。
+      spider.requestTimeoutMs = timeoutMs;
+      spider.requestRetries = 0;
+      const timeoutPromise: Promise<string> = new Promise<string>((_resolve, reject): void => {
+        detailTimer = setTimeout((): void => { reject(new Error('详情加载超时')); }, timeoutMs);
+      });
+      try {
+        content = await Promise.race([spider.detailContent(ids), timeoutPromise]);
+      } finally {
+        if (detailTimer !== -1) {
+          clearTimeout(detailTimer);
+          detailTimer = -1;
+        }
+      }
     } catch (e) {
       recordFail(sourceKey, 'detail', formatError(e), t0, 0);
       throw new Error(formatError(e));

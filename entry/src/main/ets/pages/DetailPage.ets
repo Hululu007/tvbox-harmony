@@ -54,7 +54,8 @@ struct DetailPage {
   @State breakpoint: Breakpoint = BP_SM;
   @StorageProp('isDarkMode') isDark: boolean = true;
   @State bottomInset: number = 0;
-  @State topInset: number = 0;
+  // 默认先留出状态栏高度，避免异步取 avoidArea 之前标题压到时钟/状态栏
+  @State topInset: number = 38;
   @State leftInset: number = 0;
   @State rightInset: number = 0;
   /** 剧集 LazyForEach 数据源；状态变化时必须 setData */
@@ -191,8 +192,15 @@ struct DetailPage {
 
   private async initAdaptation() {
     const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    // 先把顶部状态栏高度同步式拿到（window.getWindowAvoidArea 同步 API），再取其余三边
+    try {
+      const win: window.Window = await window.getLastWindow(ctx);
+      const th: number = getTopSafeAreaSync(win);
+      if (th > 0) this.topInset = th;
+    } catch (_eTop) {}
+    const topVp: number = await getTopSafeAreaVp(ctx);
+    if (topVp > 0) this.topInset = topVp;
     this.bottomInset = await getBottomSafeAreaVp(ctx) + DS.cornerInset(this.breakpoint);
-    this.topInset = await getTopSafeAreaVp(ctx);
     this.leftInset = await getLeftSafeAreaVp(ctx) + DS.cornerInset(this.breakpoint);
     this.rightInset = await getRightSafeAreaVp(ctx) + DS.cornerInset(this.breakpoint);
     this.displayListener = (_id: number): void => {
@@ -253,8 +261,17 @@ struct DetailPage {
         }
       }
     } catch (e) {
-      this.hasError = true;
-      this.errorMsg = formatError(e);
+      // 详情源失效/超时：按片名自动聚合搜索找其他可播放源（与详情为空时一致），
+      // 不再停在白屏 LoadingIndicator 或死路错误页。
+      const kw: string = this.getSearchKeyword();
+      if (kw.length > 0) {
+        this.hasError = false;
+        this.errorMsg = '';
+        await this.startAggregateSearch();
+      } else {
+        this.hasError = true;
+        this.errorMsg = formatError(e);
+      }
     } finally {
       this.loading = false;
     }
