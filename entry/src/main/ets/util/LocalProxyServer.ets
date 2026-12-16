@@ -265,6 +265,15 @@ export class LocalProxyServer {
           catch (_) { params[p.slice(0, eq)] = p.slice(eq + 1); }
         }
       }
+      // catvod Proxy.a() 启动探测：GET /proxy?do=ck 期待响应体 "ok"。
+      // 必须在进 JVM 前直接返回，否则此时 siteJars 还没有匹配项，会回 502 导致端口探测失败（-1）。
+      if ((params['do'] ?? '') === 'ck') {
+        const probeBody: string = 'ok';
+        await this.sendText(conn,
+          httpHeader(200, 'text/plain; charset=utf-8', probeBody.length, '', '') + probeBody);
+        try { conn.close(); } catch (_) {}
+        return;
+      }
       // 解析播放器请求头里的 Range（DASH 分片必须转发，否则 B站返回整个 52MB 文件导致失败）
       let reqRange: string = '';
       for (const line of raw.split('\r\n')) {
@@ -281,8 +290,11 @@ export class LocalProxyServer {
       }
       // 分片转发：m3u8 里每段/init 指向 /proxy?url=<encoded>&ct=<mime>[&r=<start>-<end>]，
       // 带 B站 Referer/UA/Cookie 请求真实 m4s 分片（AVPlayer 自己请求会 403）
+      // 注意：源代理请求也可能带 url= 参数（如 Hxq: /proxy?do=hxq&type=hls&url=<base64>），
+      // 有 do= 时必须进 JVM 的 Proxy.proxy，不能被当作分片直连转发。
       const segUrl: string = params['url'] ?? '';
-      if (segUrl.length > 0) {
+      const doParam: string = params['do'] ?? '';
+      if (segUrl.length > 0 && doParam.length === 0) {
         let rng: string = reqRange;
         const pinned: string = params['r'] ?? '';
         const whole: boolean = pinned.length > 0;

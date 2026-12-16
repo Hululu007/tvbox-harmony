@@ -184,15 +184,17 @@ public class SpiderRunner {
                 proxyMethod = findProxyMethod(cl, "com.github.catvod.spider.ProxyOrigin");
                 if (proxyMethod == null) proxyMethod = findProxyMethod(cl, "com.github.catvod.spider.Proxy");
             }
-            // 2) 系统 classpath
-            if (proxyMethod == null) proxyMethod = findProxyMethod(ClassLoader.getSystemClassLoader(), "com.github.catvod.spider.ProxyOrigin");
-            // 3) 遍历所有已加载 jar，找任一 ProxyOrigin（对齐 TVBox proxyInvoke 遍历 proxyMethods）
+            // 2) 遍历所有已加载 jar：新版 spider.jar 的代理入口类叫 Proxy（旧版叫 ProxyOrigin）
             if (proxyMethod == null) {
                 for (ClassLoader cl : JAR_LOADERS.values()) {
                     proxyMethod = findProxyMethod(cl, "com.github.catvod.spider.ProxyOrigin");
+                    if (proxyMethod == null) proxyMethod = findProxyMethod(cl, "com.github.catvod.spider.Proxy");
                     if (proxyMethod != null) break;
                 }
             }
+            // 3) 系统 classpath 兜底
+            if (proxyMethod == null) proxyMethod = findProxyMethod(ClassLoader.getSystemClassLoader(), "com.github.catvod.spider.ProxyOrigin");
+            if (proxyMethod == null) proxyMethod = findProxyMethod(ClassLoader.getSystemClassLoader(), "com.github.catvod.spider.Proxy");
             if (proxyMethod == null) return "{\"ok\":false,\"error\":\"no proxy method in any jar\"}";
             Object[] rs = (Object[]) proxyMethod.invoke(null, (Object) map);
             if (rs == null || rs.length < 3) return "{\"ok\":false,\"error\":\"empty proxy result\"}";

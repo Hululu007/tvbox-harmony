@@ -15,8 +15,16 @@ const LOCAL_PROXY_BASE: string = 'http://127.0.0.1:9978/proxy?do=';
  * siteKey 用于让代理服务找到该源对应的 jar（对齐 TVBox attachProxySiteKey）。
  */
 export function toLocalProxyUrl(url: string, siteKey: string): string {
-  if (!isProxyUrl(url)) return url;
-  let out: string = 'http://127.0.0.1:9979/proxy?' + url.substring(PROXY_PREFIX.length);
+  let out: string = '';
+  if (isProxyUrl(url)) {
+    out = 'http://127.0.0.1:9979/proxy?' + url.substring(PROXY_PREFIX.length);
+  } else {
+    // catvod jar 的 Proxy.getUrl() 会返回 http://127.0.0.1:<它探测到的端口>/proxy?...。
+    // 如果 jar 探测失败，端口会是 -1；也可能端口不是我们监听的 9979。统一规范化。
+    const m: RegExpExecArray | null = /^http:\/\/127\.0\.0\.1:[-0-9]+\/proxy\?/i.exec(url);
+    if (m === null) return url;
+    out = 'http://127.0.0.1:9979/proxy?' + url.substring(m[0].length);
+  }
   if (siteKey.length > 0 && out.indexOf('siteKey=') < 0) {
     out += '&siteKey=' + encodeURIComponent(siteKey);
   }
@@ -26,6 +34,10 @@ export function toLocalProxyUrl(url: string, siteKey: string): string {
     // 注意：AVPlayer 用 URL 里的 ".mpd" 子串判协议（MediaDemuxer: current play type: dash），
     // 所以 query 里的 type=mpd 也必须换掉（BiliYs 的 proxy 只认 bvid/aid/cid/qn/media，不读 type）
     out = out.replace('127.0.0.1:9979/proxy?', '127.0.0.1:9979/proxy.m3u8?').replace('type=mpd', 'type=hls') + '&hls=main';
+  } else if (out.indexOf('type=hls') >= 0 && out.indexOf('/proxy?') >= 0) {
+    // 韩圈等 jar 直接把 type=hls 传给本地代理：AVPlayer 需要路径里的 .m3u8 才会走 HLS 解复用器
+    // （否则报 CONTAINER_ERR-unsupport container format type）
+    out = out.replace('127.0.0.1:9979/proxy?', '127.0.0.1:9979/proxy.m3u8?');
   }
   return out;
 }
