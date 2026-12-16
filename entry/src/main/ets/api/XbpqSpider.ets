@@ -4,7 +4,7 @@
  */
 import { Spider } from './Spider';
 import { SourceBean } from '../model/SourceBean';
-import { httpGet, isPublicHttpUrl } from '../utils/HttpUtil';
+import { isPublicHttpUrl } from '../utils/HttpUtil';
 import { recordFail, recordOk } from './ParseDiagnostic';
 import {
   XbpqCategory, XbpqVideo,
@@ -59,7 +59,7 @@ export class XbpqSpider extends Spider {
     let raw: string = bean.ext.trim();
     try {
       if (!raw.startsWith('{')) {
-        raw = await httpGet(raw);
+        raw = await this.req(raw);
       }
       if (raw.length === 0 || raw.startsWith('<')) return false;
       const obj = JSON.parse(raw) as Record<string, string>;
@@ -92,7 +92,7 @@ export class XbpqSpider extends Spider {
     }
     url = xbpqFill(url, ctx);
     try {
-      const html = await httpGet(url);
+      const html = await this.req(url);
       const vids: XbpqVideo[] = xbpqParseList(html, rule);
       recordOk(this.siteKey, 'home', t0);
       return xbpqHomeJson(this.cats, vids);
@@ -116,7 +116,7 @@ export class XbpqSpider extends Spider {
     if (semi > 0) tpl = tpl.substring(0, semi);
     const url = xbpqFill(tpl, ctx);
     try {
-      const html = await httpGet(url);
+      const html = await this.req(url);
       const vids = xbpqParseList(html, this.rule);
       recordOk(this.siteKey, 'category', t0);
       return xbpqListJson(vids, pg);
@@ -142,7 +142,7 @@ export class XbpqSpider extends Spider {
     // 先按 GET，失败时记录错误供诊断面板查看。
     const url = xbpqFill(tpl, ctx);
     try {
-      const html = await httpGet(url);
+      const html = await this.req(url);
       const vids = xbpqParseList(html, this.rule);
       recordOk(this.siteKey, 'search', t0);
       return xbpqListJson(vids, page);
@@ -162,7 +162,7 @@ export class XbpqSpider extends Spider {
         console.error('[XbpqSpider] 详情页地址非法或指向内网: ' + ids[0]);
         return '{"list":[]}';
       }
-      const html = await httpGet(ids[0]);
+      const html = await this.req(ids[0]);
       // 播放链接规则：先按 播放链接 / 链接 在详情 HTML 里抽取
       const expr = this.rv(this.rule, ['播放链接', '播放数组', '链接']);
       const raw = expr.length > 0 ? xbpqApply(html, expr) : '';

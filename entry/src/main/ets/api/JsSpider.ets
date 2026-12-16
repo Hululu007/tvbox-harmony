@@ -20,7 +20,6 @@
  */
 import { PlayInfo } from '../model/Movie';
 import { SourceBean } from '../model/SourceBean';
-import { httpGet } from '../utils/HttpUtil';
 import { VideoParseRulerManager, SniffResult, checkVideoFormat } from '../util/VideoParseRuler';
 import { isVipUrl } from '../util/DefaultConfig';
 import { getApiConfig } from './ApiConfig';
@@ -133,7 +132,7 @@ export class JsSpider extends Spider {
     let engineCode: string = engineCache.get(this.siteApi) ?? '';
     if (engineCode.length === 0) {
       try {
-        const downloadedEngine: string = await httpGet(this.siteApi);
+        const downloadedEngine: string = await this.req(this.siteApi);
         engineCode = validateJsContent(downloadedEngine, this.siteApi);
         if (engineCode.length > 0) putEngineCache(this.siteApi, engineCode);
       } catch (e) {
@@ -158,7 +157,7 @@ export class JsSpider extends Spider {
       siteCode = engineCache.get(extUrl) ?? '';
       if (siteCode.length === 0) {
         try {
-          const downloaded: string = await httpGet(extUrl);
+          const downloaded: string = await this.req(extUrl);
           siteCode = validateJsContent(downloaded, extUrl);
           if (siteCode.length > 0) putEngineCache(extUrl, siteCode);
         } catch (e) {
@@ -213,7 +212,7 @@ export class JsSpider extends Spider {
     let code: string = this.preloadedCode;
     if (code.length === 0) {
       try {
-        const downloaded: string = await httpGet(this.siteApi);
+        const downloaded: string = await this.req(this.siteApi);
         code = validateJsContent(downloaded, this.siteApi);
       } catch (e) {
         console.error('[JsSpider] 拉取脚本失败: ' + String(e));

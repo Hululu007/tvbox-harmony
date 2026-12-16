@@ -11,7 +11,6 @@
  */
 import { SourceBean } from '../model/SourceBean';
 import { PlayInfo } from '../model/Movie';
-import { httpGet } from '../utils/HttpUtil';
 import { Spider } from './Spider';
 
 export class T2Spider extends Spider {
@@ -26,7 +25,7 @@ export class T2Spider extends Spider {
     if (url.length === 0) {
       return await super.detailContent(ids);
     }
-    return await httpGet(url);
+    return await this.req(url);
   }
 
   /** 播放：id 为相对地址且 ext 可用时，先补全为绝对地址再走父类解析链 */

@@ -9,7 +9,7 @@
 import { Spider } from './Spider';
 import { SourceBean } from '../model/SourceBean';
 import { PlayInfo } from '../model/Movie';
-import { httpGet, formatError } from '../utils/HttpUtil';
+import { formatError } from '../utils/HttpUtil';
 import {
   GuardRule, GuardField, GuardVideo, GuardCategory, GuardListRule, GuardPlayRule,
   emptyField, pickField, parseCssList, parseCssCategories, parseJsonList,
@@ -198,7 +198,7 @@ export class GuardRuleSpider extends Spider {
     for (const c of candidates) {
       try {
         const url = fillUrl(this.rule.home.url, c, '', 1, '');
-        const body = await httpGet(url, this.headers());
+        const body = await this.req(url, this.headers());
         if (body && body.length > 100) {
           resolvedBase.set(id, c);
           this.baseUrl = c;
@@ -214,7 +214,7 @@ export class GuardRuleSpider extends Spider {
   }
 
   private async fetch(url: string): Promise<string> {
-    return await httpGet(url, this.headers());
+    return await this.req(url, this.headers());
   }
 
   /** css/json 两种模式的列表解析 */

@@ -11,7 +11,6 @@
  */
 import { PlayInfo } from '../model/Movie';
 import { SourceBean } from '../model/SourceBean';
-import { httpGet } from '../utils/HttpUtil';
 import { VideoParseRulerManager, SniffResult, checkVideoFormat } from '../util/VideoParseRuler';
 import { isVipUrl } from '../util/DefaultConfig';
 import { getApiConfig } from './ApiConfig';
@@ -59,12 +58,12 @@ export class T4Spider extends Spider {
   }
 
   async homeContent(filter: boolean): Promise<string> {
-    return await httpGet(this.t4Url(''));
+    return await this.req(this.t4Url(''));
   }
 
   async homeVideoContent(): Promise<string> {
     // 首页请求已返回 list(推荐)，直接复用
-    return await httpGet(this.t4Url(''));
+    return await this.req(this.t4Url(''));
   }
 
   async categoryContent(tid: string, pg: number, extend: Map<string, string>): Promise<string> {
@@ -72,13 +71,13 @@ export class T4Spider extends Spider {
     extend.forEach((v: string, k: string) => {
       query += '&' + k + '=' + encodeURIComponent(v);
     });
-    return await httpGet(this.t4Url(query));
+    return await this.req(this.t4Url(query));
   }
 
   async detailContent(ids: string[]): Promise<string> {
     const id: string = ids.length > 0 ? ids[0] : '';
     const query: string = 'ac=detail&ids=' + encodeURIComponent(id);
-    return await httpGet(this.t4Url(query));
+    return await this.req(this.t4Url(query));
   }
 
   async searchContent(key: string, quick: boolean, pg?: number): Promise<string> {
@@ -87,7 +86,7 @@ export class T4Spider extends Spider {
     if (quick) {
       query += '&quick=1';
     }
-    return await httpGet(this.t4Url(query));
+    return await this.req(this.t4Url(query));
   }
 
   async playerContent(flag: string, id: string): Promise<PlayInfo | null> {
@@ -96,7 +95,7 @@ export class T4Spider extends Spider {
     let backendErr: string = '';
     try {
       const query: string = 'play=' + encodeURIComponent(id) + '&flag=' + encodeURIComponent(flag);
-      backendJson = await httpGet(this.t4Url(query));
+      backendJson = await this.req(this.t4Url(query));
     } catch (be) {
       backendErr = (be as Error).message;
     }

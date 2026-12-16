@@ -16,12 +16,14 @@ import { recordOk, recordFail } from '../api/ParseDiagnostic';
 
 export class SourceViewModel {
 
-  static async getHomeContent(sourceKey: string): Promise<HomeResult> {
+  static async getHomeContent(sourceKey: string, timeoutMs?: number, retries?: number): Promise<HomeResult> {
     await syncPanCredentialsToJvm();
     const config = getApiConfig();
     const spider = config.getSpider(sourceKey);
     const bean = config.getSource(sourceKey);
     if (!bean) throw new Error('源不存在');
+    spider.requestTimeoutMs = timeoutMs ?? 0;
+    spider.requestRetries = retries ?? 0;
 
     const t0: number = Date.now();
     let content: string = '';
@@ -115,13 +117,17 @@ export class SourceViewModel {
     sourceKey: string,
     tid: string,
     page: number,
-    extend: Map<string, string>
+    extend: Map<string, string>,
+    timeoutMs?: number,
+    retries?: number
   ): Promise<AbsXml> {
     await syncPanCredentialsToJvm();
     const config = getApiConfig();
     const spider = config.getSpider(sourceKey);
     const bean = config.getSource(sourceKey);
     if (!bean) throw new Error('源不存在');
+    spider.requestTimeoutMs = timeoutMs ?? 0;
+    spider.requestRetries = retries ?? 0;
 
     const t0: number = Date.now();
     // 对齐 TVBox：categoryContent(tid, pg, true, sortData.filterSelect)，
@@ -193,12 +199,16 @@ export class SourceViewModel {
     sourceKey: string,
     keyword: string,
     quick: boolean,
-    page?: number
+    page?: number,
+    timeoutMs?: number,
+    retries?: number
   ): Promise<AbsXml> {
     const config = getApiConfig();
     const spider = config.getSpider(sourceKey);
     const bean = config.getSource(sourceKey);
     if (!bean) throw new Error('源不存在');
+    spider.requestTimeoutMs = timeoutMs ?? 0;
+    spider.requestRetries = retries ?? 0;
 
     const t0: number = Date.now();
     let content: string = '';
@@ -301,7 +311,9 @@ export class SourceViewModel {
         resolve(emptyAbsXml());
       }, timeoutMs);
 
-      SourceViewModel.searchContent(sourceKey, keyword, false)
+      // 搜索场景：底层请求短超时且不重试，避免超时后仍在后台跑满 20s×3
+      SourceViewModel.searchContent(sourceKey, keyword, false, undefined,
+        Math.max(3000, timeoutMs - 1000), 0)
         .then((result: AbsXml) => {
           clearTimeout(timer);
           resolve(result);

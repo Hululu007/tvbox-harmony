@@ -1773,7 +1773,7 @@ struct SettingsPage {
                 reject(new Error('检测超时(' + TIMEOUT_MS / 1000 + 's)'));
               }, TIMEOUT_MS);
             });
-          homeP = SourceViewModel.getHomeContent(key);
+          homeP = SourceViewModel.getHomeContent(key, 10000, 0);
           // 超时后底层仍在跑：挂 catch 防止 unhandled rejection，等它 settle 后再释放上下文
           homeP.then((): void => {}, (): void => {});
           let home: HomeResult | null = null;
@@ -1789,7 +1789,7 @@ struct SettingsPage {
               home.sort.sortList.length > 0) {
             try {
               const first: SortData = home.sort.sortList[0];
-              const cat = await SourceViewModel.getCategoryContent(key, first.id, 1, new Map<string, string>());
+              const cat = await SourceViewModel.getCategoryContent(key, first.id, 1, new Map<string, string>(), 10000, 0);
               videoCount = cat.videoList.length;
             } catch (_ce) {
               // 分类也失败：保持 videoCount=0

@@ -15,11 +15,22 @@ export class Spider {
   siteKey: string = '';
   siteApi: string = '';
   sourceBean: SourceBean | null = null;
+  // 由调用方按场景设置的请求策略：0 表示沿用 HttpUtil 默认(20s×3)
+  requestTimeoutMs: number = 0;
+  requestRetries: number = 0;
 
   init(bean: SourceBean): void {
     this.siteKey = bean.key;
     this.siteApi = bean.api;
     this.sourceBean = bean;
+  }
+
+  /** 按当前调用场景(检测/搜索可设短超时且不重试)发起 GET */
+  protected async req(url: string, headers?: Map<string, string>): Promise<string> {
+    if (this.requestTimeoutMs > 0) {
+      return await httpGet(url, headers, this.requestTimeoutMs, this.requestRetries);
+    }
+    return await httpGet(url, headers);
   }
 
   /** Check if this source api is a usable HTTP URL (not a JAR/csp_ source) */
@@ -50,7 +61,7 @@ export class Spider {
       return this.emptyHomeJson();
     }
     const api = this.cmsBase() + '?ac=list';
-    return await httpGet(api);
+    return await this.req(api);
   }
 
   /** 首页推荐视频 */
@@ -62,10 +73,10 @@ export class Spider {
     // 需用 ac=detail 拉取带封面的最新视频列表作为首页推荐。
     if (this.sourceBean && this.sourceBean.type === 0) {
       const xmlUrl = this.cmsBase() + '?ac=videolist';
-      return await httpGet(xmlUrl);
+      return await this.req(xmlUrl);
     }
     const url = this.cmsBase() + '?ac=detail';
-    return await httpGet(url);
+    return await this.req(url);
   }
 
   /** 分类内容 */
@@ -90,10 +101,10 @@ export class Spider {
       return u;
     };
     // 优先使用标准 CMS 参数 t=；若返回空列表则回退 tid=（兼容部分不规范源）
-    const primary: string = await httpGet(buildUrl('t'));
+    const primary: string = await this.req(buildUrl('t'));
     if (this.categoryHasList(primary)) return primary;
     try {
-      const fallback: string = await httpGet(buildUrl('tid'));
+      const fallback: string = await this.req(buildUrl('tid'));
       if (this.categoryHasList(fallback)) return fallback;
     } catch (_e) {}
     return primary;
@@ -130,7 +141,7 @@ export class Spider {
     } else {
       url = `${this.cmsBase()}?ac=detail&ids=${id}`;
     }
-    return await httpGet(url);
+    return await this.req(url);
   }
 
   /** 搜索 */
@@ -146,7 +157,7 @@ export class Spider {
     } else {
       url = `${this.cmsBase()}?ac=detail&wd=${wd}&pg=${page}`;
     }
-    return await httpGet(url);
+    return await this.req(url);
   }
 
   /** 播放信息 */
