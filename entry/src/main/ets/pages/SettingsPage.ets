@@ -104,6 +104,8 @@ struct SettingsPage {
   @State statusBusy: boolean = false;
   @State statusOnlyFail: boolean = false;
   @State statusOnlySuccess: boolean = false;
+  /** 检测状态列表节流刷新定时器：LazyForEach 增量 update 在真机不刷新行，改为节流 setData */
+  private statusRefreshTimer: number = -1;
   @State statusDone: number = 0;
   @State statusOk: number = 0;
   @State statusFail: number = 0;
@@ -236,6 +238,7 @@ struct SettingsPage {
     // 避免后台继续 12 路请求 + 对已销毁页面写 @State。
     this.scanGeneration++;
     if (this.scanTimerId >= 0) { clearTimeout(this.scanTimerId); this.scanTimerId = -1; }
+    if (this.statusRefreshTimer >= 0) { clearTimeout(this.statusRefreshTimer); this.statusRefreshTimer = -1; }
     SourceStage.setListener(null);
     this.stopLanConfig();
     if (this.kbWin && this.kbCb) {
@@ -1371,10 +1374,26 @@ struct SettingsPage {
 
   /** 共 X / 已检测 X / 成功 X / 失败 X，只显示一份 */
   private statusSummaryText(): string {
-    const total: number = this.statusTotal > 0 ? this.statusTotal : this.sourceList.length;
+    const total: number = this.statusTotal > 0 ? this.statusTotal : getApiConfig().getSourceKeys().length;
     if (this.statusDone === 0) return '共 ' + total + ' 个源，尚未检测';
     return '共 ' + total + ' 个源，已检测 ' + this.statusDone +
       ' 个，成功 ' + this.statusOk + ' 个，失败 ' + this.statusFail + ' 个';
+  }
+
+  private refreshStatusListNow(): void {
+    if (this.statusRefreshTimer >= 0) {
+      clearTimeout(this.statusRefreshTimer);
+      this.statusRefreshTimer = -1;
+    }
+    this.statusDS.setData(this.statusItems.slice());
+  }
+
+  private scheduleStatusListRefresh(): void {
+    if (this.statusRefreshTimer >= 0) return;
+    this.statusRefreshTimer = setTimeout((): void => {
+      this.statusRefreshTimer = -1;
+      this.statusDS.setData(this.statusItems.slice());
+    }, 120);
   }
 
   /** 对所有源跑 homeContent，结果写入 ParseDiagnostic（失败原因也会记录） */
@@ -1420,10 +1439,11 @@ struct SettingsPage {
     const idx: number = this.statusItems.findIndex((it: SourceStatusItem): boolean => it.key === key);
     if (idx >= 0) {
       this.statusItems[idx] = item;
-      this.statusDS.update(idx, item); // 只刷这一行，不再复制整个数组
-    } else if (!this.statusOnlyFail && !this.statusOnlySuccess) {
+      this.scheduleStatusListRefresh();
+    } else {
+      // 过滤视图（仅看成功/仅看失败）下，新进入该集合的行也必须补进列表
       this.statusItems.push(item);
-      this.statusDS.setData(this.statusItems.slice());
+      this.scheduleStatusListRefresh();
     }
   }
 
@@ -1438,7 +1458,7 @@ struct SettingsPage {
       kind: old.kind, message: old.message, costMs: old.costMs, stage: stage
     };
     this.statusItems[idx] = item;
-    this.statusDS.update(idx, item);
+    this.scheduleStatusListRefresh();
   }
 
   /** 并发扫描：8 个 worker 共享游标，每完成一个立即刷新该行 */
@@ -1712,6 +1732,7 @@ struct SettingsPage {
     // 没有 DexClassLoader 时的降级方案。现在内嵌 JVM 优先跑真正的 Java spider，
     // 跑不了的加壳源 JVM 返回空→判空源隐藏，不再耗几十秒生成规则。
     this.statusStage = '正在检测源';
+    this.refreshSourceStatus();
     await this.scanKeys(keys, false);
   }
 
@@ -1883,6 +1904,7 @@ struct SettingsPage {
       }
       // 立即刷新列表：首页/设置页用过滤后的源，不再等用户手动切换
       this.sourceList = cfg.getSources();
+      this.refreshStatusListNow();
       this.statusStage = '检测完成';
       const hiddenN: number = hiddenKeys.length;
       // 用模态对话框停留展示结果，避免 toast 一闪而过用户不知道什么情况
@@ -2046,7 +2068,10 @@ struct SettingsPage {
               })
             }, (obj: Object): string => {
               const item: SourceStatusItem = obj as SourceStatusItem;
-              return item.key;
+              // LazyForEach 对 key 不变的数据项会复用原组件（不重跑 itemGenerator）；
+              // 把会变化的展示字段并入 key，状态/阶段变化时只重建该行。
+              return item.key + '|' + item.status + '|' + item.stage + '|' +
+                item.kind + '|' + item.costMs + '|' + item.message;
             })
           }
           .width('100%')
