@@ -10,7 +10,6 @@
  */
 import jvm from 'libjvm_napi.so';
 import { common } from '@kit.AbilityKit';
-import { fileIo } from '@kit.CoreFileKit';
 import { syncPanCredentialsToJvm } from '../utils/PanCredentialBridge';
 import { getLocalProxyServer } from '../util/LocalProxyServer';
 
@@ -54,11 +53,6 @@ export function bootJvmAsync(ctx: common.UIAbilityContext, delayMs: number = 150
         host + '/lib/asm-tree-9.5.jar:' + host + '/lib/asm-util-9.5.jar:' +
         host + '/lib/asm-analysis-9.5.jar';
       const classPath: string = host + ':' + jars;
-      // 把 ArkTS 侧真实的 nativeLibraryDir 写给 JVM：Amns 的 so 必须从这个
-      // namespace 允许的目录加载（filesDir 里的 dlopen 会被 Harmony 拒绝）。
-      try {
-        fileIo.writeTextSync(ctx.filesDir + '/native_lib_dir.txt', ctx.nativeLibraryDir);
-      } catch (_e) {}
       // 真机安装受限于 profile 无 ACL，ALLOW_WRITABLE_CODE_MEMORY 无法授予；
       // 使用 -Xint 纯解释模式绕开 JIT 可写代码内存需求，避免安装/启动失败。
       const r: string = jvm.jreStart(resfile + '/jre', resfile + '/jre', classPath,
