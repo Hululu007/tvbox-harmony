@@ -30,6 +30,7 @@
 #include <mutex>
 #include <vector>
 #include <map>
+#include <cstdlib>
 
 // JNI_CreateJavaVM 崩溃防护：native SIGSEGV 会直接闪退，用 sigsetjmp 兜住写错误。
 // 注意：siglongjmp 跨 JNI 不保证安全，但至少能拿到"崩在 JVM 启动"的信息而非白屏闪退。
@@ -647,6 +648,28 @@ static std::string jvmAsyncInvoke(JNIEnv *je, int kind, const std::string *args)
         je->DeleteLocalRef(a3); je->DeleteLocalRef(a4); je->DeleteLocalRef(a5);
         if (a6 != nullptr) je->DeleteLocalRef(a6);
         if (res != nullptr) je->DeleteLocalRef(res);
+    } else if (kind == 3) {
+        // guardWarmup(jarPath, waitMs)：从 native 线程执行，避免主线程最长等 15s
+        jmethodID mid = cachedMethod("guardWarmup", "(Ljava/lang/String;J)Ljava/lang/String;");
+        if (mid == nullptr) { je->ExceptionClear(); if (localClass) je->DeleteLocalRef(runner); return err("GetStaticMethodID guardWarmup failed"); }
+        jstring jJar = stdToJstring(je, args[0]);
+        jlong waitMs = (jlong)strtoll(args[1].c_str(), nullptr, 10);
+        jstring res = static_cast<jstring>(je->CallStaticObjectMethod(runner, mid, jJar, waitMs));
+        if (je->ExceptionCheck()) { je->ExceptionDescribe(); je->ExceptionClear(); out = err("SpiderRunner.guardWarmup threw exception"); }
+        else { out = res != nullptr ? jstringToStd(je, res) : "null"; }
+        je->DeleteLocalRef(jJar);
+        if (res != nullptr) je->DeleteLocalRef(res);
+    } else if (kind == 4) {
+        // callProxy(jarPath, paramsJson)：代理/HLS 请求不再阻塞 ArkTS 事件循环
+        jmethodID mid = cachedMethod("callProxy", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
+        if (mid == nullptr) { je->ExceptionClear(); if (localClass) je->DeleteLocalRef(runner); return err("GetStaticMethodID callProxy failed"); }
+        jstring jJar = stdToJstring(je, args[0]);
+        jstring jParams = stdToJstring(je, args[1]);
+        jstring res = static_cast<jstring>(je->CallStaticObjectMethod(runner, mid, jJar, jParams));
+        if (je->ExceptionCheck()) { je->ExceptionDescribe(); je->ExceptionClear(); out = err("SpiderRunner.callProxy threw exception"); }
+        else { out = res != nullptr ? jstringToStd(je, res) : "null"; }
+        je->DeleteLocalRef(jJar); je->DeleteLocalRef(jParams);
+        if (res != nullptr) je->DeleteLocalRef(res);
     } else {
         jmethodID mid = cachedMethod("convert", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
         if (mid == nullptr) { je->ExceptionClear(); if (localClass) je->DeleteLocalRef(runner); return err("GetStaticMethodID convert failed"); }
@@ -724,6 +747,8 @@ static napi_value jvmAsyncStart(napi_env env, napi_callback_info info, int kind,
 napi_value CallAsync(napi_env env, napi_callback_info info) { return jvmAsyncStart(env, info, 0, 6); }
 napi_value CallJarAsync(napi_env env, napi_callback_info info) { return jvmAsyncStart(env, info, 1, 7); }
 napi_value ConvertAsync(napi_env env, napi_callback_info info) { return jvmAsyncStart(env, info, 2, 2); }
+napi_value GuardWarmupAsync(napi_env env, napi_callback_info info) { return jvmAsyncStart(env, info, 3, 2); }
+napi_value CallProxyAsync(napi_env env, napi_callback_info info) { return jvmAsyncStart(env, info, 4, 2); }
 
 napi_value Version(napi_env env, napi_callback_info info) {
     napi_value out;
@@ -941,6 +966,8 @@ napi_value Init(napi_env env, napi_value exports) {
         {"callAsync", nullptr, CallAsync, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"callJarAsync", nullptr, CallJarAsync, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"convertAsync", nullptr, ConvertAsync, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"guardWarmupAsync", nullptr, GuardWarmupAsync, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"callProxyAsync", nullptr, CallProxyAsync, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"version", nullptr, Version, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"probeExecMem", nullptr, ProbeExecMem, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"readCrashLog", nullptr, ReadCrashLog, nullptr, nullptr, nullptr, napi_default, nullptr},

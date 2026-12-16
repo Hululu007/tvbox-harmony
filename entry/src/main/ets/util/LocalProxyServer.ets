@@ -271,7 +271,7 @@ export class LocalProxyServer {
       const paramsJson: string = JSON.stringify(params);
       let ret: string = '';
       try {
-        ret = jvm.callProxy(jarPath, paramsJson);
+        ret = await jvm.callProxyAsync(jarPath, paramsJson);
       } catch (e) {
         hilog.error(DOMAIN, TAG, 'jvm.callProxy threw: %{public}s', String(e));
         await this.sendText(conn, httpHeader(500, 'text/plain', 2, '', '') + 'ERR');
@@ -495,7 +495,7 @@ export class LocalProxyServer {
       }
       if (entry === null) {
         const jarPath: string = siteJars.get(params['siteKey'] ?? '') ?? '';
-        const ret: string = jvm.callProxy(jarPath, JSON.stringify(jvmParams));
+        const ret: string = await jvm.callProxyAsync(jarPath, JSON.stringify(jvmParams));
         let obj: Record<string, Object>;
         try {
           obj = JSON.parse(ret) as Record<string, Object>;
