@@ -377,13 +377,17 @@ public class SpiderRunner {
             String trimmed = s.trim();
             if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
                 if (spiderClass.indexOf("Amns") >= 0 && trimmed.startsWith("{")) {
-                    try {
-                        java.lang.reflect.Field df = c.getDeclaredField("l1lIl1l1IlIlIl1l1I");
+                    Class<?> dc = c;
+                    java.lang.reflect.Field df = null;
+                    while (dc != null && df == null) {
+                        try { df = dc.getDeclaredField("l1lIl1l1IlIlIl1l1I"); } catch (Throwable ignore) { dc = dc.getSuperclass(); }
+                    }
+                    if (df != null) {
                         df.setAccessible(true);
                         Object d = df.get(spider);
                         String dn = d == null ? "NULL" : d.getClass().getName();
                         trimmed = trimmed.substring(0, trimmed.length() - 1) + ",\"_diag\":\"" + dn + "\"}";
-                    } catch (Throwable ignore) {}
+                    }
                 }
                 return trimmed;
             }
