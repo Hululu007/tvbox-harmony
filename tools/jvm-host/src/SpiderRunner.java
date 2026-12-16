@@ -376,6 +376,15 @@ public class SpiderRunner {
             // 若返回的是 JSON 字符串，直接当 data 返回；否则包装
             String trimmed = s.trim();
             if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+                if (spiderClass.indexOf("Amns") >= 0 && trimmed.startsWith("{")) {
+                    try {
+                        java.lang.reflect.Field df = c.getDeclaredField("l1lIl1l1IlIlIl1l1I");
+                        df.setAccessible(true);
+                        Object d = df.get(spider);
+                        String dn = d == null ? "NULL" : d.getClass().getName();
+                        trimmed = trimmed.substring(0, trimmed.length() - 1) + ",\"_diag\":\"" + dn + "\"}";
+                    } catch (Throwable ignore) {}
+                }
                 return trimmed;
             }
             return "{\"ok\":true,\"data\":" + quote(s) + "}";
