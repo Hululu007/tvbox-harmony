@@ -14,4 +14,7 @@ declare module 'libqjs_napi.so' {
   export function setCaFile(path: string): void;
   /** 设置同步调用/HTTP 超时（毫秒）。全源检测期收紧到 2500ms 防止主线程冻结。 */
   export function setTimeouts(jsMs: number, httpMs: number): void;
+  /** 线程池执行 QuickJS，返回 Promise，避免卡住 ArkTS 主线程 */
+  export function evalAsync(handle: number, code: string): Promise<string>;
+  export function callAsync(handle: number, name: string, argsJson: string): Promise<string>;
 }

@@ -179,7 +179,7 @@ export class JsSpider extends Spider {
     }
     if (siteCode.length === 0) return false;
 
-    const res: DrpyEngine.DrpyCallResult = DrpyEngine.loadSource(this.siteKey, engineCode, siteCode);
+    const res: DrpyEngine.DrpyCallResult = await DrpyEngine.loadSource(this.siteKey, engineCode, siteCode);
     if (!res.success) {
       console.error('[JsSpider] drpy 初始化失败: ' + res.error);
       return false;
@@ -189,9 +189,9 @@ export class JsSpider extends Spider {
   }
 
   /** 统一调用：drpy 源走 DrpyEngine，标准 spider 走 QuickJsEngine */
-  private callJsResult(method: string, args: Object[]): JsCallOut {
+  private async callJsResult(method: string, args: Object[]): Promise<JsCallOut> {
     if (this.isDrpyMode()) {
-      const r: DrpyEngine.DrpyCallResult = DrpyEngine.call(this.siteKey, method, args);
+      const r: DrpyEngine.DrpyCallResult = await DrpyEngine.call(this.siteKey, method, args);
       if (!r.success) {
         console.error('[JsSpider] drpy.' + method + ' 失败: ' + r.error);
         return { success: false, result: '', error: r.error };
@@ -208,7 +208,7 @@ export class JsSpider extends Spider {
         return { success: false, result: '', error: String(e) };
       }
     }
-    const res = QuickJsEngine.callSpider(this.siteKey, method, JSON.stringify(args));
+    const res = await QuickJsEngine.callSpider(this.siteKey, method, JSON.stringify(args));
     return { success: res.success, result: res.result, error: res.error };
   }
 
@@ -273,7 +273,7 @@ export class JsSpider extends Spider {
         }
       }
     }
-    const success: boolean = QuickJsEngine.loadSpider(this.siteKey, code);
+    const success: boolean = await QuickJsEngine.loadSpider(this.siteKey, code);
     if (success) {
       this.initialized = true;
     }
@@ -285,7 +285,7 @@ export class JsSpider extends Spider {
     const loaded = await this.ensureLoaded();
     if (!loaded) return '';
 
-    const result = this.callJsResult('home', [filter]);
+    const result = await this.callJsResult('home', [filter]);
     if (result.success && result.result.length > 0) {
       try {
         const raw: string = result.result;
@@ -306,7 +306,7 @@ export class JsSpider extends Spider {
     const loaded = await this.ensureLoaded();
     if (!loaded) return '';
 
-    const result = this.callJsResult('homeVod', []);
+    const result = await this.callJsResult('homeVod', []);
     if (result.success && result.result.length > 0) {
       try {
         const raw: string = result.result;
@@ -330,7 +330,7 @@ export class JsSpider extends Spider {
     const extendObj: Record<string, string> = {};
     extend.forEach((v: string, k: string) => { extendObj[k] = v; });
 
-    const result = this.callJsResult('category', [tid, String(pg), true, extendObj]);
+    const result = await this.callJsResult('category', [tid, String(pg), true, extendObj]);
     if (result.success && result.result.length > 0) {
       try {
         const raw: string = result.result;
@@ -352,7 +352,7 @@ export class JsSpider extends Spider {
     if (!loaded) return '';
 
     const id = ids.length > 0 ? ids[0] : '';
-    const result = this.callJsResult('detail', [id]);
+    const result = await this.callJsResult('detail', [id]);
     if (result.success && result.result.length > 0) {
       try {
         const raw: string = result.result;
@@ -374,7 +374,7 @@ export class JsSpider extends Spider {
     if (!loaded) return '';
 
     const page = pg ?? 1;
-    const result = this.callJsResult('search', [key, quick, String(page)]);
+    const result = await this.callJsResult('search', [key, quick, String(page)]);
     if (result.success && result.result.length > 0) {
       try {
         const raw: string = result.result;
@@ -446,7 +446,7 @@ export class JsSpider extends Spider {
     if (loaded) {
       const config = getApiConfig();
       const vipFlags = config.getVipParseFlags();
-      const result = this.callJsResult('play', [flag, id, vipFlags]);
+      const result = await this.callJsResult('play', [flag, id, vipFlags]);
       console.info('[JsSpider] play result success=' + result.success + ' err=' + result.error + ' len=' + result.result.length + ' preview=' + result.result.substring(0, 160));
 
       if (result.success && result.result.length > 0) {
@@ -553,7 +553,7 @@ export class JsSpider extends Spider {
     const loaded = await this.ensureLoaded();
     if (!loaded) return '';
 
-    const result = this.callJsResult('live', [url]);
+    const result = await this.callJsResult('live', [url]);
     if (result.success && result.result.length > 0) {
       try {
         const raw: string = result.result;

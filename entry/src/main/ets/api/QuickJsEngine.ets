@@ -148,7 +148,7 @@ export async function prefetchHttps(key: string, urls: string[]): Promise<void> 
       body = '';
     }
     try {
-      qjs.eval(h, 'httpsPrefetch(' + JSON.stringify(u) + ', ' + JSON.stringify(body) + ');');
+      await qjs.evalAsync(h, 'httpsPrefetch(' + JSON.stringify(u) + ', ' + JSON.stringify(body) + ');');
     } catch (e) {
       console.warn('[QuickJsEngine] prefetch 异常: ' + String(e));
     }
@@ -205,7 +205,7 @@ function preprocessSpiderCode(raw: string): string {
 }
 
 /** 创建上下文并加载 spider 源码（同步） */
-export function loadSpider(key: string, jsCode: string): boolean {
+export async function loadSpider(key: string, jsCode: string): Promise<boolean> {
   const unsafe: string = unsafeScriptReason(jsCode);
   if (unsafe.length > 0) {
     console.error('[QuickJsEngine] 跳过高风险脚本 ' + key + ': ' + unsafe);
@@ -223,7 +223,7 @@ export function loadSpider(key: string, jsCode: string): boolean {
   try {
     h = qjs.create();
     if (h <= 0) return false;
-    const res: string = qjs.eval(h, buildShim() + '\n' + safeCode + '\n;globalThis.__ready = true;');
+    const res: string = await qjs.evalAsync(h, buildShim() + '\n' + safeCode + '\n;globalThis.__ready = true;');
     if (res.indexOf('{"error"') >= 0) {
       qjs.destroy(h);
       console.error('[QuickJsEngine] 脚本加载失败: ' + res.substring(0, 200));
@@ -242,14 +242,14 @@ export function loadSpider(key: string, jsCode: string): boolean {
 }
 
 /** 同步调用 spider 方法 */
-export function callSpider(key: string, method: string, argsJson: string): SpiderResult {
+export async function callSpider(key: string, method: string, argsJson: string): Promise<SpiderResult> {
   const h = contexts.get(key);
   if (h === undefined) {
     return { success: false, result: '', error: 'spider not loaded: ' + key };
   }
   let out: string = '';
   try {
-    out = qjs.call(h, method, argsJson);
+    out = await qjs.callAsync(h, method, argsJson);
   } catch (e) {
     // native 调用异常：上下文可能已损坏，丢弃它，后续调用会重新加载
     try { qjs.destroy(h); } catch (_e2) {}

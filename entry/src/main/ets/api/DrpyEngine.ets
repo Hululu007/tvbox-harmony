@@ -374,7 +374,7 @@ function unwrapQjsResult(res: string): string {
 }
 
 /** 加载引擎（每个站点独立 QuickJS 上下文） */
-export function loadEngine(key: string, engineCode: string): boolean {
+export async function loadEngine(key: string, engineCode: string): Promise<boolean> {
   const unsafe: string = unsafeScriptReason(engineCode);
   if (unsafe.length > 0) {
     console.error('[DrpyEngine] 跳过高风险引擎 ' + key + ': ' + unsafe);
@@ -406,7 +406,7 @@ export function loadEngine(key: string, engineCode: string): boolean {
     '\nreturn {drpy:drpy,init:init,getRule:(typeof getRule!=="undefined"?getRule:function(){return "";})};\n})();';
   let res: string = '';
   try {
-    res = qjs.eval(h, code);
+    res = await qjs.evalAsync(h, code);
   } catch (e) {
     try { qjs.destroy(h); } catch (_e2) {}
     console.error('[DrpyEngine] 引擎 eval 异常 ' + key + ': ' + String(e));
@@ -423,7 +423,7 @@ export function loadEngine(key: string, engineCode: string): boolean {
 }
 
 /** 初始化站点规则脚本（drpy 的 init 会解析 rule 对象） */
-export function initSite(key: string, siteCode: string): DrpyCallResult {
+export async function initSite(key: string, siteCode: string): Promise<DrpyCallResult> {
   const r: DrpyCallResult = new DrpyCallResult();
   const h: number | undefined = engines.get(key);
   if (h === undefined) {
@@ -433,7 +433,7 @@ export function initSite(key: string, siteCode: string): DrpyCallResult {
   const fixedCode: string = sanitizeSiteCode(siteCode);
   let res: string = '';
   try {
-    res = qjs.eval(h,
+    res = await qjs.evalAsync(h,
       'try { E.init(' + JSON.stringify(fixedCode) + ');' +
       ' JSON.stringify({ok:1,title:E.getRule("title")||"",host:E.getRule("host")||""}); }' +
       ' catch (e) { JSON.stringify({ok:0,error:String(e)}); }');
@@ -453,7 +453,7 @@ export function initSite(key: string, siteCode: string): DrpyCallResult {
 }
 
 /** 一步加载：引擎 + 站点脚本 */
-export function loadSource(key: string, engineCode: string, siteCode: string): DrpyCallResult {
+export async function loadSource(key: string, engineCode: string, siteCode: string): Promise<DrpyCallResult> {
   const badSite: string = unsafeScriptReason(siteCode);
   if (badSite.length > 0) {
     const bad: DrpyCallResult = new DrpyCallResult();
@@ -461,16 +461,16 @@ export function loadSource(key: string, engineCode: string, siteCode: string): D
     console.error('[DrpyEngine] ' + key + ': ' + bad.error);
     return bad;
   }
-  if (!loadEngine(key, engineCode)) {
+  if (!await loadEngine(key, engineCode)) {
     const bad: DrpyCallResult = new DrpyCallResult();
     bad.error = 'engine load failed';
     return bad;
   }
-  return initSite(key, siteCode);
+  return await initSite(key, siteCode);
 }
 
 /** 调用 drpy 方法：home/category/detail/search/play */
-export function call(key: string, method: string, args: Object[]): DrpyCallResult {
+export async function call(key: string, method: string, args: Object[]): Promise<DrpyCallResult> {
   const r: DrpyCallResult = new DrpyCallResult();
   const h: number | undefined = engines.get(key);
   if (h === undefined) {
@@ -481,7 +481,7 @@ export function call(key: string, method: string, args: Object[]): DrpyCallResul
   let res: string = '';
   const callStart: number = Date.now();
   try {
-    res = qjs.eval(h,
+    res = await qjs.evalAsync(h,
       'try { var __r = E.drpy.' + method + '.apply(E.drpy, ' + argsJson + ');' +
       ' JSON.stringify({ok:1,v: __r === undefined ? null : __r}); }' +
       ' catch (e) { JSON.stringify({ok:0,error:String(e)}); }');

@@ -38,6 +38,7 @@
 namespace {
 
 struct Ctx {
+    std::mutex mutex;   // 同一 handle 可能被检测/播放并发调用，串行化 QuickJS 上下文
     JSRuntime *rt;
     JSContext *ctx;
     Ctx(JSRuntime *r, JSContext *c) : rt(r), ctx(c) {}
@@ -520,7 +521,10 @@ static HttpResponse fetchUrl(const std::string &hostport, const std::string &hos
         fd = socket(da.family, da.socktype, da.protocol);
         if (fd < 0) continue;
         struct timeval tv{};
-        tv.tv_sec = 15;
+        // 单次 recv/send 也必须受总截止时间约束：TLS 握手阶段不检查 httpDeadline，
+        // 15s 的 socket 超时会让一次 drpy 调用卡住主线程 >3s 触发系统冻结杀进程。
+        tv.tv_sec = kHttpTimeoutMs / 1000;
+        tv.tv_usec = (kHttpTimeoutMs % 1000) * 1000;
         setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
         if (connect(fd, reinterpret_cast<const struct sockaddr *>(&da.addr), da.len) == 0) break;
@@ -547,6 +551,7 @@ static HttpResponse fetchUrl(const std::string &hostport, const std::string &hos
         mbedtls_ssl_set_bio(&ssl, &fd, tlsSend, tlsRecv, nullptr);
         mbedtls_ssl_set_hostname(&ssl, host.c_str());
         if (mbedtls_ssl_handshake(&ssl) != 0) goto cleanup;
+        if (std::chrono::steady_clock::now() >= httpDeadline) goto cleanup;
         tlsReady = true;
     }
 
@@ -719,66 +724,37 @@ std::shared_ptr<Ctx> findCtx(int h) {
     return it == g_contexts.end() ? nullptr : it->second;
 }
 
-napi_value Eval(napi_env env, napi_callback_info info) {
-    JsDeadlineGuard deadlineGuard(g_jsCallTimeoutMs.load());
-    size_t argc = 2;
-    napi_value args[2];
-    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
-    if (argc < 2) return napiString(env, "{\"error\":\"eval needs (handle, code)\"}");
-    int32_t h = 0;
-    napi_get_value_int32(env, args[0], &h);
-    size_t len = 0;
-    napi_get_value_string_utf8(env, args[1], nullptr, 0, &len);
-    std::string code(len + 1, '\0');
-    napi_get_value_string_utf8(env, args[1], &code[0], len + 1, nullptr);
-    code.resize(len);
-
-    std::shared_ptr<Ctx> c = findCtx(h);
-    if (!c) return napiString(env, "{\"error\":\"invalid handle\"}");
+/** 在指定上下文执行代码；调用方负责持 Ctx 共享指针与超时守卫 */
+static std::string runEvalCode(const std::shared_ptr<Ctx> &c, const std::string &code) {
+    std::lock_guard<std::mutex> ctxLock(c->mutex);
     JSValue v = JS_Eval(c->ctx, code.c_str(), code.length(), "<spider>", JS_EVAL_TYPE_GLOBAL);
     if (JS_IsException(v)) {
-        return napiString(env, "{\"error\":\"" + escapeJson(getException(c->ctx)) + "\"}");
+        std::string e = getException(c->ctx);
+        JS_FreeValue(c->ctx, v);
+        return "{\"error\":\"" + escapeJson(e) + "\"}";
     }
     std::string out = jsToJsonString(c->ctx, v);
     JS_FreeValue(c->ctx, v);
-    return napiString(env, out);
+    return out;
 }
 
-napi_value Call(napi_env env, napi_callback_info info) {
-    JsDeadlineGuard deadlineGuard(g_jsCallTimeoutMs.load());
-    size_t argc = 3;
-    napi_value args[3];
-    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
-    if (argc < 3) return napiString(env, "{\"error\":\"call needs (handle, name, argsJson)\"}");
-    int32_t h = 0;
-    napi_get_value_int32(env, args[0], &h);
-    size_t nlen = 0, alen = 0;
-    napi_get_value_string_utf8(env, args[1], nullptr, 0, &nlen);
-    std::string name(nlen + 1, '\0');
-    napi_get_value_string_utf8(env, args[1], &name[0], nlen + 1, nullptr);
-    name.resize(nlen);
-    napi_get_value_string_utf8(env, args[2], nullptr, 0, &alen);
-    std::string aj(alen + 1, '\0');
-    napi_get_value_string_utf8(env, args[2], &aj[0], alen + 1, nullptr);
-    aj.resize(alen);
-
-    std::shared_ptr<Ctx> c = findCtx(h);
-    if (!c) return napiString(env, "{\"error\":\"invalid handle\"}");
+/** 调用上下文里挂好的函数；argsJson 是参数数组，展开成多参数调用 */
+static std::string runCallMethod(const std::shared_ptr<Ctx> &c,
+                                 const std::string &name, const std::string &aj) {
+    std::lock_guard<std::mutex> ctxLock(c->mutex);
     JSValue global = JS_GetGlobalObject(c->ctx);
     JSValue fn = JS_GetPropertyStr(c->ctx, global, name.c_str());
     JS_FreeValue(c->ctx, global);
     if (!JS_IsFunction(c->ctx, fn)) {
         JS_FreeValue(c->ctx, fn);
-        return napiString(env, "{\"error\":\"not a function: " + name + "\"}");
+        return "{\"error\":\"not a function: " + name + "\"}";
     }
     JSValue argv = JS_ParseJSON(c->ctx, aj.c_str(), aj.length(), nullptr);
     if (JS_IsException(argv)) {
-        // 清除挂起异常，避免后续 JS_Call 误带到别的调用
         JS_FreeValue(c->ctx, JS_GetException(c->ctx));
         JS_FreeValue(c->ctx, fn);
-        return napiString(env, "{\"error\":\"bad args json\"}");
+        return "{\"error\":\"bad args json\"}";
     }
-    // argsJson 是参数数组：展开成多参数调用（category(tid,pg,filter,extend) 等）
     std::vector<JSValue> callArgs;
     if (JS_IsArray(argv)) {
         JSValue lenv = JS_GetPropertyStr(c->ctx, argv, "length");
@@ -786,9 +762,7 @@ napi_value Call(napi_env env, napi_callback_info info) {
         if (!JS_IsException(lenv)) {
             JS_ToInt32(c->ctx, &n, lenv);
             JS_FreeValue(c->ctx, lenv);
-            for (int32_t i = 0; i < n; i++) {
-                callArgs.push_back(JS_GetPropertyUint32(c->ctx, argv, i));
-            }
+            for (int32_t i = 0; i < n; i++) callArgs.push_back(JS_GetPropertyUint32(c->ctx, argv, i));
         }
     } else {
         callArgs.push_back(JS_DupValue(c->ctx, argv));
@@ -799,15 +773,15 @@ napi_value Call(napi_env env, napi_callback_info info) {
     JS_FreeValue(c->ctx, argv);
     JS_FreeValue(c->ctx, fn);
     if (JS_IsException(ret)) {
-        return napiString(env, "{\"error\":\"" + escapeJson(getException(c->ctx)) + "\"}");
+        std::string e = getException(c->ctx);
+        JS_FreeValue(c->ctx, ret);
+        return "{\"error\":\"" + escapeJson(e) + "\"}";
     }
-    // async 函数返回 Promise：同步 HTTP 已就绪，只需把 microtask 队列跑空
     if (JS_IsPromise(ret)) {
         JSRuntime *rt = c->rt;
         for (int guard = 0; guard < 200000; guard++) {
             JSContext *pctx = nullptr;
-            int jr = JS_ExecutePendingJob(rt, &pctx);
-            if (jr <= 0) break;
+            if (JS_ExecutePendingJob(rt, &pctx) <= 0) break;
         }
         JSPromiseStateEnum st = JS_PromiseState(c->ctx, ret);
         if (st == JS_PROMISE_FULFILLED) {
@@ -821,16 +795,109 @@ napi_value Call(napi_env env, napi_callback_info info) {
             if (msg) JS_FreeCString(c->ctx, msg);
             JS_FreeValue(c->ctx, err);
             JS_FreeValue(c->ctx, ret);
-            return napiString(env, "{\"error\":\"" + escapeJson(em) + "\"}");
+            return "{\"error\":\"" + escapeJson(em) + "\"}";
         } else {
             JS_FreeValue(c->ctx, ret);
-            return napiString(env, "{\"error\":\"promise pending (async not resolved)\"}");
+            return "{\"error\":\"promise pending (async not resolved)\"}";
         }
     }
     std::string out = jsToJsonString(c->ctx, ret);
     JS_FreeValue(c->ctx, ret);
-    return napiString(env, out);
+    return out;
 }
+
+static std::string readArgString(napi_env env, napi_value v) {
+    size_t len = 0;
+    napi_get_value_string_utf8(env, v, nullptr, 0, &len);
+    std::string s(len + 1, '\0');
+    napi_get_value_string_utf8(env, v, &s[0], len + 1, nullptr);
+    s.resize(len);
+    return s;
+}
+
+napi_value Eval(napi_env env, napi_callback_info info) {
+    JsDeadlineGuard deadlineGuard(g_jsCallTimeoutMs.load());
+    size_t argc = 2;
+    napi_value args[2];
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    if (argc < 2) return napiString(env, "{\"error\":\"eval needs (handle, code)\"}");
+    int32_t h = 0;
+    napi_get_value_int32(env, args[0], &h);
+    std::shared_ptr<Ctx> c = findCtx(h);
+    if (!c) return napiString(env, "{\"error\":\"invalid handle\"}");
+    return napiString(env, runEvalCode(c, readArgString(env, args[1])));
+}
+
+napi_value Call(napi_env env, napi_callback_info info) {
+    JsDeadlineGuard deadlineGuard(g_jsCallTimeoutMs.load());
+    size_t argc = 3;
+    napi_value args[3];
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    if (argc < 3) return napiString(env, "{\"error\":\"call needs (handle, name, argsJson)\"}");
+    int32_t h = 0;
+    napi_get_value_int32(env, args[0], &h);
+    std::shared_ptr<Ctx> c = findCtx(h);
+    if (!c) return napiString(env, "{\"error\":\"invalid handle\"}");
+    return napiString(env, runCallMethod(c, readArgString(env, args[1]), readArgString(env, args[2])));
+}
+
+struct JsWorkData {
+    napi_deferred deferred = nullptr;
+    napi_async_work work = nullptr;
+    int handle = 0;
+    bool isCall = false;
+    std::string name;
+    std::string code;
+    std::string args;
+    std::string result;
+};
+
+/** 在 libuv 线程池执行 JS：主线程不再被 drpy 同步 HTTP/脚本卡住 */
+static void JsWorkExecute(napi_env env, void *data) {
+    (void)env;
+    JsWorkData *d = static_cast<JsWorkData *>(data);
+    JsDeadlineGuard deadlineGuard(g_jsCallTimeoutMs.load());
+    std::shared_ptr<Ctx> c = findCtx(d->handle);
+    if (!c) { d->result = "{\"error\":\"invalid handle\"}"; return; }
+    d->result = d->isCall ? runCallMethod(c, d->name, d->args) : runEvalCode(c, d->code);
+}
+
+static void JsWorkComplete(napi_env env, napi_status status, void *data) {
+    JsWorkData *d = static_cast<JsWorkData *>(data);
+    napi_value result = nullptr;
+    std::string out = (status == napi_ok) ? d->result : "{\"error\":\"async work failed\"}";
+    napi_create_string_utf8(env, out.c_str(), out.length(), &result);
+    if (d->deferred != nullptr) napi_resolve_deferred(env, d->deferred, result);
+    if (d->work != nullptr) napi_delete_async_work(env, d->work);
+    delete d;
+}
+
+static napi_value queueJsWork(napi_env env, napi_callback_info info, bool isCall) {
+    size_t argc = isCall ? 3 : 2;
+    napi_value args[3];
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    napi_deferred deferred = nullptr;
+    napi_value promise = nullptr;
+    napi_create_promise(env, &deferred, &promise);
+    JsWorkData *d = new JsWorkData();
+    d->deferred = deferred;
+    d->isCall = isCall;
+    if (argc > 0) napi_get_value_int32(env, args[0], &d->handle);
+    if (isCall && argc >= 3) {
+        d->name = readArgString(env, args[1]);
+        d->args = readArgString(env, args[2]);
+    } else if (argc >= 2) {
+        d->code = readArgString(env, args[1]);
+    }
+    napi_value resource = nullptr;
+    napi_create_string_utf8(env, isCall ? "QjsCallAsync" : "QjsEvalAsync", NAPI_AUTO_LENGTH, &resource);
+    napi_create_async_work(env, nullptr, resource, JsWorkExecute, JsWorkComplete, d, &d->work);
+    napi_queue_async_work(env, d->work);
+    return promise;
+}
+
+napi_value EvalAsync(napi_env env, napi_callback_info info) { return queueJsWork(env, info, false); }
+napi_value CallAsync(napi_env env, napi_callback_info info) { return queueJsWork(env, info, true); }
 
 napi_value Destroy(napi_env env, napi_callback_info info) {
     size_t argc = 1;
@@ -911,6 +978,8 @@ napi_value Init(napi_env env, napi_value exports) {
         {"eval", nullptr, Eval, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"setTimeouts", nullptr, SetTimeouts, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"call", nullptr, Call, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"evalAsync", nullptr, EvalAsync, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"callAsync", nullptr, CallAsync, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"destroy", nullptr, Destroy, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"version", nullptr, Version, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"registerBridge", nullptr, RegisterBridge, nullptr, nullptr, nullptr, napi_default, nullptr},
