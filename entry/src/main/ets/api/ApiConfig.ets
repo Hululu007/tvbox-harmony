@@ -43,6 +43,8 @@ const PREF_KEY_FILTER_NONVIDEO = 'filter_nonvideo';
 const PREF_KEY_SOURCE_FILTER_KEYWORDS = 'source_filter_keywords';
 const PREF_KEY_HIDE_EMPTY_SOURCES = 'hide_empty_sources';
 const PREF_KEY_EMPTY_SOURCE_KEYS = 'empty_source_keys';
+// 检测成功的源白名单：一旦成功就立即落盘，检测中断/失败不会丢失已有成果。
+const PREF_KEY_SOURCE_WHITELIST = 'source_whitelist';
 
 interface ConfigJson {
   spider: string;
@@ -124,6 +126,8 @@ export class ApiConfig {
   private adHosts: Set<string> = new Set();
   private liveUrl: string = '';
   private emptySourceKeys: Set<string> = new Set<string>();
+  private sourceWhitelist: Set<string> = new Set<string>();
+  private whitelistLoaded: boolean = false;
   private emptyKeysLoaded: boolean = false;
   private lastFailedConfigUrls: string[] = [];
 
@@ -317,6 +321,7 @@ export class ApiConfig {
       const configUrlChanged: boolean = prevUrl !== url;
       if (configUrlChanged) {
         try { await this.clearEmptySourceKeys(); } catch (_e) {}
+        try { await this.clearSourceWhitelist(); } catch (_e) {}
       }
       const savedUrl: boolean = await PreferencesUtil.put(PREF_KEY_CONFIG_URL, url);
       const savedJson: boolean = PreferencesUtil.getSync(PREF_KEY_CONFIG_JSON, '') === jsonStr
@@ -675,6 +680,7 @@ export class ApiConfig {
       const configUrlChanged: boolean = prevUrl !== joinedUrls;
       if (configUrlChanged) {
         try { await this.clearEmptySourceKeys(); } catch (_e) {}
+        try { await this.clearSourceWhitelist(); } catch (_e) {}
       }
       const savedUrl2: boolean = await PreferencesUtil.put(PREF_KEY_CONFIG_URL, joinedUrls);
       const savedJson2: boolean = PreferencesUtil.getSync(PREF_KEY_CONFIG_JSON, '') === combinedJson
@@ -995,6 +1001,48 @@ export class ApiConfig {
 
   async clearEmptySourceKeys(): Promise<void> {
     await this.setEmptySourceKeys([]);
+  }
+
+  private ensureWhitelistLoaded(): void {
+    if (this.whitelistLoaded) return;
+    const raw: string = PreferencesUtil.getSync(PREF_KEY_SOURCE_WHITELIST, '');
+    this.sourceWhitelist = new Set<string>();
+    if (raw.length > 0) {
+      try {
+        const arr: Object = JSON.parse(raw) as Object;
+        if (Array.isArray(arr)) {
+          for (const it of (arr as string[])) {
+            if (typeof it === 'string' && it.length > 0) this.sourceWhitelist.add(it);
+          }
+        }
+      } catch (_e) {}
+    }
+    this.whitelistLoaded = true;
+  }
+
+  /** 检测成功的源：立即落盘，避免检测中断/失败导致白名单丢失 */
+  async addSourceWhitelist(key: string): Promise<void> {
+    if (key.length === 0) return;
+    this.ensureWhitelistLoaded();
+    if (this.sourceWhitelist.has(key)) return;
+    this.sourceWhitelist.add(key);
+    await PreferencesUtil.put(PREF_KEY_SOURCE_WHITELIST, JSON.stringify(Array.from(this.sourceWhitelist)));
+  }
+
+  isSourceWhitelisted(key: string): boolean {
+    this.ensureWhitelistLoaded();
+    return this.sourceWhitelist.has(key);
+  }
+
+  getSourceWhitelist(): string[] {
+    this.ensureWhitelistLoaded();
+    return Array.from(this.sourceWhitelist);
+  }
+
+  async clearSourceWhitelist(): Promise<void> {
+    this.sourceWhitelist = new Set<string>();
+    this.whitelistLoaded = true;
+    await PreferencesUtil.put(PREF_KEY_SOURCE_WHITELIST, '[]');
   }
 
   /**

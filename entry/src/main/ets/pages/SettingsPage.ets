@@ -1880,6 +1880,8 @@ struct SettingsPage {
         const hasOk: boolean = videoCount > 0;
         if (hasOk) {
           okKeys.push(key);
+          // 检测成功 1 个就立刻入白名单并落盘：中途退出/后续失败不会让已验证源失效。
+          try { await getApiConfig().addSourceWhitelist(key); } catch (_w) {}
           // 记录本源首页解析耗时，检测完成后据此选最快的源作默认。
           let cost: number = Date.now() - t0;
           try {
@@ -1935,23 +1937,24 @@ struct SettingsPage {
       // 写入检测结果：失败的源标记为"空源"（开启空源过滤后自动隐藏），
       // 首个成功的源设为首页，保证加载配置后直接看到可用内容。
       const cfg = getApiConfig();
-      // 有可用源：隐藏全部失败源（含超时），并把首个可用源设为首页——
-      // 这是正常情况，用户能看到内容，超时源隐藏也安全。
-      // 无可用源：只隐藏「明确死站」（HTTP 4xx / 格式错误），
-      // 超时源保留——否则一旦网络整体故障，全部源被隐藏，首页彻底空白。
-      const hiddenKeys: string[] = decideHiddenKeys(okKeys, badKeys, definiteDeadKeys, unverifiableKeys);
-      if (okKeys.length > 0) {
+      // 白名单里的源是之前检测成功的，即使本轮未跑完/失败也保持可用。
+      const whiteKeys: string[] = cfg.getSourceWhitelist();
+      const validKeys: string[] = okKeys.slice();
+      for (const wk of whiteKeys) { if (validKeys.indexOf(wk) < 0) validKeys.push(wk); }
+      const hiddenKeys: string[] = decideHiddenKeys(okKeys, badKeys, definiteDeadKeys, unverifiableKeys)
+        .filter((k: string): boolean => cfg.isSourceWhitelisted(k) === false);
+      if (validKeys.length > 0) {
         await cfg.setEmptySourceKeys(hiddenKeys);
         // 选耗时最短的可用源设为默认（而不是遍历顺序第一个）。
         // 但用户手动选过源时以用户选择为准，检测不覆盖。
-        let fastest: string = okKeys[0];
+        let fastest: string = validKeys[0];
         let fastestMs: number = sourceCostMs.get(fastest) ?? Number.MAX_SAFE_INTEGER;
-        for (const k of okKeys) {
+        for (const k of validKeys) {
           const c: number = sourceCostMs.get(k) ?? Number.MAX_SAFE_INTEGER;
           if (c < fastestMs) { fastest = k; fastestMs = c; }
         }
         hilog.info(0x0001, 'YSC', 'scanAllSources: fastest source %{public}s costMs=%{public}d of %{public}d ok, userPicked=%{public}s',
-          fastest, fastestMs, okKeys.length, cfg.isHomeSourceUserPicked() ? 'true' : 'false');
+          fastest, fastestMs, validKeys.length, cfg.isHomeSourceUserPicked() ? 'true' : 'false');
         if (!cfg.isHomeSourceUserPicked()) {
           await cfg.setHomeSource(fastest, false);
           this.currentSourceKey = fastest;
