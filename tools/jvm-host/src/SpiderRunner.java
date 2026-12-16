@@ -389,7 +389,20 @@ public class SpiderRunner {
                         df.setAccessible(true);
                         Object d = df.get(spider);
                         String dn = d == null ? "NULL" : d.getClass().getName();
-                        trimmed = trimmed.substring(0, trimmed.length() - 1) + ",\"_diag\":\"" + dn + "\"}";
+                        if (d != null) {
+                            StringBuilder dbg = new StringBuilder(dn);
+                            try {
+                                for (java.lang.reflect.Field f : d.getClass().getDeclaredFields()) {
+                                    f.setAccessible(true);
+                                    Object v = f.get(d);
+                                    String sv = String.valueOf(v);
+                                    dbg.append('|').append(f.getName()).append('=').append(sv.substring(0, Math.min(80, sv.length())));
+                                    if (dbg.length() > 600) break;
+                                }
+                            } catch (Throwable ignore) {}
+                            dn = dbg.toString();
+                        }
+                        trimmed = trimmed.substring(0, trimmed.length() - 1) + ",\"_diag\":\"" + dn.replace('"', '\'') + "\"}";
                     }
                 }
                 return trimmed;
