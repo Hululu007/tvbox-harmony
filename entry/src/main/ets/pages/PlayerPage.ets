@@ -6,6 +6,7 @@ import { ColorHex } from '../utils/ColorHex';
 import { Palette } from '../utils/ThemeManager';
 import { router } from '@kit.ArkUI';
 import { promptAction } from '@kit.ArkUI';
+import { pasteboard } from '@kit.BasicServicesKit';
 import { window } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
 import { OrientationManager } from '../utils/OrientationManager';
@@ -819,6 +820,30 @@ struct PlayerPage {
         this.playHeaders = new Map();
       }
       this.updateCastMetadata();
+      // 磁力链/电驴链：AVPlayer 不支持，本地也没有 BT 下载内核，代理层无法转成 HTTP 流。
+      // 明确告知用户并提供复制，避免进入播放器后只报笼统的 CONTAINER_ERR。
+      if (/^(magnet:|thunder:|ed2k:)/i.test(this.playUrl.trim())) {
+        this.loading = false;
+        this.hasError = true;
+        this.errorMsg = '该源返回磁力链接，无法直接播放或本地代理；请复制链接到下载工具打开。';
+        promptAction.showDialog({
+          title: '无法直接播放',
+          message: this.errorMsg,
+          buttons: [
+            { text: '取消', color: $r('app.color.font_secondary') },
+            { text: '复制链接', color: $r('app.color.font_on_brand') }
+          ]
+        }).then((r): void => {
+          if (r.index === 1) {
+            try {
+              const data: pasteboard.PasteData = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, this.playUrl);
+              pasteboard.getSystemPasteboard().setDataSync(data);
+              promptAction.showToast({ message: '磁力链接已复制' });
+            } catch (_e) {}
+          }
+        }).catch((): void => {});
+        return;
+      }
       // 网盘播放前：探测 flag/url，未配置 Cookie 时提示去登录
       const panHit: PanHit | null = detectPan(this.flag, this.playUrl);
       if (panHit) {
