@@ -2723,7 +2723,7 @@ struct SettingsPage {
               this.RowDivider()
               this.SettingRow({ label: '直播地址', subtitle: '直播源URL', value: this.getLiveUrlDisplay(), isPill: false, action: (): void => { this.openLiveDialog(); } })
               this.RowDivider()
-              this.SettingRow({ label: '配置历史', subtitle: '已保存的配置地址', value: this.historyList.length > 0 ? this.historyList.length + '条' : '', isPill: false, action: (): void => { this.openHistoryDialog(); } })
+              this.SettingRow({ label: '线路切换', subtitle: '已保存的配置线路，点击即加载并检测', value: this.historyList.length > 0 ? this.historyList.length + '条' : '', isPill: false, action: (): void => { this.openHistoryDialog(); } })
               this.RowDivider()
               this.SettingRow({ label: '源过滤', subtitle: this.getSourceFilterSubtitle(), value: this.filterNonVideo ? '已开启' : '未开启', isPill: false, action: (): void => { this.openSourceFilterDialog(); } })
               this.RowDivider()
@@ -2938,15 +2938,43 @@ struct SettingsPage {
         Stack() {
           this.DialogMask((): void => { this.showHistoryDialog = false; })
           Column() {
-            Text('配置历史')
+            Text('线路切换')
               .fontSize(18)
               .fontColor(Palette.textPrimary(this.isDark))
               .fontWeight(FontWeight.Bold)
               .margin({ bottom: 6 })
-            Text('每行一个配置地址，不限数量')
+            Text('点击线路即加载该线路并开始检测；下方文本可编辑线路列表')
               .fontSize(12)
               .fontColor(Palette.textSecondary(this.isDark))
               .margin({ bottom: 12 })
+
+            if (this.historyList.length > 0) {
+              Scroll() {
+                Column() {
+                  ForEach(this.historyList, (line: string, index: number) => {
+                    Row() {
+                      Text((line === this.configUrl ? '● ' : '○ ') + (line.length > 48 ? line.substring(0, 48) + '…' : line))
+                        .fontSize(13)
+                        .fontColor(line === this.configUrl ? Palette.accent() : Palette.textPrimary(this.isDark))
+                        .maxLines(1)
+                        .textOverflow({ overflow: TextOverflow.Ellipsis })
+                        .layoutWeight(1)
+                    }
+                    .width('100%')
+                    .padding({ left: 12, right: 12, top: 10, bottom: 10 })
+                    .margin({ bottom: 6 })
+                    .borderRadius(8)
+                    .backgroundColor($r('app.color.comp_background_chip'))
+                    .onClick(() => {
+                      this.showHistoryDialog = false;
+                      this.selectHistoryUrl(line);
+                    })
+                  }, (line: string, index: number): string => 'line_switch_' + index + '_' + line)
+                }
+              }
+              .height(140)
+              .margin({ bottom: 12 })
+            }
 
             // 失效自动切换开启
             Row() {
