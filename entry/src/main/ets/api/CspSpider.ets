@@ -92,7 +92,7 @@ export class CspSpider extends JsSpider {
       fileIo.closeSync(dexFile);
       const bytes: Uint8Array = new Uint8Array(dexBuf);
       this.dexEngine = new DexVmEngine();
-      if (!this.dexEngine.load(bytes)) {
+      if (!await this.dexEngine.loadAsync(bytes)) {
         console.error('[CspSpider] dexvm loadDex 失败');
         recordFail(this.siteKey, 'dexvm', 'classes.dex 加载失败', Date.now(), 0);
         this.dexEngine.destroy();
@@ -101,7 +101,7 @@ export class CspSpider extends JsSpider {
       }
       // CatVod spider init(Context, String) —— NAPI 只传基本类型，Context 用空串占位
       const ext: string = bean.ext.length > 0 ? bean.ext : '{}';
-      const r: DexVmCallResult = this.dexEngine.call(this.classDesc(), 'init', [null, ext]);
+      const r: DexVmCallResult = await this.dexEngine.callAsync(this.classDesc(), 'init', [null, ext]);
       if (!r.ok) {
         const msg: string = r.error ?? 'unknown';
         console.error('[CspSpider] dexvm init 失败: ' + msg);
@@ -130,7 +130,7 @@ export class CspSpider extends JsSpider {
 
   private async dexCall(method: string, args: Object[]): Promise<string> {
     if (this.dexEngine === null) return '';
-    const r: DexVmCallResult = this.dexEngine.call(this.classDesc(), method, args);
+    const r: DexVmCallResult = await this.dexEngine.callAsync(this.classDesc(), method, args);
     if (!r.ok) {
       recordFail(this.siteKey, method, r.error ?? 'dexvm call failed', Date.now(), 0);
       return '';

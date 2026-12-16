@@ -22,6 +22,27 @@ export class DexVmEngine {
     return this.handle !== 0n;
   }
 
+  /** 异步载入 DEX/APK 字节（native worker 线程解析，不阻塞主线程） */
+  async loadAsync(dexBytes: Uint8Array): Promise<boolean> {
+    this.destroy();
+    const h: bigint = await dexvm.loadDexAsync(dexBytes.buffer.slice(0) as ArrayBuffer);
+    this.handle = h;
+    return Number(this.handle) !== 0;
+  }
+
+  /** 异步调用，native worker 线程执行 dex 字节码 */
+  async callAsync(classDesc: string, method: string, args: (Object | null)[] = []): Promise<DexVmCallResult> {
+    if (this.handle === 0n || Number(this.handle) === 0) {
+      return { ok: false, error: 'dex 未加载' };
+    }
+    const raw: string = await dexvm.callAsync(this.handle, classDesc, method, JSON.stringify(args));
+    try {
+      return JSON.parse(raw) as DexVmCallResult;
+    } catch (e) {
+      return { ok: false, error: '结果解析失败: ' + String(e) };
+    }
+  }
+
   /** 调用静态方法/实例方法，参数用 JSON 数组传递 */
   call(classDesc: string, method: string, args: (Object | null)[] = []): DexVmCallResult {
     if (this.handle === 0n) {
