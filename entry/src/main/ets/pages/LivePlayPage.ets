@@ -111,6 +111,8 @@ struct LivePlayPage {
   private gestureStartVolume: number = 0;
   private gestureHudTimer: number = -1;
   private surfaceTimerId: number = -1;
+  @State private channelWindowStart: number = 0;
+  @State private channelWindowEnd: number = 40;
   @State containerW: number = 0;
   @State containerH: number = 0;
   private avPlayer: media.AVPlayer | null = null;
@@ -715,6 +717,13 @@ struct LivePlayPage {
   }
 
   // 右侧列表显示的是"正在浏览"的分类，可能不同于正在播放的分类
+  private resetChannelWindow(): void {
+    const g: LiveChannelGroup | null = this.getBrowsingGroup();
+    const total: number = g === null ? 0 : g.liveChannelItems.length;
+    this.channelWindowStart = 0;
+    this.channelWindowEnd = Math.min(40, total);
+  }
+
   getBrowsingGroup(): LiveChannelGroup | null {
     if (this.browsingGroupIndex >= 0 && this.browsingGroupIndex < this.groupList.length) {
       return this.groupList[this.browsingGroupIndex];
@@ -847,6 +856,7 @@ struct LivePlayPage {
   onGroupClick(index: number) {
     if (index === this.browsingGroupIndex) return;
     this.getUIContext()?.animateTo({ duration: 180, curve: Curve.EaseOut }, () => { this.browsingGroupIndex = index; });
+    this.resetChannelWindow();
   }
 
   // 点击右侧具体频道：切换到该分类的该频道并换台；保留频道列表方便继续换台
@@ -1547,13 +1557,17 @@ struct LivePlayPage {
               .textAlign(TextAlign.Center)
               .width('100%')
             List() {
-              ForEach(this.getBrowsingGroup()?.liveChannelItems ?? [], (item: LiveChannelItem, cIndex: number) => {
+              if (this.channelWindowStart > 0) {
+                ListItem() { Column().height(this.channelWindowStart * 48).width('100%') }
+              }
+              ForEach((this.getBrowsingGroup()?.liveChannelItems ?? []).slice(this.channelWindowStart, this.channelWindowEnd),
+                (item: LiveChannelItem, idx: number) => {
                 ListItem() {
                   Row() {
                     Text(item.channelName)
                       .fontSize(14)
-                      .fontColor((this.browsingGroupIndex === this.currentGroupIndex && cIndex === this.currentChannelIndex) ? Palette.textPrimary(this.isDark) : Palette.textSecondary(this.isDark))
-                      .fontWeight((this.browsingGroupIndex === this.currentGroupIndex && cIndex === this.currentChannelIndex) ? FontWeight.Bold : FontWeight.Normal)
+                      .fontColor((this.browsingGroupIndex === this.currentGroupIndex && (this.channelWindowStart + idx) === this.currentChannelIndex) ? Palette.textPrimary(this.isDark) : Palette.textSecondary(this.isDark))
+                      .fontWeight((this.browsingGroupIndex === this.currentGroupIndex && (this.channelWindowStart + idx) === this.currentChannelIndex) ? FontWeight.Bold : FontWeight.Normal)
                       .maxLines(1)
                       .textOverflow({ overflow: TextOverflow.Ellipsis })
                       .layoutWeight(1)
@@ -1568,21 +1582,35 @@ struct LivePlayPage {
                   }
                   .width('100%')
                   .height(48)
-                  .backgroundColor((this.browsingGroupIndex === this.currentGroupIndex && cIndex === this.currentChannelIndex) ? ($r('app.color.overlay_subtle')) : $r('app.color.transparent'))
+                  .backgroundColor((this.browsingGroupIndex === this.currentGroupIndex && (this.channelWindowStart + idx) === this.currentChannelIndex) ? ($r('app.color.overlay_subtle')) : $r('app.color.transparent'))
                   .borderRadius(8)
                   .padding({ left: 8, right: 8 })
                   .alignItems(VerticalAlign.Center)
                   .animation({ duration: 180, curve: Curve.EaseOut })
                   .clickEffect({ level: ClickEffectLevel.LIGHT })
-                  .onClick(() => this.onChannelClick(cIndex))
+                  .onClick(() => this.onChannelClick((this.channelWindowStart + idx)))
                 }
-              }, (item: LiveChannelItem, cIndex: number) => this.browsingGroupIndex + '_' + cIndex + '_' + item.channelName)
+              }, (item: LiveChannelItem, idx: number) => this.browsingGroupIndex + '_' + (this.channelWindowStart + idx) + '_' + item.channelName)
+              if (this.channelWindowEnd < (this.getBrowsingGroup()?.liveChannelItems.length ?? 0)) {
+                ListItem() { Column().height(((this.getBrowsingGroup()?.liveChannelItems.length ?? 0) - this.channelWindowEnd) * 48).width('100%') }
+              }
             }
+            .width('100%')
             .width('100%')
             .layoutWeight(1)
             .scrollBar(BarState.Off)
             .divider({ strokeWidth: 0.5, color: Palette.border(this.isDark), startMargin: 8, endMargin: 8 })
             .edgeEffect(EdgeEffect.Spring)
+            .onScrollIndex((first: number): void => {
+              const g: LiveChannelGroup | null = this.getBrowsingGroup();
+              const total: number = g === null ? 0 : g.liveChannelItems.length;
+              const st: number = Math.max(0, first - 6);
+              const en: number = Math.min(total, first + 30);
+              if (st !== this.channelWindowStart || en !== this.channelWindowEnd) {
+                this.channelWindowStart = st;
+                this.channelWindowEnd = en;
+              }
+            })
           }
           .width(300)
           .height('100%')
