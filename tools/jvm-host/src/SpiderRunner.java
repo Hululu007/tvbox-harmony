@@ -576,10 +576,14 @@ public class SpiderRunner {
 
     private static Method findMethod(Class<?> c, String name, int paramCount) {
         for (Method m : c.getMethods()) {
-            if (m.getName().equals(name) && m.getParameterCount() == paramCount) return m;
+            // 反射调用一律传 spider 实例，静态方法会抛
+            // "object is not an instance of declaring class"，直接跳过。
+            if (m.getName().equals(name) && m.getParameterCount() == paramCount
+                && !java.lang.reflect.Modifier.isStatic(m.getModifiers())) return m;
         }
         for (Method m : c.getDeclaredMethods()) {
-            if (m.getName().equals(name) && m.getParameterCount() == paramCount) return m;
+            if (m.getName().equals(name) && m.getParameterCount() == paramCount
+                && !java.lang.reflect.Modifier.isStatic(m.getModifiers())) return m;
         }
         return null;
     }
