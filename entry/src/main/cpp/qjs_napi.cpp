@@ -15,6 +15,7 @@
 #include <napi/native_api.h>
 #include <string>
 #include <vector>
+#include <chrono>
 #include <map>
 #include <mutex>
 #include <memory>
@@ -360,11 +361,35 @@ struct HttpResponse {
 // 应用自带 CA bundle 的路径（HarmonyOS 上 /etc/ssl/* 对应用不可读，默认路径都打不开）
 static std::string g_caBundlePath = "";
 
+// JS 执行超时：所有 qjs eval/call 都发生在 ArkTS 单 JS 线程，thread_local 足够隔离。
+// 恶意/死循环脚本在截止时间后被 QuickJS 中断，避免整个应用被卡死。
+static thread_local int64_t g_jsDeadlineUs = 0;
+static int JsDeadlineInterrupt(JSContext *ctx, void *opaque) {
+    (void)ctx; (void)opaque;
+    if (g_jsDeadlineUs <= 0) return 0;
+    int64_t now = std::chrono::duration_cast<std::chrono::microseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+    return now >= g_jsDeadlineUs ? 1 : 0;
+}
+struct JsDeadlineGuard {
+    int64_t prev;
+    explicit JsDeadlineGuard(int timeoutMs) : prev(g_jsDeadlineUs) {
+        g_jsDeadlineUs = std::chrono::duration_cast<std::chrono::microseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count() + (int64_t)timeoutMs * 1000;
+    }
+    ~JsDeadlineGuard() { g_jsDeadlineUs = prev; }
+};
+static const int64_t kJsCallTimeoutMs = 15000;
+
+
 static HttpResponse fetchUrl(const std::string &hostport, const std::string &host,
                              const std::string &port, const std::string &path, bool tls,
                              const std::string &method, const std::string &extraHeaders,
                              const std::string &reqBody) {
     HttpResponse hr;
+    // 绝对截止时间：SO_RCVTIMEO 只限制单次 recv，慢速滴流响应必须整体掐断。
+    const auto httpDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(25);
+    const size_t kMaxBodyBytes = 16 * 1024 * 1024;
     struct addrinfo hints{};
     hints.ai_family = AF_UNSPEC;
     hints.ai_socktype = SOCK_STREAM;
@@ -455,6 +480,7 @@ static HttpResponse fetchUrl(const std::string &hostport, const std::string &hos
         const unsigned char *p = (const unsigned char *)req.c_str();
         size_t left = req.length();
         while (left > 0) {
+            if (std::chrono::steady_clock::now() >= httpDeadline) { hr.body = "HTTP deadline exceeded"; goto cleanup; }
             int n = tls ? mbedtls_ssl_write(&ssl, p, left) : (int)send(fd, p, left, 0);
             if (n <= 0) break;
             p += n; left -= n;
@@ -462,9 +488,11 @@ static HttpResponse fetchUrl(const std::string &hostport, const std::string &hos
         std::string resp;
         char buf[8192];
         while (true) {
+            if (std::chrono::steady_clock::now() >= httpDeadline) { hr.body = "HTTP deadline exceeded"; goto cleanup; }
             int n = tls ? mbedtls_ssl_read(&ssl, (unsigned char *)buf, sizeof(buf))
                         : (int)recv(fd, buf, sizeof(buf), 0);
             if (n <= 0) break;
+            if (resp.size() + (size_t)n > kMaxBodyBytes) { hr.body = "HTTP body too large"; goto cleanup; }
             resp.append(buf, n);
         }
         size_t pos = resp.find("\r\n\r\n");
@@ -498,7 +526,9 @@ static HttpResponse fetchUrl(const std::string &hostport, const std::string &hos
         goto cleanup;
     }
 cleanup:
-    if (tlsReady) mbedtls_ssl_free(&ssl);
+    // 只要 mbedtls_ssl_init 调过（tls==true），setup/handshake 失败也要释放 ssl，
+    // 否则每次 HTTPS 握手失败都泄漏一份 SSL 上下文。
+    if (tls) mbedtls_ssl_free(&ssl);
     if (tls) {
         mbedtls_ssl_config_free(&conf);
         mbedtls_ctr_drbg_free(&drbg);
@@ -575,6 +605,9 @@ napi_value Create(napi_env env, napi_callback_info info) {
     if (!rt) return nullptr;
     JSContext *ctx = JS_NewContext(rt);
     if (!ctx) { JS_FreeRuntime(rt); return nullptr; }
+    // 不可信书源脚本：限制内存 + 执行超时中断，避免死循环/大分配卡死或 OOM
+    JS_SetMemoryLimit(rt, (size_t)96 * 1024 * 1024);
+    JS_SetInterruptHandler(rt, JsDeadlineInterrupt, nullptr);
     registerQuickJsBridge(ctx, env);
     std::lock_guard<std::mutex> lk(g_mutex);
     int h = g_next++;
@@ -601,6 +634,7 @@ std::shared_ptr<Ctx> findCtx(int h) {
 }
 
 napi_value Eval(napi_env env, napi_callback_info info) {
+    JsDeadlineGuard deadlineGuard(kJsCallTimeoutMs);
     size_t argc = 2;
     napi_value args[2];
     napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
@@ -625,6 +659,7 @@ napi_value Eval(napi_env env, napi_callback_info info) {
 }
 
 napi_value Call(napi_env env, napi_callback_info info) {
+    JsDeadlineGuard deadlineGuard(kJsCallTimeoutMs);
     size_t argc = 3;
     napi_value args[3];
     napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
