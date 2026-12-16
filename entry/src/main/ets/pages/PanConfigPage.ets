@@ -72,6 +72,8 @@ struct PanConfigPage {
 
 
 
+  private loadedOnce: boolean = false;
+
   aboutToAppear() {
     this.bp = getBreakpoint();
     this.initSafeArea();
@@ -79,7 +81,8 @@ struct PanConfigPage {
   }
 
   onPageShow() {
-    this.reload();
+    // 首次进入 aboutToAppear 已 reload，onPageShow 会再触发一次；只在从登录页返回等场景刷新
+    if (this.loadedOnce) this.reload();
   }
 
   private async initSafeArea(): Promise<void> {
@@ -115,6 +118,7 @@ struct PanConfigPage {
   }
 
   private async reload(): Promise<void> {
+    this.loadedOnce = true;
     this.ali = await PanConfig.get('ali');
     this.quark = await PanConfig.get('quark');
     this.uc = await PanConfig.get('uc');
