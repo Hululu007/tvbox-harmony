@@ -2,138 +2,124 @@
 
 面向 HarmonyOS NEXT 的原生视频聚合播放应用，ArkTS / ArkUI 编写，支持手机、平板与 2in1 设备。
 
-> 桌面显示名「鸿视」，包名 `com.wyf.tvbox`，仓库名 `TvBoxHarmony`，指的是同一个项目。
+> 桌面显示名「鸿视」、包名 `com.wyf.tvbox`、仓库名 `TvBoxHarmony` 指的是同一个项目。
 
-## 这个仓库和上游的关系
+本项目以 [yuppiesnotzhuhao/TvBoxHarmony](https://github.com/yuppiesnotzhuhao/TvBoxHarmony)（`3914aae`）为基线重写。当前工作树 435 个提交，代码规模约 96 个 `.ets` / 3.0 万行 ArkTS，另有 199 个 Rust 源文件（dexvm fork 与宿主 shim）。
 
-基线是 [yuppiesnotzhuhao/TvBoxHarmony](https://github.com/yuppiesnotzhuhao/TvBoxHarmony) 的 `3914aae`。
-之后 **70 个提交**全部是 Spider 引擎层的重写，加上按 HarmonyOS 7 规范做的 UI 整改。
+一句话概括差异：**上游只能跑 JSON / XML / WebView JS 三类源；这里补上了 TVBox 生态里真正难跑的 Java `jar` 源、`csp_*` 源、加密 Guard 源和 drpy 源，并把 JS 引擎从 WebView 换成编译进 HAP 的 native QuickJS。**
 
-一句话概括：**上游只能跑 JSON / XML / JS 三类源；这个版本补上了 TVBox 生态里最难跑的两类 —— Java 字节码源（`jar`）和加密 Guard 源（`csp_*Guard`），并把手写 JS 引擎换成了编译进 HAP 的 native QuickJS。**
+---
 
-改动规模：
+## 与上游基线对比
 
-| 项 | 上游 | 现在 |
+| 能力 | 上游 `3914aae` | 本版本 |
 |---|---|---|
-| `.ets` 文件数 | 62 | 80 |
-| `.ets` 代码行数 | 18,552 | 24,127 |
-| 新建 Rust 源码 | — | 191 个 `.rs` 文件 |
+| JSON / XML 源（type 0 / 1） | ✅ | ✅ |
+| JS 源（type 3 `.js`） | WebView 引擎 | ✅ native QuickJS，无 WebView 白屏 |
+| type 2 / type 4 | ❌ | ✅ `T2Spider` / `T4Spider` |
+| drpy / drpy2 源 | ❌ | ✅ 内置引擎 + 网络兜底 |
+| `csp_XBPQ` 明文规则源 | ❌ | ✅ 专用规则引擎 |
+| `csp_<Java类名>` jar / 字节码源 | ❌ | ✅ 内嵌 JVM + 运行时 dex2jar |
+| `csp_*Guard` 加密源 | ❌ | ✅ 自解密 + 规则生成 + JVM payload 兜底 |
+| 多线路 `urls` 配置 | 取第一条 | ✅ 全部展开合并、按 key/名称去重 |
+| 配置相对路径 `./js/xxx.js` | 部分 | ✅ 按配置 URL 自动转绝对地址 |
+| 全源检测状态 | 无 | ✅ 逐源进度、耗时、错误、仅看成功 |
+| 播放代理 | 无 | ✅ `proxy://`、DASH→HLS、HLS 路径改写 |
+| 主题 / 首页 / 设置 UI | 旧版 | ✅ HarmonyOS 7 规范重构 |
 
 ---
 
-## 相对上游增加了什么
+## 各类源的解析能力（重点）
 
-### 1. Spider 引擎从 3 种扩到 7 种
-
-| 引擎 | 上游 | 现在 | 实现位置 |
+| 源类型 | 配置形态 | 解析引擎 | 状态 |
 |---|---|---|---|
-| JSON 源（type 0） | ✅ | ✅ | `T0Spider` / `JsonParser` |
-| XML 源（type 1） | ✅ | ✅ | `T1Spider` / `XmlParser` |
-| JS 源（type 3） | WebView | ✅ **native QuickJS** | `QuickJsEngine.ets` |
-| **type 2 / type 4** | ❌ | ✅ **新增** | `T2Spider.ets` / `T4Spider.ets` |
-| **`jar` Java 字节码源** | ❌ | ✅ **新增** | `DexVmEngine.ets` + `CspSpider.ets` |
-| **`csp_*XBPQ` 规则源** | ❌ | ✅ **新增** | `XbpqRule.ets` / `XbpqSpider.ets` |
-| **`csp_*Guard` 加密源** | ❌ | ✅ **新增** | `GuardRule.ets` / `GuardRuleSpider.ets` |
+| CMS JSON（type 0） | `api: https://.../api.php/...` | `Spider` + `JsonParser` | ✅ 完整支持 |
+| CMS XML（type 1） | `api: https://.../xml` | `Spider` + `XmlParser` | ✅ 完整支持 |
+| JSON 扩展（type 2） | `api` 为 CMS 接口，`ext` 拼详情/播放 | `T2Spider` | ✅ 完整支持 |
+| T4 后端（type 4） | `api: https://...` | `T4Spider` | ✅ 完整支持 |
+| 远程 JS spider | `api: https://.../xxx.js`，或 `./js/xxx.js` | `JsSpider` + native QuickJS | ✅ 完整支持（JS0、`export default`、`__jsEvalReturn`、`req`、ESM 依赖、async） |
+| drpy / drpy2 | `api/ext` 均为 `.js`，含 `drpy2` 或改名引擎（如 `通用api数据.js`） | `DrpyEngine` + QuickJS | ✅ 完整支持；HTML 错误页拒绝加载 |
+| `csp_XBPQ` | `api: csp_XBPQ...`，`ext` 为明文中文规则 JSON | `XbpqSpider` | ✅ 完整支持，类名大小写不敏感 |
+| `csp_<Java类名>` | `api: csp_Hxq` 等，站点 jar 或内置类 | `JvmSpider`（内嵌 HotSpot JVM） | ✅ 支持；jar 运行时 dex2jar、child-first 类加载 |
+| jar 内 JS 源 | `csp_*` + `jar`，jar 内是 JS | `CspSpider` + QuickJS | ✅ 支持 |
+| `csp_*Guard` 加密源 | 外层 jar 伪装 `.jpg`，内含加密 payload | `WexDecrypt` + 规则引擎 + `JvmSpider` | ⚠️ 部分支持；规则驱动已覆盖一部分，JVM payload 路线本地 63/85 类出真实片单 |
+| Python spider | `api: ./py/xxx.py` | — | ❌ 不支持（鸿蒙侧无 Python 运行时） |
 
-### 2. 把 JVM 搬进了 HAP —— dexvm
-
-为了让 `jar` 类型的源能跑，fork 了 [dexvm](https://github.com/tachibana-shin/dexvm)（Rust 写的 Dalvik 虚拟机）并做了以下事情：
-
-- **交叉编译到鸿蒙 aarch64**，以 `.so` 形式随 HAP 分发
-- **NAPI 接入 ArkTS**，`loadDex` / `call` / `destroy` 全链路打通，ArkTS 侧入口是 `DexVmEngine.ets`
-- **补了约 145 个宿主类、414 条 native 方法**，覆盖 JDK 基础类、okhttp、SSL、SQLite、Gson 等
-- 实测结果：
-  - 真实 CatVodSpider jar **10/15 类可实例化**
-  - **TVBox 协议的 4 个方法全部执行通过**
-  - `pg.jar` **73 个类全部可跑**
-
-Rust 侧还修了几个 dexvm 内核问题：
-
-| 问题 | 影响 |
-|---|---|
-| `NewInstance` 用 `JValue::Null` 填所有字段 | 基本类型字段全被读成 Null，jsoup 的 `pos` / `len` / `eof` 全失效 |
-| **`InstanceOf` 的 `type_idx` 被 `& 0xff` 截断** | `instance-of` 的操作数是 16 位，只取低 8 位会让所有 `type_idx > 255` 的判定指向错误的类 |
-| `IGet` / `IPut` 对 auto_stub 字段直接抛异常 | 卡在业务代码并不依赖的字段上 |
-
-### 3. 用 Rust 重写了 jsoup
-
-payload 里的 jsoup 被混淆后整个内联在 `merge.*` 包里，跑在 VM 里时单次 `homeContent` 里 `CharacterReader` 被调用 **36,152 次**。
-
-静态扫完 86 个 spider 类后确认实际只用到 **12 个 API**（`select` 116 次、`selectFirst` 116 次、`attr` 83 次、`html` 82 次、`text` 26 次等），于是用 `scraper`（html5ever）在宿主侧重写了这一层，源码在 `scripts/dexvm-poc/src/jsoup_shims.rs`。
-
-效果：`QueryParser` / `TokenQueue` / `CharacterReader` 的 VM 调用全部消失。
-
-### 4. 补上 Android 基础能力
-
-`csp_*` 系列源几乎都会调 `InitOrigin.context().getSharedPreferences(...)`。原 dexvm 这条路全返回 null，调用方立刻 NPE。补的东西：
-
-- **`SharedPreferences` 内存实现**（`getString` / `getInt` / `getBoolean` / `getLong` / `edit` / `putXxx` / `apply` / `commit`）
-- **`Context` 子对象**：`getContentResolver` / `getApplicationContext` / `getResources` / `getAssets` / `getMainLooper`
-- **`Settings$Secure` / `$System` / `$Global`** 的 `getString` / `getInt`
-- **绕开 `InitOrigin.init()` 里的 native `.so` 加载器**（`com.wexfnw.libso.LoadNiMa`），改用直接覆盖 `context()` 的方式
-
-### 5. Guard 源：鸿蒙侧自解密 + 规则自生成
-
-`csp_*Guard` 这类源的 jar 是加密的（伪装成 `.jpg` 下载，`wexshinidie.guard` 是单字节 S-box 替换的完整 dex）。这条链全部在 App 内完成，**不需要外部服务，也不需要 ART**：
-
-```
-加密 jar (1MB, 伪装 .jpg)
-  → WexDecrypt（256 字节 S-Box 单字节还原）
-  → 解出 wexshinidie.guard（1MB）→ 2MB dex（035 格式，1206 类）
-  → DexStrings 抽字符串（含父类继承）
-  → RuleProbe 探测真实站点
-  → 生成 GuardRule → 持久化 → 运行时规则表
-```
-
-换站能自愈：jar 变了会重新抽字符串、重新探测、重新生成规则，不依赖预制。
-
-相关源码：`WexDecrypt.ets`、`DexStrings.ets`、`RuleProbe.ets`、`GuardAutoRule.ets`、`GuardRule.ets`、`GuardRuleSpider.ets`。
-
-逆向结论和可复现脚本在 `scripts/wexguard_reverse/`。
-
-### 6. 其他引擎
-
-- **native QuickJS 替换 WebView 引擎**：JS 源不再依赖 WebView，启动快、无白屏，`QuickJsEngine.ets`
-- **drpy2 引擎**：内置引擎库本地优先、网络兜底，真实豆瓣源端到端跑通 30 条数据
-- **C++ HTTP 层补全 HTTPS**：mbedtls 同步 TLS
-
-### 7. UI 按 HarmonyOS 7 规范重做
-
-- 品牌从「微影视」改为「鸿视」，包名 `com.wyf.tvbox`，版本 `0.1.0`
-- 底部导航重构（去搜索、加主页），推荐独立成页
-- 设置页改 4 个 tab
-- 图标重新设计，应用内符号统一走 HarmonyOS Symbol
-- 影音娱乐类首页视觉按 HarmonyOS 7 规范重构
-
-### 8. 可诊断性和性能
-
-- **全源解析状态面板**：每个源的结果和错误直接显示，不用猜哪条挂了
-- **解析失败可视化**：`ParseDiagnostic.ets`
-- 全源检测改 **8 并发**，完成一个立即更新 UI
-- 引擎/站点脚本按 URL 内存缓存
-- 源检测后释放 JS 上下文
-- 异步 HTTP 并发与 TTL 治理
-- 构建产物迁到 `/vol2`，项目目录从 1.8G 降到 105M
+> 判定口径是「代码层能实际分发并调用」，不等于站点一定存活。真实订阅里大量源本身会超时、403、返回畸形 JSON 或已停服；这类失败可以在「全源检测」里逐条看到原因。
 
 ---
 
-## 当前状态（实测数据，不修饰）
+## 新增能力详解
 
-| 源类型 | 状态 |
-|---|---|
-| JSON / XML / JS / type2 / type4 | ✅ 可用 |
-| `jar` 源（CatVodSpider） | ✅ TVBox 协议 4 方法通过，`pg.jar` 73 类可跑 |
-| `csp_*XBPQ` 规则源 | ✅ 可用 |
-| **`csp_*Guard`（规则驱动）** | ⚠️ **98 个源中约 8–10 个可稳定出数据** |
-| **`csp_*Guard`（dexvm 真执行）** | 🔬 **86 个源中 2 个能返回结构，仍未拿到真实片单** |
+### 1. 内嵌 JVM：把 TVBox 的 Java spider 真正跑起来
 
-`csp_*Guard` 那 98 个源共用一个 jar、一个 2MB dex、86 个 spider 类。规则驱动的路径已经能跑通一部分；dexvm 真执行这条路径还在探测中，卡点在于外部依赖面：
+- JVM 以 `.so` 形式随 HAP 分发，通过 NAPI 启动，不 fork/exec；
+- 站点 jar 运行时 `dex2jar`（classes.dex → class jar），child-first `URLClassLoader` 优先加载站点类；
+- 修复 dex2jar 2.4 对 R8 优化 dex 的两处错误（匿名类/`TypeToken` 被错误实例化）；
+- 修复 `Pan.init` 被编译成自递归的 `invokespecial` 问题（`ClassFilePatcher`）；
+- 注册 Android 风格 `AES/ECB/PKCS7Padding`，解决 JVM `NoSuchAlgorithmException`；
+- 补 `com.github.catvod.crawler.SpiderApi` 兼容类、org.json 宽松 `getString`；
+- 代理入口类名自动适配 `ProxyOrigin` / `Proxy`，端口探测 `do=ck` 直接返回 `ok`。
 
-- dex 静态引用了 **528 个未定义的类**，其中 `java.util` 87 + `java.lang` 85 ≈ 276 个 JDK 类是大头
-- dexvm 是纯 Rust 实现，没有 boot classpath，这 276 个类只能逐个手写 shim。宿主 shim 目前注册了 414 条（JDK 246 / Android 89 / okhttp 61 / jsoup 18），但覆盖的仍是调用最频繁的那部分，不是全量
-- 另有 11 个源直接 `new OkHttpClient()`，不走可以替换的内联包装层
+这些修复直接决定了 `csp_Hxq`、`csp_Bili`、`csp_AppDrama` 等原本失败的源能进入播放链路。
 
-这部分结论和详细数据记录在 `docs/newwex-route-analysis-2026-12-06.md`。
+### 2. Guard 源：解密、规则生成与 payload 执行
+
+```
+加密 jar（伪装 .jpg）
+  → WexDecrypt（256 字节 S-Box 单字节还原）
+  → wexshinidie.guard → 2MB dex
+  → DexStrings 抽字符串 + RuleProbe 站点探测
+  → 生成 GuardRule / 持久化
+  → 运行时规则表；规则接不住时走 JVM payload 类
+```
+
+站点变更时 jar 变化会触发重新抽取与探测，不依赖预制规则。相关实现见 `GuardAutoRule.ets`、`GuardRuleSpider.ets`、`JvmSpider.ets` 与 `scripts/wexguard_reverse/`。
+
+### 3. JS / drpy 引擎从 WebView 换成 native QuickJS
+
+- `QuickJsEngine.ets`：编译进 HAP，启动快、无 WebView 白屏；
+- 兼容 TVBox JS0、`export default`、`__jsEvalReturn`、异步 `Promise` 与 ESM 依赖；
+- 内置 CA bundle，HTTPS 源不再依赖系统证书；
+- 引擎脚本本地优先、网络兜底；识别被改名的 drpy 引擎（如 `通用api数据.js`），避免把 drpy 源当普通 JS 源导致空结果；
+- 对返回 HTML 错误页的脚本直接拒绝加载，避免把登录页当 JS 执行。
+
+### 4. 配置加载：多线路聚合与容错
+
+- `urls` 多线路配置不再只取第一条：全部并发展开、按原顺序合并；
+- 每条线路自己的 `spider` jar 注入该线路源，避免合并后 jar 全部错用第一条；
+- 重名源（同 `name` 或同 `key`）只保留先出现的那一个；直播源按名称去重；
+- 配置解析容忍 BOM、`//` 注释行和尾部多余数据；
+- 相对路径（`./js/xxx.js`、`./lib/drpy2.min.js`、`../xxx.jar`）按配置 URL 自动转绝对地址；
+- 加载锁与代际号避免并发加载时旧请求覆盖新配置。
+
+实测一个 15 线路的多线路配置：7 条可下载线路合并去重后得到 654 个源（其余线路为超时 / 404 / 连接重置 / 返回非 JSON）。
+
+### 5. 播放代理链路
+
+- `proxy://` → `http://127.0.0.1:9979/proxy?`；
+- 对齐 catvod `do=ck` 端口探测：在进 JVM 前直接返回 `ok`；
+- 新版本 spider.jar 代理入口 `Proxy` / `ProxyOrigin` 双类名兼容；
+- AVPlayer 靠 URL 后缀判断协议：HLS 统一改写成 `/proxy.m3u8?...`，DASH 额外加 `&hls=main` 走本地 HLS 桥；
+- 韩圈实测：`127.0.0.1:9979/proxy.m3u8?do=hxq&type=hls&...` 返回 `application/vnd.apple.mpegurl`，1080p 正常播放。
+
+### 6. 可诊断性
+
+- 「设置 → 数据 → 全源检测」逐源显示成功/失败、耗时、错误阶段；
+- 新增「仅看成功」过滤；
+- 检测行实时刷新（120ms 节流更新），完成后统计成功/失败总数；
+- 加载配置后自动进入检测，并把耗时最短的可用源设为默认源（用户手选优先级更高）；
+- 诊断导出与关于页分离，反馈入口统一放到关于页。
+
+---
+
+## 已知边界
+
+- Python 源不支持；鸿蒙侧没有 Python 运行时。
+- `csp_*Guard` 中规则驱动路线只覆盖部分源；JVM payload 路线对 dex 外部依赖和配置中心依赖仍敏感。
+- 部分源站本身已失效、反爬或返回畸形数据，属于订阅源问题，不是引擎分发失败。
+- 当前签名 profile 未包含 `ALLOW_WRITABLE_CODE_MEMORY` ACL，因此默认以 `-Xint` 纯解释模式启动 JVM（可安装、可运行，但 dex2jar/JVM 密集场景会慢）。若 DevEco 自动签名重新生成了带 ACL 的 profile，可恢复 JIT。
+- 实验性的 Rust dexvm（`DexVmEngine`）保留在仓库中，但默认解析链路是内嵌 JVM 与规则引擎。
 
 ---
 
@@ -142,72 +128,64 @@ payload 里的 jsoup 被混淆后整个内联在 `merge.*` 包里，跑在 VM �
 ```
 entry/src/main/ets/
   api/            数据源解析与播放接口
-    DexVmEngine.ets      dexvm 的 ArkTS 入口
-    QuickJsEngine.ets    native QuickJS 引擎
-    DrpyEngine.ets       drpy2 引擎
-    CspSpider.ets        jar 源执行
-    GuardRule*.ets       Guard 源规则生成与执行
-    Xbpq*.ets            XBPQ 规则引擎
-    RuleProbe.ets        站点探测
-  components/     通用 UI 组件（弹幕、字幕、图片等）
+    ApiConfig.ets       配置解析、多线路合并、getSpider 分发
+    JvmSpider.ets       csp_/jar 源 JVM 执行
+    JsSpider.ets        JS 源执行
+    DrpyEngine.ets      drpy 引擎
+    QuickJsEngine.ets   native QuickJS 引擎
+    CspSpider.ets       jar 内 JS 源
+    Xbpq*.ets           XBPQ 明文规则源
+    Guard*.ets          Guard 解密、规则生成与执行
+    RuleProbe.ets       站点探测
+  components/     通用 UI 组件
   data/           本地数据库（收藏、历史等）
   model/          数据模型
-  pages/          页面（首页、播放、直播、搜索、设置等）
-  util/           工具方法
-  utils/          设计系统、偏好存储、导航等
+  pages/          首页、播放、直播、搜索、设置、诊断等
+  util/           解析器、HTTP、代理工具
+  utils/          设计系统、偏好存储、导航
   viewmodel/      业务视图模型
 
+entry/src/main/cpp/
+  qjs_napi.cpp        native QuickJS + 同步/异步 HTTP
+  jvm_napi.cpp        内嵌 JVM + JNI 入口
+  dexvm_napi.cpp      Rust dexvm 实验入口
+
 scripts/
-  dexvm-poc/      Rust dexvm fork + 宿主 shim + 诊断工具
-  wexguard_reverse/  wexguard.so 逆向结论与解密脚本
-  parse-tests/    解析器回归测试
-  guard_tests/    Guard 规则测试
-  gen_guard_rules.py
+  dexvm-poc/          Rust dexvm fork + 宿主 shim
+  wexguard_reverse/   Guard 解密脚本与逆向记录
+  parse-tests/        解析器回归测试
 ```
 
 ## 编译
 
-- DevEco Studio 6.0 以上
-- HarmonyOS SDK API 26
-- 打开工程根目录，同步依赖后 `Build → Build Hap(s)/APP(s)`
-
-命令行：
+- DevEco Studio 6.0+，HarmonyOS SDK API 26。
 
 ```bash
-bash /vol2/1000/DevEco/scripts/build.sh
+cd /vol3/1000/hermes/tvbox-harmony
+export PATH=/vol2/1000/DevEco/toolchains/v26/command-line-tools/bin:$PATH
+hvigorw assembleHap --no-daemon
 ```
 
-产物在 `/vol2/1000/DevEco/hap/`，文件名带包名、版本号和编译时间。
+产物：`entry/build/default/outputs/default/entry-default-signed.hap`。按项目约定复制到 `/vol2/1000/DevEco/hap/`，命名 `包名-版本-时间-标签.hap` 并 `chmod 644`。
+
+> 不要把 `/vol2/1000/DevEco/scripts/build.sh` 用于本工程：它硬编码了另一个项目的路径。
 
 ### 签名
 
-仓库里不含个人证书。直接构建会报签名错误，需要先配置：
+仓库里不含个人证书。`build-profile.json5` 中的 `keyPassword` / `storePassword` 是 DevEco 生成并加密的字符串，由 hvigor 自动解密读取；不要提交明文密码、私钥、证书或 Profile 文件。
 
-**方式一：自动签名（测试用）** — `File → Project Structure → Signing Configs` → 勾选 `Automatically generate signature`
-
-**方式二：手动签名（发布用）** — 准备自己的 `.p12` / `.cer` / `.p7b`，填别名和密码
-
-> 签名密码、私钥、证书、Profile 文件不要提交到 Git。
-
-### Rust 部分（可选）
-
-`scripts/dexvm-poc` 是独立的 Rust 工程，只在需要修改 dexvm 或宿主 shim 时才编译：
-
-```bash
-cd scripts/dexvm-poc
-source ~/.cargo/env
-cargo build --release --bin spidertest
-```
+- 测试：`File → Project Structure → Signing Configs → Automatically generate signature`
+- 发布：自备 `.p12` / `.cer` / `.p7b`，填 alias 与加密密码
 
 ## 订阅地址
 
-在「设置 → 数据源 → 配置地址」里填订阅 JSON 地址加载源。首页展示第一个可用源的分类和推荐内容，可在设置里切换默认源。
+在「设置 → 数据源 → 配置地址」填入订阅 JSON 地址。支持多线路 `urls` 配置、相对路径脚本、注释行与尾部杂项。首页展示当前源的推荐内容，可在设置里切换默认源或运行全源检测。
 
 ## 说明
 
-- 本应用不内置任何视频源，全部内容来自用户自行填写的第三方订阅地址。
-- 请遵守当地法律法规与订阅源的服务条款。
-- 播放遇到问题时可在「设置 → 关于」里看版本信息，并按需向源提供方反馈。
+- 应用不内置任何视频源，所有内容来自用户自行填写的第三方订阅地址。
+- 请遵守当地法律法规与订阅源服务条款。
+- 播放或解析异常时，可在「设置 → 关于」查看版本与诊断信息。
 
 ## License
 
@@ -230,5 +208,4 @@ cargo build --release --bin spidertest
 | drpy / drpy2 及随附 JS 库（cheerio、crypto-js 等） | LGPL-3.0 / MIT | © hjdhnx 等 |
 | jsoup 接口（Rust 重写） | MIT | © Jonathan Hedley |
 
-完整的第三方许可清单、文件位置与说明见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)，
-也可在应用内「设置 → 关于 → 版权与许可」查看。
+完整第三方许可清单见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)，应用内也可在「设置 → 关于 → 版权与许可」查看。
