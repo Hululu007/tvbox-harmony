@@ -50,7 +50,7 @@ export async function syncPanCredentialsToJvm(): Promise<void> {
   const json: string = JSON.stringify(obj);
   if (json === lastSynced) return;
   try {
-    const ret: string = jvm.setPanCredentials(json);
+    const ret: string = await jvm.setPanCredentialsAsync(json);
     // JVM 未启动时 ret 是 ok:false —— 不能标记已同步，否则 JVM 启动后再也不重试
     if (ret.indexOf('\"ok\":true') < 0) return;
     lastSynced = json;

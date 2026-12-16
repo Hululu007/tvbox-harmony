@@ -678,6 +678,16 @@ static std::string jvmAsyncInvoke(JNIEnv *je, int kind, const std::string *args)
         else { out = res != nullptr ? jstringToStd(je, res) : "null"; }
         je->DeleteLocalRef(jJar);
         if (res != nullptr) je->DeleteLocalRef(res);
+    } else if (kind == 5) {
+        // setPanCredentials(json)：凭证同步走 worker 线程，不在主线程做 JNI 调用
+        jmethodID mid = cachedMethod("setPanCredentials", "(Ljava/lang/String;)Ljava/lang/String;");
+        if (mid == nullptr) { je->ExceptionClear(); if (localClass) je->DeleteLocalRef(runner); return err("GetStaticMethodID setPanCredentials failed"); }
+        jstring jInput = stdToJstring(je, args[0]);
+        jstring res = static_cast<jstring>(je->CallStaticObjectMethod(runner, mid, jInput));
+        if (je->ExceptionCheck()) { je->ExceptionDescribe(); je->ExceptionClear(); out = err("SpiderRunner.setPanCredentials threw exception"); }
+        else { out = res != nullptr ? jstringToStd(je, res) : "null"; }
+        je->DeleteLocalRef(jInput);
+        if (res != nullptr) je->DeleteLocalRef(res);
     } else if (kind == 4) {
         // callProxy(jarPath, paramsJson)：代理/HLS 请求不再阻塞 ArkTS 事件循环
         jmethodID mid = cachedMethod("callProxy", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
@@ -764,6 +774,7 @@ napi_value CallJarAsync(napi_env env, napi_callback_info info) { return jvmAsync
 napi_value ConvertAsync(napi_env env, napi_callback_info info) { return jvmAsyncStart(env, info, 2, 2); }
 napi_value GuardWarmupAsync(napi_env env, napi_callback_info info) { return jvmAsyncStart(env, info, 3, 2); }
 napi_value CallProxyAsync(napi_env env, napi_callback_info info) { return jvmAsyncStart(env, info, 4, 2); }
+napi_value SetPanCredentialsAsync(napi_env env, napi_callback_info info) { return jvmAsyncStart(env, info, 5, 1); }
 
 napi_value Version(napi_env env, napi_callback_info info) {
     napi_value out;
@@ -977,6 +988,7 @@ napi_value Init(napi_env env, napi_value exports) {
         {"callJar", nullptr, CallJar, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"guardWarmup", nullptr, GuardWarmup, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"setPanCredentials", nullptr, SetPanCredentials, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"setPanCredentialsAsync", nullptr, SetPanCredentialsAsync, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"callProxy", nullptr, CallProxy, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"callAsync", nullptr, CallAsync, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"callJarAsync", nullptr, CallJarAsync, nullptr, nullptr, nullptr, napi_default, nullptr},
