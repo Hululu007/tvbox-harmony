@@ -55,7 +55,10 @@ struct JvmTestPage {
     lines.push('jreDataHome(传参): ' + this.jreDataHome);
     lines.push('classPath(完整): ' + this.classPath);
     lines.push('');
-    lines.push('JRE 实际文件探测:');
+    lines.push('JRE 实际文件探测（libs/<abi>/jre）:');
+    lines.push(this.probeRealJre());
+    lines.push('');
+    lines.push('文件存在性检查:');
     lines.push(this.probePaths());
     return lines.join('\n');
   }
@@ -66,7 +69,7 @@ struct JvmTestPage {
       const ctx = getContext(this) as common.UIAbilityContext;
       const dp = new picker.DocumentViewPicker(ctx);
       const opt = new picker.DocumentSaveOptions();
-      opt.newFileNames = ['hongshi_jvm_diag.txt'];
+      opt.newFileNames = ['hongshi_diag'];
       opt.fileSuffixChoices = ['文本文件|txt'];
       const uris: string[] = await dp.save(opt);
       if (uris.length === 0) return;
@@ -104,6 +107,23 @@ struct JvmTestPage {
     let clsOk = false;
     try { clsOk = fs.accessSync(host + '/SpiderRunner.class'); } catch (_e) { clsOk = false; }
     lines.push((clsOk ? '✓ ' : '✗ ') + host + '/SpiderRunner.class');
+    return lines.join('\n');
+  }
+
+  /** native 探测真实 JRE 位置：JRE 随包在 libs/<abi>/jre，不在 resfile/jre */
+  private probeRealJre(): string {
+    const code: string = this.context.bundleCodeDir;
+    const root: string = code.replace(/\/entry\/code$/, '').replace(/\/code$/, '');
+    const candidates: string[] = [root + '/libs/arm64/jre', root + '/libs/arm64-v8a/jre'];
+    const lines: string[] = [];
+    for (const path of candidates) {
+      try {
+        lines.push(path + ': ' + jvm.probeJre(path));
+      } catch (e) {
+        lines.push(path + ': 异常 ' + JSON.stringify(e));
+      }
+    }
+    lines.push('说明: jreHome 传参=' + this.jreHome + ' 仅用于 native 拼 jvm-options 路径，不是 JRE 实际位置');
     return lines.join('\n');
   }
 
@@ -173,8 +193,7 @@ struct JvmTestPage {
       Button('⑤ 探测 JRE 文件可读性 (modules/libjvm)')
         .width('100%').height(44).margin({ bottom: 12 })
         .onClick(() => {
-          try { this.result = 'JRE 探测: ' + jvm.probeJre(this.jreHome); }
-          catch (e) { this.result = 'JRE 探测异常: ' + JSON.stringify(e); }
+          this.result = 'JRE 真实路径探测:\n' + this.probeRealJre();
         })
 
       Scroll() {

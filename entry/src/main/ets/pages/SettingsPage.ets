@@ -1477,7 +1477,7 @@ struct SettingsPage {
       }
       const dp = new picker.DocumentViewPicker(ctx);
       const opt = new picker.DocumentSaveOptions();
-      opt.newFileNames = ['hongshi_diag.txt'];
+      opt.newFileNames = ['hongshi_diag'];
       opt.fileSuffixChoices = ['文本文件|txt'];
       const uris: string[] = await dp.save(opt);
       const uri: string = this.pickRuleFileUri(uris);
