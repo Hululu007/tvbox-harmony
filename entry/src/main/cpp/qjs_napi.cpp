@@ -357,6 +357,9 @@ struct HttpResponse {
     std::string body;
 };
 
+// 应用自带 CA bundle 的路径（HarmonyOS 上 /etc/ssl/* 对应用不可读，默认路径都打不开）
+static std::string g_caBundlePath = "";
+
 static HttpResponse fetchUrl(const std::string &hostport, const std::string &host,
                              const std::string &port, const std::string &path, bool tls,
                              const std::string &method, const std::string &extraHeaders,
@@ -414,10 +417,17 @@ static HttpResponse fetchUrl(const std::string &hostport, const std::string &hos
             "/system/etc/ssl/cert.pem",
         };
         bool caLoaded = false;
-        for (const char *caPath : CA_PATHS) {
-            if (mbedtls_x509_crt_parse_file(&cacert, caPath) == 0) {
-                caLoaded = true;
-                break;
+        if (!g_caBundlePath.empty()) {
+            int arc = mbedtls_x509_crt_parse_file(&cacert, g_caBundlePath.c_str());
+            if (arc == 0 || (arc > 0 && cacert.version != 0)) caLoaded = true;
+        }
+        if (!caLoaded) {
+            for (const char *caPath : CA_PATHS) {
+                int arc = mbedtls_x509_crt_parse_file(&cacert, caPath);
+                if (arc == 0 || (arc > 0 && cacert.version != 0)) {
+                    caLoaded = true;
+                    break;
+                }
             }
         }
         if (!caLoaded) {
@@ -743,6 +753,20 @@ napi_value HttpSync(napi_env env, napi_callback_info info) {
     return napiString(env, doHttpSync(env, url, opts));
 }
 
+napi_value SetCaFile(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value args[1] = {nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    if (argc < 1 || args[0] == nullptr) return nullptr;
+    size_t len = 0;
+    napi_get_value_string_utf8(env, args[0], nullptr, 0, &len);
+    std::string path(len + 1, '\0');
+    napi_get_value_string_utf8(env, args[0], &path[0], len + 1, nullptr);
+    path.resize(len);
+    g_caBundlePath = path;
+    return nullptr;
+}
+
 napi_value Init(napi_env env, napi_value exports) {
     napi_property_descriptor desc[] = {
         {"create", nullptr, Create, nullptr, nullptr, nullptr, napi_default, nullptr},
@@ -753,6 +777,7 @@ napi_value Init(napi_env env, napi_value exports) {
         {"registerBridge", nullptr, RegisterBridge, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"bridgeCall", nullptr, BridgeCall, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"httpSync", nullptr, HttpSync, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"setCaFile", nullptr, SetCaFile, nullptr, nullptr, nullptr, napi_default, nullptr},
     };
     napi_define_properties(env, exports, sizeof(desc) / sizeof(desc[0]), desc);
     return exports;

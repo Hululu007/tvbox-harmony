@@ -9,6 +9,8 @@ import { wantAgent } from '@kit.AbilityKit';
 import { bootJvmAsync } from '../api/JvmBoot';
 import { PlaybackManager } from '../utils/PlaybackManager';
 import { PanConfig } from '../utils/PanConfig';
+import { fileIo } from '@kit.CoreFileKit';
+import qjs from 'libqjs_napi.so';
 
 const DOMAIN: number = 0x0001;
 
@@ -21,6 +23,26 @@ export default class EntryAbility extends UIAbility {
     // 应用已保存的主题模式（需先初始化 Preferences）
     // 首帧后异步启动 JVM（独立模块 JvmBoot，无循环依赖）；csp_ Java spider 需要它。
     bootJvmAsync(this.context, 1500);
+    this.initCaBundle();
+  }
+
+  /**
+   * QuickJS 原生 HTTP（mbedtls）默认找 /etc/ssl/cert.pem 等系统路径，
+   * HarmonyOS 上应用读不到（全部 ENOENT），HTTPS 会 fail-closed。
+   * 把打包进 rawfile 的 CA bundle 复制到 filesDir 再告诉原生层路径。
+   */
+  private initCaBundle(): void {
+    try {
+      const data: Uint8Array = this.context.resourceManager.getRawFileContentSync('ca-bundle.pem');
+      const path: string = this.context.filesDir + '/ca-bundle.pem';
+      const f = fileIo.openSync(path, fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC | fileIo.OpenMode.READ_WRITE);
+      fileIo.writeSync(f.fd, data.buffer);
+      fileIo.closeSync(f);
+      qjs.setCaFile(path);
+      hilog.info(DOMAIN, 'EntryAbility', 'CA bundle ready: %{public}s (%{public}d bytes)', path, data.length);
+    } catch (e) {
+      hilog.error(DOMAIN, 'EntryAbility', 'initCaBundle failed: %{public}s', JSON.stringify(e) ?? '');
+    }
   }
 
   private async applySavedTheme(): Promise<void> {
