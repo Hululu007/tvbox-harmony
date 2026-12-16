@@ -748,6 +748,14 @@ struct PlayerPage {
   private autoSwitchSource(reason: string): boolean {
     const info = this.vodInfo;
     if (!info || info.seriesFlags.length <= 1) return false;
+    // 失败线路记到 AppStorage，详情页下次进入时自动降权
+    try {
+      const key = 'line_failed_' + this.sourceKey + '_' + this.vodId;
+      const old: string = AppStorage.get<string>(key) ?? '';
+      const parts: string[] = old.length > 0 ? old.split('|') : [];
+      if (parts.indexOf(this.flag) < 0) parts.push(this.flag);
+      AppStorage.setOrCreate<string>(key, parts.join('|'));
+    } catch (_e) {}
     this.autoSwitchTriedFlags.add(this.flag);
     hilog.info(0x0001, 'YSC', 'autoSwitchSource: reason=%{public}s triedCount=%{public}d totalFlags=%{public}d', reason, this.autoSwitchTriedFlags.size, info.seriesFlags.length);
     for (let i = 0; i < info.seriesFlags.length; i++) {

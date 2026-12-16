@@ -29,6 +29,11 @@ import { pasteboard } from '@kit.BasicServicesKit';
 import { ParseRecord, getSourceRecords, summarize, kindLabel, clearRecords, recordFail, decideHiddenKeys } from '../api/ParseDiagnostic';
 import { SourceStage } from '../api/SourceStage';
 import { LanConfigServer, getLanIp } from '../utils/LanConfigServer';
+interface SiteBreakerState {
+  timeouts: number;
+  openUntil: number;
+}
+
 interface SourceStatusItem {
   key: string;
   name: string;
@@ -168,6 +173,8 @@ struct SettingsPage {
   @State inputUrlHint: string = '';
   /** 本轮加载最近一次失败原因（用于失败时给出可操作提示） */
   private lastLoadErr: string = '';
+  /** 慢站熔断：连续超时 2 次冷却 3 分钟，避免死站反复占满扫描 worker */
+  private siteBreakerState: Map<string, SiteBreakerState> = new Map();
 
   // 弹窗显隐控制
   @State showConfigUrlDialog: boolean = false;
@@ -1727,6 +1734,22 @@ struct SettingsPage {
    * 旧实现先测普通源、后台补规则再补测 Guard 源，导致「满屏红→补测变绿」
    * 的状态跳变，且两批结果互相覆盖 emptySourceKeys，用户体感就是"没生效"。
    */
+  private isSiteCooling(key: string): boolean {
+    const st = this.siteBreakerState.get(key);
+    return st !== undefined && st.openUntil > Date.now();
+  }
+
+  private recordSiteSuccess(key: string): void {
+    this.siteBreakerState.delete(key);
+  }
+
+  private recordSiteTimeout(key: string): void {
+    const prev = this.siteBreakerState.get(key);
+    const count: number = (prev?.timeouts ?? 0) + 1;
+    const st: SiteBreakerState = { timeouts: count, openUntil: count >= 2 ? Date.now() + 180000 : 0 };
+    this.siteBreakerState.set(key, st);
+  }
+
   private async scanAllSources(): Promise<void> {
     // 整轮检测最外层兜底：任何未预期异常都只结束检测，绝不让 app 崩溃。
     try {
@@ -1746,6 +1769,7 @@ struct SettingsPage {
     this.statusTotal = 0;
     this.statusOk = 0;
     this.statusFail = 0;
+    this.siteBreakerState.clear();
     this.scanGeneration++;
     const keys: string[] = getApiConfig().getSourceKeys();
     if (keys.length === 0) {
@@ -1808,6 +1832,14 @@ struct SettingsPage {
         const i: number = cursor++;
         if (i >= keys.length) { break; }
         const key: string = keys[i];
+        if (this.isSiteCooling(key)) {
+          // 熔断中的站点直接跳过，不再占 worker；白名单会保住它之前已验证的状态
+          this.statusDone++;
+          this.statusFail++;
+          SourceStage.clear(key);
+          this.refreshOneStatus(key, false);
+          continue;
+        }
         const t0: number = Date.now();
         SourceStage.set(key, '排队…');
         let videoCount: number = 0;
@@ -1871,10 +1903,12 @@ struct SettingsPage {
         } catch (e) {
           // getSpider()/getSource() 在 try 外抛错时 SourceViewModel 不会记录，这里补上
           recordFail(key, 'home', formatError(e as Object), t0, 0);
+          if (timedOut) this.recordSiteTimeout(key);
         }
         // 判定可用源：home 解析出实际视频（>0）才算成功；只有分类/空列表不算
         const hasOk: boolean = videoCount > 0;
         if (hasOk) {
+          this.recordSiteSuccess(key);
           okKeys.push(key);
           // 检测成功 1 个就立刻入白名单并落盘：中途退出/后续失败不会让已验证源失效。
           try { await getApiConfig().addSourceWhitelist(key); } catch (_w) {}

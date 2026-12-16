@@ -23,6 +23,7 @@ import { formatError, isPublicHttpUrl } from '../utils/HttpUtil';
 import { SourceStage } from './SourceStage';
 import { toLocalProxyUrl } from '../util/ProxyUtil';
 import { registerProxyJar, unregisterProxyJar } from '../util/LocalProxyServer';
+import { hilog } from '@kit.PerformanceAnalysisKit';
 
 /** FNV-1a 哈希，把 jar URL 映射成缓存文件名 */
 function shortHash(s: string): string {
@@ -39,6 +40,9 @@ function shortHash(s: string): string {
  * 12 并发扫描时大量 csp_ 源共享同一个顶层 spider jar，不去重会重复转换 12 次（内存爆）。
  */
 const jarTasks: Map<string, Promise<string>> = new Map();
+
+/** 连续 JVM 超时计数，达到阈值清缓存自恢复 */
+let jvmTimeoutStreak: number = 0;
 
 /** 配置切换时清掉模块级 JVM 缓存（预热标记/在途转换任务），避免跨配置常驻 */
 export function clearJvmCaches(): void {
@@ -337,6 +341,28 @@ export class JvmSpider extends Spider {
     }
   }
 
+  /** JVM 调用硬超时：卡死的第三方 jar 不能无限占住 ArkTS worker */
+  private async jvmCall(p: Promise<string>, method: string): Promise<string> {
+    const ms: number = method === 'play' ? 25000 : (method === 'search' ? 16000 : 22000);
+    let timer: number = -1;
+    const timeoutP: Promise<string> = new Promise<string>((_resolve, reject): void => {
+      timer = setTimeout((): void => { reject(new Error('JVM 调用超时(' + ms / 1000 + 's)')); }, ms);
+    });
+    try {
+      return await Promise.race<string>([p, timeoutP]);
+    } catch (e) {
+      jvmTimeoutStreak++;
+      if (jvmTimeoutStreak >= 12) {
+        jvmTimeoutStreak = 0;
+        clearJvmCaches();
+        hilog.warn(0x0001, 'YSC', 'JVM 连续超时过多，已清理 jar 转换缓存以便自恢复');
+      }
+      throw new Error('JVM 调用失败: ' + String(e));
+    } finally {
+      if (timer >= 0) clearTimeout(timer);
+    }
+  }
+
   /** 调用 JVM spider 方法：先走内置 classpath，类缺失时转站点 jar 再试 */
   private async call(method: string, arg1: string = '', arg2: string = '', arg3: string = ''): Promise<string> {
     let r: string = '';
@@ -355,10 +381,10 @@ export class JvmSpider extends Spider {
             } catch (_e) {}
           }
           SourceStage.set(this.siteKey, '加载+测试…');
-          r = await jvm.callJarAsync(this.jarPath, this.guardClass, method, ext, arg1, arg2, arg3);
+          r = await this.jvmCall(jvm.callJarAsync(this.jarPath, this.guardClass, method, ext, arg1, arg2, arg3), method);
         } else {
           SourceStage.set(this.siteKey, '加载+测试…');
-          r = await jvm.callAsync(this.spiderClass, method, ext, arg1, arg2, arg3);
+          r = await this.jvmCall(jvm.callAsync(this.spiderClass, method, ext, arg1, arg2, arg3), method);
         }
       } else {
         // TVBox 语义：配置里的站点 jar 优先于内置 classpath（lmw-classes 里是旧版类，
@@ -369,20 +395,20 @@ export class JvmSpider extends Spider {
         }
         if (this.jarPath.length > 0) {
           SourceStage.set(this.siteKey, '加载+测试…');
-          r = await jvm.callJarAsync(this.jarPath, this.spiderClass, method, ext, arg1, arg2, arg3);
+          r = await this.jvmCall(jvm.callJarAsync(this.jarPath, this.spiderClass, method, ext, arg1, arg2, arg3), method);
           console.info('[JvmSpider] callJar r=' + r);
           // 站点 jar 内没有该类（仅在内置 classpath 里）时再回退系统加载器
           if (r.indexOf('"ok":false') >= 0 && this.needsJar(r)) {
             console.info('[JvmSpider] fallback system call, needsJar=' + r.substring(0, 120));
-            r = await jvm.callAsync(this.spiderClass, method, ext, arg1, arg2, arg3);
+            r = await this.jvmCall(jvm.callAsync(this.spiderClass, method, ext, arg1, arg2, arg3), method);
           }
         } else {
           SourceStage.set(this.siteKey, '加载+测试…');
-          r = await jvm.callAsync(this.spiderClass, method, ext, arg1, arg2, arg3);
+          r = await this.jvmCall(jvm.callAsync(this.spiderClass, method, ext, arg1, arg2, arg3), method);
           if (this.needsJar(r)) {
             await this.ensureJar();
             if (this.jarPath.length > 0) {
-              r = await jvm.callJarAsync(this.jarPath, this.spiderClass, method, ext, arg1, arg2, arg3);
+              r = await this.jvmCall(jvm.callJarAsync(this.jarPath, this.spiderClass, method, ext, arg1, arg2, arg3), method);
             }
           }
         }

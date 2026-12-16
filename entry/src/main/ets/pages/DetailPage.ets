@@ -238,12 +238,26 @@ struct DetailPage {
     }
   }
 
+  /** 线路排序：直链优先、集数多的优先；播放失败过的靠后（PlayerPage 会记录到 AppStorage） */
+  private rankFlags(info: VodInfo): void {
+    const failedRaw: string = AppStorage.get<string>('line_failed_' + this.sourceKey + '_' + this.vodId) ?? '';
+    const failed: string[] = failedRaw.length > 0 ? failedRaw.split('|') : [];
+    const score = (f: VodSeriesFlag): number => {
+      const list: VodSeries[] = info.seriesMap.get(f.name) ?? [];
+      const first: string = list.length > 0 ? list[0].url : '';
+      const direct: boolean = /\.(m3u8|mp4)(\?|$)/i.test(first);
+      return (failed.indexOf(f.name) >= 0 ? 1000 : 0) + (direct ? 0 : 100) - Math.min(list.length, 500);
+    };
+    info.seriesFlags = info.seriesFlags.slice().sort((a: VodSeriesFlag, b: VodSeriesFlag): number => score(a) - score(b));
+  }
+
   async loadDetail() {
     this.loading = true;
     this.hasError = false;
     try {
       const info = await SourceViewModel.getDetailContent(this.sourceKey, [this.vodId]);
       if (info && info.seriesFlags.length > 0) {
+        this.rankFlags(info);
         this.vodInfo = info;
         this.currentFlagIndex = 0;
         this.seriesDS.setData(this.getCurrentSeries());
