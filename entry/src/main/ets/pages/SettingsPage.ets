@@ -230,6 +230,10 @@ struct SettingsPage {
   }
 
   aboutToDisappear(): void {
+    // 退页立即取消全源扫描：递增代际让 worker 退出，并清掉待触发的延时扫描，
+    // 避免后台继续 12 路请求 + 对已销毁页面写 @State。
+    this.scanGeneration++;
+    if (this.scanTimerId >= 0) { clearTimeout(this.scanTimerId); this.scanTimerId = -1; }
     SourceStage.setListener(null);
     this.stopLanConfig();
     if (this.kbWin && this.kbCb) {
