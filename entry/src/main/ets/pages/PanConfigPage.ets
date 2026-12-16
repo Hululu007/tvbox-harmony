@@ -341,13 +341,11 @@ struct PanConfigPage {
           if (this.getShowRaw(kind) || !this.isLogged(kind)) {
             this.LabeledInput('Cookie', this.getStateByKind(kind).cookie, (v: string): void => {
               const cred: PanCredential = this.getStateByKind(kind);
-              cred.cookie = v;
-              this.setStateByKind(kind, cred);
+              cred.cookie = v; // 直接改对象草稿，不重赋 @State：避免每次击键整页重建
             })
             this.LabeledInput('User-Agent（可选）', this.getStateByKind(kind).ua, (v: string): void => {
               const cred: PanCredential = this.getStateByKind(kind);
               cred.ua = v;
-              this.setStateByKind(kind, cred);
             })
             this.ActionRow(kind, (): void => { this.saveCookieKind(kind); }, (): void => { this.clearKind(kind); })
           }
