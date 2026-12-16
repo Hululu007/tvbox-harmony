@@ -707,18 +707,14 @@ static void jvmAsyncExecute(napi_env env, void *data) {
     (void)env;
     JvmAsyncJob *job = static_cast<JvmAsyncJob *>(data);
     if (g_jvm == nullptr) { job->result = err("JVM not started, call jreStart first"); return; }
-    JNIEnv *je = nullptr;
-    bool attached = false;
-    jint rc = g_jvm->GetEnv(reinterpret_cast<void **>(&je), JNI_VERSION_1_8);
-    if (rc == JNI_EDETACHED) {
-        if (g_jvm->AttachCurrentThread(reinterpret_cast<void **>(&je), nullptr) != JNI_OK) { job->result = err("AttachCurrentThread failed"); return; }
-        attached = true;
-    } else if (rc != JNI_OK) {
-        job->result = err("GetEnv failed");
+    // worker 线程按线程缓存 JNIEnv（首次 Attach，线程退出时由 JniEnvHolder 析构 Detach），
+    // 避免每个 async job 都 AttachCurrentThread/DetachCurrentThread。
+    JNIEnv *je = getJniEnv();
+    if (je == nullptr) {
+        job->result = err("AttachCurrentThread failed");
         return;
     }
     job->result = jvmAsyncInvoke(je, job->kind, job->args);
-    if (attached) g_jvm->DetachCurrentThread();
 }
 
 static void jvmAsyncComplete(napi_env env, napi_status status, void *data) {
