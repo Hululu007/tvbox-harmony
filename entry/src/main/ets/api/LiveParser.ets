@@ -374,3 +374,111 @@ export function parseLiveContent(content: string): LiveChannelGroup[] {
   const parsed: ParsedGroup[] = parseToJsonArray(content);
   return parseToChannelGroups(parsed);
 }
+
+/** 逐行解析时定期让出主线程，避免大直播源（数千~上万行）长时间阻塞 UI */
+function yieldToUi(): Promise<void> {
+  return new Promise<void>((resolve: () => void): void => {
+    setTimeout(resolve, 0);
+  });
+}
+
+async function parseM3uToJsonArrayAsync(str: string): Promise<ParsedGroup[]> {
+  const result: ParsedGroup[] = [];
+  const index: ParseIndex = newParseIndex();
+  const lines: string[] = str.replace(/\r\n/g, '\n').replace(/\r/g, '').split('\n');
+  let currentGroup: ParsedGroup | null = null;
+  let pendingMeta: Record<string, Object> = {};
+  let pendingName: string = '';
+  let lastYield: number = Date.now();
+  for (let i: number = 0; i < lines.length; i++) {
+    if ((i & 63) === 0 && i > 0 && Date.now() - lastYield >= 8) {
+      await yieldToUi();
+      lastYield = Date.now();
+    }
+    const line: string = lines[i].trim();
+    if (line.length === 0) continue;
+    if (line.startsWith('#EXTM3U')) { buildMeta(line, pendingMeta); continue; }
+    if (isSetting(line)) { buildSetting(line, pendingMeta); continue; }
+    if (line.startsWith('#EXTINF') || line.includes('#EXTINF')) {
+      const groupName: string = normalizeGroupName(regexGet(line, GROUP_PATTERN));
+      currentGroup = findOrCreateGroup(result, groupName, index);
+      const nm: RegExpMatchArray | null = line.match(NAME_PATTERN);
+      pendingName = nm ? nm[1].trim() : '';
+      buildMeta(line, pendingMeta);
+      continue;
+    }
+    if (line.startsWith('#')) continue;
+    if (currentGroup === null) currentGroup = findOrCreateGroup(result, DEFAULT_GROUP_NAME, index);
+    const pipeIdx: number = line.indexOf('|');
+    let url: string = line;
+    if (pipeIdx >= 0) {
+      url = line.substring(0, pipeIdx).trim();
+      const headerStr: string = line.substring(pipeIdx + 1).trim();
+      if (headerStr.length > 0) {
+        try { pendingMeta['header'] = JSON.parse(headerStr) as Record<string, string>; } catch (_e) {}
+      }
+    }
+    if (!isUrl(url)) { pendingMeta = {}; pendingName = ''; continue; }
+    const ch: ParsedChannel = metaToChannel(pendingName, pendingMeta);
+    if (!ch.urls.includes(url)) ch.urls.push(url);
+    addChannel(currentGroup, ch, index);
+    pendingMeta = {};
+    pendingName = '';
+  }
+  return result;
+}
+
+async function parseTxtToJsonArrayAsync(str: string): Promise<ParsedGroup[]> {
+  const result: ParsedGroup[] = [];
+  const index: ParseIndex = newParseIndex();
+  const lines: string[] = str.replace(/\r\n/g, '\n').replace(/\r/g, '').split('\n');
+  let currentGroup: ParsedGroup | null = null;
+  let pendingMeta: Record<string, Object> = {};
+  let lastYield: number = Date.now();
+  for (let i: number = 0; i < lines.length; i++) {
+    if ((i & 63) === 0 && i > 0 && Date.now() - lastYield >= 8) {
+      await yieldToUi();
+      lastYield = Date.now();
+    }
+    const line: string = lines[i].trim();
+    if (line.length === 0) continue;
+    if (line.startsWith('#')) { if (isSetting(line)) buildSetting(line, pendingMeta); continue; }
+    if (line.includes('#genre#')) {
+      const groupName: string = line.split(',')[0].trim();
+      currentGroup = findOrCreateGroup(result, normalizeGroupName(groupName), index);
+      pendingMeta = {};
+      continue;
+    }
+    const commaIdx: number = line.indexOf(',');
+    if (commaIdx < 0) continue;
+    if (currentGroup === null) currentGroup = findOrCreateGroup(result, DEFAULT_GROUP_NAME, index);
+    const channelName: string = line.substring(0, commaIdx).trim();
+    const urlPart: string = line.substring(commaIdx + 1).trim();
+    let url: string = urlPart;
+    const dollarIdx: number = urlPart.indexOf('$');
+    if (dollarIdx >= 0) url = urlPart.substring(0, dollarIdx).trim();
+    if (!isUrl(url)) continue;
+    const ch: ParsedChannel = metaToChannel(channelName, pendingMeta);
+    ch.urls.push(url);
+    addChannel(currentGroup, ch, index);
+    pendingMeta = {};
+  }
+  return result;
+}
+
+/** 异步解析：大文本每处理一批行让出事件循环，再用同步 parseToChannelGroups 组装 */
+export async function parseLiveContentAsync(content: string): Promise<LiveChannelGroup[]> {
+  if (content === null) return [];
+  const trimmed: string = content.trim();
+  if (trimmed.length === 0) return [];
+  try {
+    const element: Object = JSON.parse(trimmed);
+    if (element instanceof Array) {
+      return parseToChannelGroups(normalizeJsonArray(element as Object[]));
+    }
+  } catch (_e) {}
+  const parsed: ParsedGroup[] = trimmed.startsWith('#EXTM3U')
+    ? await parseM3uToJsonArrayAsync(trimmed)
+    : await parseTxtToJsonArrayAsync(trimmed);
+  return parseToChannelGroups(parsed);
+}

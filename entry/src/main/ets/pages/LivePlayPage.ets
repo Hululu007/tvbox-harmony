@@ -6,7 +6,7 @@
 import { ColorHex } from '../utils/ColorHex';
 import { router, promptAction } from '@kit.ArkUI';
 import { LiveChannelItem, LiveChannelGroup } from '../model/LiveChannel';
-import { parseLiveContent } from '../api/LiveParser';
+import { parseLiveContentAsync } from '../api/LiveParser';
 import { getApiConfig } from '../api/ApiConfig';
 import { httpGet, formatError } from '../utils/HttpUtil';
 import { PreferencesUtil } from '../utils/PreferencesUtil';
@@ -672,7 +672,7 @@ struct LivePlayPage {
     this.hasError = false;
     try {
       const raw: string = await httpGet(this.liveUrl);
-      const groups: LiveChannelGroup[] = parseLiveContent(raw);
+      const groups: LiveChannelGroup[] = await parseLiveContentAsync(raw);
       if (groups.length === 0) {
         this.hasError = true;
         this.errorMsg = '解析直播源失败，未找到频道';
