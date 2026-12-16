@@ -399,7 +399,7 @@ struct SearchPage {
               Grid() {
                 LazyForEach(this.filteredDS, (item: VodItem, index: number) => {
                   GridItem() {
-                    VodCard({ item: item, bp: this.bp, onItemClick: (vod: VodItem): void => { this.goDetail(vod) } })
+                    VodCard({ item: item, pic: item.pic, note: item.note, title: item.name, bp: this.bp, onItemClick: (vod: VodItem): void => { this.goDetail(vod) } })
                   }
                 }, (item: VodItem, index: number): string => item.sourceKey + '_' + item.id + '_' + index)
               }

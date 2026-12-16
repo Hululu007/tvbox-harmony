@@ -10,11 +10,16 @@ import { Palette } from '../utils/ThemeManager';
 
 @Component
 export struct VodCard {
-  @Prop item: VodItem = {
+  // 普通字段不参与深拷贝：@Prop 整个 VodItem 会在每次父级重建时逐字段拷贝；
+  // 展示字段用轻量 @Prop，完整 item 仅用于点击回调传递。
+  item: VodItem = {
     id: '', tid: 0, name: '', type: '', pic: '', lang: '',
     area: '', year: 0, state: '', note: '', actor: '',
     director: '', des: '', sourceKey: '', tag: '', action: '', last: ''
   };
+  @Prop pic: string = '';
+  @Prop note: string = '';
+  @Prop title: string = '';
   focused: boolean = false;
   bp: Breakpoint = BP_SM;
   @StorageProp('isDarkMode') isDark: boolean = true;
@@ -23,8 +28,8 @@ export struct VodCard {
   build() {
     Column() {
       Stack({ alignContent: Alignment.TopEnd }) {
-        if (this.item.pic.length > 0) {
-          NetworkImage({ imageUrl: this.item.pic, radius: DS.cardRadius(this.bp), imageFit: ImageFit.Cover })
+        if (this.pic.length > 0) {
+          NetworkImage({ imageUrl: this.pic, radius: DS.cardRadius(this.bp), imageFit: ImageFit.Cover })
         } else {
           Column()
             .width('100%')
@@ -34,8 +39,8 @@ export struct VodCard {
         }
 
         // 右上角集数/状态角标：黑半透明底 + 白字（影视 App 通用）
-        if (this.item.note.length > 0) {
-          Text(this.item.note)
+        if (this.note.length > 0) {
+          Text(this.note)
             .fontSize(DS.cardBadgeFont(this.bp))
             .fontColor($r('app.color.media_text'))
             .backgroundColor($r('app.color.scrim'))
@@ -54,7 +59,7 @@ export struct VodCard {
       .clip(true)
 
       // 标题：左对齐两行（主流影视卡片不做跑马灯，不做居中小字）
-      Text(this.item.name)
+      Text(this.title)
         .fontSize(DS.cardTitleFont(this.bp))
         .fontColor(Palette.textPrimary(this.isDark))
         .fontWeight(FontWeight.Medium)
@@ -68,7 +73,7 @@ export struct VodCard {
     .alignItems(HorizontalAlign.Start)
     .clickEffect({ level: ClickEffectLevel.MIDDLE, scale: 0.96 })
     .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
-    .accessibilityDescription('查看详情：' + this.item.name)
+    .accessibilityDescription('查看详情：' + this.title)
     .onClick(() => this.onItemClick(this.item))
   }
 }

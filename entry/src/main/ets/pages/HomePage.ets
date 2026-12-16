@@ -1176,6 +1176,7 @@ struct HomePage {
           Column() {
             VodCard({
               item: item,
+              pic: item.pic, note: item.note, title: item.name,
               bp: this.bp,
               onItemClick: (vod: VodItem): void => { this.openItem(vod) }
             })
@@ -1220,6 +1221,7 @@ struct HomePage {
                 Column() {
                   VodCard({
                     item: item,
+                    pic: item.pic, note: item.note, title: item.name,
                     bp: this.bp,
                     onItemClick: (vod: VodItem): void => { this.openItem(vod) }
                   })

@@ -473,6 +473,7 @@ struct DetailPage {
               Column() {
                 VodCard({
                   item: item,
+                  pic: item.pic, note: item.note, title: item.name,
                   bp: this.breakpoint,
                   onItemClick: (vod: VodItem): void => { this.goSearchResult(vod) }
                 })
