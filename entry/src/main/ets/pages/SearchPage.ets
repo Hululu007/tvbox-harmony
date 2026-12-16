@@ -189,7 +189,6 @@ struct SearchPage {
       this.refreshFiltered();
       this.hitCounts = new Map();
       this.selectedSourceKey = ALL_SOURCE_KEY;
-      this.refreshFiltered();
       this.syncVisibleSourceKeys();
     });
     this.saveSearchHistory(kw).then((): void => {}).catch((): void => {});
