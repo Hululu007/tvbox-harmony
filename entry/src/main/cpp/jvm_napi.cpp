@@ -32,17 +32,8 @@
 #include <map>
 #include <cstdlib>
 
-// JNI_CreateJavaVM 崩溃防护：native SIGSEGV 会直接闪退，用 sigsetjmp 兜住写错误。
-// 注意：siglongjmp 跨 JNI 不保证安全，但至少能拿到"崩在 JVM 启动"的信息而非白屏闪退。
-static sigjmp_buf g_jvmCrashJmp;
-static volatile sig_atomic_t g_inJvmStart = 0;
-static volatile sig_atomic_t g_faultSig = 0;
-static void *g_faultAddr = nullptr;
-static void jvmCrashHandler(int sig, siginfo_t *info, void *) {
-    g_faultSig = sig;
-    g_faultAddr = info ? info->si_addr : nullptr;
-    if (g_inJvmStart) siglongjmp(g_jvmCrashJmp, sig);
-}
+// JVM 启动崩溃由 HotSpot 自己的信号处理器接管；此前预留的 sigsetjmp 包装从未安装，
+// 且 siglongjmp 跨 JNI 不安全，已移除以免误导。
 
 namespace {
 
