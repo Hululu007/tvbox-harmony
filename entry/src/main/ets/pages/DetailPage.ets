@@ -441,7 +441,10 @@ struct DetailPage {
     const cellH = 50;
     const gap = 10;
     // top padding 10 + rows*cellH + (rows-1)*gap + bottom padding
-    return 10 + rows * cellH + (rows - 1) * gap + 10 + this.bottomInset;
+    const full: number = 10 + rows * cellH + (rows - 1) * gap + 10 + this.bottomInset;
+    // 限制 Grid 视口高度，超过时由 Grid 内部滚动，LazyForEach 只挂载可见行
+    const maxH: number = this.breakpoint === BP_SM ? 300 : 420;
+    return Math.min(full, maxH);
   }
 
   @Builder
@@ -885,6 +888,7 @@ struct DetailPage {
           .padding({ left: DS.hPadding(this.breakpoint), right: DS.hPadding(this.breakpoint), top: 8, bottom: 10 + this.bottomInset })
           .height(this.getGridHeight())
           .edgeEffect(EdgeEffect.Spring)
+          .scrollBar(BarState.Off)
           .width('100%')
           }
           // 该源无播放线路：不自动跳搜索，在详情内提供手动跨源搜索入口
