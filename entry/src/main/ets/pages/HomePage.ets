@@ -1524,8 +1524,13 @@ struct HomePage {
           .onChange((index: number): void => {
             if (index === 0) { this.onRecommendTab(); return; }
             const ci: number = index - 1;
-            this.isRecommendTab = false;
-            if (ci !== this.currentTidIndex) { this.onCategoryClick(ci); }
+            // 手势从推荐页滑到第一个分类时，currentTidIndex 仍是 0，不能因 ci===currentTidIndex 就跳过加载；
+            // 仍在推荐页时必须走 onCategoryClick（它内部才把 wasRecommend 判对并加载分类）。
+            if (this.isRecommendTab || ci !== this.currentTidIndex) {
+              this.onCategoryClick(ci);
+            } else {
+              this.isRecommendTab = false;
+            }
           })
         }
 
