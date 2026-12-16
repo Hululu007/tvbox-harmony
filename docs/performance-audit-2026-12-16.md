@@ -280,3 +280,12 @@
 - `c2de9a9` fix(P1): JVM async worker 改用 `getJniEnv()` 线程局部缓存（首次 Attach，线程退出由 `JniEnvHolder` 析构 Detach），不再每个 `napi_create_async_work` 任务 Attach/Detach。
 
 **真机验证（20261216-135708-batch4.hap，SHA256 28f22276…）**：冷启动首页正常，豆瓣条目 → 搜索页流式返回 7 条（咕噜2/虎斑2/木偶1/花卷1/爱看1…）；点击结果进入详情页正常显示片名/来源/立即播放/该源暂无播放线路/跨源搜索可播版本；进程存活。JVM 相关搜索正常（仍有部分 JS 源 `dual is not defined` 属源脚本自身）。
+
+
+## 第五轮继续修复（2026-12-16 下午）
+
+- `63b5575` fix(P2): 搜索页左侧切换来源时直接更新 selectedSourceKey + refreshFiltered，不再把整个 Grid 包在 animateTo 中。
+- `695de2e` fix(P2): 配置切换时调用 `clearJvmCaches()` 清空 JVM 预热标记 guardWarmed 与在途转换任务 jarTasks。
+- `ddefbcb` fix(P1): 网盘凭证同步改异步 NAPI `setPanCredentialsAsync`（kind=5 worker 线程），`PanCredentialBridge` 改为 await；不再在主线程同步 JNI。
+
+**真机验证（20261216-142314-batch5.hap，SHA256 4fc2f70a…）**：冷启动后日志 `PanCredentialBridge -> JVM {"ok":true,"n":7}`，首页 `loadHomeContent result: sortList=4 videoList=24` 正常，进程存活。
