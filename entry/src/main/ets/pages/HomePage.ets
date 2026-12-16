@@ -1284,7 +1284,7 @@ struct HomePage {
             .alignItems(HorizontalAlign.Start)
             .width('100%')
             .margin({ bottom: 12 })
-          }, (filter: SortFilter, fIndex: number): string => filter.key + fIndex + '_' + this.filterVersion)
+          }, (filter: SortFilter, fIndex: number): string => filter.key + fIndex)
         }
         .width('100%')
         .padding({ left: 20, right: 20, top: 16, bottom: 8 })
