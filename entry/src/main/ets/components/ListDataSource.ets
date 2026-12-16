@@ -51,4 +51,11 @@ export class ObjectDataSource implements IDataSource {
     this.items = items;
     for (const listener of this.listeners) listener.onDataReloaded();
   }
+
+  /** 单行状态更新：只通知该行，不再整表 reload */
+  update(index: number, item: Object): void {
+    if (index < 0 || index >= this.items.length) return;
+    this.items[index] = item;
+    for (const listener of this.listeners) listener.onDataChange(index);
+  }
 }

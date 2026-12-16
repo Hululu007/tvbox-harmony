@@ -1418,14 +1418,13 @@ struct SettingsPage {
       stage: this.statusBusy ? SourceStage.get(key) : ''
     };
     const idx: number = this.statusItems.findIndex((it: SourceStatusItem): boolean => it.key === key);
-    const next: SourceStatusItem[] = this.statusItems.slice();
     if (idx >= 0) {
-      next[idx] = item;
+      this.statusItems[idx] = item;
+      this.statusDS.update(idx, item); // 只刷这一行，不再复制整个数组
     } else if (!this.statusOnlyFail && !this.statusOnlySuccess) {
-      next.push(item);
+      this.statusItems.push(item);
+      this.statusDS.setData(this.statusItems.slice());
     }
-    this.statusItems = next;
-    this.statusDS.setData(next);
   }
 
   /** 检测中实时阶段回调：只改该行的 stage 字段，不重建整个列表 */
@@ -1433,14 +1432,13 @@ struct SettingsPage {
     if (!this.statusBusy) { return; }
     const idx: number = this.statusItems.findIndex((it: SourceStatusItem): boolean => it.key === key);
     if (idx < 0) { return; }
-    const next: SourceStatusItem[] = this.statusItems.slice();
-    const old: SourceStatusItem = next[idx];
-    next[idx] = {
+    const old: SourceStatusItem = this.statusItems[idx];
+    const item: SourceStatusItem = {
       key: old.key, name: old.name, api: old.api, status: old.status,
       kind: old.kind, message: old.message, costMs: old.costMs, stage: stage
     };
-    this.statusItems = next;
-    this.statusDS.setData(next);
+    this.statusItems[idx] = item;
+    this.statusDS.update(idx, item);
   }
 
   /** 并发扫描：8 个 worker 共享游标，每完成一个立即刷新该行 */
