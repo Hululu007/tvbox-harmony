@@ -391,6 +391,54 @@ export class JsSpider extends Spider {
   }
 
   /** Player content - calls spider.play(flag, id, vipFlags) */
+  /** 兼容 JS 源返回的 url 字段：字符串 / 交替数组 / 对象数组 / 嵌套对象 */
+  private pickPlayUrl(raw: Object | undefined, fallback: string): string {
+    if (raw === undefined || raw === null) return fallback;
+    if (typeof raw === 'string') {
+      const s: string = (raw as string).trim();
+      if (s.length === 0) return fallback;
+      // "m3u8#mp4" 之类的多线路写法取第一段
+      const first: string = s.split('#')[0].trim();
+      return first.length > 0 ? first : fallback;
+    }
+    if (Array.isArray(raw)) {
+      const arr: Object[] = raw as Object[];
+      for (const item of arr) {
+        if (typeof item === 'string') {
+          const s: string = (item as string).trim();
+          if (/^(https?:|proxy:|fd:|\/\/)/i.test(s)) return s;
+        } else if (item !== null && typeof item === 'object') {
+          const obj: Record<string, Object> = item as Record<string, Object>;
+          const u: Object | undefined = obj['url'] !== undefined ? obj['url'] : obj['playUrl'];
+          if (u !== undefined && u !== null) return String(u).trim();
+        }
+      }
+      return fallback;
+    }
+    if (typeof raw === 'object') {
+      const obj: Record<string, Object> = raw as Record<string, Object>;
+      const u: Object | undefined = obj['url'] !== undefined ? obj['url'] : obj['playUrl'];
+      if (u !== undefined && u !== null) return String(u).trim();
+    }
+    return String(raw);
+  }
+
+  /** header 可能是对象，也可能是 JSON 字符串（JVM 源常见，JS 源也有） */
+  private pickHeaders(raw: Object | undefined): Map<string, string> {
+    const headers: Map<string, string> = new Map<string, string>();
+    if (raw === undefined || raw === null) return headers;
+    let obj: Record<string, Object> | null = null;
+    if (typeof raw === 'string') {
+      try { obj = JSON.parse(raw as string) as Record<string, Object>; } catch (_e) { return headers; }
+    } else {
+      obj = raw as Record<string, Object>;
+    }
+    if (obj !== null && typeof obj === 'object') {
+      for (const k of Object.keys(obj)) headers.set(k, String(obj[k]));
+    }
+    return headers;
+  }
+
   async playerContent(flag: string, id: string): Promise<PlayInfo | null> {
     const loaded = await this.ensureLoaded();
 
@@ -404,20 +452,19 @@ export class JsSpider extends Spider {
       if (result.success && result.result.length > 0) {
         try {
           const parsed = JSON.parse(result.result) as Record<string, Object>;
-          const playUrl: string = parsed['url'] !== undefined ? String(parsed['url']) : id;
+          // JS 源的 url 也可能是 ["线路名","url"] 或 [{name,url}]，
+          // String(array) 会得到 "线路名,url" 这种非法地址，AVPlayer 直接失败。
+          const playUrl: string = this.pickPlayUrl(parsed['url'], id);
           const parse: number = parsed['parse'] !== undefined ? Number(parsed['parse']) : 0;
           const jx: number = parsed['jx'] !== undefined ? Number(parsed['jx']) : 0;
-          const headers: Map<string, string> = new Map();
-          const headerObj = parsed['header'];
-          if (headerObj !== undefined && headerObj !== null) {
-            const hdrRecord = headerObj as Record<string, Object>;
-            for (const k of Object.keys(hdrRecord)) {
-              headers.set(k, String(hdrRecord[k]));
-            }
-          }
+          const headers: Map<string, string> = this.pickHeaders(parsed['header']);
 
-          // If parse or jx is set, or URL is not a direct video, do sniffing
-          if (jx === 1 || parse === 1) {
+          // 若源明确要求解析/嗅探，或返回的 url 不是可播放直链（很多 JS 源只给落地页），
+          // 都走解析接口；否则页面 URL 会被直接喂给 AVPlayer，表现为「有内容但播不了」。
+          const needSniff: boolean = jx === 1 || parse === 1
+            || (playUrl.length > 0 && !checkVideoFormat(playUrl)
+              && !playUrl.startsWith('proxy://') && !playUrl.startsWith('fd://'));
+          if (needSniff) {
             const defaultParse = config.getDefaultParse();
             const isAuto: boolean = !!defaultParse && defaultParse.type === -1;
             const parseUrl: string = defaultParse ? defaultParse.url : '';

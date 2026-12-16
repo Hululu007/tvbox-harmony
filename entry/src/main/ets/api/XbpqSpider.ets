@@ -28,6 +28,9 @@ export class XbpqSpider extends Spider {
   private rule: Record<string, string> | null = null;
   private cats: XbpqCategory[] = [];
   private loaded: boolean = false;
+  /** 规则首页 URL 的目录/站点根，用于把详情 id 与播放链接里的相对地址补全 */
+  private baseUrl: string = '';
+  private origin: string = '';
 
   private rv(rule: Record<string, string>, names: string[]): string {
     for (const n of names) {
@@ -65,6 +68,14 @@ export class XbpqSpider extends Spider {
       const obj = JSON.parse(raw) as Record<string, string>;
       this.rule = obj;
       this.cats = xbpqParseCategories(String(obj['分类'] ?? ''));
+      // 详情 id / 播放链接经常是相对路径（/detail/1.html、./play.m3u8）。
+      // 从规则里的主页/分类 URL 推出基准，避免内容列表能出、点进去却因非法地址被拒。
+      const ruleUrl: string = this.rv(obj, ['主页url', '首页url', '分类url']);
+      const om = /^(https?:\/\/[^\/]+)/.exec(ruleUrl);
+      if (om !== null) this.origin = om[1];
+      const clean: string = ruleUrl.split(/[?{}]/)[0];
+      const slash: number = clean.lastIndexOf('/');
+      this.baseUrl = slash > 7 ? clean.substring(0, slash + 1) : (this.origin.length > 0 ? this.origin + '/' : '');
       this.loaded = true;
       return true;
     } catch (e) {
@@ -152,36 +163,58 @@ export class XbpqSpider extends Spider {
     }
   }
 
+  /** 把详情页 id / 播放链接里的相对地址补成公网绝对 URL */
+  private absolutize(raw: string): string {
+    let u: string = raw.trim();
+    if (u.length === 0) return '';
+    if (u.startsWith('//')) return 'https:' + u;
+    if (/^https?:\/\//i.test(u)) return u;
+    if (u.startsWith('/')) return this.origin.length > 0 ? this.origin + u : '';
+    return this.baseUrl.length > 0 ? this.baseUrl + u : '';
+  }
+
   async detailContent(ids: string[]): Promise<string> {
     const t0: number = Date.now();
     if (ids.length === 0) return '{"list":[]}';
     if (!await this.ensureLoaded() || this.rule === null) return '{"list":[]}';
     try {
-      // ids[0] 来自规则抽取（可能是相对 href 甚至内网地址），必须校验协议与公网归属
-      if (!isPublicHttpUrl(ids[0])) {
+      // ids[0] 来自规则抽取，可能是相对 href；先按规则基准 URL 补全，再做公网校验。
+      const detailUrl: string = this.absolutize(ids[0]);
+      if (detailUrl.length === 0 || !isPublicHttpUrl(detailUrl)) {
         console.error('[XbpqSpider] 详情页地址非法或指向内网: ' + ids[0]);
         return '{"list":[]}';
       }
-      const html = await this.req(ids[0]);
+      const html = await this.req(detailUrl);
       // 播放链接规则：先按 播放链接 / 链接 在详情 HTML 里抽取
       const expr = this.rv(this.rule, ['播放链接', '播放数组', '链接']);
       const raw = expr.length > 0 ? xbpqApply(html, expr) : '';
-      const lines: string[] = [];
+      const found: Set<string> = new Set<string>();
+      const pushLine = (v: string): void => {
+        const abs: string = this.absolutize(v);
+        if (abs.length > 0) found.add(abs);
+      };
       if (raw.length > 0) {
-        const re = /(?:href|src)=["']([^"']+)["']/g;
-        let m: RegExpExecArray | null = null;
-        while ((m = re.exec(raw)) !== null) lines.push(m[1]);
+        // 规则可能直接返回 URL（裸链 / // 协议相对）；也可能返回带 href/src 的 HTML 片段。
+        if (/^(?:https?:)?\/\//i.test(raw.trim())) {
+          pushLine(raw.trim());
+        } else {
+          const re = /(?:href|src)=["']([^"']+)["']/g;
+          let m: RegExpExecArray | null = null;
+          while ((m = re.exec(raw)) !== null) pushLine(m[1]);
+        }
       }
-      if (lines.length === 0) {
-        const sniff = this.rv(this.rule, ['嗅探词']);
-        const re2 = /(https?:\/\/[^"'\s<>]+?\.(?:m3u8|mp4|mkv|flv)[^"'\s<>]*)/g;
+      if (found.size === 0) {
+        // 嗅探词仅作提示；真正兜底是详情 HTML 里的直链（含 protocol-relative URL）。
+        const re2 = /(?:(?:https?:)?\/\/[^"'\s<>]+?\.(?:m3u8|mp4|mkv|flv)[^"'\s<>]*)/g;
         let m2: RegExpExecArray | null = null;
-        while ((m2 = re2.exec(html)) !== null) lines.push(m2[1]);
+        while ((m2 = re2.exec(html)) !== null) pushLine(m2[1]);
       }
+      const lines: string[] = [];
+      found.forEach((v: string): void => { lines.push(v); });
       const playFrom = lines.length > 0 ? 'XBPQ' : '';
       const playList = lines.join('#');
       const vid: XbpqDetailVod = {
-        vod_id: ids[0],
+        vod_id: detailUrl,
         vod_name: '',
         vod_pic: '',
         vod_play_from: playFrom,
