@@ -84,7 +84,7 @@ struct DetailPage {
     this.initAdaptation();
     this.loadDetail();
     this.checkCollect();
-    this.loadWatched();
+    // 首次进入由紧随其后的 onPageShow 统一加载已看进度，避免首次进入读两次
   }
 
   async onPageShow(): Promise<void> {
