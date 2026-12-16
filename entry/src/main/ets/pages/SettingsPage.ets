@@ -1947,12 +1947,26 @@ struct SettingsPage {
         Row({ space: 8 }) {
           Button(this.guardPrepareText.length > 0 ? '准备规则…' : (this.statusBusy ? '检测中…' : '检测全部源'))
             .fontSize(DS.smallFont(this.bp))
+            .layoutWeight(1)
+            .padding({ left: 6, right: 6 })
             .enabled(!this.statusBusy)
             .onClick((): void => { this.scanAllSources(); })
-          Button(this.statusOnlyFail ? '显示全部' : '仅看失败')
+          Button('关闭')
             .fontSize(DS.smallFont(this.bp))
+            .layoutWeight(1)
+            .padding({ left: 6, right: 6 })
             .backgroundColor($r('app.color.comp_background_chip'))
             .fontColor(Palette.textPrimary(this.isDark))
+            .onClick((): void => { this.showStatusDialog = false; })
+        }
+        .width('100%')
+        Row({ space: 8 }) {
+          Button(this.statusOnlyFail ? '显示全部' : '仅看失败')
+            .fontSize(DS.smallFont(this.bp))
+            .layoutWeight(1)
+            .padding({ left: 6, right: 6 })
+            .backgroundColor($r('app.color.comp_background_chip'))
+            .fontColor(this.statusOnlyFail ? Palette.accent() : Palette.textPrimary(this.isDark))
             .onClick((): void => {
               this.statusOnlyFail = !this.statusOnlyFail;
               if (this.statusOnlyFail) this.statusOnlySuccess = false;
@@ -1960,18 +1974,15 @@ struct SettingsPage {
             })
           Button(this.statusOnlySuccess ? '显示全部' : '仅看成功')
             .fontSize(DS.smallFont(this.bp))
+            .layoutWeight(1)
+            .padding({ left: 6, right: 6 })
             .backgroundColor($r('app.color.comp_background_chip'))
-            .fontColor(Palette.textPrimary(this.isDark))
+            .fontColor(this.statusOnlySuccess ? Palette.accent() : Palette.textPrimary(this.isDark))
             .onClick((): void => {
               this.statusOnlySuccess = !this.statusOnlySuccess;
               if (this.statusOnlySuccess) this.statusOnlyFail = false;
               this.refreshSourceStatus();
             })
-          Button('关闭')
-            .fontSize(DS.smallFont(this.bp))
-            .backgroundColor($r('app.color.comp_background_chip'))
-            .fontColor(Palette.textPrimary(this.isDark))
-            .onClick((): void => { this.showStatusDialog = false; })
         }
         .width('100%')
 
@@ -2048,9 +2059,13 @@ struct SettingsPage {
         Row({ space: 8 }) {
           Button(this.guardRulePreparing ? '准备规则…' : (this.diagBusy ? '检测中…' : '检测当前源'))
             .fontSize(DS.smallFont(this.bp))
+            .layoutWeight(1)
+            .padding({ left: 6, right: 6 })
             .onClick((): void => { this.runDiag(); })
           Button('清空记录')
             .fontSize(DS.smallFont(this.bp))
+            .layoutWeight(1)
+            .padding({ left: 6, right: 6 })
             .backgroundColor($r('app.color.comp_background_chip'))
             .fontColor(Palette.textPrimary(this.isDark))
             .onClick((): void => { clearRecords(this.diagSourceKey); this.refreshDiag(); })
