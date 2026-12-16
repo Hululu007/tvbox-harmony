@@ -199,6 +199,7 @@ struct SettingsPage {
 
 
   @State appVersion: string = '1.0.1';
+  @State aboutDiag: string = '';
   /** avoidAreaChange 回调引用：匿名回调无法 off，会导致监听随进出页面累积并钉住整个页面实例 */
   private avoidCb: ((data: window.AvoidAreaOptions) => void) | null = null;
   /** 注册监听时用的窗口实例，供 aboutToDisappear 里 off 用 */
@@ -306,6 +307,7 @@ struct SettingsPage {
       this.hideEmptySources = config.isHideEmptySources();
       this.emptyKeysCount = config.getEmptySourceKeys().length;
       this.parseList = config.getParseBeanList();
+      this.refreshAboutDiag();
       // 默认选中自动解析
       for (let i = 0; i < this.parseList.length; i++) {
         if (this.parseList[i].type === -1) {
@@ -1436,6 +1438,57 @@ struct SettingsPage {
   /**
    * 刷新「外部规则文件」状态摘要（设置页显示）。
    */
+  /** 关于页显示的诊断数据，全部取运行时真实值（不是写死的占位数字） */
+  private refreshAboutDiag(): void {
+    try {
+      const ctx = getContext(this) as common.UIAbilityContext;
+      const config = getApiConfig();
+      this.aboutDiag = '版本: ' + this.appVersion +
+        '\n源: ' + config.getSourceKeys().length + ' 个（可用 ' + config.getSources().length + '）' +
+        '\n解析: ' + config.getParseBeanList().length + ' 个' +
+        '\n方向: ' + OrientationManager.modeLabel(this.orientMode) +
+        '\n数据目录: ' + ctx.filesDir;
+    } catch (e) {
+      this.aboutDiag = '读取诊断数据失败: ' + formatError(e);
+    }
+  }
+
+  /** 导出诊断信息：版本/源/解析/方向/每源解析汇总/Guard 规则状态 */
+  private async exportDiagnostics(): Promise<void> {
+    try {
+      const ctx = getContext(this) as common.UIAbilityContext;
+      const config = getApiConfig();
+      const keys: string[] = config.getSourceKeys();
+      const lines: string[] = [];
+      lines.push('鸿视 诊断信息');
+      lines.push('导出时间: ' + new Date().toLocaleString());
+      lines.push('版本: ' + this.appVersion);
+      lines.push('源总数: ' + keys.length + '，可用: ' + config.getSources().length);
+      lines.push('解析数量: ' + config.getParseBeanList().length);
+      lines.push('方向设置: ' + OrientationManager.modeLabel(this.orientMode));
+      lines.push('数据目录: ' + ctx.filesDir);
+      lines.push('配置地址: ' + this.configUrl);
+      lines.push('当前源: ' + this.currentSourceKey);
+      lines.push('Guard 规则: ' + this.guardRuleInfo);
+      lines.push('');
+      lines.push('各源解析诊断（最近 80 个）:');
+      for (let i: number = 0; i < keys.length && i < 80; i++) {
+        lines.push('  ' + keys[i] + ' — ' + summarize(keys[i]));
+      }
+      const dp = new picker.DocumentViewPicker(ctx);
+      const opt = new picker.DocumentSaveOptions();
+      opt.newFileNames = ['hongshi_diag.txt'];
+      opt.fileSuffixChoices = ['文本文件|txt'];
+      const uris: string[] = await dp.save(opt);
+      const uri: string = this.pickRuleFileUri(uris);
+      if (uri.length === 0) return;
+      const ok: boolean = writeRuleTextToUri(uri, lines.join('\n'));
+      promptAction.showToast({ message: ok ? '已导出诊断信息' : '导出写入失败' });
+    } catch (e) {
+      promptAction.showToast({ message: '导出异常: ' + formatError(e) });
+    }
+  }
+
   private refreshGuardRuleInfo(): void {
     try {
       const sum: GuardRuleSummary = getRuleSummary(getContext(this).filesDir);
@@ -2268,6 +2321,33 @@ struct SettingsPage {
       .width('100%')
       .backgroundColor(Palette.surface(this.isDark))
       .borderRadius(16)
+
+      Column({ space: 8 }) {
+        this.GroupTitle('诊断信息')
+        Text(this.aboutDiag.length > 0 ? this.aboutDiag : '正在读取…')
+          .fontSize(DS.smallFont(this.bp))
+          .fontColor(Palette.textSecondary(this.isDark))
+          .width('100%')
+          .lineHeight(20)
+        Row() {
+          Text('📤 导出诊断信息')
+            .fontSize(DS.bodyFont(this.bp))
+            .fontColor(Palette.accent())
+            .layoutWeight(1)
+          SymbolGlyph($r('sys.symbol.chevron_right'))
+            .fontSize(14)
+            .fontColor([Palette.textTertiary(this.isDark)])
+            .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+        }
+        .width('100%')
+        .height(DS.settingRowHeight(this.bp))
+        .clickEffect({ level: ClickEffectLevel.LIGHT })
+        .onClick(() => this.exportDiagnostics())
+      }
+      .width('100%')
+      .backgroundColor(Palette.surface(this.isDark))
+      .borderRadius(16)
+      .padding({ left: 16, right: 16, top: 8, bottom: 8 })
 
       // JVM Spider 诊断入口（侧载验证用）
       Column() {

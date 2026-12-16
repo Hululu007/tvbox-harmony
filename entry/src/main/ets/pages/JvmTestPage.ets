@@ -3,6 +3,9 @@
  * 侧载专用诊断工具：验证 libjvm.so 能否在 HAP 内启动 + 花卷 spider 能否出数据。
  */
 import { BusinessError, pasteboard } from '@kit.BasicServicesKit';
+import { bundleManager } from '@kit.AbilityKit';
+import { picker } from '@kit.CoreFileKit';
+import { writeRuleTextToUri } from '../api/GuardRuleStore';
 import common from '@ohos.app.ability.common';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import jvm from 'libjvm_napi.so';
@@ -31,7 +34,48 @@ struct JvmTestPage {
       host + '/lib/gson.jar:' + host + '/lib/okhttp.jar:' + host + '/lib/okio.jar:' +
       host + '/lib/kotlin-stdlib.jar';
     this.classPath = host + ':' + jars;
-    this.result = `jreHome=${this.jreHome}\nclassPath=${this.classPath.substring(0, 80)}…`;
+    // 页面一进来就显示准确的诊断数据（完整 classPath + 实际文件探测），不再显示截断的假路径
+    this.result = this.buildHeaderText();
+  }
+
+  /** 生成准确的诊断头部信息（路径、版本、JRE 文件实测结果） */
+  private buildHeaderText(): string {
+    const lines: string[] = [];
+    lines.push('鸿视 JVM 诊断信息');
+    lines.push('导出时间: ' + new Date().toLocaleString());
+    try {
+      const info: bundleManager.BundleInfo =
+        bundleManager.getBundleInfoForSelfSync(bundleManager.BundleFlag.GET_BUNDLE_INFO_DEFAULT);
+      lines.push('应用版本: ' + info.versionName + ' (' + info.versionCode + ')');
+    } catch (_e) {}
+    lines.push('bundleCodeDir: ' + this.context.bundleCodeDir);
+    lines.push('resourceDir: ' + this.context.resourceDir);
+    lines.push('filesDir: ' + this.context.filesDir);
+    lines.push('jreHome(传参): ' + this.jreHome);
+    lines.push('jreDataHome(传参): ' + this.jreDataHome);
+    lines.push('classPath(完整): ' + this.classPath);
+    lines.push('');
+    lines.push('JRE 实际文件探测:');
+    lines.push(this.probePaths());
+    return lines.join('\n');
+  }
+
+  /** 导出诊断信息到用户选择的文件 */
+  private async exportDiag(): Promise<void> {
+    try {
+      const ctx = getContext(this) as common.UIAbilityContext;
+      const dp = new picker.DocumentViewPicker(ctx);
+      const opt = new picker.DocumentSaveOptions();
+      opt.newFileNames = ['hongshi_jvm_diag.txt'];
+      opt.fileSuffixChoices = ['文本文件|txt'];
+      const uris: string[] = await dp.save(opt);
+      if (uris.length === 0) return;
+      const text: string = this.buildHeaderText() + '\n\n--- 最近测试输出 ---\n' + this.result;
+      const ok: boolean = writeRuleTextToUri(uris[0], text);
+      this.copyHint = ok ? '✓ 已导出诊断信息到所选文件' : '导出写入失败';
+    } catch (e) {
+      this.copyHint = '导出异常: ' + JSON.stringify(e);
+    }
   }
 
   /** 探测 JRE 文件在真机上的实际位置（jadx 布局：libs/<abi>/jre/）*/
@@ -151,9 +195,13 @@ struct JvmTestPage {
           .fontSize(12).height(36).layoutWeight(1)
           .margin({ right: 6 })
           .onClick(() => { this.lightMode = !this.lightMode; })
-        Button('📋 复制全部结果')
+        Button('📋 复制结果')
           .fontSize(12).height(36).layoutWeight(1)
+          .margin({ right: 6 })
           .onClick(() => this.copyResult())
+        Button('📤 导出诊断')
+          .fontSize(12).height(36).layoutWeight(1)
+          .onClick(() => this.exportDiag())
       }
       .width('100%').margin({ top: 8 })
       Text(this.copyHint).fontSize(11).fontColor('#4caf50').height(16)
