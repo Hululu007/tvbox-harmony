@@ -124,6 +124,7 @@ export class JvmSpider extends Spider {
       // v2: NativeAmns 的 System.load 补丁需要重新转换缓存的 jar
       const key: string = 'jvmjar2_' + shortHash(bean.jar);
       const outJar: string = filesDir + '/' + key + '.jar';
+      console.info('[JvmSpider] ensureJar key=' + key + ' beanJar=' + bean.jar + ' out=' + outJar);
       // 已转换过 → 直接用
       try {
         const st = fileIo.statSync(outJar);
@@ -363,6 +364,7 @@ export class JvmSpider extends Spider {
         // TVBox 语义：配置里的站点 jar 优先于内置 classpath（lmw-classes 里是旧版类，
         // 会遮蔽站点 jar 同名类导致 Bili 等源行为不对/失败），未下载 jar 时先准备 jar。
         if (this.sourceBean !== null && this.sourceBean.jar.length > 0) {
+          console.info('[JvmSpider] call beanJar=' + this.sourceBean.jar + ' class=' + this.spiderClass);
           await this.ensureJar();
         }
         if (this.jarPath.length > 0) {
