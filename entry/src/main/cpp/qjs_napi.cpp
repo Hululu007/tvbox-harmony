@@ -37,6 +37,9 @@ namespace {
 struct Ctx {
     JSRuntime *rt;
     JSContext *ctx;
+    Ctx(JSRuntime *r, JSContext *c) : rt(r), ctx(c) {}
+    Ctx(const Ctx &) = delete;
+    Ctx &operator=(const Ctx &) = delete;
     ~Ctx() {
         if (ctx) JS_FreeContext(ctx);
         if (rt) JS_FreeRuntime(rt);
@@ -564,7 +567,9 @@ napi_value Create(napi_env env, napi_callback_info info) {
     registerQuickJsBridge(ctx, env);
     std::lock_guard<std::mutex> lk(g_mutex);
     int h = g_next++;
-    g_contexts[h] = std::make_shared<Ctx>(Ctx{rt, ctx});
+    // 必须直接构造：以前 make_shared<Ctx>(Ctx{rt, ctx}) 拷贝后临时对象析构
+    // 立刻 JS_FreeRuntime，共享指针里拿到的是已释放的 rt/ctx（UAF 闪退）。
+    g_contexts[h] = std::make_shared<Ctx>(rt, ctx);
     // 注入全局函数：QuickJS 脚本通过这些函数回调 NAPI 桥与同步 HTTP
     const char *boot =
       "function __nativeBridge(n, a) { return __napiBridge(n, a); }\n"
