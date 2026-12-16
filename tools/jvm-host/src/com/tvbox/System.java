@@ -3,19 +3,32 @@ package com.tvbox;
 import java.io.File;
 
 /**
- * NativeAmns 写出的 awdm-v8.so 只有可读权限，Harmony 上 System.load 会报
- * "Error loading shared library ... Invalid argument"。这里补一次 chmod +x 再加载。
+ * NativeAmns 写出的 awdm-v8.so 在 filesDir 里会被 Harmony 的 dlopen namespace 拒绝
+ * （errno=22）。这里把加载路径改到 HAP 的 libs/arm64-v8a/libawdm-v8.so。
  */
 public final class System {
     private System() {}
 
     public static void load(String path) {
+        String original = path;
         try {
+            String dir = java.lang.System.getProperty("tvbox.nativeLibDir", "");
+            if (dir.length() > 0 && path != null && path.indexOf(".aowu") >= 0) {
+                File candidate = new File(dir, "libawdm-v8.so");
+                if (candidate.isFile()) path = candidate.getAbsolutePath();
+                else {
+                    candidate = new File(dir, "awdm-v8.so");
+                    if (candidate.isFile()) path = candidate.getAbsolutePath();
+                }
+            }
             File f = new File(path);
             f.setReadable(true, false);
             f.setExecutable(true, false);
-            java.lang.System.err.println("[tvbox.System.load] exec=" + f.canExecute() + " path=" + path);
         } catch (Throwable ignore) {}
-        java.lang.System.load(path);
+        try {
+            java.lang.System.load(path);
+        } catch (Throwable t) {
+            throw new RuntimeException("[patched] " + original + " -> " + path + " " + t, t);
+        }
     }
 }

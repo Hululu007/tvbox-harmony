@@ -287,7 +287,7 @@ public class SpiderRunner {
             // 走正常 Init.init(ctx) 也会被 InitCheck 拦，直接反射注入绕过校验。
             // 对齐 TVBox JarLoader：同一 jar+spider+ext 复用实例，避免每次
             // newInstance + init（guard spider 的 init 会解析远程配置，很贵）。
-            final String spKey = cacheKey + "|" + spiderClass + "|" + (ext == null ? "" : ext);
+        final String spKey = cacheKey + "|" + spiderClass + "|" + (ext == null ? "" : ext);
             Object spider = SPIDERS.get(spKey);
             if (spider == null) {
                 injectInitContext(cl);

@@ -298,6 +298,15 @@ napi_value JreStart(napi_env env, napi_callback_info info) {
                 // headless 避免 AWT 在无显示服务的鸿蒙上初始化失败。
                 std::string libPathOpt = "-Djava.library.path=" + jreHomeActual + "/lib";
                 std::string headlessOpt = "-Djava.awt.headless=true";
+                // Amns 系 native so 必须放在 HAP 的 libs/arm64-v8a（default namespace 可 dlopen），
+                // 把目录传给 Java，System.load 遇到 .aowu* 时改从这里的 libawdm-v8.so 加载。
+                std::string nativeLibDir = bc + "/libs/arm64-v8a";
+                struct stat stNative;
+                if (stat((nativeLibDir + "/libawdm-v8.so").c_str(), &stNative) != 0) {
+                    std::string bcParent = bc.substr(0, bc.find_last_of('/'));
+                    nativeLibDir = bcParent + "/libs/arm64-v8a";
+                }
+                std::string nativeLibOpt = "-Dtvbox.nativeLibDir=" + nativeLibDir;
                 // JVM option 精简：只留必要项，减少 JNI_ERR 诱因
                 std::string xint = useInterpreter ? "-Xint" : "-Xshare:off";
                 // 【关键】lmw-classes.jar 里大量 spider 是 DEX 转 class（加固/脱壳），
@@ -311,7 +320,8 @@ napi_value JreStart(napi_env env, napi_callback_info info) {
                     o.extraInfo = nullptr; vmOpts.push_back(o);
                 };
                 addOpt(homeOpt); addOpt(cpOpt); addOpt(tmpOpt); addOpt(userHomeOpt);
-                addOpt(libPathOpt); addOpt(headlessOpt); addOpt(xint); addOpt(noVerify);
+                addOpt(libPathOpt); addOpt(headlessOpt); addOpt(nativeLibOpt);
+                addOpt(xint); addOpt(noVerify);
                 // 【jadx 对齐】resfile/jvm-options.txt：每行一个 JVM option，
                 // 空行/# 注释跳过。免重编译即可在真机试 -Xint、-XX:+PrintFlagsFinal 等。
                 std::vector<std::string> extraOpts;
