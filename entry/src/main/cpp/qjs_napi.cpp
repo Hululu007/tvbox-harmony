@@ -16,6 +16,7 @@
 #include <string>
 #include <vector>
 #include <chrono>
+#include <atomic>
 #include <map>
 #include <mutex>
 #include <memory>
@@ -381,7 +382,7 @@ struct JsDeadlineGuard {
     }
     ~JsDeadlineGuard() { g_jsDeadlineUs = prev; }
 };
-static const int64_t kJsCallTimeoutMs = 15000;
+static std::atomic<int64_t> g_jsCallTimeoutMs{15000};
 
 
 // TLS 全局配置：CA 证书解析/DRBG seed/SSL config 只做一次，避免每个请求重复解析 216KB bundle
@@ -496,6 +497,9 @@ static void invalidateDns(const std::string &host, const std::string &port) {
     g_dnsCache.erase(host + ":" + port);
 }
 
+// HTTP 超时：全源检测时临时收紧到 2.5s，避免同步 HTTP 卡住 ArkTS 主线程触发系统 3s 冻结杀进程
+static std::atomic<int64_t> g_httpTimeoutMs{12000};
+
 static HttpResponse fetchUrl(const std::string &hostport, const std::string &host,
                              const std::string &port, const std::string &path, bool tls,
                              const std::string &method, const std::string &extraHeaders,
@@ -503,7 +507,7 @@ static HttpResponse fetchUrl(const std::string &hostport, const std::string &hos
     HttpResponse hr;
     // 绝对截止时间：SO_RCVTIMEO 只限制单次 recv，慢速滴流响应必须整体掐断。
     // 12s：检测/搜索的硬超时是 10~15s，缩短后底层请求不会长时间挂在后台。
-    static const int64_t kHttpTimeoutMs = 12000;
+    const int64_t kHttpTimeoutMs = g_httpTimeoutMs.load();
     const auto httpDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(kHttpTimeoutMs);
     const size_t kMaxBodyBytes = 16 * 1024 * 1024;
     std::vector<DnsAddr> addrs;
@@ -716,7 +720,7 @@ std::shared_ptr<Ctx> findCtx(int h) {
 }
 
 napi_value Eval(napi_env env, napi_callback_info info) {
-    JsDeadlineGuard deadlineGuard(kJsCallTimeoutMs);
+    JsDeadlineGuard deadlineGuard(g_jsCallTimeoutMs.load());
     size_t argc = 2;
     napi_value args[2];
     napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
@@ -741,7 +745,7 @@ napi_value Eval(napi_env env, napi_callback_info info) {
 }
 
 napi_value Call(napi_env env, napi_callback_info info) {
-    JsDeadlineGuard deadlineGuard(kJsCallTimeoutMs);
+    JsDeadlineGuard deadlineGuard(g_jsCallTimeoutMs.load());
     size_t argc = 3;
     napi_value args[3];
     napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
@@ -886,10 +890,26 @@ napi_value SetCaFile(napi_env env, napi_callback_info info) {
     return nullptr;
 }
 
+/** setTimeouts(jsMs, httpMs): 检测期收紧同步调用上限，结束后恢复默认值 */
+napi_value SetTimeouts(napi_env env, napi_callback_info info) {
+    size_t argc = 2;
+    napi_value args[2];
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    int64_t jsMs = 15000, httpMs = 12000;
+    if (argc >= 1) napi_get_value_int64(env, args[0], &jsMs);
+    if (argc >= 2) napi_get_value_int64(env, args[1], &httpMs);
+    if (jsMs < 500) jsMs = 500;
+    if (httpMs < 500) httpMs = 500;
+    g_jsCallTimeoutMs.store(jsMs);
+    g_httpTimeoutMs.store(httpMs);
+    return nullptr;
+}
+
 napi_value Init(napi_env env, napi_value exports) {
     napi_property_descriptor desc[] = {
         {"create", nullptr, Create, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"eval", nullptr, Eval, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"setTimeouts", nullptr, SetTimeouts, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"call", nullptr, Call, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"destroy", nullptr, Destroy, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"version", nullptr, Version, nullptr, nullptr, nullptr, napi_default, nullptr},

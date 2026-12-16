@@ -1,5 +1,6 @@
 /**
  * 设置页 * 单列可滚动设置项列表，每行：左侧标签 + 右侧 ">" 箭头，点击弹出对话框或切换设置 */
+import qjs from 'libqjs_napi.so';
 import { router, promptAction } from '@kit.ArkUI';
 import { ObjectDataSource } from '../components/ListDataSource';
 import { getApiConfig } from '../api/ApiConfig';
@@ -1733,7 +1734,15 @@ struct SettingsPage {
     // 跑不了的加壳源 JVM 返回空→判空源隐藏，不再耗几十秒生成规则。
     this.statusStage = '正在检测源';
     this.refreshSourceStatus();
-    await this.scanKeys(keys, false);
+    // 同步 QuickJS 调用（drpy/JS 源的 eval/call + 桥内 HTTP）跑在 ArkTS 主线程，
+    // 单次超过 3s 会触发系统 THREAD_BLOCK_3S 直接杀进程。检测期把上限收紧到 2.5s，
+    // 结束后恢复播放/搜索用的长超时；宁可把慢源判失败，也不让整机检测闪退。
+    try { qjs.setTimeouts(2500, 2500); } catch (_e) {}
+    try {
+      await this.scanKeys(keys, false);
+    } finally {
+      try { qjs.setTimeouts(15000, 12000); } catch (_e) {}
+    }
   }
 
   /**

@@ -479,6 +479,7 @@ export function call(key: string, method: string, args: Object[]): DrpyCallResul
   }
   const argsJson: string = JSON.stringify(args);
   let res: string = '';
+  const callStart: number = Date.now();
   try {
     res = qjs.eval(h,
       'try { var __r = E.drpy.' + method + '.apply(E.drpy, ' + argsJson + ');' +
@@ -486,8 +487,13 @@ export function call(key: string, method: string, args: Object[]): DrpyCallResul
       ' catch (e) { JSON.stringify({ok:0,error:String(e)}); }');
   } catch (e) {
     destroy(key);
+    console.error('[DrpyEngine] call exception key=' + key + ' method=' + method + ' ms=' + (Date.now() - callStart) + ' ' + String(e));
     r.error = 'QuickJS 调用异常: ' + String(e);
     return r;
+  }
+  const callMs: number = Date.now() - callStart;
+  if (callMs > 2000) {
+    console.warn('[DrpyEngine] slow call key=' + key + ' method=' + method + ' ms=' + callMs);
   }
   const decoded: string = unwrapQjsResult(res);
   if (decoded.indexOf('{"ok":1') >= 0) {

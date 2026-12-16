@@ -12,4 +12,6 @@ declare module 'libqjs_napi.so' {
   /** 同步 HTTP（http/https，https 走 mbedtls），返回响应 body */
   export function httpSync(url: string, optionsJson: string): string;
   export function setCaFile(path: string): void;
+  /** 设置同步调用/HTTP 超时（毫秒）。全源检测期收紧到 2500ms 防止主线程冻结。 */
+  export function setTimeouts(jsMs: number, httpMs: number): void;
 }
