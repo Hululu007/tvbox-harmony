@@ -297,3 +297,10 @@
 - `6e17777` fix(P1): `LiveParser` 新增 `parseLiveContentAsync`（m3u/txt 每 64 行且耗时 >=8ms 让出事件循环），`LivePlayPage.loadLiveContent` 改用异步解析，避免大直播源阻塞 UI 主线程。
 
 **真机验证（20261216-142651-batch6.hap，SHA256 a8ec01f9…）**：冷启动首页正常，点击直播进入 LivePlayPage（异步解析后进入播放/失败错误态，进程存活）。
+
+
+## 第七轮继续修复（2026-12-16 傍晚）
+
+- `88b3496` fix(P1/P2): dexvm 新增异步 NAPI `loadDexAsync`/`callAsync`（worker 线程），`DexVmEngine` 新增 `loadAsync`/`callAsync`，`CspSpider` 的 classes.dex 加载/init/dexCall 全部改异步；dexvm_napi 所有原生访问加 `g_dexMutex` 串行化，规避 Rust 全局 CTXS 并发风险。
+
+**真机验证（20261216-162605-batch7.hap，SHA256 64ea15d9…）**：安装启动、搜索「泥面人」流式返回 4 条，进程存活。dexvm 路径本身当前配置下未触发加载（属条件分支），本次为编译链接+启动验证。日志中部分 JVM 源的 NullPointerException/StackOverflowError 由 HotSpot 信号处理捕获（DFX 仍记 faultlog），应用不退出，属源脚本自身问题。
