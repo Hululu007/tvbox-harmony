@@ -82,7 +82,7 @@ function resolveJar(s: Record<string, Object>, configSpider: string): string {
 /** 并行拉取配置的结果（ArkTS 不允许用对象字面量当类型） */
 interface ConfigFetchResult {
   url: string;
-  obj: Record<string, Object> | null;
+  objs: Record<string, Object>[];
 }
 
 // 规则补齐 single-flight（模块级：并发调用共享同一个 Promise）
@@ -260,29 +260,46 @@ export class ApiConfig {
         jsonStr = fixContentPath(resolvedUrl, jsonStr);
       }
 
-      // 检查是否为 API 集?(??urls 数组sites)
-      jsonStr = trimJsonObject(jsonStr);
-      const trimmed = jsonStr.trim();
-      if (isJson(trimmed)) {
-        const checkObj = JSON.parse(trimmed) as Record<string, Object>;
+      // 宽松解析配置（容忍 // 注释行、多个 JSON 对象/尾部杂项）
+      const checkObj: Record<string, Object> | null = this.parseConfigObjLoose(jsonStr);
+      if (checkObj !== null) {
+        jsonStr = JSON.stringify(checkObj);
         if (checkObj['urls'] !== undefined && checkObj['sites'] === undefined) {
-          // urls 多线路配置：取第一条子配置。
-          // 注意不能递归调用 loadConfig —— 外层 configLoading 锁未释放，递归会被
-          // 「已有加载任务在进行」直接拒绝，表现为配置地址无法识别/加载失败。
+          // urls 多线路配置：展开全部线路并合并（重名源只保留第一条）。
+          // 不能递归调用 loadConfig —— 外层 configLoading 锁未释放，会被直接拒绝。
           const urls = checkObj['urls'] as Object[];
           if (urls && urls.length > 0) {
-            const first = urls[0] as Record<string, Object>;
-            const firstUrl = first['url'] !== undefined ? String(first['url']) : String(first);
             if (this.loadDepth >= 3) {
-              throw new Error('配置 urls 嵌套过深（>3），疑似自引用: ' + firstUrl);
+              throw new Error('配置 urls 嵌套过深（>3），疑似自引用');
             }
             this.loadDepth = this.loadDepth + 1;
             try {
-              const subObj: Record<string, Object> | null = await this.fetchConfigObject(firstUrl, 1);
-              if (subObj === null) {
-                throw new Error('子配置加载失败: ' + firstUrl);
+              const subUrls: string[] = [];
+              for (const item of urls) {
+                const rec = item as Record<string, Object>;
+                const u: string = rec['url'] !== undefined ? String(rec['url']) : String(item);
+                if (u.trim().length > 0 && subUrls.indexOf(u.trim()) < 0) subUrls.push(u.trim());
               }
-              jsonStr = JSON.stringify(subObj);
+              const fetchedSubs: Record<string, Object>[][] = await Promise.all(
+                subUrls.map(async (u: string): Promise<Record<string, Object>[]> => {
+                  try {
+                    return await this.fetchConfigObjects(u, 1);
+                  } catch (err) {
+                    hilog.warn(0x0001, 'YSC', 'loadConfig: 子线路加载失败 url=%{public}s err=%{public}s', u, formatError(err));
+                    return [];
+                  }
+                }));
+              const subObjs: Record<string, Object>[] = [];
+              for (const arr of fetchedSubs) {
+                for (const o of arr) subObjs.push(o);
+              }
+              if (subObjs.length === 0) {
+                throw new Error('所有子线路配置加载失败');
+              }
+              const combined = this.mergeConfigObjs(subObjs);
+              const mergedSites: Object[] = safeJsonArray(combined, 'sites') ?? [];
+              hilog.info(0x0001, 'YSC', 'loadConfig: urls 展开 %{public}d 条线路, 合并后 sites=%{public}d', subUrls.length, mergedSites.length);
+              jsonStr = JSON.stringify(combined);
             } finally {
               this.loadDepth = this.loadDepth - 1;
             }
@@ -316,9 +333,57 @@ export class ApiConfig {
     }
   }
 
-  /** 抓取并解析单个配置地址，返回配置对象（跟随 urls 重定向） */
-  private async fetchConfigObject(url: string, depth: number = 0): Promise<Record<string, Object> | null> {
-    if (depth > 3) return null;
+  /** 宽松解析配置文本：去掉 BOM/整行 // 注释，截取第一个完整 JSON 对象（容忍尾部 Extra data） */
+  private parseConfigObjLoose(text: string): Record<string, Object> | null {
+    let s: string = text.replace(/^\uFEFF/, '').trim();
+    if (s.length === 0) return null;
+    const lines: string[] = s.split('\n');
+    const kept: string[] = [];
+    for (const ln of lines) {
+      const t: string = ln.trim();
+      if (t.startsWith('//') || t.startsWith('#')) continue;
+      kept.push(ln);
+    }
+    s = kept.join('\n');
+    const start: number = s.indexOf('{');
+    if (start < 0) return null;
+    let depth: number = 0;
+    let inStr: boolean = false;
+    let esc: boolean = false;
+    let end: number = -1;
+    for (let i: number = start; i < s.length; i++) {
+      const ch: string = s.charAt(i);
+      if (inStr) {
+        if (esc) {
+          esc = false;
+        } else if (ch === '\\') {
+          esc = true;
+        } else if (ch === '"') {
+          inStr = false;
+        }
+      } else if (ch === '"') {
+        inStr = true;
+      } else if (ch === '{') {
+        depth++;
+      } else if (ch === '}') {
+        depth--;
+        if (depth === 0) {
+          end = i;
+          break;
+        }
+      }
+    }
+    if (end < 0) return null;
+    try {
+      return JSON.parse(s.substring(start, end + 1)) as Record<string, Object>;
+    } catch (_e) {
+      return null;
+    }
+  }
+
+  /** 抓取并解析配置地址，返回所有叶子配置对象（urls 多线路递归展开全部子线路） */
+  private async fetchConfigObjects(url: string, depth: number = 0): Promise<Record<string, Object>[]> {
+    if (depth > 3) return [];
     let jsonStr = '';
     if (url.startsWith('{') || url.startsWith('[')) {
       jsonStr = url;
@@ -329,20 +394,154 @@ export class ApiConfig {
       jsonStr = await findResult(rawResponse, configKey);
       jsonStr = fixContentPath(resolvedUrl, jsonStr);
     }
-    jsonStr = trimJsonObject(jsonStr);
-    const trimmed = jsonStr.trim();
-    if (!isJson(trimmed)) return null;
-    const obj = JSON.parse(trimmed) as Record<string, Object>;
+    const obj: Record<string, Object> | null = this.parseConfigObjLoose(jsonStr);
+    if (obj === null) return [];
     if (obj['urls'] !== undefined && obj['sites'] === undefined) {
       const urls = obj['urls'] as Object[];
-      if (urls && urls.length > 0) {
-        const first = urls[0] as Record<string, Object>;
-        const firstUrl = first['url'] !== undefined ? String(first['url']) : String(first);
-        return await this.fetchConfigObject(firstUrl, depth + 1);
+      if (!urls || urls.length === 0) return [];
+      const subUrls: string[] = [];
+      for (const item of urls) {
+        const rec = item as Record<string, Object>;
+        const u: string = rec['url'] !== undefined ? String(rec['url']) : String(item);
+        if (u.trim().length > 0 && subUrls.indexOf(u.trim()) < 0) subUrls.push(u.trim());
       }
-      return null;
+      const perUrl: Record<string, Object>[][] = await Promise.all(
+        subUrls.map(async (u: string): Promise<Record<string, Object>[]> => {
+          try {
+            return await this.fetchConfigObjects(u, depth + 1);
+          } catch (err) {
+            hilog.warn(0x0001, 'YSC', 'fetchConfigObjects: 子线路失败 url=%{public}s err=%{public}s', u, formatError(err));
+            return [];
+          }
+        }));
+      const out: Record<string, Object>[] = [];
+      for (const arr of perUrl) {
+        for (const o of arr) out.push(o);
+      }
+      return out;
     }
-    return obj;
+    return [obj];
+  }
+
+  /** 合并多个配置对象：sites 按 key + 显示名去重（重名只保留第一条），并继承各自配置级 spider */
+  private mergeConfigObjs(configObjs: Record<string, Object>[]): Record<string, Object> {
+    const allSites: Object[] = [];
+    const allLives: Object[] = [];
+    const allParses: Object[] = [];
+    const allFlags: string[] = [];
+    const allHosts: string[] = [];
+    const allAds: Object[] = [];
+    const siteKeys: Set<string> = new Set<string>();
+    const siteNames: Set<string> = new Set<string>();
+    const seenLives: Set<string> = new Set<string>();
+    const seenParses: Set<string> = new Set<string>();
+    const seenFlags: Set<string> = new Set<string>();
+    const seenHosts: Set<string> = new Set<string>();
+    const seenAds: Set<string> = new Set<string>();
+
+    let spider: string = '';
+    let jarCache: string = 'true';
+    let wallpaper: string = '';
+    let homepage: string = '';
+    let firstSet: boolean = false;
+
+    for (const obj of configObjs) {
+      if (!firstSet) {
+        spider = safeJsonString(obj, 'spider', '');
+        jarCache = safeJsonString(obj, 'jarCache', 'true');
+        wallpaper = safeJsonString(obj, 'wallpaper', '');
+        homepage = safeJsonString(obj, 'homepage', '');
+        firstSet = true;
+      }
+
+      const sites = safeJsonArray(obj, 'sites');
+      if (sites) {
+        // 每条配置有自己的 spider：拍平前注入到该配置下缺 jar 的 site，
+        // 否则合并后所有源会错误继承第一条配置的 spider。
+        const cfgSpider: string = safeJsonString(obj, 'spider', '');
+        for (const site of sites) {
+          const s = site as Record<string, Object>;
+          const key = safeJsonString(s, 'key', '').trim();
+          if (key.length === 0 || siteKeys.has(key)) continue;
+          const name = safeJsonString(s, 'name', '').trim();
+          if (name.length > 0 && siteNames.has(name)) continue;
+          siteKeys.add(key);
+          if (name.length > 0) siteNames.add(name);
+          const ownJar: string = safeJsonString(s, 'jar', '').trim();
+          if (ownJar.length === 0 && cfgSpider.length > 0) {
+            s['jar'] = cfgSpider;
+          }
+          allSites.push(s);
+        }
+      }
+
+      const lives = safeJsonArray(obj, 'lives');
+      if (lives) {
+        for (const l of lives) {
+          const lo = l as Record<string, Object>;
+          const lname = safeJsonString(lo, 'name', '').trim();
+          const lurl = safeJsonString(lo, 'url', '').trim();
+          const lkey = lname.length > 0 ? ('n:' + lname) : ('u:' + lurl);
+          if (seenLives.has(lkey)) continue;
+          seenLives.add(lkey);
+          allLives.push(lo);
+        }
+      }
+
+      const parses = safeJsonArray(obj, 'parses');
+      if (parses) {
+        for (const p of parses) {
+          const po = p as Record<string, Object>;
+          const name = safeJsonString(po, 'name', '');
+          if (name.length === 0 || seenParses.has(name)) continue;
+          seenParses.add(name);
+          allParses.push(po);
+        }
+      }
+
+      const flags = safeJsonStringList(obj, 'flags');
+      for (const f of flags) {
+        if (!seenFlags.has(f)) {
+          seenFlags.add(f);
+          allFlags.push(f);
+        }
+      }
+
+      const hosts = safeJsonArray(obj, 'hosts');
+      if (hosts) {
+        for (const h of hosts) {
+          const entry = String(h);
+          if (!seenHosts.has(entry)) {
+            seenHosts.add(entry);
+            allHosts.push(entry);
+          }
+        }
+      }
+
+      const ads = safeJsonArray(obj, 'ads');
+      if (ads) {
+        for (const a of ads) {
+          const entry = String(a);
+          if (!seenAds.has(entry)) {
+            seenAds.add(entry);
+            allAds.push(entry);
+          }
+        }
+      }
+    }
+
+    const combined: Record<string, Object> = {};
+    combined['spider'] = spider;
+    combined['jarCache'] = jarCache;
+    combined['wallpaper'] = wallpaper;
+    combined['homepage'] = homepage;
+    combined['sites'] = allSites;
+    combined['lives'] = allLives;
+    combined['parses'] = allParses;
+    combined['flags'] = allFlags;
+    combined['hosts'] = allHosts;
+    combined['ads'] = allAds;
+    return combined;
   }
 
   /** 加载并聚合多个配置地址，合并所有源 */
@@ -383,20 +582,20 @@ export class ApiConfig {
       // 多个配置地址并行拉取，结果按原 URL 顺序写回，避免串行等待放大首屏时延
       const fetched: ConfigFetchResult[] = await Promise.all(
         validUrls.map(async (url: string): Promise<ConfigFetchResult> => {
-          let obj: Record<string, Object> | null = null;
+          let objs: Record<string, Object>[] = [];
           try {
-            obj = await this.fetchConfigObject(url);
+            objs = await this.fetchConfigObjects(url);
           } catch (err) {
             hilog.warn(0x0001, 'YSC', 'loadConfigs: skip failed url=%{public}s err=%{public}s', url, formatError(err));
           }
-          return { url: url, obj: obj };
+          return { url: url, objs: objs };
         }));
       for (const item of fetched) {
         const url: string = item.url;
         usedUrls.add(url);
-        const obj: Record<string, Object> | null = item.obj;
-        if (obj !== null) {
-          configObjs.push(obj);
+        const objs: Record<string, Object>[] = item.objs;
+        if (objs.length > 0) {
+          for (const o of objs) configObjs.push(o);
         } else {
           this.lastFailedConfigUrls.push(url);
           if (autoSwitch) {
@@ -404,9 +603,9 @@ export class ApiConfig {
               if (usedUrls.has(hUrl)) continue;
               usedUrls.add(hUrl);
               try {
-                const hObj = await this.fetchConfigObject(hUrl);
-                if (hObj !== null) {
-                  configObjs.push(hObj);
+                const hObjs: Record<string, Object>[] = await this.fetchConfigObjects(hUrl);
+                if (hObjs.length > 0) {
+                  for (const ho of hObjs) configObjs.push(ho);
                   break;
                 }
               } catch (_he) {
@@ -421,114 +620,10 @@ export class ApiConfig {
         throw new Error('所有配置地址加载失败');
       }
 
-      const allSites: Object[] = [];
-      const allLives: Object[] = [];
-      const allParses: Object[] = [];
-      const allFlags: string[] = [];
-      const allHosts: string[] = [];
-      const allAds: string[] = [];
-      const siteKeys: Set<string> = new Set<string>();
-      const seenParses: Set<string> = new Set<string>();
-      const seenFlags: Set<string> = new Set<string>();
-      const seenHosts: Set<string> = new Set<string>();
-      const seenAds: Set<string> = new Set<string>();
-
-      let spider: string = '';
-      let jarCache: string = 'true';
-      let wallpaper: string = '';
-      let homepage: string = '';
-      let firstSet: boolean = false;
-
-      for (const obj of configObjs) {
-        if (!firstSet) {
-          spider = safeJsonString(obj, 'spider', '');
-          jarCache = safeJsonString(obj, 'jarCache', 'true');
-          wallpaper = safeJsonString(obj, 'wallpaper', '');
-          homepage = safeJsonString(obj, 'homepage', '');
-          firstSet = true;
-        }
-
-        const sites = safeJsonArray(obj, 'sites');
-        if (sites) {
-          // 每条配置有自己的 spider：拍平前把 spider 注入到该配置下缺 jar 的 site，
-          // 否则 resolveJar 统一用第一条配置的 spider，第二条起的 csp_ 源 jar 被置空。
-          const cfgSpider: string = safeJsonString(obj, 'spider', '');
-          for (const site of sites) {
-            const s = site as Record<string, Object>;
-            const key = safeJsonString(s, 'key', '').trim();
-            if (key.length === 0 || siteKeys.has(key)) continue;
-            siteKeys.add(key);
-            const ownJar: string = safeJsonString(s, 'jar', '').trim();
-            if (ownJar.length === 0 && cfgSpider.length > 0) {
-              s['jar'] = cfgSpider;
-            }
-            allSites.push(s);
-          }
-        }
-
-        const lives = safeJsonArray(obj, 'lives');
-        if (lives) {
-          for (const l of lives) {
-            allLives.push(l);
-          }
-        }
-
-        const parses = safeJsonArray(obj, 'parses');
-        if (parses) {
-          for (const p of parses) {
-            const po = p as Record<string, Object>;
-            const name = safeJsonString(po, 'name', '');
-            if (name.length === 0 || seenParses.has(name)) continue;
-            seenParses.add(name);
-            allParses.push(po);
-          }
-        }
-
-        const flags = safeJsonStringList(obj, 'flags');
-        for (const f of flags) {
-          if (!seenFlags.has(f)) {
-            seenFlags.add(f);
-            allFlags.push(f);
-          }
-        }
-
-        const hosts = safeJsonArray(obj, 'hosts');
-        if (hosts) {
-          for (const h of hosts) {
-            const entry = String(h);
-            if (!seenHosts.has(entry)) {
-              seenHosts.add(entry);
-              allHosts.push(entry);
-            }
-          }
-        }
-
-        const ads = safeJsonArray(obj, 'ads');
-        if (ads) {
-          for (const a of ads) {
-            const entry = String(a);
-            if (!seenAds.has(entry)) {
-              seenAds.add(entry);
-              allAds.push(entry);
-            }
-          }
-        }
-      }
-
-      const combined: Record<string, Object> = {};
-      combined['spider'] = spider;
-      combined['jarCache'] = jarCache;
-      combined['wallpaper'] = wallpaper;
-      combined['homepage'] = homepage;
-      combined['sites'] = allSites;
-      combined['lives'] = allLives;
-      combined['parses'] = allParses;
-      combined['flags'] = allFlags;
-      combined['hosts'] = allHosts;
-      combined['ads'] = allAds;
+      const combined = this.mergeConfigObjs(configObjs);
+      const combinedSites: Object[] = safeJsonArray(combined, 'sites') ?? [];
       const combinedJson = JSON.stringify(combined);
-
-      hilog.info(0x0001, 'YSC', 'loadConfigs: merged %{public}d configs, sites=%{public}d', configObjs.length, allSites.length);
+      hilog.info(0x0001, 'YSC', 'loadConfigs: merged %{public}d configs, sites=%{public}d', configObjs.length, combinedSites.length);
 
       this.parseConfigJson(combinedJson);
 
