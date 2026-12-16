@@ -487,6 +487,17 @@ struct SettingsPage {
     await this.persistHistoryList(arr);
   }
 
+  /** 多仓源：把全部线路一次性写入「线路切换」；检测只针对用户选中的那条 */
+  async persistWarehouseLines(lines: Object[]): Promise<void> {
+    const arr: string[] = this.historyList.slice();
+    for (const item of lines) {
+      const u: string = String((item as Record<string, Object>)['url'] || '').trim();
+      if (u.length > 0 && arr.indexOf(u) < 0) arr.push(u);
+    }
+    this.historyList = arr;
+    await this.persistHistoryList(arr);
+  }
+
   async saveHistory(url: string): Promise<void> {
     const trimmed: string = url.trim();
     if (trimmed.length === 0) return;
@@ -949,11 +960,8 @@ struct SettingsPage {
     if (urls.length === 1) {
       const lines: Object[] = await getApiConfig().getWarehouseLines(urls[0]);
       if (lines.length > 1) {
-        // 多仓的所有线路都进入「线路切换」，用户选中的那条才解析检测
-        for (const item of lines) {
-          const u: string = String((item as Record<string, Object>)['url'] || '').trim();
-          if (u.length > 0) await this.saveHistory(u);
-        }
+        // 多仓的所有线路一次性存入「线路切换」；下面只解析用户选中的那条
+        await this.persistWarehouseLines(lines);
         this.warehouseLines = lines;
         this.loadHint = '检测到多仓配置，请选择一条线路';
         this.openWarehouseDialog();
