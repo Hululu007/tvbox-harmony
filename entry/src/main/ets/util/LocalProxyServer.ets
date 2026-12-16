@@ -318,6 +318,7 @@ export class LocalProxyServer {
    *  不带 Content-Range。否则 HiStreamer 的 MAP 下载器按 Content-Range 的总大小等“全部”，
    *  永远等不完 → isHeaderReady_ 不置位 → ishlsfmp4: 0 → demuxer 走错路 CONTAINER_ERR */
   private async forwardSegment(conn: socket.TCPSocketConnection, targetUrl: string, reqRange: string, ctHint: string, whole: boolean): Promise<void> {
+    let client: http.HttpRequest | null = null;
     try {
       const cookie: string = await BiliConfig.get();
       const header: Record<string, string> = {
@@ -326,7 +327,7 @@ export class LocalProxyServer {
       };
       if (cookie.length > 0) header['Cookie'] = cookie;
       if (reqRange.length > 0) header['Range'] = reqRange;
-      const client = http.createHttp();
+      client = http.createHttp();
       const resp: http.HttpResponse = await client.request(targetUrl, {
         method: http.RequestMethod.GET,
         header: header,
@@ -361,11 +362,15 @@ export class LocalProxyServer {
     } catch (e) {
       hilog.error(DOMAIN, TAG, 'segment forward failed url=%{public}s err=%{public}s', targetUrl.substring(0, Math.min(120, targetUrl.length)), JSON.stringify(e));
       await this.sendText(conn, httpHeader(502, 'text/plain', 2, '', '') + 'SEG');
+    } finally {
+      // 每个分片请求必须释放 native HttpRequest 句柄，否则长视频播放持续泄漏内存
+      if (client !== null) { try { client.destroy(); } catch (_e) {} }
     }
   }
 
   /** 带 B站 header 拉取字节（sidx 索引用） */
   private async hlsGetBytes(url: string, range: string): Promise<Uint8Array | null> {
+    let client: http.HttpRequest | null = null;
     try {
       const cookie: string = await BiliConfig.get();
       const header: Record<string, string> = {
@@ -374,7 +379,7 @@ export class LocalProxyServer {
       };
       if (cookie.length > 0) header['Cookie'] = cookie;
       if (range.length > 0) header['Range'] = range;
-      const client = http.createHttp();
+      client = http.createHttp();
       const resp: http.HttpResponse = await client.request(url, {
         method: http.RequestMethod.GET,
         header: header,
@@ -391,6 +396,8 @@ export class LocalProxyServer {
     } catch (e) {
       hilog.error(DOMAIN, TAG, 'hlsGetBytes failed: %{public}s', String(e));
       return null;
+    } finally {
+      if (client !== null) { try { client.destroy(); } catch (_e) {} }
     }
   }
 
