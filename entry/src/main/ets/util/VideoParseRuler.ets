@@ -212,10 +212,16 @@ export class VideoParseRulerManager {
       if (!parseUrl || parseUrl.length === 0) continue;
       try {
         const parsePromise: Promise<string> = VideoParseRulerManager.parseWithApi(parseUrl, url);
+        let timerId: number = -1;
         const timeoutPromise: Promise<string> = new Promise<string>((_resolve, reject) => {
-          setTimeout((): void => { reject(new Error('parse-timeout')); }, perParseTimeoutMs);
+          timerId = setTimeout((): void => { reject(new Error('parse-timeout')); }, perParseTimeoutMs);
         });
-        const parsed: string = await Promise.race([parsePromise, timeoutPromise]);
+        let parsed: string = '';
+        try {
+          parsed = await Promise.race([parsePromise, timeoutPromise]);
+        } finally {
+          if (timerId >= 0) clearTimeout(timerId);
+        }
         if (checkVideoFormat(parsed)) {
           result.url = parsed;
           result.isVideo = true;
