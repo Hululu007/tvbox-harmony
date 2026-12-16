@@ -174,6 +174,7 @@ public final class ClassFilePatcher {
             if (e == null) return;
             byte[] raw = readAll(zf.getInputStream(e));
             byte[] patched = replaceOnce(raw, FROM, TO);
+            if (patched == null && contains(raw, TO)) patched = raw;  // 已 patch 过也要补 shim 类
             if (patched == null) return;
             File tmp = new File(jarPath + ".amnspatch");
             ZipOutputStream out = new ZipOutputStream(new FileOutputStream(tmp));
@@ -212,6 +213,15 @@ public final class ClassFilePatcher {
         } finally {
             if (zf != null) { try { zf.close(); } catch (Throwable ignore) {} }
         }
+    }
+
+    private static boolean contains(byte[] src, byte[] needle) {
+        outer:
+        for (int i = 0; i <= src.length - needle.length; i++) {
+            for (int j = 0; j < needle.length; j++) if (src[i + j] != needle[j]) continue outer;
+            return true;
+        }
+        return false;
     }
 
     private static byte[] replaceOnce(byte[] src, byte[] from, byte[] to) {
