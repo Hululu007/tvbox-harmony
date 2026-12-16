@@ -6,6 +6,18 @@
 import { AbsXml, VodItem, VodInfo, VodSeries, emptyAbsXml, HomeResult } from '../model/Movie';
 import { MovieSort, SortData, createSortData, createMovieSort } from '../model/MovieSort';
 import { AbsXml as AbsXmlType } from '../model/Movie';
+// 每个 VIDEO 会重复调用 getTagContent 约 16 次；预编译缓存正则，避免每条记录重复分配/编译
+const regexCache: Map<string, RegExp> = new Map<string, RegExp>();
+function cachedRegex(pattern: string, flags?: string): RegExp {
+  const key: string = pattern + '\u0000' + (flags ?? '');
+  let r: RegExp | undefined = regexCache.get(key);
+  if (r === undefined) {
+    r = new RegExp(pattern, flags);
+    regexCache.set(key, r);
+  }
+  return r;
+}
+
 
 interface JsonClassItem {
   type_id: string | number;
@@ -156,18 +168,18 @@ function parseXmlVideoList(str: string): VodItem[] {
 }
 
 function getTagContent(content: string, tag: string): string {
-  const pattern = new RegExp('<' + tag + '\b[^>]*>([\s\S]*?)<\/' + tag + '>', 'i');
+  const pattern = cachedRegex('<' + tag + '\b[^>]*>([\s\S]*?)<\/' + tag + '>', 'i');
   const m = pattern.exec(content);
   if (m) return decodeXml(m[1].trim());
   // self-closing or attribute-only
-  const attrPattern = new RegExp('<' + tag + '\b[^>]*\svalue="([^"]*)"[^>]*/?>');
+  const attrPattern = cachedRegex('<' + tag + '\b[^>]*\svalue="([^"]*)"[^>]*/?>');
   const am = attrPattern.exec(content);
   if (am) return decodeXml(am[1]);
   return '';
 }
 
 function parseIntAttr(str: string, attr: string, defaultValue: number): number {
-  const pattern = new RegExp('\\b' + attr + '="(\\d+)"');
+  const pattern = cachedRegex('\\b' + attr + '="(\\d+)"');
   const m = pattern.exec(str);
   return m ? parseInt(m[1], 10) : defaultValue;
 }
