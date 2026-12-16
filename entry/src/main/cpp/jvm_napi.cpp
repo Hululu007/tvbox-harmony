@@ -45,12 +45,36 @@ static void jvmCrashHandler(int sig, siginfo_t *info, void *) {
 namespace {
 
 JavaVM *g_jvm = nullptr;
-JNIEnv *g_env = nullptr;
+JNIEnv *g_bootEnv = nullptr;
 jclass g_runnerClass = nullptr;  // 主线程 FindClass 的全局引用（worker 线程 FindClass 可能失败）
 std::string g_jreHome;
 std::string g_jreDataHome;
 std::string g_classPath;
 std::string g_filesDir;
+// JNIEnv 是线程绑定的：不能把启动线程的 env 保存给其他线程用。
+// 每个线程按需 GetEnv/AttachCurrentThread 并线程局部缓存，线程退出时自动 Detach。
+struct JniEnvHolder {
+    JNIEnv *env = nullptr;
+    ~JniEnvHolder() { if (env != nullptr && g_jvm != nullptr) g_jvm->DetachCurrentThread(); }
+};
+static thread_local JniEnvHolder t_jniEnv;
+static JNIEnv *getJniEnv() {
+    if (g_jvm == nullptr) return nullptr;
+    if (t_jniEnv.env != nullptr) return t_jniEnv.env;
+    JNIEnv *env = nullptr;
+    if (g_jvm->GetEnv(reinterpret_cast<void **>(&env), JNI_VERSION_1_6) == JNI_OK) {
+        t_jniEnv.env = env;
+        return env;
+    }
+    if (g_jvm->AttachCurrentThread(reinterpret_cast<void **>(&env), nullptr) == JNI_OK) {
+        t_jniEnv.env = env;
+        return env;
+    }
+    return nullptr;
+}
+// 保持调用点写法不变：所有 g_env-> 都走线程安全的 getJniEnv()
+#define g_env getJniEnv()
+
 
 // JNI_CreateJavaVM 函数指针（从 libjvm.so 动态取）
 using CreateJavaVMFn = jint (*)(JavaVM **, void **, void *);
@@ -288,7 +312,7 @@ napi_value JreStart(napi_env env, napi_callback_info info) {
                 int logFd = open(logPath.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0666);
                 if (logFd >= 0) { dup2(logFd, 1); dup2(logFd, 2); }
                 // HotSpot 自己接管 SIGSEGV，不装自定义 handler
-                jint rc = create(&g_jvm, reinterpret_cast<void **>(&g_env), &vmArgs);
+                jint rc = create(&g_jvm, reinterpret_cast<void **>(&g_bootEnv), &vmArgs);
                 // 恢复 fd（崩溃时不会执行这里，但日志已写进文件）
                 fflush(nullptr);
                 if (logFd >= 0) { dup2(savedOut, 1); dup2(savedErr, 2); close(logFd); }
