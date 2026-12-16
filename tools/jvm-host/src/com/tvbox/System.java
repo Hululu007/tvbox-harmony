@@ -11,9 +11,9 @@ public final class System {
 
     public static void load(String path) {
         String original = path;
+        String dir = java.lang.System.getProperty("tvbox.nativeLibDir", "<unset>");
         try {
-            String dir = java.lang.System.getProperty("tvbox.nativeLibDir", "");
-            if (dir.length() > 0 && path != null && path.indexOf(".aowu") >= 0) {
+            if (dir.length() > 0 && !dir.equals("<unset>") && path != null && path.indexOf(".aowu") >= 0) {
                 File candidate = new File(dir, "libawdm-v8.so");
                 if (candidate.isFile()) path = candidate.getAbsolutePath();
                 else {
@@ -28,7 +28,7 @@ public final class System {
         try {
             java.lang.System.load(path);
         } catch (Throwable t) {
-            throw new RuntimeException("[patched] " + original + " -> " + path + " " + t, t);
+            throw new RuntimeException("[patched] dir=" + dir + " " + original + " -> " + path + " " + t, t);
         }
     }
 }
