@@ -418,6 +418,10 @@ export class GuardAutoRule {
       return res;
     }
     log.push(`classes.dex: ${dex.length} 字节`);
+    // DEX 已读入内存：清掉解压中间产物，只保留 src_*.jar 供下次复用
+    cleanDir(payloadOut);
+    cleanDir(jarOut);
+    try { fs.unlinkSync(payloadPath); } catch (_e) {}
 
     // ── 5. 抽字符串 ──
     const extracted: DexExtractResult = new DexStrings(dex).extract();
