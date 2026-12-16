@@ -147,9 +147,11 @@ export function kindLabel(k: ParseFailKind): string {
  * 无可用源：只隐藏「明确死站」（HTTP 4xx / 格式错误）——超时的保留，
  * 否则网络整体故障（飞机模式/临时断网）会把全部源隐藏，首页彻底空白。
  */
-export function decideHiddenKeys(okKeys: string[], badKeys: string[], definiteDeadKeys: string[]): string[] {
-  if (okKeys.length > 0) return badKeys.slice();
-  return definiteDeadKeys.slice();
+export function decideHiddenKeys(okKeys: string[], badKeys: string[], definiteDeadKeys: string[], keepKeys: string[] = []): string[] {
+  if (okKeys.length > 0) {
+    return badKeys.filter((k: string): boolean => keepKeys.indexOf(k) < 0);
+  }
+  return definiteDeadKeys.filter((k: string): boolean => keepKeys.indexOf(k) < 0);
 }
 
 export function clearRecords(sourceKey: string): void {

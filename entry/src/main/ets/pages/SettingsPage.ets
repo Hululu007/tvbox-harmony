@@ -1771,6 +1771,8 @@ struct SettingsPage {
     // 源 -> 首页检测耗时(ms)，用于检测完成后挑最快的设为默认源。
     const sourceCostMs: Map<string, number> = new Map<string, number>();
     const badKeys: string[] = [];
+    // 搜索型源（home/category 都不出列表，但支持搜索）不应当被当"空源"隐藏
+    const unverifiableKeys: string[] = [];
     // 明确死站（HTTP 4xx / DNS 失败 / 连接拒绝）——与「超时」区分：
     // 网络整体故障时全部源都超时，不能因为一轮失败就把所有源隐藏。
     const definiteDeadKeys: string[] = [];
@@ -1784,6 +1786,7 @@ struct SettingsPage {
         SourceStage.set(key, '排队…');
         let videoCount: number = 0;
         let timedOut: boolean = false;
+        let unverifiable: boolean = false;
         let homeP: Promise<HomeResult> | null = null;
         try {
           // 单源硬超时：底层 HttpUtil 单次 20s×2 重试 + homeVideoContent 串行，
@@ -1813,16 +1816,30 @@ struct SettingsPage {
           } finally {
             if (timerId >= 0) { clearTimeout(timerId); }
           }
-          // 首页只返回分类、没有推荐列表的源（大量 Guard 源就是这样）：
-          // 用第一个分类再试一次 categoryContent，能拿到视频就算可用源。
+          // 首页只返回分类、没有推荐列表的源：逐个试前 3 个分类（很多源第一个分类为空，
+          // 后续分类才有视频），总耗时上限 15s，避免慢源拖垮整轮检测。
           if (videoCount === 0 && home !== null && home.sort !== null &&
               home.sort.sortList.length > 0) {
-            try {
-              const first: SortData = home.sort.sortList[0];
-              const cat = await SourceViewModel.getCategoryContent(key, first.id, 1, new Map<string, string>(), 10000, 0);
-              videoCount = cat.videoList.length;
-            } catch (_ce) {
-              // 分类也失败：保持 videoCount=0
+            const cats: SortData[] = home.sort.sortList.slice(0, 3);
+            for (const sort of cats) {
+              if (videoCount > 0 || Date.now() - t0 > 15000) break;
+              try {
+                const cat = await SourceViewModel.getCategoryContent(key, sort.id, 1, new Map<string, string>(), 10000, 0);
+                videoCount = cat.videoList.length;
+              } catch (_ce) {
+                // 当前分类失败：继续下一个分类
+              }
+            }
+          }
+          // 没有首页列表、也没有任何分类，但配置标记为可搜索：属于搜索型源，
+          // 不能用"空源"判死刑（典型：网盘/磁力/直播聚合源）。
+          if (videoCount === 0 && unverifiable === false) {
+            const hasCategory: boolean = home !== null && home.sort !== null && home.sort.sortList.length > 0;
+            if (!hasCategory) {
+              try {
+                const sb = getApiConfig().getSource(key);
+                if (sb !== null && sb.searchable === 1) unverifiable = true;
+              } catch (_se) {}
             }
           }
         } catch (e) {
@@ -1841,7 +1858,11 @@ struct SettingsPage {
           } catch (_ce) {}
           sourceCostMs.set(key, cost);
         } else {
-          badKeys.push(key);
+          if (unverifiable) {
+            unverifiableKeys.push(key);
+          } else {
+            badKeys.push(key);
+          }
           // 明确死站判定：取最近一条诊断记录，HTTP 4xx / DNS / 连接拒绝算确定失败；
           // timeout / 未知错误不算，避免网络抖动时误隐藏全部源。
           const recs: ParseRecord[] = getSourceRecords(key, 1);
@@ -1888,7 +1909,7 @@ struct SettingsPage {
       // 这是正常情况，用户能看到内容，超时源隐藏也安全。
       // 无可用源：只隐藏「明确死站」（HTTP 4xx / 格式错误），
       // 超时源保留——否则一旦网络整体故障，全部源被隐藏，首页彻底空白。
-      const hiddenKeys: string[] = decideHiddenKeys(okKeys, badKeys, definiteDeadKeys);
+      const hiddenKeys: string[] = decideHiddenKeys(okKeys, badKeys, definiteDeadKeys, unverifiableKeys);
       if (okKeys.length > 0) {
         await cfg.setEmptySourceKeys(hiddenKeys);
         // 选耗时最短的可用源设为默认（而不是遍历顺序第一个）。
