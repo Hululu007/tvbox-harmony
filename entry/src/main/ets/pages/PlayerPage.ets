@@ -461,7 +461,6 @@ struct PlayerPage {
           this.isPlaying = true;
           this.startProgressSaveTimer();
           this.avPlayer.play().then(() => {
-            console.info('[Player] AVPlayer resumed after background');
           }).catch((err: Error) => {
             console.error('[Player] AVPlayer resume failed, recreating: ' + err.message);
             this.recreatePlayerForResume();
@@ -505,7 +504,6 @@ struct PlayerPage {
     try {
       this.avPlayer = await media.createAVPlayer();
       this.setupAVPlayerEvents();
-      console.info('[Player] AVPlayer created');
     } catch (e) {
       console.error('[Player] createAVPlayer failed');
     }
@@ -529,12 +527,10 @@ struct PlayerPage {
     const player = this.avPlayer;
     if (!player) return;
     if (this.playStarted) {
-      console.info('[Player] onPrepared skipped: already started');
       return;
     }
     const st: string = player.state;
     if (!force && st !== 'prepared' && st !== 'paused' && st !== 'completed') {
-      console.info('[Player] onPrepared skipped (not ready): state=' + st);
       return;
     }
     // 视频缩放设为 FIT(拉伸铺满 surface，不保持比例)，只能在 prepared/playing/paused/completed 状态下设置
@@ -550,7 +546,6 @@ struct PlayerPage {
       this.setPlayerSpeed(this.playbackSpeed);
     }
     player.play().then(() => {
-      console.info('[Player] AVPlayer playing');
       this.isPlaying = true;
       this.hasActuallyPlayed = true;
       this.playbackStartTime = Date.now();
@@ -560,7 +555,6 @@ struct PlayerPage {
       this.playStarted = false;
       if (force) {
         // 状态还没切到 prepared：短间隔重试（最多 ~12s，看门狗 15s），同时也等 stateChange('prepared')
-        console.info('[Player] play before prepared, retry #' + this.prepRetryCount);
         if (this.prepRetryCount < 15) {
           this.prepRetryCount++;
           setTimeout(() => {
@@ -579,17 +573,14 @@ struct PlayerPage {
     const player = this.avPlayer;
     if (!player) return;
     if (this.preparing) {
-      console.info('[Player] prepare skipped: already preparing');
       return;
     }
     if (player.state !== 'initialized') {
-      console.info('[Player] prepare skipped: state=' + player.state);
       return;
     }
     this.preparing = true;
     player.prepare().then(() => {
       this.preparing = false;
-      console.info('[Player] AVPlayer prepared');
       // prepare() resolve 即资源就绪，立即起播；DASH 的 stateChange('prepared') 事件可能延迟十几秒，
       // 不能等它（否则会被 15s loading 看门狗判超时切源）
       if (!this.playStarted) {
@@ -612,7 +603,6 @@ struct PlayerPage {
     const player = this.avPlayer;
 
     player.on('stateChange', (state: string, reason: media.StateChangeReason) => {
-      console.info('[Player] AVPlayer state: ' + state);
       switch (state) {
         case 'initialized':
           // 设置音频渲染信息，确�?AVPlayer.setVolume 的软件增益在平板/HarmonyOS 6 上能作用�?AudioRenderer
@@ -621,7 +611,6 @@ struct PlayerPage {
           } catch (_eAri) {}
           // Wait for surfaceId to be available before preparing
           if (this.surfaceId.length === 0) {
-            console.info('[Player] surfaceId not ready, waiting...');
             let surfaceWait: number = 0;
             if (this.surfaceTimerId !== -1) clearInterval(this.surfaceTimerId);
             this.surfaceTimerId = setInterval(() => {
@@ -629,7 +618,6 @@ struct PlayerPage {
               if (this.surfaceId.length > 0) {
                 clearInterval(this.surfaceTimerId);
                 this.surfaceTimerId = -1;
-                console.info('[Player] surfaceId now available: ' + this.surfaceId);
                 this.tryPrepare();
               } else if (surfaceWait >= 3000) {
                 clearInterval(this.surfaceTimerId);
@@ -668,7 +656,6 @@ struct PlayerPage {
             this.saveHistory(0, this.duration);
             this.nextEpisode();
           } else if (this.hasActuallyPlayed) {
-            console.info('[Player] completed with short duration, stopping');
             this.isPlaying = false;
           } else {
             this.handlePlaybackError();
@@ -676,7 +663,6 @@ struct PlayerPage {
           break;
         case 'error':
           if (this.hasActuallyPlayed) {
-            console.info('[Player] ignore state=error, already playing');
             break;
           }
           this.handlePlaybackError();
@@ -1563,7 +1549,6 @@ struct PlayerPage {
   /** Start playback with AVPlayer */
   async startPlayback(): Promise<void> {
     if (this.playUrl.length === 0 || !this.avPlayer) return;
-    console.info('[Player] startPlayback: ' + this.playUrl + ' headers: ' + this.playHeaders.size);
 
     this.hasActuallyPlayed = false;
     this.playStarted = false;
@@ -1591,12 +1576,10 @@ struct PlayerPage {
         const headerRecord: Record<string, string> = {};
         this.playHeaders.forEach((v: string, k: string) => {
           headerRecord[k] = v;
-          console.info('[Player] header: ' + k + '=' + v);
         });
         const mediaSource: media.MediaSource = media.createMediaSourceWithUrl(this.playUrl, headerRecord);
         await player.setMediaSource(mediaSource);
       } else if (isHls && this.playHeaders.size > 0) {
-        console.info('[Player] HLS source, using direct url (bypass MediaSource header bug)');
         player.url = this.playUrl;
       } else {
         player.url = this.playUrl;
@@ -1642,7 +1625,6 @@ struct PlayerPage {
     this.errorRetryCount++;
     this.lastRetryAt = nowTs;
     if (this.errorRetryCount <= this.maxRetryCount) {
-      console.info('[Player] Playback error, retry ' + this.errorRetryCount + '/' + this.maxRetryCount);
       this.isRetrying = true;
       this.hasActuallyPlayed = false;
       if (this.avPlayer) { try { this.avPlayer.stop(); } catch(_e) {} }
@@ -1680,7 +1662,6 @@ struct PlayerPage {
             .onLoad(() => {
               try {
                 this.surfaceId = this.xComponentController.getXComponentSurfaceId();
-                console.info('[Player] XComponent surfaceId: ' + this.surfaceId);
                 if (this.avPlayer && this.surfaceId.length > 0) {
                   const state: string = this.avPlayer.state;
                   // prepare 统一交给 stateChange �?initialized 分支处理，避免双�?prepare 卡死�?
@@ -1691,7 +1672,6 @@ struct PlayerPage {
                   } else if (state === 'prepared' || state === 'playing' || state === 'paused' || state === 'completed') {
                     this.avPlayer.surfaceId = this.surfaceId;
                     this.avPlayer.play().then(() => {
-                      console.info('[Player] AVPlayer play from onLoad, state was: ' + state);
                     }).catch((err: Error) => {
                       console.error('[Player] AVPlayer play failed from onLoad');
                     });

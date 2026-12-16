@@ -41,7 +41,6 @@ export function nativeHttpAsync(url: string, optionsJson: string): number {
     return reqId;
   }
   activeHttpCount++;
-  console.info('[JsBridge] nativeHttpAsync reqId=' + reqId + ' url=' + url);
   const result: HttpResult = { content: '', headers: {}, ok: false, status: 0, url: url, createdAt: Date.now() };
   try {
     const options: Record<string, Object> = optionsJson.length > 0
@@ -97,7 +96,6 @@ export function nativeHttpAsync(url: string, optionsJson: string): number {
       result.ok = response.responseCode === 200 || response.responseCode === 206;
       result.status = response.responseCode;
       result.content = response.result as string;
-      console.info('[JsBridge] HTTP response reqId=' + reqId + ' status=' + response.responseCode + ' contentLen=' + (result.content ? result.content.length : 0));
       const respHeaders = response.header;
       if (respHeaders) {
         const hdrRecord = respHeaders as Record<string, Object>;
@@ -123,9 +121,7 @@ export function nativeHttpAsync(url: string, optionsJson: string): number {
 
 export function isHttpDone(reqId: number): boolean {
   sweepExpiredResults();
-  const done = httpResults.has(reqId);
-  if (done) { console.info('[JsBridge] isHttpDone reqId=' + reqId + ' = true'); }
-  return done;
+  return httpResults.has(reqId);
 }
 
 export function getHttpResult(reqId: number): string {
@@ -321,7 +317,6 @@ function parseDomList(html: string, p1: string, listText: string, listUrl: strin
 
 export function nativeAesX(mode: string, encrypt: boolean, input: string, inBase64: boolean,
   key: string, iv: string, outBase64: boolean): string {
-  console.info('[JsBridge] aesX mode=' + mode + ' encrypt=' + encrypt + ' inputLen=' + input.length + ' inBase64=' + inBase64 + ' keyLen=' + key.length + ' ivLen=' + iv.length);
   try {
     let paddedKey = key.length >= 16 ? key.substring(0, 16) : key + '\0'.repeat(16 - key.length);
     const keyBytes = new Uint8Array(buffer.from(paddedKey, 'utf-8').buffer);
@@ -360,7 +355,6 @@ export function nativeAesX(mode: string, encrypt: boolean, input: string, inBase
         cipher.initSync(cryptoFramework.CryptoMode.DECRYPT_MODE, symKey, ivSpec);
       }
       const decResult = cipher.doFinalSync({ data: inputBytes });
-      console.info('[JsBridge] aesX decrypt resultLen=' + decResult.data.length);
       if (outBase64) return base64Encode(decResult.data);
       return buffer.from(decResult.data).toString('utf-8');
     }

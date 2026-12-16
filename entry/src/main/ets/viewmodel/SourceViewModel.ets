@@ -99,7 +99,7 @@ export class SourceViewModel {
           }
         }
       } catch (_e) {
-        console.warn('[SourceViewModel] homeVideoContent failed: ' + String(_e));
+        // 首页推荐失败时保持空列表，不打断其余源加载
       }
     }
 
@@ -139,7 +139,6 @@ export class SourceViewModel {
       recordFail(sourceKey, 'category', formatError(e), t0, 0);
       throw new Error(formatError(e));
     }
-    console.info('[CatDiag] categoryResult key=' + sourceKey + ' tid=' + tid + ' pg=' + page + ' len=' + content.length + ' preview=' + content.substring(0, 160));
     if (content.trim().length === 0) {
       recordFail(sourceKey, 'category', 'empty', t0, 0);
     } else {
@@ -364,7 +363,6 @@ export class SourceViewModel {
     const t0: number = Date.now();
     try {
       const info = await spider.playerContent(flag, id);
-      console.info('[Play] playerContent return url=' + (info ? info.url.substring(0,80) : 'null') + ' flag=' + flag + ' idLen=' + id.length);
       recordOk(sourceKey, 'play', t0);
       return info;
     } catch (e) {

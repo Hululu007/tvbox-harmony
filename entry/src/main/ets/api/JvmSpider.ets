@@ -128,7 +128,6 @@ export class JvmSpider extends Spider {
       // v3: NativeAmns 改为 HAP 内置 so 直载 shim，需重新转换旧缓存 jar
       const key: string = 'jvmjar3_' + shortHash(bean.jar);
       const outJar: string = filesDir + '/' + key + '.jar';
-      console.info('[JvmSpider] ensureJar key=' + key + ' beanJar=' + bean.jar + ' out=' + outJar);
       // 已转换过 → 直接用
       try {
         const st = fileIo.statSync(outJar);
@@ -190,7 +189,6 @@ export class JvmSpider extends Spider {
       const r: string = await jvm.convertAsync(zipPath, tmpJar);
       if (r.indexOf('"ok":true') >= 0) {
         fileIo.renameSync(tmpJar, outJar);
-        console.info('[JvmSpider] jar converted: ' + jarUrl + ' ' + r);
         return outJar;
       }
       console.error('[JvmSpider] convert failed: ' + r);
@@ -298,7 +296,6 @@ export class JvmSpider extends Spider {
       const r: string = await jvm.convertAsync(dexPath, tmpJar);
       if (r.indexOf('"ok":true') >= 0) {
         fileIo.renameSync(tmpJar, outJar);
-        console.info('[JvmSpider] guard payload converted: ' + jarUrl + ' ' + r);
         return outJar;
       }
       console.error('[JvmSpider] guard convert failed: ' + r);
@@ -375,7 +372,6 @@ export class JvmSpider extends Spider {
             guardWarmed.add(this.jarPath);
             try {
               const warm: string = await jvm.guardWarmupAsync(this.jarPath, '15000');
-              console.info('[JvmSpider] guardWarmup ' + this.siteKey + ' => ' + warm);
               // 预热失败要允许下次重试，别永久钉死在 warmed 集合里
               if (warm !== 'ready' && warm !== 'cached') guardWarmed.delete(this.jarPath);
             } catch (_e) {}
@@ -390,16 +386,13 @@ export class JvmSpider extends Spider {
         // TVBox 语义：配置里的站点 jar 优先于内置 classpath（lmw-classes 里是旧版类，
         // 会遮蔽站点 jar 同名类导致 Bili 等源行为不对/失败），未下载 jar 时先准备 jar。
         if (this.sourceBean !== null && this.sourceBean.jar.length > 0) {
-          console.info('[JvmSpider] call beanJar=' + this.sourceBean.jar + ' class=' + this.spiderClass);
           await this.ensureJar();
         }
         if (this.jarPath.length > 0) {
           SourceStage.set(this.siteKey, '加载+测试…');
           r = await this.jvmCall(jvm.callJarAsync(this.jarPath, this.spiderClass, method, ext, arg1, arg2, arg3), method);
-          console.info('[JvmSpider] callJar r=' + r);
           // 站点 jar 内没有该类（仅在内置 classpath 里）时再回退系统加载器
           if (r.indexOf('"ok":false') >= 0 && this.needsJar(r)) {
-            console.info('[JvmSpider] fallback system call, needsJar=' + r.substring(0, 120));
             r = await this.jvmCall(jvm.callAsync(this.spiderClass, method, ext, arg1, arg2, arg3), method);
           }
         } else {
@@ -454,7 +447,6 @@ export class JvmSpider extends Spider {
   }
   async playerContent(flag: string, id: string): Promise<PlayInfo | null> {
     const r: string = await this.call('play', flag, id);
-    console.info('[JvmSpider] playerContent flag=' + flag + ' idLen=' + id.length + ' r=' + r.substring(0, Math.min(200, r.length)));
     if (r.length === 0 || r.indexOf('"ok":false') >= 0) return super.playerContent(flag, id);
     try {
       const parsed: Record<string, Object> = JSON.parse(r) as Record<string, Object>;
@@ -498,7 +490,6 @@ export class JvmSpider extends Spider {
       // 注册本源 jar，供本地代理服务找到 ProxyOrigin；并转换 proxy:// → http://
       if (this.jarPath.length > 0) registerProxyJar(this.siteKey, this.jarPath);
       const playableUrl: string = toLocalProxyUrl(url, this.siteKey);
-      if (playableUrl !== url) console.info('[JvmSpider] proxy url converted: ' + playableUrl.substring(0, Math.min(160, playableUrl.length)));
       return { url: playableUrl, header: headers, parse: parse, jx: jx };
     } catch (_e) {
       return super.playerContent(flag, id);

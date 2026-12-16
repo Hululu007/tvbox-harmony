@@ -59,14 +59,12 @@ export function bootJvmAsync(ctx: common.UIAbilityContext, delayMs: number = 150
         ctx.bundleCodeDir, 0, ctx.filesDir);
       started = r.indexOf('"ok":true') >= 0;
       notifyBootDone(started);
-      console.info('[JvmBoot] jreStart: ' + r);
       // JVM 起来后立刻同步网盘凭证：首帧那次调用发生在 JVM 启动前，必须是 ok:true 才算同步
       if (started) {
         syncPanCredentialsToJvm().catch((_e: Error): void => {});
         // 启动通用本地代理服务（proxy:// → http://127.0.0.1:9979/proxy?），
         // 供 Guard/JVM 源的 DASH/代理播放链路使用（对齐 TVBox RemoteServer /proxy）。
         getLocalProxyServer().start().then((ok: boolean): void => {
-          console.info('[JvmBoot] LocalProxyServer start=' + ok);
         }).catch((_e: Error): void => {});
       }
     } catch (e) {

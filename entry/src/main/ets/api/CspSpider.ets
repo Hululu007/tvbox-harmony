@@ -47,7 +47,6 @@ export class CspSpider extends JsSpider {
         this.jarTried = true;
       } else {
         // jar 里是 Java 字节码，不是 JS —— 回退到 dexvm 执行 classes.dex
-        console.info('[CspSpider] jar 内无 JS，尝试 dexvm: ' + this.siteApi);
         if (await this.loadDexFromJar()) {
           this.useDexVm = true;
           this.jarTried = true;
@@ -111,7 +110,6 @@ export class CspSpider extends JsSpider {
         return false;
       }
       this.dexLoaded = true;
-      console.info('[CspSpider] dexvm 已加载: ' + this.siteApi + ' ' + this.classDesc());
       return true;
     } catch (e) {
       const ex: string = formatError(e as Object);

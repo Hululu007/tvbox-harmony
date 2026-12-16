@@ -61,7 +61,6 @@ export function classifyError(err: string, status: number): ParseFailKind {
 }
 
 export function recordFail(sourceKey: string, method: string, err: string, startMs: number, status: number): void {
-  console.info('[Diag] FAIL ' + sourceKey + ' ' + method + ' kind=' + classifyError(err, status) + ' msg=' + err.substring(0, 160) + ' ' + String(Date.now() - startMs) + 'ms');
   push({
     sourceKey: sourceKey,
     method: method,
@@ -74,7 +73,6 @@ export function recordFail(sourceKey: string, method: string, err: string, start
 }
 
 export function recordOk(sourceKey: string, method: string, startMs: number): void {
-  console.info('[Diag] OK ' + sourceKey + ' ' + method + ' ' + String(Date.now() - startMs) + 'ms');
   push({
     sourceKey: sourceKey,
     method: method,

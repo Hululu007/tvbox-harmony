@@ -379,93 +379,12 @@ public class SpiderRunner {
             // 若返回的是 JSON 字符串，直接当 data 返回；否则包装
             String trimmed = s.trim();
             if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
-                if (spiderClass.indexOf("Amns") >= 0 && trimmed.startsWith("{")) {
-                    Class<?> dc = c;
-                    java.lang.reflect.Field df = null;
-                    while (dc != null && df == null) {
-                        try { df = dc.getDeclaredField("l1lIl1l1IlIlIl1l1I"); } catch (Throwable ignore) { dc = dc.getSuperclass(); }
-                    }
-                    if (df != null) {
-                        df.setAccessible(true);
-                        Object d = df.get(spider);
-                        String dn = d == null ? "NULL" : d.getClass().getName();
-                        if (d != null) {
-                            // 把 .amns 里的实际 spider class dump 出来，便于 javap 看 ROUTES 怎么初始化
-                            try {
-                                Object appCtx = android.app.Application.getInstance();
-                                java.io.File filesDir = ((android.app.Application) appCtx).getFilesDir();
-                                Class<?> k = d.getClass();
-                                for (int di = 0; di < 3 && k != null; di++, k = k.getSuperclass()) {
-                                    String resName = k.getName().replace('.', '/') + ".class";
-                                    java.io.InputStream cis = k.getClassLoader().getResourceAsStream(resName);
-                                    if (cis != null) {
-                                        java.nio.file.Path dst = java.nio.file.Paths.get(filesDir.getAbsolutePath(), "diag-" + k.getSimpleName() + ".class");
-                                        java.nio.file.Files.copy(cis, dst, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-                                        cis.close();
-                                    }
-                                }
-                            } catch (Throwable ignore) {}
-                            StringBuilder dbg = new StringBuilder(dn);
-                            dbg.append("|ext=").append(ext == null ? "" : ext.substring(0, Math.min(200, ext.length())));
-                            // 抓 AppV7 类的静态字段：ROUTES 为空时能看到配置键/URL 到底从哪来
-                            try {
-                                Class<?> k = d.getClass();
-                                for (int depth = 0; depth < 4 && k != null && dbg.length() < 4000; depth++, k = k.getSuperclass()) {
-                                    for (java.lang.reflect.Field sf : k.getDeclaredFields()) {
-                                        if (!java.lang.reflect.Modifier.isStatic(sf.getModifiers())) continue;
-                                        sf.setAccessible(true);
-                                        Object v = sf.get(null);
-                                        String sv = String.valueOf(v);
-                                        if (v instanceof java.util.Map) {
-                                            StringBuilder mb = new StringBuilder("{");
-                                            int n = 0;
-                                            for (java.util.Map.Entry<?, ?> en : ((java.util.Map<?, ?>) v).entrySet()) {
-                                                if (n++ > 10) { mb.append("..."); break; }
-                                                if (mb.length() > 1) mb.append(',');
-                                                mb.append(String.valueOf(en.getKey())).append('=').append(String.valueOf(en.getValue()));
-                                            }
-                                            sv = mb.append('}').toString();
-                                        }
-                                        dbg.append("|static ").append(k.getSimpleName()).append('.').append(sf.getName()).append('=').append(sv.substring(0, Math.min(160, sv.length())));
-                                        if (dbg.length() > 4000) break;
-                                    }
-                                }
-                            } catch (Throwable ignore) {}
-                            try {
-                                for (java.lang.reflect.Field f : d.getClass().getDeclaredFields()) {
-                                    f.setAccessible(true);
-                                    Object v = f.get(d);
-                                    String sv = String.valueOf(v);
-                                    if (v instanceof java.util.Map) {
-                                        StringBuilder mb = new StringBuilder("{");
-                                        java.util.Map<?, ?> mm = (java.util.Map<?, ?>) v;
-                                        int n = 0;
-                                        for (java.util.Map.Entry<?, ?> en : mm.entrySet()) {
-                                            if (n++ > 12) { mb.append("..."); break; }
-                                            if (mb.length() > 1) mb.append(',');
-                                            mb.append(String.valueOf(en.getKey())).append('=').append(String.valueOf(en.getValue()));
-                                        }
-                                        sv = mb.append('}').toString();
-                                    }
-                                    dbg.append('|').append(f.getName()).append('=').append(sv.substring(0, Math.min(200, sv.length())));
-                                    if (dbg.length() > 2000) break;
-                                }
-                            } catch (Throwable ignore) {}
-                            dn = dbg.toString();
-                        }
-                        trimmed = trimmed.substring(0, trimmed.length() - 1) + ",\"_diag\":\"" + dn.replace('"', '\'') + "\"}";
-                    }
-                }
                 return trimmed;
             }
             return "{\"ok\":true,\"data\":" + quote(s) + "}";
         } catch (Throwable t) {
             Throwable u = t;
             while (u.getCause() != null) u = u.getCause();
-            // 诊断：把完整堆栈打到 stdout（真机进 jvm_boot.log），定位 init/home 到底哪步失败
-            StringBuilder sb = new StringBuilder("[SpiderRunner] fail: " + u + "\n");
-            for (StackTraceElement e : u.getStackTrace()) sb.append("  at ").append(e).append('\n');
-            System.out.println(sb);
             String em = String.valueOf(u);
             if (u instanceof StackOverflowError) {
                 // 真机 stdout 捕获不到时，把栈顶几帧带进错误信息，便于定位递归点

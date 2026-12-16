@@ -79,14 +79,12 @@ export struct AVPlayerView {
     const player = this.avPlayer;
 
     player.on('stateChange', (state: string, reason: media.StateChangeReason) => {
-      console.info('[AVPlayerView] stateChange: ' + state + ', reason: ' + String(reason));
       switch (state) {
         case 'initialized':
           if (this.surfaceId.length > 0) {
             player.surfaceId = this.surfaceId;
           }
           player.prepare().then(() => {
-            console.info('[AVPlayerView] prepare success');
           }).catch((err: Error) => {
             console.error('[AVPlayerView] prepare failed: ' + err.message);
             if (this.callback) {
@@ -109,7 +107,6 @@ export struct AVPlayerView {
           }
           if (this.autoPlay) {
             player.play().then(() => {
-              console.info('[AVPlayerView] play success');
               if (this.callback) {
                 this.callback.onStart();
               }
@@ -176,7 +173,6 @@ export struct AVPlayerView {
     });
 
     player.on('startRenderFrame', () => {
-      console.info('[AVPlayerView] startRenderFrame');
     });
 
     player.on('bufferingUpdate', (infoType: media.BufferingInfoType, value: number) => {
@@ -190,8 +186,6 @@ export struct AVPlayerView {
   async loadSource(url: string, headers: Map<string, string>): Promise<void> {
     if (!this.avPlayer || url.length === 0) return;
 
-    console.info('[AVPlayerView] loadSource: ' + url);
-    console.info('[AVPlayerView] headers count: ' + headers.size);
 
     try {
       // 如果有自定义 header，使用 MediaSource
@@ -199,7 +193,6 @@ export struct AVPlayerView {
         const headerRecord: Record<string, string> = {};
         headers.forEach((v: string, k: string) => {
           headerRecord[k] = v;
-          console.info('[AVPlayerView] header: ' + k + '=' + v);
         });
 
         // 先重置到 idle 状态
@@ -263,7 +256,6 @@ export struct AVPlayerView {
   stop(): void {
     if (this.avPlayer) {
       this.avPlayer.stop().then(() => {
-        console.info('[AVPlayerView] stop success');
       }).catch((err: Error) => {
         console.error('[AVPlayerView] stop error: ' + err.message);
       });
@@ -337,7 +329,6 @@ export struct AVPlayerView {
   onXComponentLoad() {
     try {
       this.surfaceId = this.xComponentController.getXComponentSurfaceId();
-      console.info('[AVPlayerView] surfaceId: ' + this.surfaceId);
       if (this.avPlayer && this.surfaceId.length > 0 && this.avPlayer.state === 'initialized') {
         this.avPlayer.surfaceId = this.surfaceId;
       }

@@ -98,7 +98,6 @@ function loadBundledEngine(fileName: string): string {
     const data: Uint8Array = ctx.resourceManager.getRawFileContentSync(fileName);
     const decoder: util.TextDecoder = new util.TextDecoder('utf-8');
     const code: string = decoder.decodeToString(data);
-    console.info('[JsSpider] 本地引擎已加载: ' + fileName + ' (' + code.length + ' chars)');
     return code;
   } catch (e) {
     console.warn('[JsSpider] 本地引擎不可用: ' + fileName + ' ' + String(e));
@@ -447,7 +446,6 @@ export class JsSpider extends Spider {
       const config = getApiConfig();
       const vipFlags = config.getVipParseFlags();
       const result = await this.callJsResult('play', [flag, id, vipFlags]);
-      console.info('[JsSpider] play result success=' + result.success + ' err=' + result.error + ' len=' + result.result.length + ' preview=' + result.result.substring(0, 160));
 
       if (result.success && result.result.length > 0) {
         try {

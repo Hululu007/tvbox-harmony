@@ -40,7 +40,6 @@ interface JsonFilter {
 export function parseJsonHome(jsonStr: string): HomeResult {
   const sort = createMovieSort();
   const list = emptyAbsXml();
-  console.info('[JsonParser] parseJsonHome input length=' + jsonStr.length + ' preview=' + jsonStr.substring(0, Math.min(200, jsonStr.length)));
   try {
     const obj = JSON.parse(jsonStr) as Record<string, Object>;
     const classList = obj['class'] as JsonClass[];
@@ -76,14 +75,12 @@ export function parseJsonHome(jsonStr: string): HomeResult {
       }
     }
     list.videoList = parseJsonVodList(obj['list'] as JsonVod[]);
-    console.info('[JsonParser] parseJsonHome classList=' + (classList ? classList.length : 0) + ' videoList=' + list.videoList.length);
   } catch (_e) { console.error('[JsonParser] parseJsonHome error: ' + String(_e)); }
   return new HomeResult(sort, list);
 }
 
 export function parseJsonCategory(jsonStr: string): AbsXml {
   const list = emptyAbsXml();
-  console.info('[JsonParser] parseJsonCategory input length=' + jsonStr.length + ' preview=' + jsonStr.substring(0, Math.min(200, jsonStr.length)));
   try {
     const obj = JSON.parse(jsonStr) as Record<string, Object>;
     list.page = Number(obj['page'] ?? 1);
@@ -91,7 +88,6 @@ export function parseJsonCategory(jsonStr: string): AbsXml {
     list.pagesize = Number(obj['limit'] ?? 0);
     list.recordcount = Number(obj['total'] ?? 0);
     list.videoList = parseJsonVodList(obj['list'] as JsonVod[]);
-    console.info('[JsonParser] parseJsonCategory videoList=' + list.videoList.length);
   } catch (_e) { console.error('[JsonParser] parseJsonCategory error: ' + String(_e)); }
   return list;
 }
@@ -198,10 +194,8 @@ function isPlaceholderVod(name: string, remarks: string): boolean {
 function parseJsonVodList(list: JsonVod[] | undefined): VodItem[] {
   const result: VodItem[] = [];
   if (!list || !Array.isArray(list)) {
-    console.info('[JsonParser] parseJsonVodList: list is ' + (list ? 'not array' : 'undefined'));
     return result;
   }
-  console.info('[JsonParser] parseJsonVodList: list.length=' + list.length);
   for (const v of list) {
     const vName: string = String(v.vod_name ?? '');
     const vRemarks: string = String(v.vod_remarks ?? '');
