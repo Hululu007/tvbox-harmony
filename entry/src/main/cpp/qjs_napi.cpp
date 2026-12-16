@@ -14,6 +14,7 @@
  */
 #include <napi/native_api.h>
 #include <string>
+#include <vector>
 #include <map>
 #include <mutex>
 #include <memory>
@@ -644,11 +645,54 @@ napi_value Call(napi_env env, napi_callback_info info) {
         JS_FreeValue(c->ctx, fn);
         return napiString(env, "{\"error\":\"bad args json\"}");
     }
-    JSValue ret = JS_Call(c->ctx, fn, JS_UNDEFINED, 1, &argv);
+    // argsJson 是参数数组：展开成多参数调用（category(tid,pg,filter,extend) 等）
+    std::vector<JSValue> callArgs;
+    if (JS_IsArray(argv)) {
+        JSValue lenv = JS_GetPropertyStr(c->ctx, argv, "length");
+        int32_t n = 0;
+        if (!JS_IsException(lenv)) {
+            JS_ToInt32(c->ctx, &n, lenv);
+            JS_FreeValue(c->ctx, lenv);
+            for (int32_t i = 0; i < n; i++) {
+                callArgs.push_back(JS_GetPropertyUint32(c->ctx, argv, i));
+            }
+        }
+    } else {
+        callArgs.push_back(JS_DupValue(c->ctx, argv));
+    }
+    JSValue ret = JS_Call(c->ctx, fn, JS_UNDEFINED, (int)callArgs.size(),
+                          callArgs.empty() ? nullptr : callArgs.data());
+    for (auto &a : callArgs) JS_FreeValue(c->ctx, a);
     JS_FreeValue(c->ctx, argv);
     JS_FreeValue(c->ctx, fn);
     if (JS_IsException(ret)) {
         return napiString(env, "{\"error\":\"" + escapeJson(getException(c->ctx)) + "\"}");
+    }
+    // async 函数返回 Promise：同步 HTTP 已就绪，只需把 microtask 队列跑空
+    if (JS_IsPromise(ret)) {
+        JSRuntime *rt = c->rt;
+        for (int guard = 0; guard < 200000; guard++) {
+            JSContext *pctx = nullptr;
+            int jr = JS_ExecutePendingJob(rt, &pctx);
+            if (jr <= 0) break;
+        }
+        JSPromiseStateEnum st = JS_PromiseState(c->ctx, ret);
+        if (st == JS_PROMISE_FULFILLED) {
+            JSValue res = JS_PromiseResult(c->ctx, ret);
+            JS_FreeValue(c->ctx, ret);
+            ret = res;
+        } else if (st == JS_PROMISE_REJECTED) {
+            JSValue err = JS_PromiseResult(c->ctx, ret);
+            const char *msg = JS_ToCString(c->ctx, err);
+            std::string em = msg ? msg : "promise rejected";
+            if (msg) JS_FreeCString(c->ctx, msg);
+            JS_FreeValue(c->ctx, err);
+            JS_FreeValue(c->ctx, ret);
+            return napiString(env, "{\"error\":\"" + escapeJson(em) + "\"}");
+        } else {
+            JS_FreeValue(c->ctx, ret);
+            return napiString(env, "{\"error\":\"promise pending (async not resolved)\"}");
+        }
     }
     std::string out = jsToJsonString(c->ctx, ret);
     JS_FreeValue(c->ctx, ret);
