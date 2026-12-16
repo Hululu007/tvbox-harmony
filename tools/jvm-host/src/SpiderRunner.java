@@ -405,46 +405,104 @@ public class SpiderRunner {
      * 2) 混淆 jar（如 XYQ）：找类型为 android.app.Application 的静态字段直接赋值
      * 3) 兜底：静态 Init.init(Context)
      */
+    /**
+     * 向所有可能用到 Init.context() 的 classloader 注入 Application。
+     * Amns/newwex 系有 3 套 Init：ChildFirstLoader 的、系统的、Init$Loader 里
+     * DexClassLoader 的；NativeAmns.<clinit> 用的是最后一套，只注入 cl 会 NPE。
+     */
     private static void injectInitContext(ClassLoader cl) {
-        // 不同 Guard/普通 jar 的 Init 类名不同：lmw 系是 Init，newwex guard 是 InitOrigin。
-        String[] names = {"com.github.catvod.spider.Init", "com.github.catvod.spider.InitOrigin"};
-        Object ctx = android.app.Application.getInstance();
-        for (String nm : names) {
-            try {
-                Class<?> initCls = Class.forName(nm, true, cl);
-                Object singleton = null;
-                try { singleton = initCls.getMethod("get").invoke(null); } catch (Throwable ignore) {}
-                boolean done = false;
-                // 1) 字段名 c
-                try {
-                    java.lang.reflect.Field cField = initCls.getDeclaredField("c");
-                    cField.setAccessible(true);
-                    if (java.lang.reflect.Modifier.isStatic(cField.getModifiers())) cField.set(null, ctx);
-                    else if (singleton != null) cField.set(singleton, ctx);
-                    done = true;
-                } catch (Throwable ignore) {}
-                // 2) 任意类型是 android.app.Application 的字段
-                if (!done) {
-                    for (java.lang.reflect.Field f : initCls.getDeclaredFields()) {
-                        if (f.getType().getName().equals("android.app.Application")) {
-                            f.setAccessible(true);
-                            try {
-                                if (java.lang.reflect.Modifier.isStatic(f.getModifiers())) f.set(null, ctx);
-                                else if (singleton != null) f.set(singleton, ctx);
-                                else continue;
-                                done = true;
-                            } catch (Throwable ignore) {}
-                        }
+        java.util.List<ClassLoader> loaders = new java.util.ArrayList<ClassLoader>();
+        loaders.add(cl);
+        loaders.add(SpiderRunner.class.getClassLoader());
+        loaders.add(ClassLoader.getSystemClassLoader());
+        // 从 Init 单例里取出内部 DexClassLoader（Amns 的 NativeAmns 由它加载）
+        try {
+            Class<?> initCls = Class.forName("com.github.catvod.spider.Init", true, cl);
+            Object singleton = null;
+            try { singleton = initCls.getMethod("get").invoke(null); } catch (Throwable ignore) {}
+            if (singleton != null) {
+                for (java.lang.reflect.Field f : initCls.getDeclaredFields()) {
+                    if (ClassLoader.class.isAssignableFrom(f.getType())) {
+                        f.setAccessible(true);
+                        Object v = f.get(singleton);
+                        if (v instanceof ClassLoader) loaders.add((ClassLoader) v);
                     }
                 }
-                // 3) static init(Context) 兜底
-                if (!done) {
+            }
+        } catch (Throwable ignore) {}
+        java.util.Set<Class<?>> patched = java.util.Collections.newSetFromMap(
+            new java.util.IdentityHashMap<Class<?>, Boolean>());
+        for (ClassLoader loader : loaders) {
+            if (loader == null) continue;
+            String[] names = {"com.github.catvod.spider.Init", "com.github.catvod.spider.InitOrigin"};
+            for (String nm : names) {
+                try {
+                    Class<?> initCls = Class.forName(nm, true, loader);
+                    if (!patched.add(initCls)) continue;
+                    injectIntoInitClass(initCls, loader);
+                } catch (Throwable t) {
+                    if (System.getenv("YSC_DEBUG") != null) {
+                        System.err.println("[inject] FAIL " + nm + " loader=" + loader + " " + t);
+                        t.printStackTrace(System.err);
+                    }
+                }
+            }
+        }
+    }
+
+    private static void injectIntoInitClass(Class<?> initCls, ClassLoader loader) {
+        String nm = initCls.getName();
+        Object ctx = android.app.Application.getInstance();
+        Object singleton = null;
+        try { singleton = initCls.getMethod("get").invoke(null); } catch (Throwable ignore) {}
+        // Amns 系单例在 Init$Loader 静态字段；get() 直接返回，未初始化时 new 一个塞进去。
+        if (singleton == null) {
+            try {
+                Class<?> nested = Class.forName(nm + "$Loader", true, loader);
+                java.lang.reflect.Constructor<?> ctor = initCls.getDeclaredConstructor();
+                ctor.setAccessible(true);
+                Object fresh = ctor.newInstance();
+                for (java.lang.reflect.Field f : nested.getDeclaredFields()) {
+                    if (f.getType() == initCls) {
+                        f.setAccessible(true);
+                        if (java.lang.reflect.Modifier.isStatic(f.getModifiers()) && f.get(null) == null) f.set(null, fresh);
+                    }
+                }
+                singleton = initCls.getMethod("get").invoke(null);
+            } catch (Throwable ignore) {}
+        }
+        if (System.getenv("YSC_DEBUG") != null) System.err.println("[inject] " + nm + " singleton=" + (singleton != null) + " loader=" + loader);
+        boolean done = false;
+        try {
+            java.lang.reflect.Field cField = initCls.getDeclaredField("c");
+            cField.setAccessible(true);
+            if (java.lang.reflect.Modifier.isStatic(cField.getModifiers())) cField.set(null, ctx);
+            else if (singleton != null) cField.set(singleton, ctx);
+            done = true;
+        } catch (Throwable ignore) {}
+        if (!done) {
+            for (java.lang.reflect.Field f : initCls.getDeclaredFields()) {
+                if (f.getType().getName().equals("android.app.Application")) {
+                    f.setAccessible(true);
                     try {
-                        java.lang.reflect.Method im = initCls.getMethod("init", android.content.Context.class);
-                        im.invoke(null, ctx);
+                        if (java.lang.reflect.Modifier.isStatic(f.getModifiers())) f.set(null, ctx);
+                        else if (singleton != null) f.set(singleton, ctx);
+                        else continue;
+                        done = true;
                     } catch (Throwable ignore) {}
                 }
+            }
+        }
+        if (!done) {
+            try {
+                java.lang.reflect.Method im = initCls.getMethod("init", android.content.Context.class);
+                im.invoke(null, ctx);
             } catch (Throwable ignore) {}
+        }
+        if (System.getenv("YSC_DEBUG") != null) {
+            Object cv = null;
+            try { cv = initCls.getMethod("context").invoke(null); } catch (Throwable ignore) {}
+            System.err.println("[inject] " + nm + " after done=" + done + " ctx=" + (cv != null));
         }
     }
 
