@@ -3,6 +3,7 @@
  * 展示视频详情、播放线路、剧集列表
  */
 import { router } from '@kit.ArkUI';
+import { VodItemDataSource } from '../components/ListDataSource';
 import { promptAction } from '@kit.ArkUI';
 import { display } from '@kit.ArkUI';
 import { window } from '@kit.ArkUI';
@@ -58,6 +59,7 @@ struct DetailPage {
   @State rightInset: number = 0;
   /** 剧集 LazyForEach 数据源；状态变化时必须 setData */
   private seriesDS: SeriesDataSource = new SeriesDataSource();
+  private aggregateDS: VodItemDataSource = new VodItemDataSource();
   /** 剧集数组缓存：倒序/切线路只算一次，避免每个 LazyForEach 单元格反复 slice().reverse() */
   private seriesCacheKey: string = '';
   private seriesCacheList: VodSeries[] = [];
@@ -281,6 +283,7 @@ struct DetailPage {
     this.searching = true;
     this.hasError = false;
     this.searchResults = [];
+    this.aggregateDS.setData([]);
     this.searchDoneCount = 0;
 
     const config = getApiConfig();
@@ -304,6 +307,7 @@ struct DetailPage {
         for (const v of list) { v.sourceKey = key; pending.push(v); }
         if (pending.length >= 20) {
           this.searchResults = this.searchResults.concat(pending);
+          this.aggregateDS.setData(this.searchResults);
           pending = [];
         }
       },
@@ -311,6 +315,7 @@ struct DetailPage {
         if (gen !== this.aggregateGen) return;
         if (pending.length > 0) {
           this.searchResults = this.searchResults.concat(pending);
+          this.aggregateDS.setData(this.searchResults);
           pending = [];
         }
         this.searching = false;
@@ -463,7 +468,7 @@ struct DetailPage {
 
       if (this.searchResults.length > 0) {
         Grid() {
-          ForEach(this.searchResults, (item: VodItem, index: number) => {
+          LazyForEach(this.aggregateDS, (item: VodItem, index: number) => {
             GridItem() {
               Column() {
                 VodCard({
@@ -479,7 +484,7 @@ struct DetailPage {
                   .margin({ top: 2 })
               }
             }
-          }, (item: VodItem, index: number): string => index + '_' + item.sourceKey + '_' + item.id)
+          }, (item: VodItem, index: number): string => item.sourceKey + '_' + item.id + '_' + index)
         }
         .columnsTemplate(DS.gridTemplate(this.breakpoint))
         .rowsGap(12)
