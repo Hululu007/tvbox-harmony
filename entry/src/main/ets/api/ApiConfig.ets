@@ -266,19 +266,23 @@ export class ApiConfig {
       if (isJson(trimmed)) {
         const checkObj = JSON.parse(trimmed) as Record<string, Object>;
         if (checkObj['urls'] !== undefined && checkObj['sites'] === undefined) {
-          // API 集? 取第一URL
+          // urls 多线路配置：取第一条子配置。
+          // 注意不能递归调用 loadConfig —— 外层 configLoading 锁未释放，递归会被
+          // 「已有加载任务在进行」直接拒绝，表现为配置地址无法识别/加载失败。
           const urls = checkObj['urls'] as Object[];
           if (urls && urls.length > 0) {
             const first = urls[0] as Record<string, Object>;
             const firstUrl = first['url'] !== undefined ? String(first['url']) : String(first);
-            // 递归取第一条：必须限深，否则自引用 urls 配置会无限发请求
-            // （同文件 fetchConfigObject 已有 depth>3 保护，这里之前漏了）
             if (this.loadDepth >= 3) {
               throw new Error('配置 urls 嵌套过深（>3），疑似自引用: ' + firstUrl);
             }
             this.loadDepth = this.loadDepth + 1;
             try {
-              return await this.loadConfig(firstUrl);
+              const subObj: Record<string, Object> | null = await this.fetchConfigObject(firstUrl, 1);
+              if (subObj === null) {
+                throw new Error('子配置加载失败: ' + firstUrl);
+              }
+              jsonStr = JSON.stringify(subObj);
             } finally {
               this.loadDepth = this.loadDepth - 1;
             }

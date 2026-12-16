@@ -119,7 +119,15 @@ export class JsSpider extends Spider {
 
   /** 是否 drpy 规则源：api 指向 drpy2.min.js 引擎，站点脚本在 ext */
   private isDrpyMode(): boolean {
-    return DrpyEngine.isDrpyApi(this.siteApi);
+    if (DrpyEngine.isDrpyApi(this.siteApi)) return true;
+    // 自定义 drpy 引擎：很多配置把 drpy2 引擎改名为「通用api数据.js / 儿童启蒙api数据.js」，
+    // 此时 api 指向引擎脚本，ext 指向规则脚本（豆瓣推荐.js 等 var rule = {...}）。
+    // 只看历史 drpy2.min.js 名字会把这类配置当普通 JS 源，未调用 init(ext) → rule 为空 → 全部空结果。
+    const ext: string = this.sourceBean !== null ? this.sourceBean.ext : '';
+    const extUrl: string = ext.split('$$$')[0].trim();
+    const isJsApi: boolean = /\.js(\?|#|$)/i.test(this.siteApi);
+    const isJsExt: boolean = /\.js(\?|#|$)/i.test(extUrl);
+    return isJsApi && isJsExt;
   }
 
   /**
@@ -391,6 +399,7 @@ export class JsSpider extends Spider {
       const config = getApiConfig();
       const vipFlags = config.getVipParseFlags();
       const result = this.callJsResult('play', [flag, id, vipFlags]);
+      console.info('[JsSpider] play result success=' + result.success + ' err=' + result.error + ' len=' + result.result.length + ' preview=' + result.result.substring(0, 160));
 
       if (result.success && result.result.length > 0) {
         try {

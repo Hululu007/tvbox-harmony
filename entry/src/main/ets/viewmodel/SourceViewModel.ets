@@ -368,6 +368,7 @@ export class SourceViewModel {
       recordOk(sourceKey, 'play', t0);
       return info;
     } catch (e) {
+      console.error('[Play] playerContent failed source=' + sourceKey + ' flag=' + flag + ' err=' + formatError(e));
       recordFail(sourceKey, 'play', formatError(e), t0, 0);
       throw new Error(formatError(e));
     }
@@ -379,7 +380,10 @@ export class SourceViewModel {
     // 必须挂 catch：预取的 Promise 若用户没进播放页就没人 await，
     // reject 会变成 unhandled rejection，在 WebView/CEF 里可能直接崩 app。
     SourceViewModel.pendingPlayPromise = SourceViewModel.getPlayContent(sourceKey, flag, id)
-      .catch((): PlayInfo | null => null);
+      .catch((e: Error): PlayInfo | null => {
+        console.error('[Play] prefetch failed source=' + sourceKey + ' flag=' + flag + ' err=' + formatError(e));
+        return null;
+      });
   }
 
   static async getPlayContentWithPrefetch(

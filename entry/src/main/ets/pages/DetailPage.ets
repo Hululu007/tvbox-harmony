@@ -206,7 +206,7 @@ struct DetailPage {
     this.displayListener = (_id: number): void => {
       this.breakpoint = getBreakpoint();
       getBottomSafeAreaVp(ctx).then((v: number): void => { this.bottomInset = v + DS.cornerInset(this.breakpoint); });
-      getTopSafeAreaVp(ctx).then((v: number): void => { this.topInset = v; });
+      getTopSafeAreaVp(ctx).then((v: number): void => { if (v > 0) this.topInset = v; });
       getLeftSafeAreaVp(ctx).then((v: number): void => { this.leftInset = v + DS.cornerInset(this.breakpoint); });
       getRightSafeAreaVp(ctx).then((v: number): void => { this.rightInset = v + DS.cornerInset(this.breakpoint); });
     };
@@ -752,8 +752,8 @@ struct DetailPage {
 
       }
       .width('100%')
-      .height(48 + this.topInset)
-      .padding({ top: this.topInset })
+      .height(48 + Math.max(this.topInset, 38))
+      .padding({ top: Math.max(this.topInset, 38) })
       .alignItems(VerticalAlign.Center)
 
       if (this.aggregateMode) {
