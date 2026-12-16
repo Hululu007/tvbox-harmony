@@ -335,7 +335,10 @@ public class SpiderRunner {
                     m.setAccessible(true);
                     // 标准签名 categoryContent(String tid, String pg, boolean filter, Map<String,String> extend)
                     // 关键：很多 spider 只看 extend.get("cateId")，不看 tid；必须把筛选参数传下去。
-                    out = m.invoke(spider, arg1, arg2, true, parseExtMap(arg3));
+                    // Amns 系 payload 里的 spider 在 filter=true 时只返回筛选配置，列表为空；
+                    // 对它们传 false 才是正常分类列表。
+                    boolean filterFlag = spiderClass.indexOf("Amns") < 0;
+                    out = m.invoke(spider, arg1, arg2, filterFlag, parseExtMap(arg3));
                     break;
                 }
                 case "detail": {
