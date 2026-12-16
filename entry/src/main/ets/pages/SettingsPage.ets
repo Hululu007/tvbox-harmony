@@ -184,7 +184,6 @@ struct SettingsPage {
   // 弹窗内输入临时值
   @State inputConfigUrl: string = '';
   @State inputLiveUrl: string = '';
-  @State inputHistoryUrls: string = '';
   @State liveHistoryList: string[] = [];
   @State historyList: string[] = [];
   @State historyEditList: string[] = [];
@@ -477,16 +476,6 @@ struct SettingsPage {
     await this.persistHistoryList(arr);
   }
 
-  async saveHistoryEdit(): Promise<void> {
-    const lines: string[] = this.inputHistoryUrls.split('\n');
-    const arr: string[] = [];
-    for (const line of lines) {
-      const t: string = line.trim();
-      if (t.length > 0 && arr.indexOf(t) < 0) arr.push(t);
-    }
-    await this.persistHistoryList(arr);
-  }
-
   /** 多仓源：把全部线路一次性写入「线路切换」；检测只针对用户选中的那条 */
   async persistWarehouseLines(lines: Object[]): Promise<void> {
     const arr: string[] = this.historyList.slice();
@@ -708,7 +697,6 @@ struct SettingsPage {
 
   openHistoryDialog(): void {
     this.closeOtherPopups('history');
-    this.inputHistoryUrls = this.historyList.join('\n');
     this.showHistoryDialog = true;
   }
 
@@ -3047,7 +3035,7 @@ struct SettingsPage {
               .fontColor(Palette.textPrimary(this.isDark))
               .fontWeight(FontWeight.Bold)
               .margin({ bottom: 6 })
-            Text('点击线路即加载该线路并开始检测；下方文本可编辑线路列表')
+            Text('点击线路即加载该线路并开始检测')
               .fontSize(12)
               .fontColor(Palette.textSecondary(this.isDark))
               .margin({ bottom: 12 })
@@ -3080,66 +3068,16 @@ struct SettingsPage {
               .margin({ bottom: 12 })
             }
 
-            // 失效自动切换开启
-            Row() {
-              Column() {
-                Text('失效自动切换')
-                  .fontSize(14)
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor(Palette.textPrimary(this.isDark))
-                Text('当前地址失效时，自动从历史配置地址替换')
-                  .fontSize(12)
-                  .fontColor(Palette.textSecondary(this.isDark))
-                  .margin({ top: 2 })
-              }
-              .layoutWeight(1)
-              .alignItems(HorizontalAlign.Start)
-
-              Toggle({ type: ToggleType.Switch, isOn: this.historyAutoSwitch })
-                .selectedColor(Palette.accent())
-                .onChange((v: boolean): void => { this.toggleHistoryAutoSwitch(v); })
-            }
-            .width('100%')
-            .padding({ top: 10, bottom: 10, left: 12, right: 8 })
-            .borderRadius(8)
-            .backgroundColor(($r('app.color.comp_background_chip')))
-            .margin({ bottom: 12 })
-
-            TextArea({ text: this.inputHistoryUrls, placeholder: '每行一个配置地址，将作为失效自动切换的备选' })
-              .width('100%')
-              .height(120)
+            Button('关闭')
               .fontSize(14)
               .fontColor(Palette.textPrimary(this.isDark))
-              .backgroundColor(($r('app.color.comp_background_chip')))
+              .backgroundColor($r('app.color.comp_background_chip'))
               .borderRadius(8)
-              .padding({ left: 12, right: 12, top: 8, bottom: 8 })
-              .copyOption(CopyOptions.LocalDevice)
-              .onChange((val: string): void => { this.inputHistoryUrls = val; })
-
-            Row() {
-              Button('取消')
-                .fontSize(14)
-                .fontColor(Palette.textPrimary(this.isDark))
-                .backgroundColor(($r('app.color.comp_background_chip')))
-                .borderRadius(8)
-                .layoutWeight(1)
-                .height(40)
-                .responseRegion({ x: 0, y: -2, width: '100%', height: 44 })
-                .onClick(() => { this.showHistoryDialog = false; })
-              Button('保存')
-                .fontSize(14)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(Palette.textPrimary(this.isDark))
-                .backgroundColor(($r('app.color.comp_background_chip')))
-                .borderRadius(8)
-                .layoutWeight(1)
-                .height(40)
-                .margin({ left: 12 })
-                .responseRegion({ x: 0, y: -2, width: '100%', height: 44 })
-                .onClick(() => { this.saveHistoryEdit(); this.showHistoryDialog = false; })
-            }
-            .width('100%')
-            .margin({ top: 14 })
+              .width('100%')
+              .height(40)
+              .margin({ top: 14 })
+              .responseRegion({ x: 0, y: -2, width: '100%', height: 44 })
+              .onClick(() => { this.showHistoryDialog = false; })
           }
           .width('86%')
           .constraintSize({ maxWidth: DS.dialogMaxWidth(this.bp) })
