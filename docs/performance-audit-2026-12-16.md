@@ -198,3 +198,31 @@
 6. ApiConfig 多配置串行拉取/整份 JSON 写盘去抖。
 7. JNI `FindClass/GetStaticMethodID` 缓存、async_work 失败处理、JVM 启动崩溃保护死代码、dexvm 同步加载。
 8. `VodCard` 的 `@Prop VodItem` 深拷贝优化。
+
+
+---
+
+## 第二轮继续修复（2026-12-16）
+
+继续按风险从低到高处理上一节剩余项，均独立 commit 并逐批 `hvigorw assembleHap` 通过：
+- `fix(P2): 多配置地址并行拉取并保持顺序合并;配置JSON内容未变时跳过重复写盘`（ApiConfig）+ ArkTS 对象字面量类型改接口
+- `fix(P2): 网盘Cookie输入改为就地编辑草稿,避免逐键重赋@State触发整页重建`（PanConfigPage）
+- `fix(P1): JNIEnv改为按线程GetEnv/Attach并线程局部缓存,消除跨线程使用启动env的UB` + `缓存SpiderRunner静态方法ID` + `async_work失败reject清理`
+- `fix(P1): guardWarmup调度到native worker线程(guardWarmupAsync),callProxy改异步(callProxyAsync),避免主线程阻塞`（JvmSpider / LocalProxyServer）
+- `fix(P1): 首页长列表改可视窗口渲染(前后等高占位保持滚动高度)`（HomePage）
+- `fix(P2): HLS缓存加30分钟TTL,复用TextEncoder/Base64Helper`（LocalProxyServer）
+- `fix(P2): Guard规则生成后清理jar/payload解压中间产物`（GuardAutoRule）
+- `fix(P2): VodCard改用轻量@Prop(pic/note/title)展示,避免整个VodItem深拷贝`
+- `fix(P1): 直播频道列表改可视窗口渲染(上下等高占位)`（LivePlayPage）
+- `fix(P2): 移除未安装的JVM崩溃sigsetjmp死代码`
+
+**仍保留未动（原因）**：
+1. `dexvm_napi.cpp` loadDex 同步加载 + Rust `libdexvm` 的 CTXS 全局锁：dexvm 是预编译 Rust 静态库/Go 桥，同步改异步需要新增 NAPI async 并改 GuardDexEngine/CspSpider 的同步 API 签名（实验路径），且 CTXS 锁需重编 Rust 库；保留现状并在此记录。
+2. LocalProxyServer `siteJars` 在配置切换时的清理：`registerProxyJar` 为按次注册、无配置版本钩子，清理会涉及代理请求并发时序；保留现有按需注册。
+
+## 真机验证（2026-12-16，192.168.1.62:29694）
+安装 `com.wyf.tvbox-0.1.0-20261216-125703-perf.hap`（SHA256 297e315e...）后：
+- 冷启动首页：`loadHomeContent finished seq=1` + 推荐页豆瓣「热门电影 10 部」正常显示（无需切换 Tab）。
+- 推荐页点击豆瓣条目：进入搜索页自动跨源搜索，左侧来源计数（咕噜 2 / 木偶 1 / 虎斑 2…）与右侧卡片正常；切换来源后右侧结果同步刷新。
+- 设置→数据→全源解析状态：四按钮两行等宽排布（检测全部源/关闭、仅看失败/仅看成功），无溢出；点「仅看成功」过滤生效（按钮变为「显示全部」，列表只剩成功项），状态列表正常渲染。
+- 全源检测：142 个源全部跑完（成功 64 / 失败 78），进度文本与按钮「检测中…→检测全部源」正常切换，进程存活无闪退。
