@@ -382,6 +382,56 @@ struct JsDeadlineGuard {
 static const int64_t kJsCallTimeoutMs = 15000;
 
 
+// TLS 全局配置：CA 证书解析/DRBG seed/SSL config 只做一次，避免每个请求重复解析 216KB bundle
+static mbedtls_x509_crt g_tlsCa{};
+static mbedtls_ssl_config g_tlsConf{};
+static mbedtls_entropy_context g_tlsEntropy{};
+static mbedtls_ctr_drbg_context g_tlsDrbg{};
+static bool g_tlsConfigured = false;
+static std::mutex g_tlsMutex;
+static int tlsRandom(void *opaque, unsigned char *buf, size_t len) {
+    (void)opaque;
+    std::lock_guard<std::mutex> lk(g_tlsMutex);
+    return mbedtls_ctr_drbg_random(&g_tlsDrbg, buf, len);
+}
+static bool ensureTlsConfigured() {
+    std::lock_guard<std::mutex> lk(g_tlsMutex);
+    if (g_tlsConfigured) return true;
+    mbedtls_x509_crt_init(&g_tlsCa);
+    mbedtls_ssl_config_init(&g_tlsConf);
+    mbedtls_entropy_init(&g_tlsEntropy);
+    mbedtls_ctr_drbg_init(&g_tlsDrbg);
+    const char *seed = "tvbox-qjs-http";
+    if (mbedtls_ctr_drbg_seed(&g_tlsDrbg, mbedtls_entropy_func, &g_tlsEntropy,
+                              (const unsigned char *)seed, strlen(seed)) != 0) return false;
+    if (mbedtls_ssl_config_defaults(&g_tlsConf, MBEDTLS_SSL_IS_CLIENT,
+                                    MBEDTLS_SSL_TRANSPORT_STREAM,
+                                    MBEDTLS_SSL_PRESET_DEFAULT) != 0) return false;
+    bool caLoaded = false;
+    if (!g_caBundlePath.empty()) {
+        int arc = mbedtls_x509_crt_parse_file(&g_tlsCa, g_caBundlePath.c_str());
+        if (arc == 0 || (arc > 0 && g_tlsCa.version != 0)) caLoaded = true;
+    }
+    if (!caLoaded) {
+        static const char *CA_PATHS[] = {
+            "/etc/ssl/cert.pem",
+            "/etc/ssl/certs/ca-certificates.crt",
+            "/system/etc/ssl/certs/ca-certificates.crt",
+            "/system/etc/ssl/cert.pem",
+        };
+        for (const char *caPath : CA_PATHS) {
+            int arc = mbedtls_x509_crt_parse_file(&g_tlsCa, caPath);
+            if (arc == 0 || (arc > 0 && g_tlsCa.version != 0)) { caLoaded = true; break; }
+        }
+    }
+    if (!caLoaded) return false; // fail-closed：没 CA 就不做 HTTPS
+    mbedtls_ssl_conf_ca_chain(&g_tlsConf, &g_tlsCa, nullptr);
+    mbedtls_ssl_conf_authmode(&g_tlsConf, MBEDTLS_SSL_VERIFY_REQUIRED);
+    mbedtls_ssl_conf_rng(&g_tlsConf, tlsRandom, nullptr);
+    g_tlsConfigured = true;
+    return true;
+}
+
 static HttpResponse fetchUrl(const std::string &hostport, const std::string &host,
                              const std::string &port, const std::string &path, bool tls,
                              const std::string &method, const std::string &extraHeaders,
@@ -415,56 +465,19 @@ static HttpResponse fetchUrl(const std::string &hostport, const std::string &hos
     }
 
     mbedtls_ssl_context ssl{};
-    mbedtls_ssl_config conf{};
-    mbedtls_entropy_context entropy{};
-    mbedtls_ctr_drbg_context drbg{};
-    mbedtls_x509_crt cacert{};
+    bool sslInited = false;
     bool tlsReady = false;
     if (tls) {
-        mbedtls_ssl_init(&ssl);
-        mbedtls_ssl_config_init(&conf);
-        mbedtls_entropy_init(&entropy);
-        mbedtls_ctr_drbg_init(&drbg);
-        mbedtls_x509_crt_init(&cacert);
-        const char *seed = "tvbox-qjs-http";
-        if (mbedtls_ctr_drbg_seed(&drbg, mbedtls_entropy_func, &entropy,
-                                  (const unsigned char *)seed, strlen(seed)) != 0) goto cleanup;
-        if (mbedtls_ssl_config_defaults(&conf, MBEDTLS_SSL_IS_CLIENT,
-                                        MBEDTLS_SSL_TRANSPORT_STREAM,
-                                        MBEDTLS_SSL_PRESET_DEFAULT) != 0) goto cleanup;
-        // CA 证书：逐个尝试 HarmonyOS 上可能出现的系统路径。
-        // 绝不能像以前那样加载失败就 VERIFY_NONE —— 那等于所有 HTTPS 都不校验证书，
-        // 恶意书源可中间人劫持。这里 fail-closed：找不到 CA 就拒绝握手。
-        static const char *CA_PATHS[] = {
-            "/etc/ssl/cert.pem",
-            "/etc/ssl/certs/ca-certificates.crt",
-            "/system/etc/ssl/certs/ca-certificates.crt",
-            "/system/etc/ssl/cert.pem",
-        };
-        bool caLoaded = false;
-        if (!g_caBundlePath.empty()) {
-            int arc = mbedtls_x509_crt_parse_file(&cacert, g_caBundlePath.c_str());
-            if (arc == 0 || (arc > 0 && cacert.version != 0)) caLoaded = true;
-        }
-        if (!caLoaded) {
-            for (const char *caPath : CA_PATHS) {
-                int arc = mbedtls_x509_crt_parse_file(&cacert, caPath);
-                if (arc == 0 || (arc > 0 && cacert.version != 0)) {
-                    caLoaded = true;
-                    break;
-                }
-            }
-        }
-        if (!caLoaded) {
+        // 全局 CA/config/DRBG 只初始化一次（见 ensureTlsConfigured）
+        if (!ensureTlsConfigured()) {
             hr.body = "TLS CA not available: certificate verification refused";
             goto cleanup;
         }
-        mbedtls_ssl_conf_ca_chain(&conf, &cacert, nullptr);
-        mbedtls_ssl_conf_authmode(&conf, MBEDTLS_SSL_VERIFY_REQUIRED);
-        mbedtls_ssl_conf_rng(&conf, mbedtls_ctr_drbg_random, &drbg);
+        mbedtls_ssl_init(&ssl);
+        sslInited = true;
+        if (mbedtls_ssl_setup(&ssl, &g_tlsConf) != 0) goto cleanup;
         mbedtls_ssl_set_bio(&ssl, &fd, tlsSend, tlsRecv, nullptr);
         mbedtls_ssl_set_hostname(&ssl, host.c_str());
-        if (mbedtls_ssl_setup(&ssl, &conf) != 0) goto cleanup;
         if (mbedtls_ssl_handshake(&ssl) != 0) goto cleanup;
         tlsReady = true;
     }
@@ -526,15 +539,9 @@ static HttpResponse fetchUrl(const std::string &hostport, const std::string &hos
         goto cleanup;
     }
 cleanup:
-    // 只要 mbedtls_ssl_init 调过（tls==true），setup/handshake 失败也要释放 ssl，
-    // 否则每次 HTTPS 握手失败都泄漏一份 SSL 上下文。
-    if (tls) mbedtls_ssl_free(&ssl);
-    if (tls) {
-        mbedtls_ssl_config_free(&conf);
-        mbedtls_ctr_drbg_free(&drbg);
-        mbedtls_entropy_free(&entropy);
-        mbedtls_x509_crt_free(&cacert);
-    }
+    // 只要 mbedtls_ssl_init 调过（tls==true），setup/handshake 失败也要释放 ssl；
+    // CA/config/DRBG 是进程级全局缓存，不随请求释放。
+    if (sslInited) mbedtls_ssl_free(&ssl);
     close(fd);
     return hr;
 }
@@ -609,18 +616,18 @@ napi_value Create(napi_env env, napi_callback_info info) {
     JS_SetMemoryLimit(rt, (size_t)96 * 1024 * 1024);
     JS_SetInterruptHandler(rt, JsDeadlineInterrupt, nullptr);
     registerQuickJsBridge(ctx, env);
+    // 注入全局函数：QuickJS 脚本通过这些函数回调 NAPI 桥与同步 HTTP（引导 eval 不持全局锁）
+    const char *boot =
+      "function __nativeBridge(n, a) { return __napiBridge(n, a); }\n"
+      "function __httpSync(u, o) { return __napiHttp(u, o); }\n";
+    JSValue bootRes = JS_Eval(ctx, boot, strlen(boot), "<bootstrap>", JS_EVAL_TYPE_GLOBAL);
+    if (JS_IsException(bootRes)) JS_FreeValue(ctx, JS_GetException(ctx));
+    JS_FreeValue(ctx, bootRes);
     std::lock_guard<std::mutex> lk(g_mutex);
     int h = g_next++;
     // 必须直接构造：以前 make_shared<Ctx>(Ctx{rt, ctx}) 拷贝后临时对象析构
     // 立刻 JS_FreeRuntime，共享指针里拿到的是已释放的 rt/ctx（UAF 闪退）。
     g_contexts[h] = std::make_shared<Ctx>(rt, ctx);
-    // 注入全局函数：QuickJS 脚本通过这些函数回调 NAPI 桥与同步 HTTP
-    const char *boot =
-      "function __nativeBridge(n, a) { return __napiBridge(n, a); }\n"
-      "function __httpSync(u, o) { return __napiHttp(u, o); }\n";
-    JSValue bootRes = JS_Eval(ctx, boot, strlen(boot), "<bootstrap>", JS_EVAL_TYPE_GLOBAL);
-    if (JS_IsException(bootRes)) JS_GetException(ctx);
-    JS_FreeValue(ctx, bootRes);
 
     napi_value out;
     napi_create_int32(env, h, &out);

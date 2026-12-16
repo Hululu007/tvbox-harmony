@@ -3,6 +3,8 @@ project(qjs_napi LANGUAGES C CXX)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 17)
+# QuickJS/mbedtls 为 CPU 密集解释器/密码库，显式加优化，不依赖构建类型注入
+add_compile_options(-O2)
 
 # QuickJS core (MIT, quickjs-ng)
 add_library(qjs STATIC
