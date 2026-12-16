@@ -440,7 +440,9 @@ static HttpResponse fetchUrl(const std::string &hostport, const std::string &hos
                              const std::string &reqBody) {
     HttpResponse hr;
     // 绝对截止时间：SO_RCVTIMEO 只限制单次 recv，慢速滴流响应必须整体掐断。
-    const auto httpDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(25);
+    // 12s：检测/搜索的硬超时是 10~15s，缩短后底层请求不会长时间挂在后台。
+    static const int64_t kHttpTimeoutMs = 12000;
+    const auto httpDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(kHttpTimeoutMs);
     const size_t kMaxBodyBytes = 16 * 1024 * 1024;
     struct addrinfo hints{};
     hints.ai_family = AF_UNSPEC;
