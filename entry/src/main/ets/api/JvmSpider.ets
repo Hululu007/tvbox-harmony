@@ -130,6 +130,11 @@ export class JvmSpider extends Spider {
       let task: Promise<string> | undefined = jarTasks.get(key);
       if (task === undefined) {
         task = this.convertJar(key, bean.jar, filesDir, outJar);
+        // 转换失败要允许下次重试：不能把失败的 Promise 永久钉在 jarTasks 里
+        task = task.then((path: string): string => {
+          if (path.length === 0) jarTasks.delete(key);
+          return path;
+        }, (e: Object): string => { jarTasks.delete(key); throw e; });
         jarTasks.set(key, task);
       }
       const path: string = await task;
@@ -212,6 +217,11 @@ export class JvmSpider extends Spider {
       let task: Promise<string> | undefined = jarTasks.get(key);
       if (task === undefined) {
         task = this.convertGuardJar(key, bean.jar, filesDir, outJar);
+        // 转换失败要允许下次重试：不能把失败的 Promise 永久钉在 jarTasks 里
+        task = task.then((path: string): string => {
+          if (path.length === 0) jarTasks.delete(key);
+          return path;
+        }, (e: Object): string => { jarTasks.delete(key); throw e; });
         jarTasks.set(key, task);
       }
       const path: string = await task;
