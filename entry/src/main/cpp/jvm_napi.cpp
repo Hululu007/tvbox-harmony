@@ -123,15 +123,36 @@ napi_value napiRet(napi_env env, const std::string &s) {
 static std::string g_vmLog;
 static std::string g_vmLogPath;
 static std::mutex g_vmLogMutex;
-// 同步落盘一行到 jvm_vfprintf.log（钩子在 JVM fatal 后立即 _exit，必须立即写）
+static FILE *g_vmLogFp = nullptr;
+static std::string g_vmLogOpenPath;
+// 同步落盘一行到 jvm_vfprintf.log（钩子在 JVM fatal 后立即 _exit，必须 fflush 立即写）
 static void vmLogWrite(const char *line) {
     std::lock_guard<std::mutex> lk(g_vmLogMutex);
     g_vmLog += line; g_vmLog += "\n";
     if (!g_vmLogPath.empty()) {
-        FILE *f = fopen(g_vmLogPath.c_str(), "a");
-        if (f) { fputs(line, f); fputc('\n', f); fclose(f); }
+        // 复用常驻 FILE*（进程内可能写入很多行），不再每行 fopen/fclose
+        if (g_vmLogFp == nullptr || g_vmLogOpenPath != g_vmLogPath) {
+            if (g_vmLogFp != nullptr) { fclose(g_vmLogFp); g_vmLogFp = nullptr; }
+            g_vmLogFp = fopen(g_vmLogPath.c_str(), "a");
+            g_vmLogOpenPath = g_vmLogFp != nullptr ? g_vmLogPath : "";
+        }
+        if (g_vmLogFp != nullptr) {
+            fputs(line, g_vmLogFp);
+            fputc('\n', g_vmLogFp);
+            fflush(g_vmLogFp);
+        }
     }
     if (g_vmLog.size() > 16000) g_vmLog = g_vmLog.substr(g_vmLog.size() - 16000);
+}
+static void vmLogResetPath(const std::string &path) {
+    std::lock_guard<std::mutex> lk(g_vmLogMutex);
+    if (g_vmLogFp != nullptr) { fclose(g_vmLogFp); g_vmLogFp = nullptr; }
+    g_vmLogOpenPath.clear();
+    g_vmLogPath = path;
+    if (!path.empty()) {
+        FILE *f = fopen(path.c_str(), "w");
+        if (f != nullptr) fclose(f);
+    }
 }
 static int vmLogAppend(const char *fmt, va_list args) {
     char buf[2048];
@@ -320,8 +341,7 @@ napi_value JreStart(napi_env env, napi_callback_info info) {
                 vmArgs.options = vmOpts.data();
                 vmArgs.ignoreUnrecognized = JNI_FALSE;  // jadx 用 FALSE，不吞错误
                 g_vmLog.clear();
-                g_vmLogPath = tmpDir + "/jvm_vfprintf.log";
-                { FILE *f = fopen(g_vmLogPath.c_str(), "w"); if (f) fclose(f); }  // 清空上次
+                vmLogResetPath(tmpDir + "/jvm_vfprintf.log");  // 关闭旧 fd 并清空上次
                 // jadx经验：JVM stderr 也重定向到文件（双保险）
                 std::string logPath = tmpDir + "/jvm_boot.log";
                 int savedOut = dup(1), savedErr = dup(2);
