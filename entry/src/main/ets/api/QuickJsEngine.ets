@@ -170,16 +170,34 @@ function preprocessSpiderCode(raw: string): string {
   const tail: string = `
 ;(function(){
   var s = null;
-  if (typeof globalThis.__defaultExport !== 'undefined') { s = globalThis.__defaultExport; }
-  else if (typeof globalThis.__JS_SPIDER__ !== 'undefined') { s = globalThis.__JS_SPIDER__; }
-  else if (typeof __jsEvalReturn === 'function') { s = __jsEvalReturn(); }
-  if (typeof s === 'function') { try { s = s(); } catch (e) {} }
+  // dual.js 在新式 5.9.3 与旧 3.3.2 双模式下都会设置 __JS_SPIDER__（旧式对象带 home 方法），优先用它
+  if (typeof globalThis.__JS_SPIDER__ !== 'undefined' && globalThis.__JS_SPIDER__ &&
+      typeof globalThis.__JS_SPIDER__.home === 'function') {
+    s = globalThis.__JS_SPIDER__;
+  } else if (typeof globalThis.__defaultExport !== 'undefined') {
+    s = globalThis.__defaultExport;
+  } else if (typeof __jsEvalReturn === 'function') { s = __jsEvalReturn(); }
+  if (typeof s === 'function') {
+    try { var inst = new s(); if (inst && typeof inst === 'object') s = inst; }
+    catch (e) { try { s = s(); } catch (e2) {} }
+  }
   if (s && typeof s === 'object') {
     globalThis.__JS_SPIDER__ = s;
     var names = ['init','home','homeVod','category','detail','search','play','live','proxy','action','sniffer','isVideo','destroy','homeContent','homeVideoContent','categoryContent','detailContent','searchContent','playerContent','manualVideoCheck'];
     for (var i = 0; i < names.length; i++) {
       var n = names[i];
       if (typeof s[n] === 'function') { globalThis[n] = s[n].bind(s); }
+    }
+    // 新式 spider 类（export default class，方法名为 *Content）补齐旧式方法名适配
+    if (typeof globalThis.home !== 'function' && typeof s.homeContent === 'function') {
+      globalThis.home = function(f) { return s.homeContent(f); };
+      globalThis.homeVod = typeof s.homeVideoContent === 'function'
+        ? function() { return s.homeVideoContent(); }
+        : function() { return { list: [] }; };
+      globalThis.category = function(tid, pg, filter, extend) { return s.categoryContent(tid, pg, filter, extend); };
+      globalThis.detail = function(id) { return s.detailContent([id]); };
+      globalThis.search = function(wd, quick, pg) { return s.searchContent(wd, quick, pg || '1'); };
+      globalThis.play = function(flag, id, flags) { return s.playerContent(flag, id, flags); };
     }
   }
 })();`;

@@ -24,6 +24,7 @@ import { VideoParseRulerManager, SniffResult, checkVideoFormat } from '../util/V
 import { isVipUrl } from '../util/DefaultConfig';
 import { getApiConfig } from './ApiConfig';
 import * as QuickJsEngine from './QuickJsEngine';
+import { EsmModuleBundler } from './EsmModuleBundler';
 import * as DrpyEngine from './DrpyEngine';
 import { Spider } from './Spider';
 import { common } from '@kit.AbilityKit';
@@ -32,7 +33,9 @@ import { util } from '@kit.ArkTS';
 /** 引擎/站点脚本源码缓存（按 URL）——151 源检测时避免重复下载同一份引擎 */
 const engineCache: Map<string, string> = new Map();
 /** 缓存条目上限：drpy2.min.js 约 1MB/份，不设上限时每换一次配置就永久多留几份 */
-const ENGINE_CACHE_MAX: number = 8;
+const ENGINE_CACHE_MAX: number = 32;
+/** 并发 ESM 依赖下载去重：12 个 drpy_js 源同时加载 dual.js 时只发一次请求 */
+const esmFetchTasks: Map<string, Promise<string>> = new Map();
 
 /**
  * 校验下载到的内容是否是有效 JS 脚本，而不是网关错误页 / 反爬 Loading 页。
@@ -201,6 +204,35 @@ export class JsSpider extends Spider {
     return { success: res.success, result: res.result, error: res.error };
   }
 
+  /** 拉取 ESM import 依赖脚本（走同一缓存/超时策略；失败返回空串不阻塞主流程） */
+  private async fetchEsmModule(url: string): Promise<string> {
+    const cached: string | undefined = engineCache.get(url);
+    if (cached !== undefined) return cached;
+    const inflight: Promise<string> | undefined = esmFetchTasks.get(url);
+    if (inflight !== undefined) return await inflight;
+    const task: Promise<string> = this.downloadEsmModule(url);
+    esmFetchTasks.set(url, task);
+    try {
+      const text: string = await task;
+      if (text.length > 0) putEngineCache(url, text);
+      return text;
+    } finally {
+      esmFetchTasks.delete(url);
+    }
+  }
+
+  private async downloadEsmModule(url: string): Promise<string> {
+    try {
+      const downloaded: string = await this.req(url);
+      const valid: string = validateJsContent(downloaded, url);
+      if (valid.length === 0) console.error('[JsSpider] ESM 依赖内容无效: ' + url);
+      return valid;
+    } catch (e) {
+      console.error('[JsSpider] ESM 依赖拉取失败 ' + url + ': ' + String(e));
+      return '';
+    }
+  }
+
   /** 用 QuickJS native 引擎加载 spider（同步；脚本从 api URL 或 preloadedCode 取） */
   protected async ensureLoaded(): Promise<boolean> {
     if (this.isDrpyMode()) {
@@ -220,6 +252,19 @@ export class JsSpider extends Spider {
       }
     }
     if (code.length === 0) return false;
+    // TVBox 新式 JS 源（qist js/*.js）使用 ESM：import {dual} from "../lib/dual.js"。
+    // QuickJS 全局 eval 没有模块加载器，先把依赖递归打包成模块命名空间。
+    if (this.siteApi.startsWith('http://') || this.siteApi.startsWith('https://')) {
+      if (/^[ \t]*import[ \t]/m.test(code)) {
+        try {
+          const bundler: EsmModuleBundler = new EsmModuleBundler(
+            (u: string): Promise<string> => this.fetchEsmModule(u));
+          code = await bundler.bundle(code, this.siteApi);
+        } catch (e) {
+          console.error('[JsSpider] ESM 依赖打包失败: ' + String(e));
+        }
+      }
+    }
     const success: boolean = QuickJsEngine.loadSpider(this.siteKey, code);
     if (success) {
       this.initialized = true;

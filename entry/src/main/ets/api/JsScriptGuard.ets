@@ -10,7 +10,7 @@
  * 纯字符串逻辑，不 import 任何 ArkUI / native 模块，可在 Node 里单测。
  */
 
-const MAX_SCRIPT_CHARS: number = 65536;
+const MAX_SCRIPT_CHARS: number = 524288;
 
 /**
  * 去掉 ESM import 语句，保留动态 import('x') 调用。
