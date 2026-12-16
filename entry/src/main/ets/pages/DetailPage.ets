@@ -58,6 +58,8 @@ struct DetailPage {
   @State rightInset: number = 0;
   /** 剧集 LazyForEach 数据源；状态变化时必须 setData */
   private seriesDS: SeriesDataSource = new SeriesDataSource();
+  /** 聚合搜索代际：退页或重新搜索后丢弃旧 worker 的回调 */
+  private aggregateGen: number = 0;
   private displayListener: ((id: number) => void) | null = null;
   private foldListener: ((s: display.FoldStatus) => void) | null = null;
   /** avoidAreaChange 回调引用：匿名回调无法 off，会导致监听随进出页面累积并钉住整个页面实例 */
@@ -159,6 +161,7 @@ struct DetailPage {
   }
 
   aboutToDisappear() {
+    this.aggregateGen++; // 丢弃仍在进行的聚合搜索回调（worker 内部自行结束，不再写已销毁页面）
     if (this.avoidWin && this.avoidCb) {
       try { this.avoidWin.off('avoidAreaChange', this.avoidCb); } catch (_eOff) {}
       this.avoidCb = null;
@@ -270,6 +273,7 @@ struct DetailPage {
       this.errorMsg = '未找到详情';
       return;
     }
+    const gen: number = ++this.aggregateGen;
     this.aggregateMode = true;
     this.searching = true;
     this.hasError = false;
@@ -278,43 +282,40 @@ struct DetailPage {
 
     const config = getApiConfig();
     const sources: SourceBean[] = config.getSearchableSources();
-    const targets: SourceBean[] = [];
+    const keys: string[] = [];
     for (const s of sources) {
-      if (s.key !== this.sourceKey) {
-        targets.push(s);
-      }
+      if (s.key !== this.sourceKey) keys.push(s.key);
     }
-    this.searchTotalCount = targets.length;
+    this.searchTotalCount = keys.length;
 
-    const tasks: Promise<void>[] = [];
-    for (const bean of targets) {
-      tasks.push(this.searchOneSource(bean.key, keyword));
-    }
-    await Promise.all(tasks);
-    this.searching = false;
-    if (this.searchResults.length === 0) {
-      this.hasError = true;
-      this.errorMsg = '未搜索到「' + keyword + '」的可播放资源';
-    }
-  }
-
-  private async searchOneSource(key: string, keyword: string): Promise<void> {
-    try {
-      const res: AbsXml = await SourceViewModel.searchContent(key, keyword, true);
-      const list = res.videoList;
-      if (list && list.length > 0) {
-        const merged: VodItem[] = this.searchResults.slice();
-        for (const v of list) {
-          v.sourceKey = key;
-          merged.push(v);
+    // 复用带 8 并发/10s 超时/每源 clearSpider 的流式搜索，避免 151 源同时建 QuickJS VM。
+    // 结果按 20 条批量合并，避免每个源回调都整表复制 + 全页重建。
+    let pending: VodItem[] = [];
+    SourceViewModel.multiSearchStream(keys, keyword, 10000,
+      (key: string, xml: AbsXml, err: string): void => {
+        if (gen !== this.aggregateGen) return;
+        this.searchDoneCount++;
+        if (err.length > 0 || xml === null) return;
+        const list: VodItem[] = xml.videoList;
+        if (!list || list.length === 0) return;
+        for (const v of list) { v.sourceKey = key; pending.push(v); }
+        if (pending.length >= 20) {
+          this.searchResults = this.searchResults.concat(pending);
+          pending = [];
         }
-        this.searchResults = merged;
-      }
-    } catch (_e) {
-      // ignore single source failure
-    } finally {
-      this.searchDoneCount = this.searchDoneCount + 1;
-    }
+      },
+      (): void => {
+        if (gen !== this.aggregateGen) return;
+        if (pending.length > 0) {
+          this.searchResults = this.searchResults.concat(pending);
+          pending = [];
+        }
+        this.searching = false;
+        if (this.searchResults.length === 0) {
+          this.hasError = true;
+          this.errorMsg = '未搜索到「' + keyword + '」的可播放资源';
+        }
+      });
   }
 
   goSearchResult(item: VodItem) {
