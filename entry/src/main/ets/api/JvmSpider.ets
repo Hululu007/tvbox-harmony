@@ -413,6 +413,11 @@ export class JvmSpider extends Spider {
     // 之前只传 tid/pg，筛选与分类参数全部丢失，导致切分类仍是首页推荐或串到默认分类。
     const extObj: Record<string, string> = {};
     extend.forEach((v: string, k: string): void => { extObj[k] = v; });
+    // Amns 系 spider 的 categoryContent 只读 extend["cateId"]，忽略 tid；
+    // TVBox 由外部 filterSelect 传入，这里对 Amns 源补上，避免分类永远共用一个空列表。
+    if (this.sourceBean !== null && this.sourceBean.api.indexOf('Amns') >= 0 && extObj['cateId'] === undefined) {
+      extObj['cateId'] = tid;
+    }
     return await this.call('category', tid, String(pg), JSON.stringify(extObj));
   }
   async detailContent(ids: string[]): Promise<string> {
