@@ -1664,6 +1664,10 @@ struct PlayerPage {
     }
   }
 
+  private isNarrowScreen(): boolean {
+    return this.containerW > 0 && this.containerW < 600;
+  }
+
   build() {
     Stack({ alignContent: Alignment.Center }) {
       Stack({ alignContent: Alignment.Center }) {
@@ -1788,6 +1792,8 @@ struct PlayerPage {
             }
             .width(40)
             .height(40)
+            .borderRadius(20)
+            .backgroundColor($r('app.color.media_overlay'))
             .justifyContent(FlexAlign.Center)
             .alignItems(VerticalAlign.Center)
             .responseRegion({ x: 0, y: -2, width: '100%', height: 44 })
@@ -1824,10 +1830,12 @@ struct PlayerPage {
             .margin({ left: 8 })
             .alignItems(HorizontalAlign.Start)
 
-            Text(this.netSpeed)
-              .fontSize(14)
-              .fontColor($r('app.color.media_text_secondary'))
-              .margin({ right: 12 })
+            if (!this.isNarrowScreen()) {
+              Text(this.netSpeed)
+                .fontSize(14)
+                .fontColor($r('app.color.media_text_secondary'))
+                .margin({ right: 12 })
+            }
             // 投屏按钮（AVCastPicker）：系统默认投播图标，支持 DLNA / Cast+
             AVCastPicker({
               normalColor: ColorHex.white,
@@ -1849,10 +1857,12 @@ struct PlayerPage {
               .height(24)
               .margin({ right: 8 })
               .onTouch((e: TouchEvent): void => { if (e.type === TouchType.Down) { this.showControlsAutoHide(); } })
-            Text(this.sysTime)
-              .fontSize(14)
-              .fontColor($r('app.color.media_text'))
-              .margin({ right: 12 })
+            if (!this.isNarrowScreen()) {
+              Text(this.sysTime)
+                .fontSize(14)
+                .fontColor($r('app.color.media_text'))
+                .margin({ right: 12 })
+            }
           }
           .width('100%')
           .height(56 + this.topSafe)
@@ -1869,18 +1879,24 @@ struct PlayerPage {
           Column() {
             // 按钮行：播放键在左，其余控制按钮靠右（与直播UI一致）
             Row() {
-              SymbolGlyph(this.isPlaying ? $r('sys.symbol.pause_fill') : $r('sys.symbol.play_fill'))
-                .fontSize(24)
-                .fontColor([$r('app.color.media_text')])
-                .renderingStrategy(SymbolRenderingStrategy.SINGLE)
-                .width(44)
-                .height(44)
-                .accessibilityDescription(this.isPlaying ? '暂停' : '播放')
-                .stateStyles({
-                  pressed: { opacity: 0.6 },
-                  disabled: { opacity: 0.4 }
-                })
-                .onClick(() => this.togglePlay())
+              Row() {
+                SymbolGlyph(this.isPlaying ? $r('sys.symbol.pause_fill') : $r('sys.symbol.play_fill'))
+                  .fontSize(24)
+                  .fontColor([$r('app.color.media_text')])
+                  .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+              }
+              .width(44)
+              .height(44)
+              .borderRadius(22)
+              .backgroundColor($r('app.color.media_overlay'))
+              .justifyContent(FlexAlign.Center)
+              .alignItems(VerticalAlign.Center)
+              .accessibilityDescription(this.isPlaying ? '暂停' : '播放')
+              .stateStyles({
+                pressed: { opacity: 0.6 },
+                disabled: { opacity: 0.4 }
+              })
+              .onClick(() => this.togglePlay())
 
               Blank()
 
@@ -1890,8 +1906,9 @@ struct PlayerPage {
                   Text(this.restartFromZero ? '恢复播放' : '从头播放')
                     .fontSize(14)
                     .fontColor($r('app.color.media_text'))
-                    .padding({ left: 10, right: 10, top: 6, bottom: 6 })
-                    .borderRadius(16)
+                    .height(36)
+                    .padding({ left: 12, right: 12 })
+                    .borderRadius(18)
                     .backgroundColor($r('app.color.media_overlay'))
                     .border({ width: 1, color: this.restartFromZero ? Palette.accent() : $r('app.color.media_text_tertiary') })
                     .margin({ left: 8 })
@@ -1906,8 +1923,9 @@ struct PlayerPage {
                   Text('选集')
                     .fontSize(14)
                     .fontColor(this.showEpisodes ? Palette.accent() : $r('app.color.media_text'))
-                    .padding({ left: 10, right: 10, top: 6, bottom: 6 })
-                    .borderRadius(16)
+                    .height(36)
+                    .padding({ left: 12, right: 12 })
+                    .borderRadius(18)
                     .backgroundColor($r('app.color.media_overlay'))
                     .border({ width: 1, color: this.showEpisodes ? Palette.accent() : $r('app.color.media_text_tertiary') })
                     .margin({ left: 8 })
@@ -1920,8 +1938,9 @@ struct PlayerPage {
                   Text('上一集')
                     .fontSize(14)
                     .fontColor($r('app.color.media_text'))
-                    .padding({ left: 10, right: 10, top: 6, bottom: 6 })
-                    .borderRadius(16)
+                    .height(36)
+                    .padding({ left: 12, right: 12 })
+                    .borderRadius(18)
                     .backgroundColor($r('app.color.media_overlay'))
                     .border({ width: 1, color: $r('app.color.media_text_tertiary') })
                     .margin({ left: 8 })
@@ -1934,8 +1953,9 @@ struct PlayerPage {
                   Text('下一集')
                     .fontSize(14)
                     .fontColor($r('app.color.media_text'))
-                    .padding({ left: 10, right: 10, top: 6, bottom: 6 })
-                    .borderRadius(16)
+                    .height(36)
+                    .padding({ left: 12, right: 12 })
+                    .borderRadius(18)
                     .backgroundColor($r('app.color.media_overlay'))
                     .border({ width: 1, color: $r('app.color.media_text_tertiary') })
                     .margin({ left: 8 })
@@ -1948,8 +1968,9 @@ struct PlayerPage {
                   Text(this.getSpeedText())
                     .fontSize(14)
                     .fontColor(this.showSpeedMenu ? Palette.accent() : $r('app.color.media_text'))
-                    .padding({ left: 10, right: 10, top: 6, bottom: 6 })
-                    .borderRadius(16)
+                    .height(36)
+                    .padding({ left: 12, right: 12 })
+                    .borderRadius(18)
                     .backgroundColor($r('app.color.media_overlay'))
                     .border({ width: 1, color: this.showSpeedMenu ? Palette.accent() : $r('app.color.media_text_tertiary') })
                     .margin({ left: 8 })
@@ -1962,8 +1983,9 @@ struct PlayerPage {
                   Text(this.getScaleModeText())
                     .fontSize(14)
                     .fontColor($r('app.color.media_text'))
-                    .padding({ left: 10, right: 10, top: 6, bottom: 6 })
-                    .borderRadius(16)
+                    .height(36)
+                    .padding({ left: 12, right: 12 })
+                    .borderRadius(18)
                     .backgroundColor($r('app.color.media_overlay'))
                     .border({ width: 1, color: $r('app.color.media_text_tertiary') })
                     .margin({ left: 8 })

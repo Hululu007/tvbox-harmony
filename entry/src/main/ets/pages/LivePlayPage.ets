@@ -716,6 +716,10 @@ struct LivePlayPage {
     return null;
   }
 
+  private isNarrowScreen(): boolean {
+    return this.containerW > 0 && this.containerW < 600;
+  }
+
   // 右侧列表显示的是"正在浏览"的分类，可能不同于正在播放的分类
   private resetChannelWindow(): void {
     const g: LiveChannelGroup | null = this.getBrowsingGroup();
@@ -1540,7 +1544,7 @@ struct LivePlayPage {
             .divider({ strokeWidth: 0.5, color: Palette.border(this.isDark), startMargin: 8, endMargin: 8 })
             .edgeEffect(EdgeEffect.Spring)
           }
-          .width(220)
+          .width(this.isNarrowScreen() ? 108 : 220)
           .height('100%')
           .backgroundColor(Palette.glass(this.isDark))
           .backgroundBlurStyle(BlurStyle.Regular, { colorMode: this.isDark ? ThemeColorMode.DARK : ThemeColorMode.LIGHT })
@@ -1612,7 +1616,7 @@ struct LivePlayPage {
               }
             })
           }
-          .width(300)
+          .width(this.isNarrowScreen() ? (this.containerW > 0 ? this.containerW - 108 : 252) : 300)
           .height('100%')
           .backgroundColor(Palette.glass(this.isDark))
           .backgroundBlurStyle(BlurStyle.Regular, { colorMode: this.isDark ? ThemeColorMode.DARK : ThemeColorMode.LIGHT })
@@ -1640,7 +1644,7 @@ struct LivePlayPage {
       // Top + bottom control bars (when controls visible)
       if (this.showControls) {
         Column() {
-          // Top control bar: gradient #99000000 to transparent
+          // 顶部栏：返回 + 标题 + 投屏；窄屏隐藏分辨率/网速，避免竖屏被挤出
           Row() {
             Row() {
               SymbolGlyph($r('sys.symbol.chevron_left'))
@@ -1648,11 +1652,12 @@ struct LivePlayPage {
                 .fontColor([$r('app.color.media_text')])
                 .renderingStrategy(SymbolRenderingStrategy.SINGLE)
             }
-            .width(44)
-            .height(44)
+            .width(40)
+            .height(40)
+            .borderRadius(20)
+            .backgroundColor($r('app.color.media_overlay'))
             .justifyContent(FlexAlign.Center)
             .alignItems(VerticalAlign.Center)
-            .clickEffect({ level: ClickEffectLevel.LIGHT })
             .accessibilityDescription('退出播放')
             .onClick(() => this.exitPlayback())
 
@@ -1660,21 +1665,23 @@ struct LivePlayPage {
               .fontSize(18)
               .fontColor($r('app.color.media_text'))
               .fontWeight(FontWeight.Bold)
-              .margin({ left: 8 })
+              .margin({ left: 10 })
 
             Blank()
 
-            if (this.videoWidth > 0 && this.videoHeight > 0) {
-              Text('[' + this.videoWidth + ' X ' + this.videoHeight + ']')
+            if (!this.isNarrowScreen() && this.videoWidth > 0 && this.videoHeight > 0) {
+              Text(this.videoWidth + '×' + this.videoHeight)
                 .fontSize(12)
                 .fontColor(Palette.accent())
-                .margin({ right: 12 })
+                .margin({ right: 10 })
             }
 
-            Text(this.netSpeed)
-              .fontSize(14)
-              .fontColor($r('app.color.media_text_secondary'))
-              .margin({ right: 12 })
+            if (!this.isNarrowScreen()) {
+              Text(this.netSpeed)
+                .fontSize(13)
+                .fontColor($r('app.color.media_text_secondary'))
+                .margin({ right: 10 })
+            }
 
             // 投屏按钮（AVCastPicker）：系统默认投播图标，支持 DLNA / Cast+
             AVCastPicker({
@@ -1695,7 +1702,7 @@ struct LivePlayPage {
             })
               .width(24)
               .height(24)
-              .margin({ right: 8 })
+              .margin({ right: 4 })
               .onTouch((e: TouchEvent): void => { if (e.type === TouchType.Down) { this.showControlsAutoHide(); } })
           }
           .width('100%')
@@ -1709,139 +1716,172 @@ struct LivePlayPage {
 
           Blank()
 
-          // Bottom control bar: gradient #99000000 to transparent (bottom to top)
-          Row() {
-            SymbolGlyph(this.isPlaying ? $r('sys.symbol.pause_fill') : $r('sys.symbol.play_fill'))
-              .fontSize(24)
-              .fontColor([$r('app.color.media_text')])
-              .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+          // 底部控制区：第一行固定为「播放 / 换台 / 频道名 / 列表」，第二行横向滚动放其他开关
+          Column() {
+            Row() {
+              // 播放/暂停
+              Row() {
+                SymbolGlyph(this.isPlaying ? $r('sys.symbol.pause_fill') : $r('sys.symbol.play_fill'))
+                  .fontSize(24)
+                  .fontColor([$r('app.color.media_text')])
+                  .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+              }
               .width(44)
               .height(44)
+              .borderRadius(22)
+              .backgroundColor($r('app.color.media_overlay'))
+              .justifyContent(FlexAlign.Center)
+              .alignItems(VerticalAlign.Center)
               .accessibilityDescription(this.isPlaying ? '暂停' : '播放')
               .onClick(() => this.togglePlay())
 
-            SymbolGlyph($r('sys.symbol.arrow_clockwise'))
-              .fontSize(24)
-              .fontColor([$r('app.color.media_text')])
-              .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+              // 上一个频道
+              Row() {
+                SymbolGlyph($r('sys.symbol.chevron_left'))
+                  .fontSize(24)
+                  .fontColor([$r('app.color.media_text')])
+                  .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+              }
               .width(44)
               .height(44)
-              .accessibilityDescription('重播当前频道')
-              .onClick(() => this.playCurrentChannel())
-
-            Text(this.channelName)
-              .fontSize(16)
-              .fontColor($r('app.color.media_text'))
-              .margin({ left: 12 })
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .layoutWeight(1)
-
-            Text(this.getScaleModeText())
-              .fontSize(14)
-              .fontColor($r('app.color.media_text'))
+              .borderRadius(22)
               .backgroundColor($r('app.color.media_overlay'))
-              .border({ width: 1, color: $r('app.color.media_text_tertiary') })
-              .borderRadius(16)
-              .padding({ left: 10, right: 10, top: 6, bottom: 6 })
-              .margin({ right: 8 })
-              .onClick(() => this.onScaleModeClick())
-
-            // 选择线路按钮：常显（无多线路时亦可展示）
-            Text('线路' + (this.sourceNum > 1 ? ' ' + (this.sourceIndex + 1) + '/' + this.sourceNum : ''))
-              .fontSize(14)
-              .fontColor(this.showLinePicker ? Palette.accent() : $r('app.color.media_text'))
-              .backgroundColor($r('app.color.media_overlay'))
-              .border({ width: 1, color: this.showLinePicker ? Palette.accent() : $r('app.color.media_text_tertiary') })
-              .borderRadius(16)
-              .padding({ left: 10, right: 10, top: 6, bottom: 6 })
-              .margin({ right: 8 })
-              .onClick(() => {
-                if (this.sourceNum <= 1) {
-                  promptAction.showToast({ message: '当前频道只有一条线路', duration: 1500 });
-                  return;
-                }
-                this.getUIContext()?.animateTo({ duration: 220, curve: Curve.EaseOut }, () => {
-                  const willOpen = !this.showLinePicker;
-                  this.closeOtherPopups('line');
-                  this.showLinePicker = willOpen;
-                });
-                this.showControlsAutoHide();
-              })
-
-            Text('超时' + (this.timeoutEnabled ? this.timeoutSec + 's' : '关'))
-              .fontSize(14)
-              .fontColor(this.showTimeoutPicker ? Palette.accent() : $r('app.color.media_text'))
-              .backgroundColor($r('app.color.media_overlay'))
-              .border({ width: 1, color: this.showTimeoutPicker ? Palette.accent() : $r('app.color.media_text_tertiary') })
-              .borderRadius(16)
-              .padding({ left: 10, right: 10, top: 6, bottom: 6 })
-              .margin({ right: 8 })
-              .onClick(() => {
-                this.getUIContext()?.animateTo({ duration: 220, curve: Curve.EaseOut }, () => {
-                  const willOpen = !this.showTimeoutPicker;
-                  this.closeOtherPopups('timeout');
-                  this.showTimeoutPicker = willOpen;
-                });
-                this.showControlsAutoHide();
-              })
-
-            Text('直播源')
-              .fontSize(14)
-              .fontColor(this.showLiveSourceDialog ? Palette.accent() : $r('app.color.media_text'))
-              .backgroundColor($r('app.color.media_overlay'))
-              .border({ width: 1, color: this.showLiveSourceDialog ? Palette.accent() : $r('app.color.media_text_tertiary') })
-              .borderRadius(16)
-              .padding({ left: 10, right: 10, top: 6, bottom: 6 })
-              .margin({ right: 8 })
-              .onClick(() => {
-                if (this.liveHistoryList.length === 0) {
-                  promptAction.showToast({ message: '暂无历史直播源，请在设置中添加', duration: 1800 });
-                  return;
-                }
-                this.getUIContext()?.animateTo({ duration: 220, curve: Curve.EaseOut }, () => {
-                  const willOpen = !this.showLiveSourceDialog;
-                  this.closeOtherPopups('source');
-                  this.showLiveSourceDialog = willOpen;
-                });
-                this.showControlsAutoHide();
-              })
-
-            Text('频道列表')
-              .fontSize(14)
-              .fontColor(this.showChannelList ? Palette.accent() : $r('app.color.media_text'))
-              .backgroundColor($r('app.color.media_overlay'))
-              .border({ width: 1, color: this.showChannelList ? Palette.accent() : $r('app.color.media_text_tertiary') })
-              .borderRadius(16)
-              .padding({ left: 10, right: 10, top: 6, bottom: 6 })
-              .margin({ right: 8 })
-              .onClick(() => this.toggleChannelList())
-
-            SymbolGlyph($r('sys.symbol.chevron_left'))
-              .fontSize(24)
-              .fontColor([$r('app.color.media_text')])
-              .renderingStrategy(SymbolRenderingStrategy.SINGLE)
-              .width(44)
-              .height(44)
+              .justifyContent(FlexAlign.Center)
+              .alignItems(VerticalAlign.Center)
               .margin({ left: 8 })
               .accessibilityDescription('上一个频道')
               .onClick(() => this.prevChannel())
 
-            SymbolGlyph($r('sys.symbol.chevron_right'))
-              .fontSize(24)
-              .fontColor([$r('app.color.media_text')])
-              .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+              // 下一个频道
+              Row() {
+                SymbolGlyph($r('sys.symbol.chevron_right'))
+                  .fontSize(24)
+                  .fontColor([$r('app.color.media_text')])
+                  .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+              }
               .width(44)
               .height(44)
+              .borderRadius(22)
+              .backgroundColor($r('app.color.media_overlay'))
+              .justifyContent(FlexAlign.Center)
+              .alignItems(VerticalAlign.Center)
               .margin({ left: 8 })
               .accessibilityDescription('下一个频道')
               .onClick(() => this.nextChannel())
 
+              Text(this.channelName)
+                .fontSize(16)
+                .fontWeight(FontWeight.Medium)
+                .fontColor($r('app.color.media_text'))
+                .margin({ left: 12 })
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .layoutWeight(1)
+
+              // 频道列表
+              Row() {
+                SymbolGlyph($r('sys.symbol.list_bullet'))
+                  .fontSize(22)
+                  .fontColor([this.showChannelList ? Palette.accent() : $r('app.color.media_text')])
+                  .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+              }
+              .width(44)
+              .height(44)
+              .borderRadius(22)
+              .backgroundColor($r('app.color.media_overlay'))
+              .border({ width: 1, color: this.showChannelList ? Palette.accent() : $r('app.color.media_text_tertiary') })
+              .justifyContent(FlexAlign.Center)
+              .alignItems(VerticalAlign.Center)
+              .accessibilityDescription('频道列表')
+              .onClick(() => this.toggleChannelList())
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Center)
+
+            // 第二行：横向滚动，竖屏下也不会被截断
+            Scroll() {
+              Row() {
+                Text(this.getScaleModeText())
+                  .fontSize(13)
+                  .fontColor($r('app.color.media_text'))
+                  .height(36)
+                  .padding({ left: 12, right: 12 })
+                  .backgroundColor($r('app.color.media_overlay'))
+                  .border({ width: 1, color: $r('app.color.media_text_tertiary') })
+                  .borderRadius(18)
+                  .margin({ right: 8 })
+                  .onClick(() => this.onScaleModeClick())
+
+                Text('线路' + (this.sourceNum > 1 ? ' ' + (this.sourceIndex + 1) + '/' + this.sourceNum : ''))
+                  .fontSize(13)
+                  .fontColor(this.showLinePicker ? Palette.accent() : $r('app.color.media_text'))
+                  .height(36)
+                  .padding({ left: 12, right: 12 })
+                  .backgroundColor($r('app.color.media_overlay'))
+                  .border({ width: 1, color: this.showLinePicker ? Palette.accent() : $r('app.color.media_text_tertiary') })
+                  .borderRadius(18)
+                  .margin({ right: 8 })
+                  .onClick(() => {
+                    if (this.sourceNum <= 1) {
+                      promptAction.showToast({ message: '当前频道只有一条线路', duration: 1500 });
+                      return;
+                    }
+                    this.getUIContext()?.animateTo({ duration: 220, curve: Curve.EaseOut }, () => {
+                      const willOpen = !this.showLinePicker;
+                      this.closeOtherPopups('line');
+                      this.showLinePicker = willOpen;
+                    });
+                    this.showControlsAutoHide();
+                  })
+
+                Text('超时' + (this.timeoutEnabled ? this.timeoutSec + 's' : '关'))
+                  .fontSize(13)
+                  .fontColor(this.showTimeoutPicker ? Palette.accent() : $r('app.color.media_text'))
+                  .height(36)
+                  .padding({ left: 12, right: 12 })
+                  .backgroundColor($r('app.color.media_overlay'))
+                  .border({ width: 1, color: this.showTimeoutPicker ? Palette.accent() : $r('app.color.media_text_tertiary') })
+                  .borderRadius(18)
+                  .margin({ right: 8 })
+                  .onClick(() => {
+                    this.getUIContext()?.animateTo({ duration: 220, curve: Curve.EaseOut }, () => {
+                      const willOpen = !this.showTimeoutPicker;
+                      this.closeOtherPopups('timeout');
+                      this.showTimeoutPicker = willOpen;
+                    });
+                    this.showControlsAutoHide();
+                  })
+
+                Text('直播源')
+                  .fontSize(13)
+                  .fontColor(this.showLiveSourceDialog ? Palette.accent() : $r('app.color.media_text'))
+                  .height(36)
+                  .padding({ left: 12, right: 12 })
+                  .backgroundColor($r('app.color.media_overlay'))
+                  .border({ width: 1, color: this.showLiveSourceDialog ? Palette.accent() : $r('app.color.media_text_tertiary') })
+                  .borderRadius(18)
+                  .margin({ right: 8 })
+                  .onClick(() => {
+                    if (this.liveHistoryList.length === 0) {
+                      promptAction.showToast({ message: '暂无历史直播源，请在设置中添加', duration: 1800 });
+                      return;
+                    }
+                    this.getUIContext()?.animateTo({ duration: 220, curve: Curve.EaseOut }, () => {
+                      const willOpen = !this.showLiveSourceDialog;
+                      this.closeOtherPopups('source');
+                      this.showLiveSourceDialog = willOpen;
+                    });
+                    this.showControlsAutoHide();
+                  })
+              }
+            }
+            .scrollable(ScrollDirection.Horizontal)
+            .scrollBar(BarState.Off)
+            .width('100%')
+            .margin({ top: 10 })
           }
           .width('100%')
-          .height(52)
-          .padding({ left: 16, right: 16 })
-          .alignItems(VerticalAlign.Center)
+          .padding({ left: 16, right: 16, top: 12, bottom: 8 + this.bottomSafe })
           .linearGradient({
             direction: GradientDirection.Top,
             colors: [[$r('app.color.media_gradient_start'), 0.0], [$r('app.color.transparent'), 1.0]]
@@ -1853,7 +1893,6 @@ struct LivePlayPage {
         .hitTestBehavior(HitTestMode.Transparent)
         .onTouch((e: TouchEvent): void => { if (e.type === TouchType.Down) { this.showControlsAutoHide(); } })
       }
-
 
       // 手势反馈 HUD（亮度/音量）- 与 PlayerPage 一致：仅文字，不显示图标
       if (this.showGestureHud) {

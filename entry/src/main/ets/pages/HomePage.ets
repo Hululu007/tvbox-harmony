@@ -707,6 +707,14 @@ struct HomePage {
   }
 
   /** 切到独立推荐页：原分类一个都不占用 */
+  /** 让选中分类始终滚动到可见区域（居中） */
+  private scrollCategoryTo(index: number): void {
+    const target: number = Math.max(0, index);
+    setTimeout((): void => {
+      try { this.categoryScroller.scrollToIndex(target, true, ScrollAlign.CENTER); } catch (_e) {}
+    }, 50);
+  }
+
   onRecommendTab(): void {
     if (this.isRecommendTab) return;
     this.categoryReqSeq++; // 丢弃在途分类结果，别覆盖推荐页
@@ -714,6 +722,7 @@ struct HomePage {
     this.animateFilter(false);
     if (this.homeVideoList.length > 0) { this.videoList = this.homeVideoList; }
     try { this.scroller.scrollTo({ xOffset: 0, yOffset: 0 }); } catch (e) {}
+    this.scrollCategoryTo(0);
   }
 
     onCategoryClick(index: number) {
@@ -730,6 +739,7 @@ struct HomePage {
     this.animateFilter(false);
     this.currentTidIndex = index;
     this.currentTid = this.sortList[index].id;
+    this.scrollCategoryTo(index + 1);
     this.scroller.scrollTo({ xOffset: 0, yOffset: 0 });
     this.loadCategoryContent(this.currentTid, 1, true);
   }
@@ -935,9 +945,9 @@ struct HomePage {
   @Builder
   CategoryBar() {
     Row() {
-      Scroll(this.categoryScroller) {
-        Row() {
-          // 独立「推荐」入口：排在分类栏最前，不占用 sortList 中的任何分类
+      List({ space: 0, scroller: this.categoryScroller }) {
+        // 独立「推荐」入口：排在分类栏最前，不占用 sortList 中的任何分类
+        ListItem() {
           Column() {
             Row() {
               Text('推荐')
@@ -961,8 +971,10 @@ struct HomePage {
           .accessibilityDescription('推荐')
           .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
           .onClick(() => this.onRecommendTab())
+        }
 
-          ForEach(this.sortList, (item: SortData, index: number) => {
+        ForEach(this.sortList, (item: SortData, index: number) => {
+          ListItem() {
             Column() {
               Row() {
                 Text(item.name)
@@ -995,15 +1007,16 @@ struct HomePage {
             .accessibilityDescription(item.name)
             .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
             .onClick(() => this.onCategoryClick(index))
-          }, (item: SortData, index: number): string => item.id + index)
-        }
-        .padding({ left: DS.hPadding(this.bp) + this.leftInset, right: DS.hPadding(this.bp) })
+          }
+        }, (item: SortData, index: number): string => item.id + index)
       }
-      .scrollable(ScrollDirection.Horizontal)
+      .listDirection(Axis.Horizontal)
+      .alignListItem(ListItemAlign.Center)
       .scrollBar(BarState.Off)
-      .clip(true)
-      .layoutWeight(1)
+      .edgeEffect(EdgeEffect.Spring)
+      .width('100%')
       .height(isWide(this.bp) ? 44 : DS.categoryBarHeight(this.bp))
+      .padding({ left: DS.hPadding(this.bp) + this.leftInset, right: DS.hPadding(this.bp) })
     }
     .width('100%')
     .border({ width: { bottom: 0.5 }, color: Palette.glassBorder(this.isDark) })
@@ -1530,6 +1543,7 @@ struct HomePage {
               this.onCategoryClick(ci);
             } else {
               this.isRecommendTab = false;
+              this.scrollCategoryTo(ci + 1);
             }
           })
         }
