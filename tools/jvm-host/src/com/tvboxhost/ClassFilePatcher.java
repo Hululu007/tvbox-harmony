@@ -148,4 +148,69 @@ public final class ClassFilePatcher {
     private static int u2(byte[] d, int p) {
         return ((d[p] & 0xFF) << 8) | (d[p + 1] & 0xFF);
     }
+
+    private static final String NATIVE_AMNS_ENTRY = "com/github/catvod/spider/NativeAmns.class";
+    private static final byte[] FROM = bytes("java/lang/System");
+    private static final byte[] TO = bytes("com/tvbox/System");
+
+    private static byte[] bytes(String s) {
+        return s.getBytes(StandardCharsets.US_ASCII);
+    }
+
+    /**
+     * Amns 系 NativeAmns.<clinit> 把 awdm-v8.so 写到 cacheDir 后直接 System.load，
+     * 但只设了 readable、没设 executable，Harmony 上 dlopen 报 Invalid argument。
+     * 把该类对 java/lang/System 的引用改成同长度的 com/tvbox/System，
+     * 后者先 chmod +x 再交给真正的 java.lang.System.load。
+     */
+    public static synchronized void patchNativeAmnsLoad(String jarPath) {
+        if (jarPath == null || jarPath.length() == 0) return;
+        File file = new File(jarPath);
+        if (!file.isFile() || file.length() <= 0) return;
+        ZipFile zf = null;
+        try {
+            zf = new ZipFile(file);
+            ZipEntry e = zf.getEntry(NATIVE_AMNS_ENTRY);
+            if (e == null) return;
+            byte[] raw = readAll(zf.getInputStream(e));
+            byte[] patched = replaceOnce(raw, FROM, TO);
+            if (patched == null) return;
+            File tmp = new File(jarPath + ".amnspatch");
+            ZipOutputStream out = new ZipOutputStream(new FileOutputStream(tmp));
+            try {
+                Enumeration<? extends ZipEntry> en = zf.entries();
+                while (en.hasMoreElements()) {
+                    ZipEntry ze = en.nextElement();
+                    ZipEntry ne = new ZipEntry(ze.getName());
+                    if (ze.getTime() >= 0) ne.setTime(ze.getTime());
+                    out.putNextEntry(ne);
+                    if (NATIVE_AMNS_ENTRY.equals(ze.getName())) out.write(patched);
+                    else if (!ze.isDirectory()) {
+                        InputStream in = zf.getInputStream(ze);
+                        try { copy(in, out); } finally { in.close(); }
+                    }
+                    out.closeEntry();
+                }
+            } finally { out.close(); }
+            zf.close(); zf = null;
+            try { Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING); }
+            catch (Throwable t) { if (tmp.exists() && !tmp.delete()) { /* ignore */ } }
+        } catch (Throwable ignore) {
+            // 补丁失败不影响原 jar
+        } finally {
+            if (zf != null) { try { zf.close(); } catch (Throwable ignore) {} }
+        }
+    }
+
+    private static byte[] replaceOnce(byte[] src, byte[] from, byte[] to) {
+        if (from.length != to.length) return null;
+        outer:
+        for (int i = 0; i <= src.length - from.length; i++) {
+            for (int j = 0; j < from.length; j++) if (src[i + j] != from[j]) continue outer;
+            byte[] out = src.clone();
+            System.arraycopy(to, 0, out, i, to.length);
+            return out;
+        }
+        return null;
+    }
 }

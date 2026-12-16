@@ -62,6 +62,8 @@ public class SpiderRunner {
             if (existing != null) return existing;
             // 修正 dex2jar 把 Pan.init 的 super 调用错编成自递归的问题
             com.tvboxhost.ClassFilePatcher.patchPanInit(jarPath);
+            // Amns 系 NativeAmns 加载 so 前补 chmod +x（否则 Harmony dlopen Invalid argument）
+            com.tvboxhost.ClassFilePatcher.patchNativeAmnsLoad(jarPath);
             java.net.URL url = new java.io.File(jarPath).toURI().toURL();
             ClassLoader loader = new ChildFirstLoader(new java.net.URL[]{url}, ClassLoader.getSystemClassLoader());
             JAR_LOADERS.put(jarPath, loader);
