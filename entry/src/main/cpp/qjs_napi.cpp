@@ -434,6 +434,68 @@ static bool ensureTlsConfigured() {
     return true;
 }
 
+// DNS 短缓存：避免每次 QuickJS 请求都重新 getaddrinfo（仍然只缓存非内网地址）
+struct DnsAddr {
+    sockaddr_storage addr;
+    socklen_t len;
+    int family;
+    int socktype;
+    int protocol;
+};
+struct DnsCacheEntry {
+    std::chrono::steady_clock::time_point expires;
+    std::vector<DnsAddr> addrs;
+};
+static std::mutex g_dnsMutex;
+static std::map<std::string, DnsCacheEntry> g_dnsCache;
+static const int kDnsTtlSec = 60;
+
+static bool resolveAllowedAddrs(const std::string &host, const std::string &port,
+                                std::vector<DnsAddr> &out) {
+    struct addrinfo hints{};
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+    struct addrinfo *res = nullptr;
+    if (getaddrinfo(host.c_str(), port.c_str(), &hints, &res) != 0) return false;
+    for (struct addrinfo *ai = res; ai; ai = ai->ai_next) {
+        if (isPrivateAddr(ai->ai_addr)) continue;
+        if (ai->ai_addrlen > sizeof(sockaddr_storage)) continue;
+        DnsAddr da{};
+        memcpy(&da.addr, ai->ai_addr, ai->ai_addrlen);
+        da.len = ai->ai_addrlen;
+        da.family = ai->ai_family;
+        da.socktype = ai->ai_socktype;
+        da.protocol = ai->ai_protocol;
+        out.push_back(da);
+    }
+    freeaddrinfo(res);
+    return !out.empty();
+}
+
+static bool resolveCached(const std::string &host, const std::string &port,
+                          std::vector<DnsAddr> &out) {
+    const std::string key = host + ":" + port;
+    const auto now = std::chrono::steady_clock::now();
+    {
+        std::lock_guard<std::mutex> lk(g_dnsMutex);
+        auto it = g_dnsCache.find(key);
+        if (it != g_dnsCache.end() && now < it->second.expires) {
+            out = it->second.addrs;
+            return true;
+        }
+    }
+    if (!resolveAllowedAddrs(host, port, out)) return false;
+    std::lock_guard<std::mutex> lk(g_dnsMutex);
+    if (g_dnsCache.size() > 512) g_dnsCache.clear();
+    g_dnsCache[key] = DnsCacheEntry{now + std::chrono::seconds(kDnsTtlSec), out};
+    return true;
+}
+
+static void invalidateDns(const std::string &host, const std::string &port) {
+    std::lock_guard<std::mutex> lk(g_dnsMutex);
+    g_dnsCache.erase(host + ":" + port);
+}
+
 static HttpResponse fetchUrl(const std::string &hostport, const std::string &host,
                              const std::string &port, const std::string &path, bool tls,
                              const std::string &method, const std::string &extraHeaders,
@@ -444,26 +506,24 @@ static HttpResponse fetchUrl(const std::string &hostport, const std::string &hos
     static const int64_t kHttpTimeoutMs = 12000;
     const auto httpDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(kHttpTimeoutMs);
     const size_t kMaxBodyBytes = 16 * 1024 * 1024;
-    struct addrinfo hints{};
-    hints.ai_family = AF_UNSPEC;
-    hints.ai_socktype = SOCK_STREAM;
-    struct addrinfo *res = nullptr;
-    if (getaddrinfo(host.c_str(), port.c_str(), &hints, &res) != 0) return hr;
+    std::vector<DnsAddr> addrs;
+    if (!resolveCached(host, port, addrs)) {
+        hr.body = "blocked: host resolves to a private address";
+        return hr;
+    }
     int fd = -1;
-    for (struct addrinfo *ai = res; ai; ai = ai->ai_next) {
-        // 域名可能解析到内网地址，必须在 connect 前按解析结果拦截
-        if (isPrivateAddr(ai->ai_addr)) continue;
-        fd = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
+    for (const DnsAddr &da : addrs) {
+        fd = socket(da.family, da.socktype, da.protocol);
         if (fd < 0) continue;
         struct timeval tv{};
         tv.tv_sec = 15;
         setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-        if (connect(fd, ai->ai_addr, ai->ai_addrlen) == 0) break;
+        if (connect(fd, reinterpret_cast<const struct sockaddr *>(&da.addr), da.len) == 0) break;
         close(fd); fd = -1;
     }
-    freeaddrinfo(res);
     if (fd < 0) {
+        invalidateDns(host, port);
         hr.body = "blocked: host resolves to a private address";
         return hr;
     }
