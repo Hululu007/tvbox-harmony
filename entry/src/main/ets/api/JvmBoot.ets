@@ -56,7 +56,7 @@ export function bootJvmAsync(ctx: common.UIAbilityContext, delayMs: number = 150
       // 真机安装受限于 profile 无 ACL，ALLOW_WRITABLE_CODE_MEMORY 无法授予；
       // 使用 -Xint 纯解释模式绕开 JIT 可写代码内存需求，避免安装/启动失败。
       const r: string = jvm.jreStart(resfile + '/jre', resfile + '/jre', classPath,
-        ctx.bundleCodeDir, 1, ctx.filesDir);
+        ctx.bundleCodeDir, 0, ctx.filesDir);
       started = r.indexOf('"ok":true') >= 0;
       notifyBootDone(started);
       console.info('[JvmBoot] jreStart: ' + r);
