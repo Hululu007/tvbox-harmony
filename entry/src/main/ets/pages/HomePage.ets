@@ -555,7 +555,6 @@ struct HomePage {
         this.homeVideoList = result.list.videoList.length > 0 ? result.list.videoList : [];
         this.videoList = result.list.videoList.length > 0 ? result.list.videoList : [];
         this.refreshRows();
-        preloadImages(this.videoList.map((v: VodItem): string => v.pic));
         this.currentPage = 1;
         this.pagecount = result.list.pagecount;
         if (this.videoList.length === 0) {
@@ -593,6 +592,8 @@ struct HomePage {
             this.hasError = false;
             this.currentPage = 1;
             this.pagecount = 1;
+            // 预加载最终展示的豆瓣推荐封面（首屏 20 张），不再预加载会被覆盖的源列表
+            preloadImages(flat.map((v: VodItem): string => v.pic));
           }
         }
       } catch (_e) {}

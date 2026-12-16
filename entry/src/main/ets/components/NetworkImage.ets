@@ -2,9 +2,11 @@
  * NetworkImage - 带自定义请求头(Referer/UA/Cookie)的网络图片组件
  * 优化：
  * - 无 header 走原生 Image(url) 系统 CDN 缓存
- * - 有 header 时走 http.request，并发限流 16
+ * - 有 header 时走 http.request，并发限流 6
+ * - 按卡片尺寸降采样解码（最长边 720px，保持比例），避免 4K 海报原图进入内存
+ * - LRU 缓存 + 显示中引用计数：被页面上组件持有的 PixelMap 不释放，等释放引用后再 release
  * - Grid 复用响应式（@Prop + @Watch）
- * - 组件卸载时不再修改 state；每次 mount 立即重试（不会永远等 semaphore）
+ * - 组件卸载时释放引用；每次 mount 立即重试（不会永远等 semaphore）
  */
 import { http } from '@kit.NetworkKit';
 import { image } from '@kit.ImageKit';
@@ -15,10 +17,101 @@ const TAG_IMG: string = 'NetImg';
 
 const MAX_CACHE: number = 300;
 const MAX_CONCURRENCY: number = 6;
+const MAX_DECODE_WIDTH: number = 480;
+const MAX_DECODE_HEIGHT: number = 720;
 const pixelCache: Map<string, image.PixelMap> = new Map();
+// 正在被 NetworkImage 组件引用的 PixelMap，数量 >0 时不得 release
+const activeRefs: Map<image.PixelMap, number> = new Map();
+// 已被淘汰但仍有组件引用，等引用归零后再 release
+const pendingRelease: Set<image.PixelMap> = new Set();
 const inflight: Map<string, Promise<image.PixelMap | null>> = new Map();
 // 同一 URL 只让第一个失败的组件尝试原生 Image 兜底，避免重复请求慢 CDN
 const nativeFailed: Set<string> = new Set();
+
+function safeRelease(pm: image.PixelMap): void {
+  try { pm.release(); } catch (_eRel) {}
+}
+
+function retirePixel(pm: image.PixelMap): void {
+  const refs: number = activeRefs.get(pm) ?? 0;
+  if (refs > 0) {
+    pendingRelease.add(pm);
+  } else {
+    safeRelease(pm);
+  }
+}
+
+function touchCache(key: string, pm: image.PixelMap): void {
+  pixelCache.delete(key);
+  pixelCache.set(key, pm);
+}
+
+function trimCache(keepKey?: string): void {
+  let over: number = pixelCache.size - MAX_CACHE;
+  if (over <= 0) return;
+  const keys: string[] = Array.from(pixelCache.keys());
+  for (const key of keys) {
+    if (over <= 0) break;
+    if (keepKey !== undefined && key === keepKey) continue;
+    const pm: image.PixelMap | undefined = pixelCache.get(key);
+    if (!pm) continue;
+    pixelCache.delete(key);
+    retirePixel(pm);
+    over--;
+  }
+}
+
+function putCache(key: string, pm: image.PixelMap): void {
+  const old: image.PixelMap | undefined = pixelCache.get(key);
+  if (old === pm) {
+    touchCache(key, pm);
+  } else {
+    pixelCache.delete(key);
+    pixelCache.set(key, pm);
+    if (old) retirePixel(old);
+  }
+  trimCache(key);
+}
+
+/** 从缓存取得并持有引用（LRU 置尾） */
+function acquirePixel(key: string): image.PixelMap | null {
+  const pm: image.PixelMap | undefined = pixelCache.get(key);
+  if (!pm) return null;
+  touchCache(key, pm);
+  activeRefs.set(pm, (activeRefs.get(pm) ?? 0) + 1);
+  pendingRelease.delete(pm);
+  return pm;
+}
+
+/** 取得请求结果并持有引用（若已不在缓存则重新放回） */
+function bindPixel(key: string, pm: image.PixelMap): image.PixelMap {
+  const cached: image.PixelMap | undefined = pixelCache.get(key);
+  if (cached === pm) {
+    touchCache(key, pm);
+  } else if (cached === undefined) {
+    pixelCache.set(key, pm);
+    trimCache(key);
+  } else {
+    // 同 key 已被另一版本替换：当前调用方仍使用 pm，不再放缓存
+  }
+  activeRefs.set(pm, (activeRefs.get(pm) ?? 0) + 1);
+  pendingRelease.delete(pm);
+  return pm;
+}
+
+function releasePixel(pm: image.PixelMap): void {
+  const refs: number = activeRefs.get(pm) ?? 0;
+  if (refs <= 1) {
+    activeRefs.delete(pm);
+    if (pendingRelease.has(pm)) {
+      pendingRelease.delete(pm);
+      safeRelease(pm);
+    }
+    trimCache();
+  } else {
+    activeRefs.set(pm, refs - 1);
+  }
+}
 
 class Semaphore {
   private running: number = 0;
@@ -42,20 +135,33 @@ class Semaphore {
 }
 const httpSem: Semaphore = new Semaphore();
 
-function putCache(key: string, pm: image.PixelMap): void {
-  if (pixelCache.size >= MAX_CACHE) {
-    const firstKey: string | undefined = pixelCache.keys().next().value as string | undefined;
-    if (firstKey !== undefined) {
-      // 只 delete 键不 release，native 侧那块像素内存永远不还
-      // —— 海报 PixelMap 几百 KB 到几 MB，长列表滑一会儿就是 OOM。
-      const evicted: image.PixelMap | undefined = pixelCache.get(firstKey);
-      pixelCache.delete(firstKey);
-      if (evicted) {
-        try { evicted.release(); } catch (_eRel) {}
+async function decodeScaled(buf: ArrayBuffer): Promise<image.PixelMap> {
+  const src: image.ImageSource = image.createImageSource(buf);
+  try {
+    let desired: image.DecodingOptions | undefined = undefined;
+    try {
+      const info: image.ImageInfo = await src.getImageInfo();
+      const w: number = info.size.width;
+      const h: number = info.size.height;
+      if (w > 0 && h > 0) {
+        const scale: number = Math.min(1, MAX_DECODE_WIDTH / w, MAX_DECODE_HEIGHT / h);
+        if (scale < 1) {
+          desired = {
+            desiredSize: {
+              width: Math.max(1, Math.round(w * scale)),
+              height: Math.max(1, Math.round(h * scale))
+            }
+          };
+        }
       }
+    } catch (_eInfo) {}
+    if (desired !== undefined) {
+      return await src.createPixelMap(desired);
     }
+    return await src.createPixelMap();
+  } finally {
+    try { await src.release(); } catch (_eSrc) {}
   }
-  pixelCache.set(key, pm);
 }
 
 @Component
@@ -68,14 +174,27 @@ export struct NetworkImage {
   @State failed: boolean = false;
   @State useNativeImage: boolean = false;
   private lastLoadedUrl: string = '';
+  private heldPm: image.PixelMap | null = null;
+
+  private releaseHeld(): void {
+    if (this.heldPm) {
+      releasePixel(this.heldPm);
+      this.heldPm = null;
+    }
+  }
 
   aboutToAppear(): void {
     this.lastLoadedUrl = this.imageUrl;
     this.decideLoadStrategy();
   }
 
+  aboutToDisappear(): void {
+    this.releaseHeld();
+  }
+
   onImageUrlChange(): void {
     if (this.imageUrl === this.lastLoadedUrl) return;
+    this.releaseHeld();
     this.lastLoadedUrl = this.imageUrl;
     this.pixel = null;
     this.failed = false;
@@ -104,8 +223,14 @@ export struct NetworkImage {
     const url = this.realUrl(raw);
     if (!url.startsWith('http')) { this.failed = true; return; }
 
-    const cached = pixelCache.get(raw);
-    if (cached) { this.pixel = cached; hilog.info(DOMAIN_IMG, TAG_IMG, 'cache hit: %{public}s', url); return; }
+    const cached = acquirePixel(raw);
+    if (cached) {
+      this.releaseHeld();
+      this.heldPm = cached;
+      this.pixel = cached;
+      hilog.info(DOMAIN_IMG, TAG_IMG, 'cache hit: %{public}s', url);
+      return;
+    }
 
     this.loadImageWithHeaders(raw, url);
   }
@@ -142,8 +267,13 @@ export struct NetworkImage {
     }
     const pm: image.PixelMap | null = await promise;
     if (raw !== this.imageUrl) return;
-    if (pm) { this.pixel = pm; hilog.info(DOMAIN_IMG, TAG_IMG, 'loaded ok inflight=%{public}s: %{public}s', String(fromInflight), url); }
-    else {
+    if (pm) {
+      this.releaseHeld();
+      bindPixel(raw, pm);
+      this.heldPm = pm;
+      this.pixel = pm;
+      hilog.info(DOMAIN_IMG, TAG_IMG, 'loaded ok inflight=%{public}s: %{public}s', String(fromInflight), url);
+    } else {
       if (!nativeFailed.has(raw)) {        // 失败集合只增不减，长时间滑动会把 URL 全攒在内存里
         if (nativeFailed.size > 500) nativeFailed.clear();
         nativeFailed.add(raw);
@@ -177,8 +307,7 @@ export struct NetworkImage {
       if ((resp.responseCode === 200 || resp.responseCode === 206) && resp.result instanceof ArrayBuffer) {
         const buf = resp.result as ArrayBuffer;
         if (buf.byteLength > 0) {
-          const imgSource = image.createImageSource(buf);
-          const pm = await imgSource.createPixelMap();
+          const pm = await decodeScaled(buf);
           putCache(raw, pm);
           return pm;
         }
@@ -201,7 +330,7 @@ export struct NetworkImage {
           .height('100%')
           .objectFit(this.imageFit)
           .borderRadius(this.radius)
-          .syncLoad(true)
+          .syncLoad(false)
       } else if (this.useNativeImage) {
         Image(this.realUrl(this.imageUrl))
           .width('100%')
@@ -222,9 +351,10 @@ export struct NetworkImage {
     .width('100%')
     .height('100%')
     .onAppear(() => {
-      if (!this.pixel && !this.failed) {
-        const cached = pixelCache.get(this.imageUrl);
+      if (!this.pixel && !this.failed && this.heldPm === null) {
+        const cached = acquirePixel(this.imageUrl);
         if (cached) {
+          this.heldPm = cached;
           this.pixel = cached;
           this.useNativeImage = false;
         }
@@ -291,8 +421,7 @@ async function fetchPixelMap(raw: string, url: string): Promise<image.PixelMap |
       if ((resp.responseCode === 200 || resp.responseCode === 206) && resp.result instanceof ArrayBuffer) {
         const buf = resp.result as ArrayBuffer;
         if (buf.byteLength > 0) {
-          const imgSource = image.createImageSource(buf);
-          const pm = await imgSource.createPixelMap();
+          const pm = await decodeScaled(buf);
           putCache(raw, pm);
           return pm;
         }
@@ -316,7 +445,7 @@ async function fetchPixelMap(raw: string, url: string): Promise<image.PixelMap |
  */
 export function preloadImages(urls: string[]): void {
   let preloaded: number = 0;
-  // 只预取首屏附近的封面：整批预解码会把内存顶高并让 FIFO 缓存反复释放可见图片
+  // 只预取首屏附近的封面：整批预解码会把内存顶高并让缓存反复淘汰可见图片
   const visibleUrls: string[] = urls.slice(0, 20);
   for (const raw of visibleUrls) {
     if (!raw || raw.length === 0) continue;
