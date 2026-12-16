@@ -79,6 +79,9 @@ function resolveJar(s: Record<string, Object>, configSpider: string): string {
   return configSpider;
 }
 
+// 规则补齐 single-flight（模块级：并发调用共享同一个 Promise）
+let guardRulesTask: Promise<boolean> | null = null;
+
 export class ApiConfig {
   /** loadConfig 递归深度（urls 型配置取第一条时会自调用，需限深防自引用死循环） */
   private loadDepth: number = 0;
@@ -91,6 +94,9 @@ export class ApiConfig {
   private homeSourceUserPicked: boolean = false;
   private spiders: Map<string, Spider> = new Map();
   private jsSpiders: Map<string, JsSpider> = new Map();
+  private spiderLastUsed: Map<string, number> = new Map();
+  private static readonly SPIDER_CACHE_MAX: number = 24;
+  private static readonly SPIDER_IDLE_TTL_MS: number = 5 * 60 * 1000;
   private configLoaded: boolean = false;
   private wallpaper: string = '';
   private homepageConfig: string = '';
@@ -728,6 +734,7 @@ export class ApiConfig {
     this.sourceKeyList = [];
     this.spiders.clear();
     this.jsSpiders.clear();
+    this.spiderLastUsed.clear();
     this.parseBeanList = [];
     this.liveChannelGroupList = [];
     this.vipParseFlags = [];
@@ -859,6 +866,18 @@ export class ApiConfig {
    * @returns 是否本次新生成过规则
    */
   async ensureGuardRules(filesDir: string): Promise<boolean> {
+    // single-flight：冷启动/配置刷新/检测可能同时触发规则补齐，避免重复下载解密 jar
+    if (guardRulesTask !== null) return await guardRulesTask;
+    const task: Promise<boolean> = this.ensureGuardRulesInner(filesDir);
+    guardRulesTask = task;
+    try {
+      return await task;
+    } finally {
+      guardRulesTask = null;
+    }
+  }
+
+  private async ensureGuardRulesInner(filesDir: string): Promise<boolean> {
     // 冷启动读回上次生成的规则
     loadPersistedRules(filesDir);
 
@@ -1096,6 +1115,8 @@ export class ApiConfig {
   }
 
   getSpider(key: string): Spider {
+    this.spiderLastUsed.set(key, Date.now());
+    this.pruneIdleSpiders();
     let sp = this.spiders.get(key);
     if (!sp) {
       const bean = this.getSource(key);
@@ -1193,9 +1214,30 @@ export class ApiConfig {
     this.jsSpiders.forEach((sp: Spider): void => { try { sp.destroy(); } catch (_e) {} });
     this.spiders.clear();
     this.jsSpiders.clear();
+    this.spiderLastUsed.clear();
+  }
+
+  /** 淘汰长时间未使用及超上限的 spider（含 QuickJS/Drpy 上下文），避免内存只增不减 */
+  private pruneIdleSpiders(): void {
+    const now: number = Date.now();
+    const keys: string[] = Array.from(this.spiderLastUsed.keys());
+    for (const key of keys) {
+      const at: number | undefined = this.spiderLastUsed.get(key);
+      if (at !== undefined && now - at > ApiConfig.SPIDER_IDLE_TTL_MS) this.clearSpider(key);
+    }
+    if (this.spiderLastUsed.size > ApiConfig.SPIDER_CACHE_MAX) {
+      const sorted: Array<[string, number]> = Array.from(this.spiderLastUsed.entries())
+        .sort((a: [string, number], b: [string, number]): number => a[1] - b[1]);
+      for (const entry of sorted) {
+        if (this.spiderLastUsed.size <= ApiConfig.SPIDER_CACHE_MAX) break;
+        // 只淘汰 2 秒前使用的，避免正在执行的 worker 上下文被释放
+        if (now - entry[1] > 2000) this.clearSpider(entry[0]);
+      }
+    }
   }
 
   clearSpider(key: string): void {
+    this.spiderLastUsed.delete(key);
     const sp = this.spiders.get(key);
     if (sp) {
       sp.destroy();
