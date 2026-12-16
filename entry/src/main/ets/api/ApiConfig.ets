@@ -79,6 +79,12 @@ function resolveJar(s: Record<string, Object>, configSpider: string): string {
   return configSpider;
 }
 
+/** 并行拉取配置的结果（ArkTS 不允许用对象字面量当类型） */
+interface ConfigFetchResult {
+  url: string;
+  obj: Record<string, Object> | null;
+}
+
 // 规则补齐 single-flight（模块级：并发调用共享同一个 Promise）
 let guardRulesTask: Promise<boolean> | null = null;
 
@@ -288,7 +294,8 @@ export class ApiConfig {
         try { await this.clearEmptySourceKeys(); } catch (_e) {}
       }
       const savedUrl: boolean = await PreferencesUtil.put(PREF_KEY_CONFIG_URL, url);
-      const savedJson: boolean = await PreferencesUtil.put(PREF_KEY_CONFIG_JSON, jsonStr);
+      const savedJson: boolean = PreferencesUtil.getSync(PREF_KEY_CONFIG_JSON, '') === jsonStr
+        ? true : await PreferencesUtil.put(PREF_KEY_CONFIG_JSON, jsonStr);
       if (!savedUrl || !savedJson) {
         hilog.warn(0x0001, 'YSC', 'loadConfig: 配置持久化失败，仅本次内存生效，重启后会丢失');
       }
@@ -369,14 +376,21 @@ export class ApiConfig {
       const configObjs: Record<string, Object>[] = [];
       const usedUrls: Set<string> = new Set<string>();
 
-      for (const url of validUrls) {
+      // 多个配置地址并行拉取，结果按原 URL 顺序写回，避免串行等待放大首屏时延
+      const fetched: ConfigFetchResult[] = await Promise.all(
+        validUrls.map(async (url: string): Promise<ConfigFetchResult> => {
+          let obj: Record<string, Object> | null = null;
+          try {
+            obj = await this.fetchConfigObject(url);
+          } catch (err) {
+            hilog.warn(0x0001, 'YSC', 'loadConfigs: skip failed url=%{public}s err=%{public}s', url, formatError(err));
+          }
+          return { url: url, obj: obj };
+        }));
+      for (const item of fetched) {
+        const url: string = item.url;
         usedUrls.add(url);
-        let obj: Record<string, Object> | null = null;
-        try {
-          obj = await this.fetchConfigObject(url);
-        } catch (err) {
-          hilog.warn(0x0001, 'YSC', 'loadConfigs: skip failed url=%{public}s err=%{public}s', url, formatError(err));
-        }
+        const obj: Record<string, Object> | null = item.obj;
         if (obj !== null) {
           configObjs.push(obj);
         } else {
@@ -521,7 +535,8 @@ export class ApiConfig {
         try { await this.clearEmptySourceKeys(); } catch (_e) {}
       }
       const savedUrl2: boolean = await PreferencesUtil.put(PREF_KEY_CONFIG_URL, joinedUrls);
-      const savedJson2: boolean = await PreferencesUtil.put(PREF_KEY_CONFIG_JSON, combinedJson);
+      const savedJson2: boolean = PreferencesUtil.getSync(PREF_KEY_CONFIG_JSON, '') === combinedJson
+        ? true : await PreferencesUtil.put(PREF_KEY_CONFIG_JSON, combinedJson);
       if (!savedUrl2 || !savedJson2) {
         hilog.warn(0x0001, 'YSC', 'loadConfigs: 配置持久化失败，仅本次内存生效，重启后会丢失');
       }
