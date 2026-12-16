@@ -975,8 +975,8 @@ export class ApiConfig {
     // 并发 worker 共享计数：自增必须放在同步段里做完，再算 ok/fail，
     // 否则两个 worker 同时读-改-写会把 done 丢掉，进度卡在总数之前。
     let done: number = 0;
-    const finish = (): void => {
-      done = done + 1;
+    let probeTimer: number = -1;
+    const applyProbeProgress = (): void => {
       const cur: number = done;
       const emptyN: number = emptyKeys.length;
       const pendingN: number = pendingRuleKeys.length;
@@ -985,6 +985,20 @@ export class ApiConfig {
       AppStorage.setOrCreate('emptyProbeFound', emptyN);
       AppStorage.setOrCreate('emptyProbeOk', ok < 0 ? 0 : ok);
       AppStorage.setOrCreate('emptyProbePending', pendingN);
+    };
+    const finish = (): void => {
+      done = done + 1;
+      if (done >= allKeys.length) {
+        if (probeTimer >= 0) { clearTimeout(probeTimer); probeTimer = -1; }
+        applyProbeProgress();
+        return;
+      }
+      if (probeTimer < 0) {
+        probeTimer = setTimeout((): void => {
+          probeTimer = -1;
+          applyProbeProgress();
+        }, 150);
+      }
     };
     AppStorage.setOrCreate('emptyProbing', true);
     AppStorage.setOrCreate('emptyProbeTotal', allKeys.length);
