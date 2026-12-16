@@ -41,21 +41,38 @@ function normalizeGroupName(name: string): string {
   return name;
 }
 
-function findOrCreateGroup(result: ParsedGroup[], groupName: string): ParsedGroup {
-  for (const g of result) {
-    if (g.group === groupName) return g;
-  }
+interface ParseIndex {
+  groups: Map<string, ParsedGroup>;
+  channels: Map<string, ParsedChannel>;
+  urls: Map<string, Set<string>>;
+}
+
+function newParseIndex(): ParseIndex {
+  return { groups: new Map(), channels: new Map(), urls: new Map() };
+}
+
+function channelKey(groupName: string, name: string): string {
+  return groupName + '\u0000' + name;
+}
+
+function findOrCreateGroup(result: ParsedGroup[], groupName: string, index: ParseIndex): ParsedGroup {
+  const found: ParsedGroup | undefined = index.groups.get(groupName);
+  if (found !== undefined) return found;
   const newGroup: ParsedGroup = { group: groupName, channels: [] };
   result.push(newGroup);
+  index.groups.set(groupName, newGroup);
   return newGroup;
 }
 
-function addChannel(group: ParsedGroup, channel: ParsedChannel): void {
+function addChannel(group: ParsedGroup, channel: ParsedChannel, index: ParseIndex): void {
   if (channel.urls.length === 0) return;
-  for (const existing of group.channels) {
-    if (existing.name === channel.name) {
+  const ck: string = channelKey(group.group, channel.name);
+  const existing: ParsedChannel | undefined = index.channels.get(ck);
+  if (existing !== undefined) {
+      let seen: Set<string> | undefined = index.urls.get(ck);
+      if (seen === undefined) { seen = new Set(existing.urls); index.urls.set(ck, seen); }
       for (const url of channel.urls) {
-        if (!existing.urls.includes(url)) existing.urls.push(url);
+        if (!seen.has(url)) { existing.urls.push(url); seen.add(url); }
       }
       if (existing.logo.length === 0 && channel.logo.length > 0) existing.logo = channel.logo;
       if (existing.epg.length === 0 && channel.epg.length > 0) existing.epg = channel.epg;
@@ -65,9 +82,10 @@ function addChannel(group: ParsedGroup, channel: ParsedChannel): void {
       if (existing.catchup === null && channel.catchup !== null) existing.catchup = channel.catchup;
       if (existing.header === null && channel.header !== null) existing.header = channel.header;
       return;
-    }
   }
   group.channels.push(channel);
+  index.channels.set(ck, channel);
+  index.urls.set(ck, new Set(channel.urls));
 }
 
 function buildCatchup(line: string): CatchupConfig | null {
@@ -167,6 +185,7 @@ function metaToChannel(name: string, meta: Record<string, Object>): ParsedChanne
 
 function parseM3uToJsonArray(str: string): ParsedGroup[] {
   const result: ParsedGroup[] = [];
+  const index: ParseIndex = newParseIndex();
   const lines: string[] = str.replace(/\r\n/g, '\n').replace(/\r/g, '').split('\n');
   let currentGroup: ParsedGroup | null = null;
   let pendingMeta: Record<string, Object> = {};
@@ -178,14 +197,14 @@ function parseM3uToJsonArray(str: string): ParsedGroup[] {
     if (isSetting(line)) { buildSetting(line, pendingMeta); continue; }
     if (line.startsWith('#EXTINF') || line.includes('#EXTINF')) {
       const groupName: string = normalizeGroupName(regexGet(line, GROUP_PATTERN));
-      currentGroup = findOrCreateGroup(result, groupName);
+      currentGroup = findOrCreateGroup(result, groupName, index);
       const nm: RegExpMatchArray | null = line.match(NAME_PATTERN);
       pendingName = nm ? nm[1].trim() : '';
       buildMeta(line, pendingMeta);
       continue;
     }
     if (line.startsWith('#')) continue;
-    if (currentGroup === null) currentGroup = findOrCreateGroup(result, DEFAULT_GROUP_NAME);
+    if (currentGroup === null) currentGroup = findOrCreateGroup(result, DEFAULT_GROUP_NAME, index);
     const pipeIdx: number = line.indexOf('|');
     let url: string = line;
     if (pipeIdx >= 0) {
@@ -198,7 +217,7 @@ function parseM3uToJsonArray(str: string): ParsedGroup[] {
     if (!isUrl(url)) { pendingMeta = {}; pendingName = ''; continue; }
     const ch: ParsedChannel = metaToChannel(pendingName, pendingMeta);
     if (!ch.urls.includes(url)) ch.urls.push(url);
-    addChannel(currentGroup, ch);
+    addChannel(currentGroup, ch, index);
     pendingMeta = {};
     pendingName = '';
   }
@@ -207,6 +226,7 @@ function parseM3uToJsonArray(str: string): ParsedGroup[] {
 
 function parseTxtToJsonArray(str: string): ParsedGroup[] {
   const result: ParsedGroup[] = [];
+  const index: ParseIndex = newParseIndex();
   const lines: string[] = str.replace(/\r\n/g, '\n').replace(/\r/g, '').split('\n');
   let currentGroup: ParsedGroup | null = null;
   let pendingMeta: Record<string, Object> = {};
@@ -216,13 +236,13 @@ function parseTxtToJsonArray(str: string): ParsedGroup[] {
     if (line.startsWith('#')) { if (isSetting(line)) buildSetting(line, pendingMeta); continue; }
     if (line.includes('#genre#')) {
       const groupName: string = line.split(',')[0].trim();
-      currentGroup = findOrCreateGroup(result, normalizeGroupName(groupName));
+      currentGroup = findOrCreateGroup(result, normalizeGroupName(groupName), index);
       pendingMeta = {};
       continue;
     }
     const commaIdx: number = line.indexOf(',');
     if (commaIdx < 0) continue;
-    if (currentGroup === null) currentGroup = findOrCreateGroup(result, DEFAULT_GROUP_NAME);
+    if (currentGroup === null) currentGroup = findOrCreateGroup(result, DEFAULT_GROUP_NAME, index);
     const channelName: string = line.substring(0, commaIdx).trim();
     let urlPart: string = line.substring(commaIdx + 1).trim();
     let url: string = urlPart;
@@ -231,7 +251,7 @@ function parseTxtToJsonArray(str: string): ParsedGroup[] {
     if (!isUrl(url)) continue;
     const ch: ParsedChannel = metaToChannel(channelName, pendingMeta);
     ch.urls.push(url);
-    addChannel(currentGroup, ch);
+    addChannel(currentGroup, ch, index);
     pendingMeta = {};
   }
   return result;
@@ -239,6 +259,7 @@ function parseTxtToJsonArray(str: string): ParsedGroup[] {
 
 function normalizeJsonArray(groups: Object[]): ParsedGroup[] {
   const result: ParsedGroup[] = [];
+  const index: ParseIndex = newParseIndex();
   for (const groupElement of groups) {
     const groupObj: Record<string, Object> = groupElement as Record<string, Object>;
     let groupName: string = groupObj['group'] !== undefined ? String(groupObj['group']) : '';
@@ -280,7 +301,7 @@ function normalizeJsonArray(groups: Object[]): ParsedGroup[] {
           const cu: Record<string, Object> = chObj['catchup'] as Record<string, Object>;
           ch.catchup = { type: String(cu['type'] ?? ''), source: String(cu['source'] ?? ''), replace: String(cu['replace'] ?? '') };
         }
-        addChannel(outGroup, ch);
+        addChannel(outGroup, ch, index);
       }
     }
     result.push(outGroup);
