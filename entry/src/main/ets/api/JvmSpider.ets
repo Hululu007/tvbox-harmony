@@ -134,7 +134,7 @@ export class JvmSpider extends Spider {
         task = task.then((path: string): string => {
           if (path.length === 0) jarTasks.delete(key);
           return path;
-        }, (e: Object): string => { jarTasks.delete(key); throw e; });
+        }, (): string => { jarTasks.delete(key); return ''; });
         jarTasks.set(key, task);
       }
       const path: string = await task;
@@ -221,7 +221,7 @@ export class JvmSpider extends Spider {
         task = task.then((path: string): string => {
           if (path.length === 0) jarTasks.delete(key);
           return path;
-        }, (e: Object): string => { jarTasks.delete(key); throw e; });
+        }, (): string => { jarTasks.delete(key); return ''; });
         jarTasks.set(key, task);
       }
       const path: string = await task;

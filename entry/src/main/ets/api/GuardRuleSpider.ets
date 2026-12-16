@@ -256,7 +256,12 @@ export class GuardRuleSpider extends Spider {
       const first = homeCache.keys().next().value as string | undefined;
       if (first !== undefined) homeCache.delete(first);
     }
-    homeCache.set(ck, { at: Date.now(), json: json });
+    const now: number = Date.now();
+    for (const k of Array.from(homeCache.keys())) {
+      const v: HomeCache | undefined = homeCache.get(k);
+      if (v !== undefined && now - v.at > HOME_TTL_MS) homeCache.delete(k);
+    }
+    homeCache.set(ck, { at: now, json: json });
     return json;
   }
 
