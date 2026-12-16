@@ -702,8 +702,22 @@ static napi_value jvmAsyncStart(napi_env env, napi_callback_info info, int kind,
     napi_create_promise(env, &job->deferred, &promise);
     napi_value resName;
     napi_create_string_utf8(env, "jvmAsync", NAPI_AUTO_LENGTH, &resName);
-    napi_create_async_work(env, nullptr, resName, jvmAsyncExecute, jvmAsyncComplete, job, &job->work);
-    napi_queue_async_work(env, job->work);
+    if (napi_create_async_work(env, nullptr, resName, jvmAsyncExecute, jvmAsyncComplete,
+                               job, &job->work) != napi_ok || job->work == nullptr) {
+        napi_value msg;
+        napi_create_string_utf8(env, "create async work failed", NAPI_AUTO_LENGTH, &msg);
+        napi_reject_deferred(env, job->deferred, msg);
+        delete job;
+        return promise;
+    }
+    if (napi_queue_async_work(env, job->work) != napi_ok) {
+        napi_value msg;
+        napi_create_string_utf8(env, "queue async work failed", NAPI_AUTO_LENGTH, &msg);
+        napi_reject_deferred(env, job->deferred, msg);
+        napi_delete_async_work(env, job->work);
+        delete job;
+        return promise;
+    }
     return promise;
 }
 
