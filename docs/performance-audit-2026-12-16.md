@@ -236,3 +236,38 @@
 - 关于页：运行时诊断显示 版本0.1.0 / 源142（可用64）/ 解析9个 / 方向跟随系统 / 数据目录；JVM 诊断页 JRE 探测 `libs/arm64/jre modules OK, libjvm OK`。
 - 直播页：成功加载频道（线路 1/60），当前默认直播源 `epg.pw/test_channels.m3u` 播放时 AVPlayer 报 `HLS download m3u8 fail NET_ERR`（源不可达），显示「直播加载失败 / 重试」错误态，进程未崩溃。
 - 未覆盖：视频/VOD 实际播放页（本次未点进有播放线路的结果）、直播频道列表窗口滚动的观感验证（直播源不可用，频道列表未展开）。
+
+
+---
+
+## 第三轮推进（2026-12-16 下午，按建议优先级）
+
+### P1-4 图片剩余三项（commit `338d739`）
+- `NetworkImage` 解码改 `createPixelMap({desiredSize})`：先 `getImageInfo()` 按 `<=480x720` 等比降采样；`ImageSource.release()` 及时释放。
+- 缓存改 LRU（命中移到队尾）+ `PixelMap` 活跃引用计数 `activeRefs`/`pendingRelease`：被组件持有的图片淘汰时不立即 `release`，等最后引用释放再释放；组件 `aboutToDisappear`/换 URL 释放引用。
+- `Image(pixel)` 去掉 `.syncLoad(true)`（改 false）。
+- `HomePage` 去掉会被豆瓣推荐覆盖的源列表预加载，改为豆瓣最终列表首屏 20 张预加载。
+
+### P1-10 检测/搜索短超时（commit `ee7068b`）
+- `Spider` 增加 `requestTimeoutMs/requestRetries` 与 `protected req()`；`Spider/T2/T4/Xbpq/Js/GuardRule` 的 `httpGet` 统一走 `this.req()`。
+- `SourceViewModel.getHomeContent/getCategoryContent/searchContent` 支持可选 `(timeoutMs, retries)` 并在取到 spider 后设置；全源检测传 `10000ms/0 retry`；搜索流底层 `max(3000, timeoutMs-1000)ms/0 retry`。
+- 真机全源检测 142 源结果仍为成功 64 / 失败 78，与之前一致；搜索正常。
+
+### qjs / LocalProxy 剩余项（commit `029edbb`）
+- `LocalProxyServer`：`xmlAttr` 正则缓存；socket 大包改 `bytesToLatin1` 分块（避免 `String.fromCharCode(...bytes)` 栈溢出）；HLS 缓存改 LRU + TTL 清理（不再 `size>12` 整表 clear）；复用 `TextEncoder/TextDecoder`；`JvmSpider.destroy()` 调用 `unregisterProxyJar`。
+- `qjs_napi.cpp`：`jsonHeaders` 预分配 reserve；`fetchUrl` 非 chunked 原地 `erase` + `move`、chunked 直接写 `hr.body`；`doHttpFullJson` 预分配拼接；`JS_ParseJSON` 异常时清理挂起异常。
+
+### 额外发现并修复（commit `a7e2a69`）
+- 搜索流式聚合多线程并发进入 `cachedMethod` 时，`g_methodCache`（`std::map`）无锁读写；已加 `g_methodCacheMutex`，避免多 FFRT 线程并发搜索时的数据竞争。
+- 真机观察：部分 JVM 源（觅盘/酷乐/百酷/趣盘）脚本自身抛 `java.lang.StackOverflowError`，Hitrace/DFX 记录 SIGSEGV（HotSpot 信号式检测）但主进程存活、搜索继续返回；非本次改动新增，属源脚本自身递归问题。
+
+### 后续小项（commit `3716564` / `e422f4c` / `24ef1cf`）
+- `ParseDiagnostic` 诊断记录攒 200 条再截断，避免每次 push 都 `splice` 前移 2000 项。
+- `jvm_napi.cpp` JVM 日志钩子复用常驻 `FILE*` + 每行 `fflush`，不再逐行 `fopen/fclose`；路径切换统一关旧句柄。
+- `ApiConfig` 空源探测 4 个 AppStorage 进度字段按 150ms 节流合并，探测结束立即 flush。
+
+### 真机验证（安装各阶段 HAP）
+- `338d739`：首页/推荐海报全部正常加载，切「电影」再切回推荐无裂图/空白/崩溃。
+- `ee7068b`：搜索「以他人之名」正常并流式返回；全源检测 142 源完整跑完（64 成功/78 失败）。
+- `029edbb`/`a7e2a69`：搜索聚合正常，进程存活；JVM 源 StackOverflow 属源脚本自身。
+- 批 3（日志/诊断/进度节流）：冷启动首页正常（JVM 启动竞态后自动重载 `loadHomeContent result sortList=4 videoList=24`），进程存活。
