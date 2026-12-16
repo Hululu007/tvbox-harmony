@@ -22,6 +22,7 @@ export interface ParseRecord {
 
 const records: ParseRecord[] = [];
 const MAX_RECORDS: number = 2000;
+const TRIM_SLACK: number = 200;
 /** 每源最近一次记录：历史数组被截断后仍能给出该源结果，避免显示「未检测」 */
 const latestBySource: Map<string, ParseRecord> = new Map();
 
@@ -88,7 +89,8 @@ export function recordOk(sourceKey: string, method: string, startMs: number): vo
 function push(r: ParseRecord): void {
   records.push(r);
   latestBySource.set(r.sourceKey, r);
-  if (records.length > MAX_RECORDS) {
+  // 攒够一批再截断，避免每 push 一条就 splice 一次(整体前移 2000 项)
+  if (records.length >= MAX_RECORDS + TRIM_SLACK) {
     records.splice(0, records.length - MAX_RECORDS);
   }
 }
