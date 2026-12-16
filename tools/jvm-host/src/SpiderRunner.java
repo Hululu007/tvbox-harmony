@@ -501,6 +501,27 @@ public class SpiderRunner {
                 im.invoke(null, ctx);
             } catch (Throwable ignore) {}
         }
+        // Amns 的 Init.getSpider 依赖内部 DexClassLoader：正常由 Init.init() 从网络下载
+        // woshinidie.jar 再加载 aowunnn.amns。这里直接把 HAP 里随包带的 .amns 喂给
+        // NativeAmns.getLoader，省掉网络下载并避免 filesDir 的 dlopen namespace 问题。
+        try {
+            Class<?> nat = Class.forName("com.github.catvod.spider.NativeAmns", true, loader);
+            java.lang.reflect.Method glm = nat.getMethod("getLoader", Object.class, java.io.InputStream.class);
+            String dir = java.lang.System.getProperty("tvbox.nativeLibDir", "");
+            java.io.File amns = new java.io.File(dir, "aowunnn.amns");
+            if (amns.isFile()) {
+                java.io.InputStream in = new java.io.FileInputStream(amns);
+                try {
+                    Object dex = glm.invoke(null, ctx, in);
+                    for (java.lang.reflect.Field f : initCls.getDeclaredFields()) {
+                        if (!ClassLoader.class.isAssignableFrom(f.getType())) continue;
+                        f.setAccessible(true);
+                        if (java.lang.reflect.Modifier.isStatic(f.getModifiers())) f.set(null, dex);
+                        else if (singleton != null) f.set(singleton, dex);
+                    }
+                } finally { in.close(); }
+            }
+        } catch (Throwable ignore) {}
         if (System.getenv("YSC_DEBUG") != null) {
             Object cv = null;
             try { cv = initCls.getMethod("context").invoke(null); } catch (Throwable ignore) {}
