@@ -308,10 +308,9 @@ struct SearchPage {
     .animation({ duration: 180, curve: Curve.EaseOut })
     .clickEffect({ level: ClickEffectLevel.LIGHT })
     .onClick(() => {
-      this.getUIContext()?.animateTo({ duration: 180, curve: Curve.EaseOut }, () => {
-        this.selectedSourceKey = key;
-        this.refreshFiltered(); // 必须立即更新 @State，否则 Grid 不重绘
-      });
+      // 切源筛选是直接替换数据集，不把整个 Grid 包进 animateTo
+      this.selectedSourceKey = key;
+      this.refreshFiltered(); // 必须立即更新 @State，否则 Grid 不重绘
     })
   }
 
