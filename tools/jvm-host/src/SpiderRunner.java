@@ -13,6 +13,11 @@ import java.util.List;
  * 这些 spider 能不能脱离 Android 运行时、在纯 JVM 里被加载并产出数据。
  */
 public class SpiderRunner {
+    static {
+        // 注册 Android PKCS7Padding 别名 provider（否则部分 spider AES/ECB/PKCS7Padding 直接 NoSuchAlgorithmException）
+        try { com.tvboxhost.AndroidCrypto.install(); } catch (Throwable ignore) {}
+    }
+
 
     /**
      * JNI 入口：在鸿蒙内嵌 JVM 里被 libjvm_napi.so 调用。
@@ -55,6 +60,8 @@ public class SpiderRunner {
         synchronized (JAR_LOADERS) {
             existing = JAR_LOADERS.get(jarPath);
             if (existing != null) return existing;
+            // 修正 dex2jar 把 Pan.init 的 super 调用错编成自递归的问题
+            com.tvboxhost.ClassFilePatcher.patchPanInit(jarPath);
             java.net.URL url = new java.io.File(jarPath).toURI().toURL();
             ClassLoader loader = new ChildFirstLoader(new java.net.URL[]{url}, ClassLoader.getSystemClassLoader());
             JAR_LOADERS.put(jarPath, loader);
@@ -375,7 +382,18 @@ public class SpiderRunner {
             StringBuilder sb = new StringBuilder("[SpiderRunner] fail: " + u + "\n");
             for (StackTraceElement e : u.getStackTrace()) sb.append("  at ").append(e).append('\n');
             System.out.println(sb);
-            return "{\"ok\":false,\"error\":" + quote(String.valueOf(u)) + "}";
+            String em = String.valueOf(u);
+            if (u instanceof StackOverflowError) {
+                // 真机 stdout 捕获不到时，把栈顶几帧带进错误信息，便于定位递归点
+                StackTraceElement[] st = u.getStackTrace();
+                StringBuilder loc = new StringBuilder();
+                for (int i = 0; i < st.length && i < 5; i++) {
+                    loc.append(i == 0 ? " @" : " <- ").append(st[i].toString());
+                }
+                em = em + loc;
+                if (em.length() > 280) em = em.substring(0, 280);
+            }
+            return "{\"ok\":false,\"error\":" + quote(em) + "}";
         }
     }
 
