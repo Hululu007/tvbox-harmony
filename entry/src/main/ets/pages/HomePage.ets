@@ -717,9 +717,10 @@ struct HomePage {
   }
 
     onCategoryClick(index: number) {
+    const wasRecommend: boolean = this.isRecommendTab;
     this.isRecommendTab = false;
-    // 点击当前分类且带筛选项时，切换筛选面板显示
-    if (index === this.currentTidIndex) {
+    // 已经在当前分类页时（不是从推荐页进来），点击当前分类且带筛选项时切换筛选面板
+    if (!wasRecommend && index === this.currentTidIndex) {
       const cur = this.sortList[index];
       if (cur && cur.filters && cur.filters.length > 0) {
         this.animateFilter(!this.showFilter);
@@ -765,8 +766,7 @@ struct HomePage {
 
   /** 底部「主页」：回到默认推荐页并滚到顶部 */
   goHomeTab(): void {
-    if (this.currentTidIndex !== 0) { this.onCategoryClick(0); }
-    this.isRecommendTab = true;
+    if (!this.isRecommendTab) { this.onRecommendTab(); }
     try {
       this.scroller.scrollTo({ xOffset: 0, yOffset: 0, animation: { duration: 200, curve: Curve.FastOutSlowIn } });
     } catch (e) {}
