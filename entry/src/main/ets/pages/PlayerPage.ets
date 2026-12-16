@@ -30,6 +30,7 @@ import { AVCastPickerState } from '@ohos.multimedia.avCastPickerParam';
 import { CastSessionHelper } from '../utils/CastSessionHelper';
 import { PlaybackManager } from '../utils/PlaybackManager';
 import { SeriesDataSource } from '../components/SeriesDataSource';
+import { appendCrashLog } from '../utils/CrashLog';
 
 interface PlayerParams {
   vodId: string;
@@ -1631,6 +1632,7 @@ struct PlayerPage {
       || emStr.indexOf('demuxer or parser failed') >= 0;
     if (terminal) {
       console.error('[Player] terminal error, no retry: ' + emStr);
+      appendCrashLog('play', this.sourceKey + ' ' + this.flag + ' ' + emStr);
       this.hasError = true;
       this.errorMsg = '该格式不支持（请切换线路或清晰度）';
       this.errorRetryCount = 0;

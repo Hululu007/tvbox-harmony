@@ -480,7 +480,6 @@ export class ApiConfig {
     const allHosts: string[] = [];
     const allAds: Object[] = [];
     const siteKeys: Set<string> = new Set<string>();
-    const siteNames: Set<string> = new Set<string>();
     const seenLives: Set<string> = new Set<string>();
     const seenParses: Set<string> = new Set<string>();
     const seenFlags: Set<string> = new Set<string>();
@@ -510,11 +509,14 @@ export class ApiConfig {
         for (const site of sites) {
           const s = site as Record<string, Object>;
           const key = safeJsonString(s, 'key', '').trim();
-          if (key.length === 0 || siteKeys.has(key)) continue;
+          if (key.length === 0) continue;
           const name = safeJsonString(s, 'name', '').trim();
-          if (name.length > 0 && siteNames.has(name)) continue;
-          siteKeys.add(key);
-          if (name.length > 0) siteNames.add(name);
+          // 重复 key 不再丢源：按 TVBox 约定自动改名 key#2 / key#3
+          let uniqKey: string = key;
+          let seq: number = 2;
+          while (siteKeys.has(uniqKey)) { uniqKey = key + '#' + seq; seq++; }
+          siteKeys.add(uniqKey);
+          if (uniqKey !== key) s['key'] = uniqKey;
           const ownJar: string = safeJsonString(s, 'jar', '').trim();
           if (ownJar.length === 0 && cfgSpider.length > 0) {
             s['jar'] = cfgSpider;

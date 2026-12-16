@@ -29,6 +29,7 @@ import { pasteboard } from '@kit.BasicServicesKit';
 import { ParseRecord, getSourceRecords, summarize, kindLabel, clearRecords, recordFail, decideHiddenKeys } from '../api/ParseDiagnostic';
 import { SourceStage } from '../api/SourceStage';
 import { LanConfigServer, getLanIp } from '../utils/LanConfigServer';
+import { appendCrashLog } from '../utils/CrashLog';
 interface SiteBreakerState {
   timeouts: number;
   openUntil: number;
@@ -1758,6 +1759,7 @@ struct SettingsPage {
       this.statusBusy = false;
       this.statusStage = '检测异常，已跳过';
       hilog.error(0x0001, 'YSC', 'scanAllSources fatal: %{public}s', String(e));
+      appendCrashLog('scan', String(e));
       try { promptAction.showToast({ message: '检测出现异常，已跳过' } as ToastOptions); } catch (_e) {}
     }
   }
