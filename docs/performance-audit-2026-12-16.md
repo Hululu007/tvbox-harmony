@@ -271,3 +271,12 @@
 - `ee7068b`：搜索「以他人之名」正常并流式返回；全源检测 142 源完整跑完（64 成功/78 失败）。
 - `029edbb`/`a7e2a69`：搜索聚合正常，进程存活；JVM 源 StackOverflow 属源脚本自身。
 - 批 3（日志/诊断/进度节流）：冷启动首页正常（JVM 启动竞态后自动重载 `loadHomeContent result sortList=4 videoList=24`），进程存活。
+
+
+## 第四轮继续修复（2026-12-16 下午）
+
+- `03c7e9d` fix(P2): 详情页首次进入去掉 `aboutToAppear.loadWatched()` 重复读取，统一由 `onPageShow` 加载已看进度。
+- `6122f63` fix(P2): 搜索开始时清空结果/loading 状态直接赋值，不再包在 `animateTo` 里驱动整个 Grid 动画。
+- `c2de9a9` fix(P1): JVM async worker 改用 `getJniEnv()` 线程局部缓存（首次 Attach，线程退出由 `JniEnvHolder` 析构 Detach），不再每个 `napi_create_async_work` 任务 Attach/Detach。
+
+**真机验证（20261216-135708-batch4.hap，SHA256 28f22276…）**：冷启动首页正常，豆瓣条目 → 搜索页流式返回 7 条（咕噜2/虎斑2/木偶1/花卷1/爱看1…）；点击结果进入详情页正常显示片名/来源/立即播放/该源暂无播放线路/跨源搜索可播版本；进程存活。JVM 相关搜索正常（仍有部分 JS 源 `dual is not defined` 属源脚本自身）。
