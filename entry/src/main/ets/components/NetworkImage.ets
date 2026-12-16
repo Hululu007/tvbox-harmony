@@ -316,7 +316,9 @@ async function fetchPixelMap(raw: string, url: string): Promise<image.PixelMap |
  */
 export function preloadImages(urls: string[]): void {
   let preloaded: number = 0;
-  for (const raw of urls) {
+  // 只预取首屏附近的封面：整批预解码会把内存顶高并让 FIFO 缓存反复释放可见图片
+  const visibleUrls: string[] = urls.slice(0, 20);
+  for (const raw of visibleUrls) {
     if (!raw || raw.length === 0) continue;
     const url = getRealUrl(raw);
     if (!url.startsWith('http')) continue;
@@ -326,5 +328,5 @@ export function preloadImages(urls: string[]): void {
     preloaded++;
     promise.finally((): void => { inflight.delete(raw); });
   }
-  hilog.info(DOMAIN_IMG, TAG_IMG, 'preloadImages: %{public}d new / %{public}d total', preloaded, urls.length);
+  hilog.info(DOMAIN_IMG, TAG_IMG, 'preloadImages: %{public}d new / %{public}d total', preloaded, visibleUrls.length);
 }
