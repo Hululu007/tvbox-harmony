@@ -57,10 +57,14 @@ var base64Encode = function(s) { return NativeBridge.base64Encode(s); };
 var base64Decode = function(s) { return NativeBridge.base64Decode(s); };
 // TVBox JS0 源约定：req(url, options) 同步返回 {content, headers, code}；request/fetch 为别名
 var req = function(url, obj) {
-  var raw = __napiHttp(String(url), JSON.stringify(obj || {}));
+  // 必须用 __napiHttpFull：__napiHttp 只返回响应体，会把业务 JSON 当成包装对象解析后 content 丢失
+  var raw = __napiHttpFull(String(url), JSON.stringify(obj || {}));
   try {
     var r = JSON.parse(raw);
-    return { content: r.content || '', headers: r.headers || {}, code: r.code || 0 };
+    if (r && (r.content !== undefined || r.code !== undefined)) {
+      return { content: r.content || '', headers: r.headers || {}, code: r.code || 0 };
+    }
+    return { content: raw || '', headers: {}, code: 200 };
   } catch (e) {
     return { content: raw || '', headers: {}, code: 200 };
   }
