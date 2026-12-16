@@ -12,6 +12,13 @@ public final class System {
     public static void load(String path) {
         String original = path;
         String dir = java.lang.System.getProperty("tvbox.nativeLibDir", "<unset>");
+        // native 侧算出的目录可能不是 ArkTS 的 nativeLibraryDir，优先读 JvmBoot 写出的真实路径
+        try {
+            String real = new java.io.File(java.lang.System.getProperty("user.home", ""), "native_lib_dir.txt") .getAbsolutePath();
+            byte[] b = java.nio.file.Files.readAllBytes(java.nio.file.Paths.get(real));
+            String fromFile = new String(b, java.nio.charset.StandardCharsets.UTF_8).trim();
+            if (fromFile.length() > 0) dir = fromFile;
+        } catch (Throwable ignore) {}
         try {
             if (dir.length() > 0 && !dir.equals("<unset>") && path != null && path.indexOf(".aowu") >= 0) {
                 File candidate = new File(dir, "libawdm-v8.so");
