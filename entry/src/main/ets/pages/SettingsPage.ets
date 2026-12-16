@@ -1,6 +1,7 @@
 /**
  * 设置页 * 单列可滚动设置项列表，每行：左侧标签 + 右侧 ">" 箭头，点击弹出对话框或切换设置 */
 import { router, promptAction } from '@kit.ArkUI';
+import { ObjectDataSource } from '../components/ListDataSource';
 import { getApiConfig } from '../api/ApiConfig';
 import { regenerateAllGuardRules } from '../api/GuardAutoRule';
 import {
@@ -99,6 +100,7 @@ struct SettingsPage {
   @State isCspSource: boolean = false;
   @State showStatusDialog: boolean = false;
   @State statusItems: SourceStatusItem[] = [];
+  private statusDS: ObjectDataSource = new ObjectDataSource();
   @State statusBusy: boolean = false;
   @State statusOnlyFail: boolean = false;
   @State statusOnlySuccess: boolean = false;
@@ -1353,6 +1355,7 @@ struct SettingsPage {
       });
     }
     this.statusItems = items;
+    this.statusDS.setData(items);
   }
 
   private openStatus(): void {
@@ -1389,6 +1392,7 @@ struct SettingsPage {
         const trimmed: SourceStatusItem[] = this.statusItems.slice();
         trimmed.splice(oldIdx, 1);
         this.statusItems = trimmed;
+        this.statusDS.setData(trimmed);
       }
       return;
     }
@@ -1421,6 +1425,7 @@ struct SettingsPage {
       next.push(item);
     }
     this.statusItems = next;
+    this.statusDS.setData(next);
   }
 
   /** 检测中实时阶段回调：只改该行的 stage 字段，不重建整个列表 */
@@ -1435,6 +1440,7 @@ struct SettingsPage {
       kind: old.kind, message: old.message, costMs: old.costMs, stage: stage
     };
     this.statusItems = next;
+    this.statusDS.setData(next);
   }
 
   /** 并发扫描：8 个 worker 共享游标，每完成一个立即刷新该行 */
@@ -2001,30 +2007,30 @@ struct SettingsPage {
 
         Scroll() {
           Column({ space: 5 }) {
-            ForEach(this.statusItems, (item: SourceStatusItem) => {
+            LazyForEach(this.statusDS, (obj: Object) => {
               Column({ space: 3 }) {
                 Row({ space: 8 }) {
-                  Text(item.name)
+                  Text((obj as SourceStatusItem).name)
                     .fontSize(DS.smallFont(this.bp))
                     .fontColor(Palette.textPrimary(this.isDark))
                     .layoutWeight(1)
                     .maxLines(1)
                     .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  Text('[' + item.api + ']')
+                  Text('[' + (obj as SourceStatusItem).api + ']')
                     .fontSize(11)
                     .fontColor(Palette.textTertiary(this.isDark))
-                  Text(item.stage.length > 0 ? item.stage : item.status)
+                  Text((obj as SourceStatusItem).stage.length > 0 ? (obj as SourceStatusItem).stage : (obj as SourceStatusItem).status)
                     .fontSize(DS.smallFont(this.bp))
-                    .fontColor(item.stage.length > 0 ? Palette.accent()
-                      : item.status === '成功' ? $r('app.color.success')
-                      : item.status === '失败' ? $r('app.color.warning') : Palette.textTertiary(this.isDark))
-                  Text(item.costMs > 0 ? item.costMs + 'ms' : '')
+                    .fontColor((obj as SourceStatusItem).stage.length > 0 ? Palette.accent()
+                      : (obj as SourceStatusItem).status === '成功' ? $r('app.color.success')
+                      : (obj as SourceStatusItem).status === '失败' ? $r('app.color.warning') : Palette.textTertiary(this.isDark))
+                  Text((obj as SourceStatusItem).costMs > 0 ? (obj as SourceStatusItem).costMs + 'ms' : '')
                     .fontSize(11)
                     .fontColor(Palette.textTertiary(this.isDark))
                 }
                 .width('100%')
-                if (item.message.length > 0) {
-                  Text(item.kind + ': ' + item.message)
+                if ((obj as SourceStatusItem).message.length > 0) {
+                  Text((obj as SourceStatusItem).kind + ': ' + (obj as SourceStatusItem).message)
                     .fontSize(11)
                     .fontColor(Palette.textSecondary(this.isDark))
                     .width('100%')
@@ -2038,10 +2044,12 @@ struct SettingsPage {
               .backgroundColor(Palette.surface(this.isDark))
               .onClick((): void => {
                 this.showStatusDialog = false;
-                this.openDiag(item.key);
+                this.openDiag((obj as SourceStatusItem).key);
               })
-            }, (item: SourceStatusItem): string =>
-              item.key + '|' + item.status + '|' + item.costMs + '|' + item.stage + '|' + item.message.substring(0, 12))
+            }, (obj: Object): string => {
+              const item: SourceStatusItem = obj as SourceStatusItem;
+              return item.key;
+            })
           }
           .width('100%')
         }
