@@ -70,15 +70,23 @@ static JNIEnv *getJniEnv() {
 
 // 缓存 SpiderRunner 的静态方法 ID：JNI FindClass/GetStaticMethodID 每次调用都要查类表
 static std::map<std::string, jmethodID> g_methodCache;
+// 搜索/详情聚合会从多个 FFRT worker 线程并发进入，std::map 必须加锁。
+static std::mutex g_methodCacheMutex;
 static jmethodID cachedMethod(const char *name, const char *sig) {
     if (g_runnerClass == nullptr) return nullptr;
     const std::string key = std::string(name) + "\u0000" + sig;
-    auto it = g_methodCache.find(key);
-    if (it != g_methodCache.end()) return it->second;
+    {
+        std::lock_guard<std::mutex> lk(g_methodCacheMutex);
+        auto it = g_methodCache.find(key);
+        if (it != g_methodCache.end()) return it->second;
+    }
     JNIEnv *env = getJniEnv();
     if (env == nullptr) return nullptr;
     jmethodID mid = env->GetStaticMethodID(g_runnerClass, name, sig);
-    if (mid != nullptr) g_methodCache[key] = mid;
+    if (mid != nullptr) {
+        std::lock_guard<std::mutex> lk(g_methodCacheMutex);
+        g_methodCache[key] = mid;
+    }
     return mid;
 }
 
