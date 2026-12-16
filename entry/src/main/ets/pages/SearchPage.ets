@@ -264,6 +264,7 @@ struct SearchPage {
       const key: string = this.selectedSourceKey;
       this.filteredList = this.searchResults.filter((v: VodItem): boolean => v.sourceKey === key);
     }
+
   }
 
   totalHits(): number { return this.searchResults.length; }

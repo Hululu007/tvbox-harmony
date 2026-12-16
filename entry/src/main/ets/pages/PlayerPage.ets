@@ -8,6 +8,7 @@ import { router } from '@kit.ArkUI';
 import { promptAction } from '@kit.ArkUI';
 import { window } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
+import { OrientationManager } from '../utils/OrientationManager';
 import { getTopSafeAreaVp, getTopSafeAreaSync, getBottomSafeAreaVp, Breakpoint, BP_SM, BP_MD, BP_LG, getBreakpoint, isLandscape } from '../utils/ScreenAdapter';
 import { DS, Motion } from '../utils/DesignSystem';
 import { display } from '@kit.ArkUI';
@@ -183,7 +184,7 @@ struct PlayerPage {
     this.updateSysTime();
     this.startNetSpeedTimer();
     this.initSafeArea();
-    this.forceLandscape();
+    this.applyPlayOrientation();
     this.hideSystemBars();
     this.keepScreenOn(true);
     this.bp = getBreakpoint();
@@ -234,16 +235,17 @@ struct PlayerPage {
     }
   }
 
-  // 播放页进入全屏沉浸：隐藏状态栏，避让区归零，顶栏贴屏幕顶部
-  private async forceLandscape(): Promise<void> {
+  // 播放页不再强制横屏：按用户在「横竖屏设置」里的选择应用，默认「跟随系统」随屏幕旋转变化
+  private async applyPlayOrientation(): Promise<void> {
     try {
       const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
       const win = await window.getLastWindow(ctx);
-      await win.setPreferredOrientation(window.Orientation.USER_ROTATION_LANDSCAPE);
-      this.manualLandscape = true;
+      const mode = OrientationManager.getSavedMode();
+      await win.setPreferredOrientation(OrientationManager.modeToOrientation(mode));
+      this.manualLandscape = (mode === 'landscape');
       this.topSafe = 0;
     } catch (e) {
-      hilog.error(0x0001, 'YSC', 'forceLandscape failed: %{public}s', JSON.stringify(e));
+      hilog.error(0x0001, 'YSC', 'applyPlayOrientation failed: %{public}s', JSON.stringify(e));
     }
   }
 
@@ -1493,7 +1495,8 @@ struct PlayerPage {
     try {
       const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
       const win = await window.getLastWindow(ctx);
-      await win.setPreferredOrientation(window.Orientation.AUTO_ROTATION_RESTRICTED);
+      const mode = OrientationManager.getSavedMode();
+      await win.setPreferredOrientation(OrientationManager.modeToOrientation(mode));
     } catch (_e) {}
   }
 

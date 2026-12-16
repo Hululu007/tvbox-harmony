@@ -12,6 +12,7 @@ import { httpGet, formatError } from '../utils/HttpUtil';
 import { PreferencesUtil } from '../utils/PreferencesUtil';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { common } from '@kit.AbilityKit';
+import { OrientationManager } from '../utils/OrientationManager';
 import { getTopSafeAreaVp, getTopSafeAreaSync, getBottomSafeAreaVp } from '../utils/ScreenAdapter';
 import { Palette } from '../utils/ThemeManager';
 import { statistics } from '@kit.NetworkKit';
@@ -138,7 +139,7 @@ struct LivePlayPage {
 
 
   aboutToAppear() {
-    this.forceLandscape();
+    this.applyPlayOrientation();
     this.loadTimeoutPref();
     this.loadLiveHistory();
     this.initAVPlayer();
@@ -187,16 +188,17 @@ struct LivePlayPage {
     promptAction.showToast({ message: '正在加载新直播源...', duration: 1500 });
   }
 
-  private async forceLandscape(): Promise<void> {
+  private async applyPlayOrientation(): Promise<void> {
     try {
       const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
       const win = await window.getLastWindow(ctx);
-      await win.setPreferredOrientation(window.Orientation.USER_ROTATION_LANDSCAPE);
-      this.manualLandscape = true;
+      const mode = OrientationManager.getSavedMode();
+      await win.setPreferredOrientation(OrientationManager.modeToOrientation(mode));
+      this.manualLandscape = (mode === 'landscape');
       // 横屏后状态栏应被系统隐藏，刷新 topSafe 为 0，避免顶栏残留竖屏留白
       this.topSafe = 0;
     } catch (e) {
-      hilog.error(0x0001, 'YSC', 'forceLandscape failed: %{public}s', JSON.stringify(e));
+      hilog.error(0x0001, 'YSC', 'applyPlayOrientation failed: %{public}s', JSON.stringify(e));
     }
   }
 
@@ -1194,7 +1196,8 @@ struct LivePlayPage {
       const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
       const win = await window.getLastWindow(ctx);
       if (this.manualLandscape) {
-        await win.setPreferredOrientation(window.Orientation.AUTO_ROTATION_RESTRICTED);
+        const mode = OrientationManager.getSavedMode();
+        await win.setPreferredOrientation(OrientationManager.modeToOrientation(mode));
         this.manualLandscape = false;
       } else {
         await win.setPreferredOrientation(window.Orientation.USER_ROTATION_LANDSCAPE);
@@ -1210,7 +1213,8 @@ struct LivePlayPage {
     try {
       const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
       const win = await window.getLastWindow(ctx);
-      await win.setPreferredOrientation(window.Orientation.AUTO_ROTATION_RESTRICTED);
+      const mode = OrientationManager.getSavedMode();
+      await win.setPreferredOrientation(OrientationManager.modeToOrientation(mode));
     } catch (_e) {}
   }
 
