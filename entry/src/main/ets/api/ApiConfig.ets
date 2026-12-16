@@ -14,7 +14,7 @@ import { findResult, isJson } from '../util/AESUtil';
 import { safeJsonString, safeJsonInt, safeJsonStringList, safeJsonObject, safeJsonArray, trimJsonObject, fixContentPath } from '../util/DefaultConfig';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { Spider } from './Spider';
-import { JsSpider } from './JsSpider';
+import { JsSpider, clearEngineCache } from './JsSpider';
 import { T4Spider } from './T4Spider';
 import { T2Spider } from './T2Spider';
 import { CspSpider } from './CspSpider';
@@ -727,6 +727,8 @@ export class ApiConfig {
     // clearGuardSpiders 清 resolvedBase/homeCache 两个模块级 Map（destroy 管不到），
     // 不清则换配置后规则解析仍指向旧域名。
     clearGuardSpiders();
+    clearEngineCache();      // drpy 引擎源码缓存（单份可达 1MB）
+    GuardDexEngine.clearCache(); // 实验路径的 dex VM 缓存（每 jar 数 MB）
     // 先 destroy 所有 JS/QuickJS 上下文再清 Map，换配置时释放旧 VM，避免内存泄漏
     this.spiders.forEach((sp: Spider): void => { try { sp.destroy(); } catch (_e) {} });
     this.jsSpiders.forEach((sp: Spider): void => { try { sp.destroy(); } catch (_e) {} });
