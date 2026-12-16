@@ -304,3 +304,12 @@
 - `88b3496` fix(P1/P2): dexvm 新增异步 NAPI `loadDexAsync`/`callAsync`（worker 线程），`DexVmEngine` 新增 `loadAsync`/`callAsync`，`CspSpider` 的 classes.dex 加载/init/dexCall 全部改异步；dexvm_napi 所有原生访问加 `g_dexMutex` 串行化，规避 Rust 全局 CTXS 并发风险。
 
 **真机验证（20261216-162605-batch7.hap，SHA256 64ea15d9…）**：安装启动、搜索「泥面人」流式返回 4 条，进程存活。dexvm 路径本身当前配置下未触发加载（属条件分支），本次为编译链接+启动验证。日志中部分 JVM 源的 NullPointerException/StackOverflowError 由 HotSpot 信号处理捕获（DFX 仍记 faultlog），应用不退出，属源脚本自身问题。
+
+
+## 第八轮收尾（2026-12-16 傍晚）
+
+- `cf75f18` fix(P1): QuickJS 原生 HTTP 增加 DNS 短缓存（60s、只缓存公网地址），连接全部失败时失效缓存；仍保留 `Connection: close`（未做 mbedtls 连接池，避免长连接响应体解析风险）。
+- `a0e89d5` fix(P2): 首页订阅源下拉菜单缓存 `getSources()` 结果（`sourceMenuList`），页面出现/配置恢复后刷新；`ForEach` key 改稳定 `bean.key`。
+- `feda669` fix(P1): 详情剧集 Grid 限制视口高度（手机 300vp / 其他 420vp）+ 内部滚动，使 `LazyForEach` 真正只挂载可见集，不再随集数无限增高。
+
+**真机验证（20261216-163026-batch8.hap，SHA256 e13f2a07…）**：启动首页正常；点源切换胶囊弹出源菜单（列表正常渲染）；点卡片进入详情页正常显示海报/信息/线路标签/剧集 Grid，进程存活无崩溃。
