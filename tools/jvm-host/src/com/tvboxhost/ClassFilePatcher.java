@@ -181,6 +181,10 @@ public final class ClassFilePatcher {
                 Enumeration<? extends ZipEntry> en = zf.entries();
                 while (en.hasMoreElements()) {
                     ZipEntry ze = en.nextElement();
+                    // 用 jar 内版本覆盖系统 classpath 的 com.tvbox.System：
+                    // JNI_OnLoad 的 FindClass 用加载 System.load 调用者的 classloader，
+                    // 必须是加载 NativeAmns 的 child-first loader，否则找不到 NativeAmns。
+                    if ("com/tvbox/System.class".equals(ze.getName())) continue;
                     ZipEntry ne = new ZipEntry(ze.getName());
                     if (ze.getTime() >= 0) ne.setTime(ze.getTime());
                     out.putNextEntry(ne);
@@ -190,6 +194,14 @@ public final class ClassFilePatcher {
                         try { copy(in, out); } finally { in.close(); }
                     }
                     out.closeEntry();
+                }
+                InputStream shim = ClassLoader.getSystemResourceAsStream("com/tvbox/System.class");
+                if (shim != null) {
+                    try {
+                        out.putNextEntry(new ZipEntry("com/tvbox/System.class"));
+                        copy(shim, out);
+                        out.closeEntry();
+                    } finally { shim.close(); }
                 }
             } finally { out.close(); }
             zf.close(); zf = null;
