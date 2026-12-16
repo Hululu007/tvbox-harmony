@@ -1,4 +1,3 @@
-// 修改（2026-12-06）：getSpider 增加 type 2 (T2Spider) 与 csp_ jar 容器 (CspSpider) 分发。
 /**
  * API 配置管理
  * 加?解?管理视频源、解析规则、直播配置、代理规
@@ -26,6 +25,11 @@ import { regenerateAllGuardRules, loadPersistedRules, hasRuntimeRuleFor, AutoBat
 import { loadUserRules, GuardRuleStoreResult } from './GuardRuleStore';
 import { getInjectedContext } from '../utils/PreferencesUtil';
 import { common } from '@kit.AbilityKit';
+
+interface WarehouseLine {
+  name: string;
+  url: string;
+}
 
 const PREF_KEY_CONFIG_URL = 'config_url';
 const PREF_KEY_CURRENT_SOURCE = 'current_source_key';
@@ -378,6 +382,45 @@ export class ApiConfig {
       return JSON.parse(s.substring(start, end + 1)) as Record<string, Object>;
     } catch (_e) {
       return null;
+    }
+  }
+
+  /**
+   * 解析多仓配置（`urls` 线路列表），返回线路 name/url。
+   * 普通配置返回空数组。用于加载前让用户选线路，避免把全部线路合并检测。
+   */
+  async getWarehouseLines(rawUrl: string): Promise<Object[]> {
+    if (rawUrl.length === 0) return [];
+    try {
+      let jsonStr: string = '';
+      if (rawUrl.trim().startsWith('{') || rawUrl.trim().startsWith('[')) {
+        jsonStr = rawUrl;
+      } else {
+        const resolvedUrl: string = this.configUrl(rawUrl);
+        const resp: string = await httpGet(resolvedUrl);
+        jsonStr = fixContentPath(resolvedUrl, await findResult(resp, this.tempKey));
+      }
+      const obj: Record<string, Object> | null = this.parseConfigObjLoose(jsonStr);
+      if (obj === null || obj['sites'] !== undefined || obj['urls'] === undefined) return [];
+      const arr: Object[] = obj['urls'] as Object[];
+      if (!arr || arr.length === 0) return [];
+      const out: WarehouseLine[] = [];
+      const seen: Set<string> = new Set<string>();
+      for (const item of arr) {
+        const rec: Record<string, Object> = item as Record<string, Object>;
+        const u: string = rec !== null && rec['url'] !== undefined ? String(rec['url']) : String(item);
+        const name: string = rec !== null && rec['name'] !== undefined ? String(rec['name']) :
+          (rec !== null && rec['title'] !== undefined ? String(rec['title']) : '');
+        const trimmed: string = u.trim();
+        if (trimmed.length === 0 || seen.has(trimmed)) continue;
+        seen.add(trimmed);
+        const line: WarehouseLine = { name: name, url: trimmed };
+        out.push(line);
+      }
+      return out as Object[];
+    } catch (err) {
+      hilog.warn(0x0001, 'YSC', 'getWarehouseLines failed: %{public}s', formatError(err));
+      return [];
     }
   }
 

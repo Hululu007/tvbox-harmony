@@ -175,6 +175,8 @@ struct SettingsPage {
   @State showLanQr: boolean = false;
   private lanServer: LanConfigServer | null = null;
   @State showHistoryDialog: boolean = false;
+  @State showWarehouseDialog: boolean = false;
+  @State warehouseLines: Object[] = [];
   @State showSourceDialog: boolean = false;
   @State showLiveDialog: boolean = false;
   @State showParseDialog: boolean = false;
@@ -652,6 +654,7 @@ struct SettingsPage {
     closeOtherPopups(keep: string = ''): void {
     if (keep !== 'configUrl' && this.showConfigUrlDialog) this.showConfigUrlDialog = false;
     if (keep !== 'history' && this.showHistoryDialog) this.showHistoryDialog = false;
+    if (keep !== 'warehouse' && this.showWarehouseDialog) this.showWarehouseDialog = false;
     if (keep !== 'source' && this.showSourceDialog) this.showSourceDialog = false;
     if (keep !== 'sourceFilter' && this.showSourceFilterDialog) this.showSourceFilterDialog = false;
     if (keep !== 'emptySource' && this.showEmptySourceDialog) this.showEmptySourceDialog = false;
@@ -696,6 +699,18 @@ struct SettingsPage {
     this.closeOtherPopups('history');
     this.inputHistoryUrls = this.historyList.join('\n');
     this.showHistoryDialog = true;
+  }
+
+  openWarehouseDialog(): void {
+    this.closeOtherPopups('warehouse');
+    this.showWarehouseDialog = true;
+  }
+
+  async selectWarehouseLine(lineUrl: string): Promise<void> {
+    this.showWarehouseDialog = false;
+    this.inputConfigUrl = lineUrl;
+    this.configUrl = lineUrl;
+    await this.loadConfig(lineUrl);
   }
 
   async selectHistoryUrl(url: string): Promise<void> {
@@ -929,6 +944,21 @@ struct SettingsPage {
     if (urls.length > 10) {
       promptAction.showToast({ message: '配置地址最多 10 条，当前 ' + urls.length + ' 条，请删除多余地址' } as ToastOptions);
       return;
+    }
+    // 多仓配置：先把所有线路列出来让用户选，选中后只解析那一条，不合并全部源。
+    if (urls.length === 1) {
+      const lines: Object[] = await getApiConfig().getWarehouseLines(urls[0]);
+      if (lines.length > 1) {
+        // 多仓的所有线路都进入「线路切换」，用户选中的那条才解析检测
+        for (const item of lines) {
+          const u: string = String((item as Record<string, Object>)['url'] || '').trim();
+          if (u.length > 0) await this.saveHistory(u);
+        }
+        this.warehouseLines = lines;
+        this.loadHint = '检测到多仓配置，请选择一条线路';
+        this.openWarehouseDialog();
+        return;
+      }
     }
     this.loading = true;
     this.lastLoadErr = '';
@@ -2934,6 +2964,69 @@ struct SettingsPage {
       }
 
       // ========== 配置历史对话框（可编辑 + 拖动排序 + 失效自动切换） ==========
+      if (this.showWarehouseDialog) {
+        Stack() {
+          this.DialogMask((): void => { this.showWarehouseDialog = false; })
+          Column() {
+            Text('选择线路')
+              .fontSize(18)
+              .fontColor(Palette.textPrimary(this.isDark))
+              .fontWeight(FontWeight.Bold)
+              .margin({ bottom: 6 })
+            Text('检测到多仓配置，请选择一条线路加载并检测')
+              .fontSize(12)
+              .fontColor(Palette.textSecondary(this.isDark))
+              .margin({ bottom: 12 })
+            Scroll() {
+              Column() {
+                ForEach(this.warehouseLines, (item: Object, index: number) => {
+                  Row() {
+                    Column() {
+                      Text(String((item as Record<string, Object>)['name'] || ('线路 ' + (index + 1))))
+                        .fontSize(14)
+                        .fontColor(Palette.textPrimary(this.isDark))
+                      Text(String((item as Record<string, Object>)['url'] || ''))
+                        .fontSize(11)
+                        .fontColor(Palette.textTertiary(this.isDark))
+                        .maxLines(1)
+                        .textOverflow({ overflow: TextOverflow.Ellipsis })
+                        .margin({ top: 2 })
+                    }
+                    .alignItems(HorizontalAlign.Start)
+                    .layoutWeight(1)
+                  }
+                  .width('100%')
+                  .padding({ left: 12, right: 12, top: 10, bottom: 10 })
+                  .margin({ bottom: 6 })
+                  .borderRadius(8)
+                  .backgroundColor($r('app.color.comp_background_chip'))
+                  .onClick(() => {
+                    this.selectWarehouseLine(String((item as Record<string, Object>)['url'] || ''));
+                  })
+                }, (item: Object, index: number): string => 'warehouse_' + index + '_' + String((item as Record<string, Object>)['url'] || ''))
+              }
+            }
+            .height(300)
+            Button('取消')
+              .fontSize(14)
+              .fontColor(Palette.textPrimary(this.isDark))
+              .backgroundColor($r('app.color.comp_background_chip'))
+              .borderRadius(8)
+              .width('100%')
+              .height(40)
+              .margin({ top: 12 })
+              .onClick(() => { this.showWarehouseDialog = false; })
+          }
+          .width('86%')
+          .constraintSize({ maxWidth: DS.dialogMaxWidth(this.bp) })
+          .padding({ left: 16, right: 16, top: 20, bottom: 16 })
+          .backgroundColor(Palette.surface(this.isDark))
+          .backgroundBlurStyle(BlurStyle.Regular, { colorMode: this.isDark ? ThemeColorMode.DARK : ThemeColorMode.LIGHT })
+          .borderRadius(20)
+        }
+        .width('100%')
+      }
+
       if (this.showHistoryDialog) {
         Stack() {
           this.DialogMask((): void => { this.showHistoryDialog = false; })
