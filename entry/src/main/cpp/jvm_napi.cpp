@@ -27,6 +27,7 @@
 #include <fstream>
 #include <jni.h>
 #include <string>
+#include <mutex>
 #include <vector>
 
 // JNI_CreateJavaVM 崩溃防护：native SIGSEGV 会直接闪退，用 sigsetjmp 兜住写错误。
@@ -81,8 +82,10 @@ napi_value napiRet(napi_env env, const std::string &s) {
 // 用钩子同步写进全局 buffer，崩溃后重进 App 也能通过 readVmLog 读到真实原因。
 static std::string g_vmLog;
 static std::string g_vmLogPath;
+static std::mutex g_vmLogMutex;
 // 同步落盘一行到 jvm_vfprintf.log（钩子在 JVM fatal 后立即 _exit，必须立即写）
 static void vmLogWrite(const char *line) {
+    std::lock_guard<std::mutex> lk(g_vmLogMutex);
     g_vmLog += line; g_vmLog += "\n";
     if (!g_vmLogPath.empty()) {
         FILE *f = fopen(g_vmLogPath.c_str(), "a");
