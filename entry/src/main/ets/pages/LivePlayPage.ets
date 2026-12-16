@@ -908,7 +908,14 @@ struct LivePlayPage {
   }
 
   // 按频道名称跨分类排序的全局切换：返回 [groupIndex, channelIndex, item] 数组
+  private sortedCacheKey: string = '';
+  private sortedCache: Array<[number, number, LiveChannelItem]> = [];
+
   private buildSortedChannels(): Array<[number, number, LiveChannelItem]> {
+    let total: number = 0;
+    for (const g of this.groupList) total += g.liveChannelItems.length;
+    const key: string = String(this.groupList.length) + '|' + String(total) + '|' + String(this.groupList.length > 0 ? this.groupList[0].groupName : '');
+    if (key === this.sortedCacheKey) return this.sortedCache;
     const list: Array<[number, number, LiveChannelItem]> = [];
     for (let gi: number = 0; gi < this.groupList.length; gi++) {
       const items: LiveChannelItem[] = this.groupList[gi].liveChannelItems;
@@ -921,6 +928,8 @@ struct LivePlayPage {
       const nb: string = b[2].channelName || '';
       return na.localeCompare(nb, 'zh-Hans-CN');
     });
+    this.sortedCacheKey = key;
+    this.sortedCache = list;
     return list;
   }
 
