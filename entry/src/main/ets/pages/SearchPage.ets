@@ -184,15 +184,14 @@ struct SearchPage {
       return;
     }
     // 先给 UI 反馈（点击立即有响应），历史写入异步进行，不阻塞搜索
-    this.getUIContext()?.animateTo({ duration: 220, curve: Curve.EaseOut }, () => {
-      this.loading = true;
-      this.hasSearched = true;
-      this.searchResults = [];
-      this.refreshFiltered();
-      this.hitCounts = new Map();
-      this.selectedSourceKey = ALL_SOURCE_KEY;
-      this.syncVisibleSourceKeys();
-    });
+    // 这是清空/加载状态切换，不需要补间动画；直接更新避免给整个 Grid 包动画
+    this.loading = true;
+    this.hasSearched = true;
+    this.searchResults = [];
+    this.refreshFiltered();
+    this.hitCounts = new Map();
+    this.selectedSourceKey = ALL_SOURCE_KEY;
+    this.syncVisibleSourceKeys();
     this.saveSearchHistory(kw).then((): void => {}).catch((): void => {});
     this.errorMsg = '';
     const gen: number = ++this.searchGen;
