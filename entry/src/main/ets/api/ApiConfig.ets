@@ -330,6 +330,11 @@ export class ApiConfig {
 
   /** 加载并聚合多个配置地址，合并所有源 */
   async loadConfigs(configUrls: string[]): Promise<boolean> {
+    if (this.configLoading) {
+      hilog.warn(0x0001, 'YSC', 'loadConfigs: 另有配置加载进行中，跳过本次并发请求');
+      return false;
+    }
+    this.configLoading = true;
     try {
       const validUrls: string[] = [];
       for (const u of configUrls) {
@@ -522,6 +527,8 @@ export class ApiConfig {
       const errMsg: string = formatError(e);
       hilog.error(0x0001, 'YSC', 'loadConfigs error: %{public}s', errMsg);
       throw new Error(errMsg);
+    } finally {
+      this.configLoading = false;
     }
   }
 
