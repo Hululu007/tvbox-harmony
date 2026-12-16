@@ -839,8 +839,9 @@ struct SettingsPage {
     const homeKey: string = getApiConfig().getHomeSourceKey();
     const ids: string[] = this.sortCategories.map((sd: SortData): string => sd.id);
     await PreferencesUtil.put('home_sort_' + homeKey, ids.join(','));
+    await PreferencesUtil.put('home_sort_dirty_' + homeKey, '1');
     this.showSortDialog = false;
-    promptAction.showToast({ message: '已保存，重进首页生效' } as ToastOptions);
+    promptAction.showToast({ message: '已保存，返回首页即生效' } as ToastOptions);
   }
 
   /** 把底层错误翻译成用户能看懂、且知道下一步怎么做的话 */
@@ -1307,8 +1308,10 @@ struct SettingsPage {
     this.diagSummary = summarize(this.diagSourceKey);
   }
 
-  private openDiag(): void {
-    const bean = getApiConfig().getHomeSource();
+  private openDiag(sourceKey?: string): void {
+    const bean = (sourceKey !== undefined && sourceKey.length > 0)
+      ? getApiConfig().getSource(sourceKey)
+      : getApiConfig().getHomeSource();
     this.diagSourceKey = bean !== null ? bean.key : '';
     this.isCspSource = bean !== null && bean.api.startsWith('csp_');
     this.cspEntry = PreferencesUtil.getSync('csp_entry_' + this.safeCspKey(this.diagSourceKey), '');
@@ -1995,8 +1998,7 @@ struct SettingsPage {
               .backgroundColor(Palette.surface(this.isDark))
               .onClick((): void => {
                 this.showStatusDialog = false;
-                this.diagSourceKey = item.key;
-                this.openDiag();
+                this.openDiag(item.key);
               })
             }, (item: SourceStatusItem): string =>
               item.key + '|' + item.status + '|' + item.costMs + '|' + item.stage + '|' + item.message.substring(0, 12))
@@ -2243,22 +2245,6 @@ struct SettingsPage {
       .backgroundColor(Palette.surface(this.isDark))
       .borderRadius(16)
 
-      /* ───── 反馈渠道：点任意一行复制 ───── */
-      this.GroupTitle('反馈与交流')
-      Column({ space: 8 }) {
-        Text('遇到问题或者有想法，用下面任一种方式都行。点一下即可复制。')
-          .fontSize(DS.smallFont(this.bp))
-          .fontColor(Palette.textTertiary(this.isDark))
-          .width('100%')
-          .margin({ bottom: 4 })
-
-        this.feedbackRow('QQ 群', QQ_GROUP, $r('sys.symbol.square_and_pencil'))
-        this.feedbackRow('邮箱', MAIL, $r('sys.symbol.star'))
-      }
-      .width('100%')
-      .padding({ top: 16, bottom: 16, left: 16, right: 16 })
-      .backgroundColor(Palette.surface(this.isDark))
-      .borderRadius(16)
     }
     .width('100%')
   }
@@ -2434,6 +2420,22 @@ struct SettingsPage {
       .backgroundColor(Palette.surface(this.isDark))
       .borderRadius(16)
       .padding({ left: 16, right: 16, top: 8, bottom: 8 })
+
+      this.GroupTitle('反馈与交流')
+      Column({ space: 8 }) {
+        Text('遇到问题或者有想法，用下面任一种方式都行。点一下即可复制。')
+          .fontSize(DS.smallFont(this.bp))
+          .fontColor(Palette.textTertiary(this.isDark))
+          .width('100%')
+          .margin({ bottom: 4 })
+
+        this.feedbackRow('QQ 群', QQ_GROUP, $r('sys.symbol.square_and_pencil'))
+        this.feedbackRow('邮箱', MAIL, $r('sys.symbol.star'))
+      }
+      .width('100%')
+      .padding({ top: 16, bottom: 16, left: 16, right: 16 })
+      .backgroundColor(Palette.surface(this.isDark))
+      .borderRadius(16)
     }
     .width('100%')
   }

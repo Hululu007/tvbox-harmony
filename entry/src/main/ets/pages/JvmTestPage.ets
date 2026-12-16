@@ -30,9 +30,15 @@ struct JvmTestPage {
     this.jreHome = resfile + '/jre';
     this.jreDataHome = resfile + '/jre';
     const host = resfile + '/jvm-host';
+    // 必须与 JvmBoot 的 classPath 完全一致（含 dex2jar 工具链），否则诊断结果不代表真实运行环境
     const jars = host + '/lib/lmw-classes.jar:' + host + '/lib/json.jar:' +
       host + '/lib/gson.jar:' + host + '/lib/okhttp.jar:' + host + '/lib/okio.jar:' +
-      host + '/lib/kotlin-stdlib.jar';
+      host + '/lib/kotlin-stdlib.jar:' +
+      host + '/lib/dex-translator-v2.4.jar:' + host + '/lib/dex-reader-v2.4.jar:' +
+      host + '/lib/dex-reader-api-v2.4.jar:' + host + '/lib/dex-ir-v2.4.jar:' +
+      host + '/lib/asm-9.5.jar:' + host + '/lib/asm-commons-9.5.jar:' +
+      host + '/lib/asm-tree-9.5.jar:' + host + '/lib/asm-util-9.5.jar:' +
+      host + '/lib/asm-analysis-9.5.jar';
     this.classPath = host + ':' + jars;
     // 页面一进来就显示准确的诊断数据（完整 classPath + 实际文件探测），不再显示截断的假路径
     this.result = this.buildHeaderText();
@@ -83,11 +89,7 @@ struct JvmTestPage {
 
   /** 探测 JRE 文件在真机上的实际位置（jadx 布局：libs/<abi>/jre/）*/
   private probePaths(): string {
-    const lines: string[] = [
-      'jreHome(传参)=' + this.jreHome,
-      'classPath=' + this.classPath.substring(0, 100) + '…',
-      '',
-    ];
+    const lines: string[] = [];
     // bundle 根 = bundleCodeDir 去掉末尾 /entry/code 或 /code（真机实测 /data/storage/el1/bundle/libs/arm64/jre）
     const code = this.context.bundleCodeDir;
     let bundleRoot = code.replace(/\/entry\/code$/, '').replace(/\/code$/, '');
@@ -140,9 +142,13 @@ struct JvmTestPage {
 
   private runTest(useInterpreter: number) {
     try {
-      this.result = this.probePaths() + '\n\n启动 JVM' + (useInterpreter ? '(-Xint)' : '') + '...';
+      this.result = this.buildHeaderText() + '\n\n启动 JVM' + (useInterpreter ? '(-Xint)' : '') + '...';
       const r1: string = jvm.jreStart(this.jreHome, this.jreDataHome, this.classPath, this.context.bundleCodeDir, useInterpreter, this.context.filesDir);
       this.result += '\njreStart: ' + r1;
+      // native 的 JVM 是全局单例：已启动时 jreStart 不会真的按本次参数重启
+      if (r1.includes('already started')) {
+        this.result += '\n注意: JVM 本次会话已启动，此按钮不会切换 JIT/-Xint 模式；要换模式请先重启应用。';
+      }
       if (!r1.includes('"ok":true')) return;
       // 花卷 home（真机验证：应返回 6 分类 JSON）
       const ext = '{"site":["https://www.hjzhencai.top"]}';
@@ -164,7 +170,7 @@ struct JvmTestPage {
       Button('⓪ 探测 RWX 内存权限（先测这个）')
         .width('100%').height(44).margin({ bottom: 12 })
         .onClick(() => {
-          try { this.result = 'RWX 探测: ' + jvm.probeExecMem(); }
+          try { this.result = 'RWX 探测（仅证明可 mmap RWX，不代表 JIT 一定成功）:\n' + jvm.probeExecMem(); }
           catch (e) { this.result = 'RWX 探测异常: ' + JSON.stringify(e); }
         })
 
@@ -176,10 +182,10 @@ struct JvmTestPage {
         .width('100%').height(44).margin({ bottom: 12 })
         .onClick(() => this.runTest(1))
 
-      Button('③ 读 JVM 崩溃日志 hs_err')
+      Button('③ 读 JVM 启动/致命日志 (vfprintf/hs_err)')
         .width('100%').height(44).margin({ bottom: 12 })
         .onClick(() => {
-          try { this.result = 'hs_err: ' + jvm.readCrashLog(); }
+          try { this.result = 'JVM 致命/启动日志（读取 jvm_vfprintf.log，回退 jvm_boot.log；非 hs_err_pid 文件）:\n' + jvm.readCrashLog(); }
           catch (e) { this.result = '读日志异常: ' + JSON.stringify(e); }
         })
 

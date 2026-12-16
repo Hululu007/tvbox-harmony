@@ -181,7 +181,10 @@ struct HomePage {
     // 订阅源变化，或此前未成功加载过首页数据时，重新加载
     const keyChanged: boolean = currentKey !== this.sourceKey;
     const notLoaded: boolean = this.sortList.length === 0;
-    if (keyChanged || notLoaded) {
+    // 设置页保存了首页分类排序：页面实例还在，onPageShow 原本不会重加载，导致排序不生效
+    const sortDirty: boolean = PreferencesUtil.getSync('home_sort_dirty_' + currentKey, '') === '1';
+    if (sortDirty) { PreferencesUtil.put('home_sort_dirty_' + currentKey, ''); }
+    if (keyChanged || notLoaded || sortDirty) {
       this.configLoaded = true;
       this.hasHomeSource = true;
       this.sourceKey = currentKey;

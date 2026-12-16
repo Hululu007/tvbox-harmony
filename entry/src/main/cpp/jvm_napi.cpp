@@ -693,7 +693,7 @@ napi_value ProbeExecMem(napi_env env, napi_callback_info info) {
               std::to_string(errno) + " (" + strerror(errno) +
               ")\"}";
     } else {
-        // 真写 + 真跳一次，确认不是只有 mmap 成功但页不可执行
+        // 真写一字节，确认页可写（不在页面执行机器码，避免架构相关崩溃）
         unsigned char *b = static_cast<unsigned char *>(p);
         b[0] = 0x1a; // 任意字节，不真执行（避免架构相关机器码）
         int protOk = mprotect(p, sz, PROT_READ | PROT_WRITE | PROT_EXEC);
@@ -779,7 +779,7 @@ napi_value ReadCrashLog(napi_env env, napi_callback_info info) {
     if (f == nullptr) { path = base + "/jvm_boot.log"; f = fopen(path.c_str(), "r"); }
     std::string ret;
     if (f == nullptr) {
-        ret = "{\"ok\":false,\"error\":\"no hs_err at " + path + "\"}";
+        ret = "{\"ok\":false,\"error\":\"no jvm_vfprintf/jvm_boot log at " + path + "\"}";
     } else {
         char buf[4096];
         size_t n = fread(buf, 1, sizeof(buf) - 1, f);
