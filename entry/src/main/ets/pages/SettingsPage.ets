@@ -101,6 +101,7 @@ struct SettingsPage {
   @State statusItems: SourceStatusItem[] = [];
   @State statusBusy: boolean = false;
   @State statusOnlyFail: boolean = false;
+  @State statusOnlySuccess: boolean = false;
   @State statusDone: number = 0;
   @State statusOk: number = 0;
   @State statusFail: number = 0;
@@ -1329,6 +1330,7 @@ struct SettingsPage {
       const recs: ParseRecord[] = getSourceRecords(key, 1);
       const last: ParseRecord | null = recs.length > 0 ? recs[0] : null;
       if (this.statusOnlyFail && last !== null && last.ok) continue;
+      if (this.statusOnlySuccess && (last === null || !last.ok)) continue;
       let apiKind: string = 'http';
       if (bean.api.startsWith('csp_')) {
         apiKind = 'csp/java';
@@ -1376,7 +1378,8 @@ struct SettingsPage {
     const recs: ParseRecord[] = getSourceRecords(key, 1);
     const last: ParseRecord | null = recs.length > 0 ? recs[0] : null;
     const isOk: boolean = forceOk !== null ? forceOk : (last !== null && last.ok);
-    if (this.statusOnlyFail && isOk) {
+    const filteredOut: boolean = (this.statusOnlyFail && isOk) || (this.statusOnlySuccess && !isOk);
+    if (filteredOut) {
       const oldIdx: number = this.statusItems.findIndex((it: SourceStatusItem): boolean => it.key === key);
       if (oldIdx >= 0) {
         const trimmed: SourceStatusItem[] = this.statusItems.slice();
@@ -1410,7 +1413,7 @@ struct SettingsPage {
     const next: SourceStatusItem[] = this.statusItems.slice();
     if (idx >= 0) {
       next[idx] = item;
-    } else if (!this.statusOnlyFail) {
+    } else if (!this.statusOnlyFail && !this.statusOnlySuccess) {
       next.push(item);
     }
     this.statusItems = next;
@@ -1950,7 +1953,20 @@ struct SettingsPage {
             .fontSize(DS.smallFont(this.bp))
             .backgroundColor($r('app.color.comp_background_chip'))
             .fontColor(Palette.textPrimary(this.isDark))
-            .onClick((): void => { this.statusOnlyFail = !this.statusOnlyFail; this.refreshSourceStatus(); })
+            .onClick((): void => {
+              this.statusOnlyFail = !this.statusOnlyFail;
+              if (this.statusOnlyFail) this.statusOnlySuccess = false;
+              this.refreshSourceStatus();
+            })
+          Button(this.statusOnlySuccess ? '显示全部' : '仅看成功')
+            .fontSize(DS.smallFont(this.bp))
+            .backgroundColor($r('app.color.comp_background_chip'))
+            .fontColor(Palette.textPrimary(this.isDark))
+            .onClick((): void => {
+              this.statusOnlySuccess = !this.statusOnlySuccess;
+              if (this.statusOnlySuccess) this.statusOnlyFail = false;
+              this.refreshSourceStatus();
+            })
           Button('关闭')
             .fontSize(DS.smallFont(this.bp))
             .backgroundColor($r('app.color.comp_background_chip'))
