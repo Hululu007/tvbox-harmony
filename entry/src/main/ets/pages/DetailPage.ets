@@ -58,6 +58,9 @@ struct DetailPage {
   @State rightInset: number = 0;
   /** 剧集 LazyForEach 数据源；状态变化时必须 setData */
   private seriesDS: SeriesDataSource = new SeriesDataSource();
+  /** 剧集数组缓存：倒序/切线路只算一次，避免每个 LazyForEach 单元格反复 slice().reverse() */
+  private seriesCacheKey: string = '';
+  private seriesCacheList: VodSeries[] = [];
   /** 聚合搜索代际：退页或重新搜索后丢弃旧 worker 的回调 */
   private aggregateGen: number = 0;
   private displayListener: ((id: number) => void) | null = null;
@@ -396,10 +399,13 @@ struct DetailPage {
     if (!info || info.seriesFlags.length === 0) return [];
     const flag = info.seriesFlags[this.currentFlagIndex];
     if (!flag) return [];
-    let series = info.seriesMap.get(flag.name) || [];
-    if (this.reverseSort) {
-      series = series.slice().reverse();
-    }
+    const key: string = info.id + '|' + flag.name + '|' + String(this.reverseSort) +
+      '|' + String(info.seriesMap.get(flag.name)?.length ?? 0);
+    if (key === this.seriesCacheKey) return this.seriesCacheList;
+    let series: VodSeries[] = info.seriesMap.get(flag.name) || [];
+    if (this.reverseSort) series = series.slice().reverse();
+    this.seriesCacheKey = key;
+    this.seriesCacheList = series;
     return series;
   }
 
