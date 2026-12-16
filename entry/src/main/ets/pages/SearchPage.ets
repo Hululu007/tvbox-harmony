@@ -8,6 +8,7 @@ import { getApiConfig } from '../api/ApiConfig';
 import { SourceViewModel } from '../viewmodel/SourceViewModel';
 import { AbsXml, VodItem, emptyAbsXml } from '../model/Movie';
 import { VodCard } from '../components/VodCard';
+import { VodItemDataSource } from '../components/ListDataSource';
 import { LoadingIndicator } from '../components/LoadingIndicator';
 import { EmptyState } from '../components/EmptyState';
 import { SourceBean } from '../model/SourceBean';
@@ -29,6 +30,7 @@ struct SearchPage {
   @State keyword: string = '';
   @State searchResults: VodItem[] = [];
   @State filteredList: VodItem[] = [];
+  private filteredDS: VodItemDataSource = new VodItemDataSource();
   @State loading: boolean = false;
   @State hasSearched: boolean = false;
   @State errorMsg: string = '';
@@ -263,7 +265,7 @@ struct SearchPage {
       const key: string = this.selectedSourceKey;
       this.filteredList = this.searchResults.filter((v: VodItem): boolean => v.sourceKey === key);
     }
-
+    this.filteredDS.setData(this.filteredList);
   }
 
   totalHits(): number { return this.searchResults.length; }
@@ -395,11 +397,11 @@ struct SearchPage {
               .padding({ left: 12, right: 12, top: 8, bottom: 4 })
 
               Grid() {
-                ForEach(this.filteredList, (item: VodItem, index: number) => {
+                LazyForEach(this.filteredDS, (item: VodItem, index: number) => {
                   GridItem() {
                     VodCard({ item: item, bp: this.bp, onItemClick: (vod: VodItem): void => { this.goDetail(vod) } })
                   }
-                }, (item: VodItem, index: number): string => index + '_' + item.id + '_' + item.sourceKey)
+                }, (item: VodItem, index: number): string => item.sourceKey + '_' + item.id + '_' + index)
               }
               .columnsTemplate(DS.gridTemplate(this.bp))
               .rowsGap(12)
