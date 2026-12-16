@@ -120,7 +120,7 @@ export class DoubanRecommend {
           const headers: Map<string, string> = new Map();
           headers.set('User-Agent', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15');
           headers.set('Referer', 'https://movie.douban.com/');
-          const body: string = await httpGet(def[1], headers);
+          const body: string = await httpGet(def[1], headers, 8000, 0);
           return { name: def[0], items: parseSubjects(body, def[2]) };
         } catch (e) {
           hilog.warn(DOMAIN, TAG, 'fetch %{public}s failed: %{public}s', def[0], JSON.stringify(e) ?? '');
