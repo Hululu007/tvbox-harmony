@@ -170,7 +170,15 @@ export class XbpqSpider extends Spider {
     if (u.startsWith('//')) return 'https:' + u;
     if (/^https?:\/\//i.test(u)) return u;
     if (u.startsWith('/')) return this.origin.length > 0 ? this.origin + u : '';
-    return this.baseUrl.length > 0 ? this.baseUrl + u : '';
+    // 归一化 ./ 与 ../，避免得到 .../vod/./play.m3u8 这种可被部分服务器/播放器拒绝的地址。
+    let base: string = this.baseUrl;
+    while (u.startsWith('./')) u = u.substring(2);
+    while (u.startsWith('../')) {
+      u = u.substring(3);
+      const slash: number = base.length > 0 ? base.lastIndexOf('/', base.length - 2) : -1;
+      base = slash >= 0 ? base.substring(0, slash + 1) : '';
+    }
+    return base.length > 0 ? base + u : '';
   }
 
   async detailContent(ids: string[]): Promise<string> {
