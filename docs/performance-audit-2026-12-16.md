@@ -178,3 +178,23 @@
 - `HttpUtil` 4xx 不重试（`fatal` 标志，`:307-316`）；`JvmSpider`/`CspSpider` 的 HTTP client 有 `finally destroy`。
 - `GuardRule` 正则已有 200 上限缓存（`GuardRule.ets:159-173`）。
 - `Ctx` UAF 已于 `be39d50` 修复（禁拷贝 + 直接构造）；`shared_ptr` 保活正确，JNI 局部/全局引用未见常规泄漏。
+
+
+---
+
+## 修复进度（2026-12-16 当日）
+
+已按报告逐项修复并独立提交（34 个 commit，从 `480b760` 到 `13f0026`），每批都通过 `hvigorw assembleHap --no-daemon` 编译验证。
+- P0：6/6 全部修复。
+- P1：已修 14/18（上下文 TTL/LRU、搜索/详情/状态列表虚拟化、豆瓣并发去重、图片预加载收敛、退页取消扫描、LiveParser O(N)、规则解析一次、正则缓存、HTTP 参数化、凭证同步短路、single-flight、TLS/CA 缓存、JVM 日志锁、定时器清理、剧集缓存、增量状态刷新、排序缓存）。
+- P2：已修 10/20（native 优化/锁、缓存清理、TTL、定时器、重复 reload 等）。
+
+**未做（避免影响功能的风险项，需专项验证后再动）**：
+1. HomePage 内容区 `Scroll + ForEach(cachedRows)` 改 LazyForEach（涉及首页翻页/行分组结构，改动面大）。
+2. LivePlayPage 频道列表 LazyForEach（分组切换逻辑耦合）。
+3. JVM 同步调用改异步：`guardWarmup` 最长 15s、`callProxy` 走主线程、全局 `g_env` 线程绑定（需配套 native async_work 与调用方 await）。
+4. PanConfigPage 输入框逐键触发整页刷新的组件拆分。
+5. LocalProxyServer 剩余项（hlsCache TTL、`siteJars` 配置清理、TextEncoder 复用、分包 HTTP 解析）。
+6. ApiConfig 多配置串行拉取/整份 JSON 写盘去抖。
+7. JNI `FindClass/GetStaticMethodID` 缓存、async_work 失败处理、JVM 启动崩溃保护死代码、dexvm 同步加载。
+8. `VodCard` 的 `@Prop VodItem` 深拷贝优化。
