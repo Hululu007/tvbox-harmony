@@ -370,7 +370,7 @@ export class JvmSpider extends Spider {
         if (this.jarPath.length > 0) {
           SourceStage.set(this.siteKey, '加载+测试…');
           r = await jvm.callJarAsync(this.jarPath, this.spiderClass, method, ext, arg1, arg2, arg3);
-          console.info('[JvmSpider] callJar r=' + r.substring(0, Math.min(r.length, 300)));
+          console.info('[JvmSpider] callJar r=' + r);
           // 站点 jar 内没有该类（仅在内置 classpath 里）时再回退系统加载器
           if (r.indexOf('"ok":false') >= 0 && this.needsJar(r)) {
             console.info('[JvmSpider] fallback system call, needsJar=' + r.substring(0, 120));
