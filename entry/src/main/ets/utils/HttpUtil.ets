@@ -248,8 +248,9 @@ export function isPublicHttpUrl(raw: string): boolean {
 /**
  * GET 请求
  */
-export async function httpGet(url: string, headers?: Map<string, string>): Promise<string> {
-  return await httpRequest(encodeUrl(url), http.RequestMethod.GET, '', headers);
+export async function httpGet(url: string, headers?: Map<string, string>,
+  timeoutMs: number = DEFAULT_TIMEOUT, retries: number = DEFAULT_RETRY): Promise<string> {
+  return await httpRequest(encodeUrl(url), http.RequestMethod.GET, '', headers, timeoutMs, retries);
 }
 
 /**
@@ -266,7 +267,9 @@ async function httpRequest(
   url: string,
   method: http.RequestMethod,
   body: string,
-  headers?: Map<string, string>
+  headers?: Map<string, string>,
+  timeoutMs: number = DEFAULT_TIMEOUT,
+  retries: number = DEFAULT_RETRY
 ): Promise<string> {
   const headerObj: Record<string, string> = {
     'User-Agent': DEFAULT_UA,
@@ -285,14 +288,14 @@ async function httpRequest(
     header: headerObj,
     extraData: body,
     expectDataType: http.HttpDataType.STRING,
-    connectTimeout: DEFAULT_TIMEOUT,
-    readTimeout: DEFAULT_TIMEOUT,
+    connectTimeout: timeoutMs,
+    readTimeout: timeoutMs,
     usingCache: false,
     priority: 0
   };
 
   let lastErr: string = '';
-  for (let attempt = 0; attempt <= DEFAULT_RETRY; attempt++) {
+  for (let attempt = 0; attempt <= retries; attempt++) {
     const httpReq = http.createHttp();
     let fatal: boolean = false;
     try {
@@ -313,7 +316,7 @@ async function httpRequest(
       httpReq.destroy();
       lastErr = formatError(err);
     }
-    if (fatal || attempt === DEFAULT_RETRY) {
+    if (fatal || attempt === retries) {
       throw new Error(lastErr);
     }
     // 退避后重试
