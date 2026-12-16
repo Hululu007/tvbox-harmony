@@ -300,18 +300,25 @@ napi_value JreStart(napi_env env, napi_callback_info info) {
                 std::string headlessOpt = "-Djava.awt.headless=true";
                 // Amns 系 native so 必须放在 HAP 的 libs/arm64-v8a（default namespace 可 dlopen），
                 // 把目录传给 Java，System.load 遇到 .aowu* 时改从这里的 libawdm-v8.so 加载。
-                std::string nativeLibDir;
-                {
+                // 直接复用已成功 dlopen libjvm.so 的目录反推 nativeLibraryDir：
+                // libDir = <hap>/libs/arm64-v8a/jre/lib/server
+                std::string nativeLibDir = libDir;
+                size_t pj = nativeLibDir.rfind("/jre/lib/server");
+                if (pj != std::string::npos) nativeLibDir = nativeLibDir.substr(0, pj);
+                else {
+                    pj = nativeLibDir.rfind("/lib/server");
+                    if (pj != std::string::npos) nativeLibDir = nativeLibDir.substr(0, pj);
+                }
+                struct stat stNative;
+                if (stat((nativeLibDir + "/libawdm-v8.so").c_str(), &stNative) != 0) {
                     std::string bcParent = bc.substr(0, bc.find_last_of('/'));
                     std::vector<std::string> nlCandidates = {
                         bc + "/libs/arm64-v8a", bcParent + "/libs/arm64-v8a",
                         bc + "/libs/arm64", bcParent + "/libs/arm64"
                     };
                     for (const std::string &c : nlCandidates) {
-                        struct stat stN;
-                        if (stat((c + "/libawdm-v8.so").c_str(), &stN) == 0) { nativeLibDir = c; break; }
+                        if (stat((c + "/libawdm-v8.so").c_str(), &stNative) == 0) { nativeLibDir = c; break; }
                     }
-                    if (nativeLibDir.empty()) nativeLibDir = bc + "/libs/arm64-v8a";
                 }
                 std::string nativeLibOpt = "-Dtvbox.nativeLibDir=" + nativeLibDir;
                 // JVM option 精简：只留必要项，减少 JNI_ERR 诱因
