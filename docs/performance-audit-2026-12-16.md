@@ -289,3 +289,11 @@
 - `ddefbcb` fix(P1): 网盘凭证同步改异步 NAPI `setPanCredentialsAsync`（kind=5 worker 线程），`PanCredentialBridge` 改为 await；不再在主线程同步 JNI。
 
 **真机验证（20261216-142314-batch5.hap，SHA256 4fc2f70a…）**：冷启动后日志 `PanCredentialBridge -> JVM {"ok":true,"n":7}`，首页 `loadHomeContent result: sortList=4 videoList=24` 正常，进程存活。
+
+
+## 第六轮继续修复（2026-12-16 下午）
+
+- `745e210` fix(P1): QuickJS 原生 HTTP 总截止时间由 25s 缩短为 12s，检测/搜索超时后底层请求不再长时间挂起。
+- `6e17777` fix(P1): `LiveParser` 新增 `parseLiveContentAsync`（m3u/txt 每 64 行且耗时 >=8ms 让出事件循环），`LivePlayPage.loadLiveContent` 改用异步解析，避免大直播源阻塞 UI 主线程。
+
+**真机验证（20261216-142651-batch6.hap，SHA256 a8ec01f9…）**：冷启动首页正常，点击直播进入 LivePlayPage（异步解析后进入播放/失败错误态，进程存活）。
