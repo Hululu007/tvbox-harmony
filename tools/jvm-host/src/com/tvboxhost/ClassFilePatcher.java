@@ -173,7 +173,13 @@ public final class ClassFilePatcher {
             ZipEntry e = zf.getEntry(NATIVE_AMNS_ENTRY);
             if (e == null) return;
             byte[] raw = readAll(zf.getInputStream(e));
-            byte[] patched = replaceOnce(raw, FROM, TO);
+            byte[] shimClass = null;
+            InputStream shimStream = ClassLoader.getSystemResourceAsStream("amns/NativeAmns.class");
+            if (shimStream != null) {
+                try { shimClass = readAll(shimStream); } finally { shimStream.close(); }
+            }
+            // 优先用 HAP 内置 shim：静态块直接加载 libawdm-v8.so，不再联网下载 woshinidie.jar
+            byte[] patched = shimClass != null ? shimClass : replaceOnce(raw, FROM, TO);
             if (patched == null && contains(raw, TO)) patched = raw;  // 已 patch 过也要补 shim 类
             if (patched == null) return;
             File tmp = new File(jarPath + ".amnspatch");

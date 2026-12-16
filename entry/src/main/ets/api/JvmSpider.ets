@@ -125,8 +125,8 @@ export class JvmSpider extends Spider {
       } catch (_e) {
         return;
       }
-      // v2: NativeAmns 的 System.load 补丁需要重新转换缓存的 jar
-      const key: string = 'jvmjar2_' + shortHash(bean.jar);
+      // v3: NativeAmns 改为 HAP 内置 so 直载 shim，需重新转换旧缓存 jar
+      const key: string = 'jvmjar3_' + shortHash(bean.jar);
       const outJar: string = filesDir + '/' + key + '.jar';
       console.info('[JvmSpider] ensureJar key=' + key + ' beanJar=' + bean.jar + ' out=' + outJar);
       // 已转换过 → 直接用
