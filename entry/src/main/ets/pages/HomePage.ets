@@ -51,6 +51,8 @@ struct HomePage {
   @State errorMsg: string = '';
   @State loadingCategoryName: string = '';
   @State sourceName: string = '';
+  /** 订阅源下拉菜单缓存：避免每次 build 都重新过滤 getSources() */
+  private sourceMenuList: SourceBean[] = [];
   @State configLoaded: boolean = false;
   @State hasHomeSource: boolean = false;
   @State currentDate: string = '';
@@ -165,6 +167,7 @@ struct HomePage {
 
   async aboutToAppear() {
     this.initBreakpoint();
+    this.refreshSourceMenuList();
     try { display.on('change', this.displayListener); display.on('foldStatusChange', this.foldListener); } catch (e) {}
     // 安全区初始化不能拦住首页数据加载（冷启动偶发 window API 未就绪会抛错）
     try { await this.initInset(); } catch (e) { hilog.warn(0x0001, 'YSC', 'initInset skipped: %{public}s', String(e)); }
@@ -173,6 +176,7 @@ struct HomePage {
 
   // 从设置页返回时，如果订阅源发生变化（或此前未配置），重新加载首页数据
   onPageShow(): void {
+    this.refreshSourceMenuList();
     const config = getApiConfig();
     const currentKey: string = config.getHomeSourceKey();
     const bean = config.getHomeSource();
@@ -345,6 +349,7 @@ struct HomePage {
       this.hasHomeSource = bean !== null || this.sourceKey.length > 0;
       hilog.info(0x0001, 'YSC', 'sourceKey=%{public}s sourceName=%{public}s api=%{public}s type=%{public}d',
         this.sourceKey, this.sourceName, bean ? bean.api : 'null', bean ? bean.type : -1);
+      this.refreshSourceMenuList();
       await this.loadHomeContent();
       // 冷启动时 JVM 是首帧后 1.5s 才 boot 的，csp_/jar 源的第一次 homeContent 会赶在 JVM 就绪前失败；
       // JVM ready 后若首页仍为空/报错，自动重载一次，避免用户必须切走再切回来才看到内容。
@@ -886,15 +891,19 @@ struct HomePage {
                top: this.topInset })
     .alignItems(VerticalAlign.Center)
   }
+  private refreshSourceMenuList(): void {
+    try { this.sourceMenuList = getApiConfig().getSources(); } catch (_e) {}
+  }
+
   @Builder
   SourceSwitchMenu() {
     Menu() {
-      ForEach(getApiConfig().getSources(), (bean: SourceBean, index: number) => {
+      ForEach(this.sourceMenuList, (bean: SourceBean, index: number) => {
         MenuItem({ content: bean.name.length > 0 ? bean.name : bean.key })
           .selected(bean.key === this.sourceKey)
           .contentFontColor(bean.key === this.sourceKey ? Palette.textPrimary(this.isDark) : Palette.textPrimary(this.isDark))
           .onClick((): void => { this.switchHomeSource(bean.key); })
-      }, (bean: SourceBean, index: number): string => bean.key + '_' + index)
+      }, (bean: SourceBean, index: number): string => bean.key)
     }
     .backgroundColor(Palette.surface(this.isDark))
     .backgroundBlurStyle(BlurStyle.Regular, { colorMode: this.isDark ? ThemeColorMode.DARK : ThemeColorMode.LIGHT })
