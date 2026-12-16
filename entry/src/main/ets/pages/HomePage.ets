@@ -217,6 +217,7 @@ struct HomePage {
 
   // 滚动方向控制底部 Tab 栏显隐：向下滚动累计超阈值隐藏，向上则显示
   private onContentScroll(dy: number): void {
+    this.updateRowWindow(dy);
     // 接近顶部时始终显示 Tab 栏，避免隐藏后找不回来
     // dy 就是 onDidScroll 给的 yOffset，不用再同步查一次 scroller（那是同步查询，每帧两次很浪费）
     const curY: number = dy;
@@ -475,10 +476,33 @@ struct HomePage {
   /** 行数据缓存：原来 build 每次 state 变化都调 getRows() 重新 slice 全部数组，
    *  几百条时每次都重建整棵卡片树。现在只在 videoList 真正变化时才重算。 */
   private cachedRows: RowData[] = [];
+  // 可视窗口：Scroll 容器只渲染窗口内行，前后用等高占位保持滚动高度
+  @State private rowWindowStart: number = 0;
+  @State private rowWindowEnd: number = 40;
+  @State private rowMeasuredHeight: number = 0;
 
   /** videoList 变化后必须调这个刷新行缓存 */
   private refreshRows(): void {
     this.cachedRows = this.getRows();
+    this.rowWindowStart = 0;
+    this.rowWindowEnd = Math.min(40, this.cachedRows.length);
+  }
+
+  private rowHeightVp(): number {
+    return this.rowMeasuredHeight > 0 ? this.rowMeasuredHeight + DS.gridGap(this.bp) : 220;
+  }
+
+  /** 滚动时只更新窗口区间，避免长列表每帧重建全部卡片 */
+  private updateRowWindow(yOffset: number): void {
+    const total: number = this.cachedRows.length;
+    if (total === 0) return;
+    const h: number = this.rowHeightVp();
+    const start: number = Math.max(0, Math.floor(Math.max(0, yOffset) / h) - 6);
+    const end: number = Math.min(total, start + 24);
+    if (start !== this.rowWindowStart || end !== this.rowWindowEnd) {
+      this.rowWindowStart = start;
+      this.rowWindowEnd = end;
+    }
   }
 
   private getRows(): RowData[] {
@@ -1187,7 +1211,10 @@ struct HomePage {
           } else {
             this.SectionTitle(this.currentTidName(), this.videoList.length + ' 部')
           }
-          ForEach(this.cachedRows, (rowData: RowData) => {
+          if (this.rowWindowStart > 0) {
+            Column().height(this.rowWindowStart * this.rowHeightVp()).width('100%')
+          }
+          ForEach(this.cachedRows.slice(this.rowWindowStart, this.rowWindowEnd), (rowData: RowData) => {
             Row() {
               ForEach(rowData.items, (item: VodItem) => {
                 Column() {
@@ -1203,7 +1230,15 @@ struct HomePage {
             }
             .width('100%')
             .margin({ left: -(DS.gridGap(this.bp) / 2), right: -(DS.gridGap(this.bp) / 2) })
+            .onAreaChange((_: Area, area: Area): void => {
+              if (rowData.rowIndex === 0 && this.rowMeasuredHeight <= 0 && area.height > 0) {
+                this.rowMeasuredHeight = area.height as number;
+              }
+            })
           }, (rowData: RowData): string => 'row_' + rowData.rowIndex + '_c' + rowData.items.length)
+          if (this.rowWindowEnd < this.cachedRows.length) {
+            Column().height((this.cachedRows.length - this.rowWindowEnd) * this.rowHeightVp()).width('100%')
+          }
         }
       }
       .width('100%')
