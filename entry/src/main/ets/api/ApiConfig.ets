@@ -986,9 +986,13 @@ export class ApiConfig {
   }
 
   getEmptySourceKeys(): string[] {
-    this.ensureEmptyKeysLoaded();
+    // 兼容旧 UI：隐藏数 = 当前源里不在白名单的源（白名单为空表示还没检测，全部可见）
+    this.ensureWhitelistLoaded();
+    if (this.sourceWhitelist.size === 0) return [];
     const out: string[] = [];
-    this.emptySourceKeys.forEach((k: string): void => { out.push(k); });
+    for (const k of this.sourceKeyList) {
+      if (!this.sourceWhitelist.has(k)) out.push(k);
+    }
     return out;
   }
 
@@ -1037,6 +1041,21 @@ export class ApiConfig {
   getSourceWhitelist(): string[] {
     this.ensureWhitelistLoaded();
     return Array.from(this.sourceWhitelist);
+  }
+
+  /** 首页可选的源 = 白名单；白名单为空（还没检测过）时全部可选 */
+  isSourceSelectable(key: string): boolean {
+    if (!this.isHideEmptySources()) return true;
+    this.ensureWhitelistLoaded();
+    if (this.sourceWhitelist.size === 0) return true;
+    return this.sourceWhitelist.has(key);
+  }
+
+  async setSourceWhitelist(keys: string[]): Promise<void> {
+    this.sourceWhitelist = new Set<string>();
+    for (const k of keys) { if (k.length > 0) this.sourceWhitelist.add(k); }
+    this.whitelistLoaded = true;
+    await PreferencesUtil.put(PREF_KEY_SOURCE_WHITELIST, JSON.stringify(Array.from(this.sourceWhitelist)));
   }
 
   async clearSourceWhitelist(): Promise<void> {
@@ -1293,7 +1312,7 @@ export class ApiConfig {
       const sb = this.sourceBeanList.get(key);
       if (!sb) continue;
       if (filterOn && this.isNonVideoSource(sb)) continue;
-      if (hideEmpty && this.emptySourceKeys.has(key)) continue;
+      if (hideEmpty && !this.isSourceSelectable(key)) continue;
       list.push(sb);
     }
     return list;
@@ -1533,7 +1552,7 @@ export class ApiConfig {
     const out: SourceBean[] = [];
     for (const sb of this.searchSourceBeanList) {
       if (filterOn && this.isNonVideoSource(sb)) continue;
-      if (hideEmpty && this.emptySourceKeys.has(sb.key)) continue;
+      if (hideEmpty && !this.isSourceSelectable(sb.key)) continue;
       out.push(sb);
     }
     return out;

@@ -807,7 +807,7 @@ struct SettingsPage {
 
   async clearEmptySourceCache(): Promise<void> {
     const cfg = getApiConfig();
-    await cfg.clearEmptySourceKeys();
+    await cfg.clearSourceWhitelist();
     this.emptyKeysCount = 0;
     this.sourceList = cfg.getSources();
     promptAction.showToast({ message: '已清除空源标记' } as ToastOptions);
@@ -1940,7 +1940,8 @@ struct SettingsPage {
       const hiddenKeys: string[] = decideHiddenKeys(okKeys, badKeys, definiteDeadKeys, unverifiableKeys)
         .filter((k: string): boolean => cfg.isSourceWhitelisted(k) === false);
       if (validKeys.length > 0) {
-        await cfg.setEmptySourceKeys(hiddenKeys);
+        // 白名单就是首页可选择的源；本轮成功的 + 之前成功的合并后一次性落盘
+        await cfg.setSourceWhitelist(validKeys);
         // 选耗时最短的可用源设为默认（而不是遍历顺序第一个）。
         // 但用户手动选过源时以用户选择为准，检测不覆盖。
         let fastest: string = validKeys[0];
@@ -1958,8 +1959,10 @@ struct SettingsPage {
           // 用户已手选：只把源列表刷新，保留其选择
           this.currentSourceKey = cfg.getHomeSourceKey();
         }
-      } else if (hiddenKeys.length > 0) {
-        await cfg.setEmptySourceKeys(hiddenKeys);
+      } else {
+        // 一轮下来一个都没成功：只把明确死站排除出白名单，其余保留，避免网络抖动导致首页空白
+        const kept: string[] = cfg.getSourceKeys().filter((k: string): boolean => definiteDeadKeys.indexOf(k) < 0);
+        await cfg.setSourceWhitelist(kept);
       }
       // 立即刷新列表：首页/设置页用过滤后的源，不再等用户手动切换
       this.sourceList = cfg.getSources();
@@ -1978,11 +1981,9 @@ struct SettingsPage {
         promptAction.showToast({ message: '检测完成：' + this.statusSummaryText() } as ToastOptions);
       }
     } else if (okKeys.length > 0) {
-      // 补测：规则就绪后这些源能用了，把它们从空源集合里移除
+      // 补测：规则就绪后这些源能用了，直接并入白名单
       const cfg = getApiConfig();
-      const cur: string[] = cfg.getEmptySourceKeys();
-      const rest: string[] = cur.filter((k: string): boolean => okKeys.indexOf(k) < 0);
-      await cfg.setEmptySourceKeys(rest);
+      for (const k of okKeys) { await cfg.addSourceWhitelist(k); }
       promptAction.showToast({
         message: `Guard 规则就绪：${okKeys.length} 个源现已可用`
       } as ToastOptions);
