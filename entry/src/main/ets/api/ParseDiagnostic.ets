@@ -21,7 +21,9 @@ export interface ParseRecord {
 }
 
 const records: ParseRecord[] = [];
-const MAX_RECORDS: number = 200;
+const MAX_RECORDS: number = 2000;
+/** 每源最近一次记录：历史数组被截断后仍能给出该源结果，避免显示「未检测」 */
+const latestBySource: Map<string, ParseRecord> = new Map();
 
 /** 把异常文本归类，便于 UI 徽章显示 */
 export function classifyError(err: string, status: number): ParseFailKind {
@@ -85,6 +87,7 @@ export function recordOk(sourceKey: string, method: string, startMs: number): vo
 
 function push(r: ParseRecord): void {
   records.push(r);
+  latestBySource.set(r.sourceKey, r);
   if (records.length > MAX_RECORDS) {
     records.splice(0, records.length - MAX_RECORDS);
   }
@@ -95,6 +98,10 @@ export function getSourceRecords(sourceKey: string, limit: number): ParseRecord[
   const out: ParseRecord[] = [];
   for (let i: number = records.length - 1; i >= 0 && out.length < limit; i--) {
     if (records[i].sourceKey === sourceKey) { out.push(records[i]); }
+  }
+  if (out.length === 0) {
+    const latest: ParseRecord | undefined = latestBySource.get(sourceKey);
+    if (latest !== undefined) out.push(latest);
   }
   return out;
 }
@@ -141,4 +148,5 @@ export function clearRecords(sourceKey: string): void {
   for (let i: number = records.length - 1; i >= 0; i--) {
     if (records[i].sourceKey === sourceKey) { records.splice(i, 1); }
   }
+  latestBySource.delete(sourceKey);
 }
