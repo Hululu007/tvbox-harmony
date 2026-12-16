@@ -164,6 +164,7 @@ std::string jsonHeaders(const std::string &json) {
     if (cb == std::string::npos) return "";
     std::string block = json.substr(ob + 1, cb - ob - 1);
     std::string out;
+    out.reserve(block.size() + 16);
     size_t i = 0;
     while (i < block.length()) {
         size_t q1 = block.find('"', i);
@@ -184,6 +185,7 @@ std::string jsonHeaders(const std::string &json) {
             q4++;
         }
         std::string lower;
+        lower.reserve(k.length());
         for (size_t z = 0; z < k.length(); z++) lower += (char)tolower((unsigned char)k[z]);
         if (!k.empty() && lower != "headers" && lower != "accept-encoding" &&
             lower != "content-length" && lower != "connection" && lower != "host") {
@@ -510,30 +512,32 @@ static HttpResponse fetchUrl(const std::string &hostport, const std::string &hos
         }
         size_t pos = resp.find("\r\n\r\n");
         if (pos == std::string::npos) goto cleanup;
-        hr.headers = resp.substr(0, pos);
+        hr.headers.assign(resp, 0, pos);
         {
             size_t sp = hr.headers.find(' ');
             if (sp != std::string::npos) hr.code = atoi(hr.headers.c_str() + sp + 1);
         }
-        std::string body = resp.substr(pos + 4);
         if (resp.find("Transfer-Encoding: chunked") != std::string::npos ||
             resp.find("transfer-encoding: chunked") != std::string::npos) {
-            std::string out;
-            size_t q = 0;
-            while (q < body.length()) {
-                size_t eol = body.find("\r\n", q);
+            // 直接在 resp 后半段按 chunk 解析到 hr.body，省掉 body/out 两次整包 copy
+            hr.body.reserve(resp.size() - pos);
+            size_t q = pos + 4;
+            while (q < resp.length()) {
+                size_t eol = resp.find("\r\n", q);
                 if (eol == std::string::npos) break;
-                size_t cl = strtol(body.substr(q, eol - q).c_str(), nullptr, 16);
+                size_t cl = strtol(resp.substr(q, eol - q).c_str(), nullptr, 16);
                 if (cl == 0) break;
                 q = eol + 2;
-                if (q + cl > body.length()) break;
-                out.append(body, q, cl);
+                if (q + cl > resp.length()) break;
+                hr.body.append(resp, q, cl);
                 q += cl + 2;
             }
-            body = out;
+        } else {
+            // 非 chunked：原地 erase 头后 move，避免 substr 再分配一份响应体
+            resp.erase(0, pos + 4);
+            hr.body = std::move(resp);
         }
         if (tlsReady) mbedtls_ssl_close_notify(&ssl);
-        hr.body = body;
         // 必须统一走 cleanup：ssl/conf/drbg/entropy/cacert 都要释放。
         // 以前这里直接 return，正常 HTTPS 请求每次都泄漏这五个上下文。
         goto cleanup;
@@ -590,6 +594,7 @@ static std::string doHttpFullJson(const std::string &url, const std::string &opt
         std::string v = line.substr(c + 1);
         while (!v.empty() && (v[0] == ' ' || v[0] == '\t')) v.erase(0, 1);
         std::string lower;
+        lower.reserve(k.length());
         for (size_t z = 0; z < k.length(); z++) lower += (char)tolower((unsigned char)k[z]);
         if (lower == "set-cookie" && hdrJson.length() > 1) {
             // 多个 Set-Cookie 合并成一条（drpy 侧按 ; 拆分用）
@@ -601,8 +606,16 @@ static std::string doHttpFullJson(const std::string &url, const std::string &opt
         first = false;
     }
     hdrJson += "}";
-    return "{\"code\":" + std::to_string(hr.code) + ",\"headers\":" + hdrJson +
-           ",\"content\":\"" + escapeJson(hr.body) + "\"}";
+    std::string out;
+    out.reserve(hdrJson.size() + hr.body.size() + 64);
+    out += "{\"code\":";
+    out += std::to_string(hr.code);
+    out += ",\"headers\":";
+    out += hdrJson;
+    out += ",\"content\":\"";
+    out += escapeJson(hr.body);
+    out += "\"}";
+    return out;
 }
 
 napi_value Create(napi_env env, napi_callback_info info) {
@@ -694,6 +707,8 @@ napi_value Call(napi_env env, napi_callback_info info) {
     }
     JSValue argv = JS_ParseJSON(c->ctx, aj.c_str(), aj.length(), nullptr);
     if (JS_IsException(argv)) {
+        // 清除挂起异常，避免后续 JS_Call 误带到别的调用
+        JS_FreeValue(c->ctx, JS_GetException(c->ctx));
         JS_FreeValue(c->ctx, fn);
         return napiString(env, "{\"error\":\"bad args json\"}");
     }

@@ -22,7 +22,7 @@ import { Spider } from './Spider';
 import { formatError, isPublicHttpUrl } from '../utils/HttpUtil';
 import { SourceStage } from './SourceStage';
 import { toLocalProxyUrl } from '../util/ProxyUtil';
-import { registerProxyJar } from '../util/LocalProxyServer';
+import { registerProxyJar, unregisterProxyJar } from '../util/LocalProxyServer';
 
 /** FNV-1a 哈希，把 jar URL 映射成缓存文件名 */
 function shortHash(s: string): string {
@@ -451,4 +451,9 @@ export class JvmSpider extends Spider {
       return super.playerContent(flag, id);
     }
   }
+  destroy(): void {
+    unregisterProxyJar(this.siteKey);
+    super.destroy();
+  }
+
 }

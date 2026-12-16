@@ -34,6 +34,22 @@ export function registerProxyJar(siteKey: string, jarPath: string): void {
   if (siteKey.length > 0 && jarPath.length > 0) siteJars.set(siteKey, jarPath);
 }
 
+/** 配置切换/Spider 销毁时移除对应 jar 注册，避免旧 jar 路径常驻 */
+export function unregisterProxyJar(siteKey: string): void {
+  if (siteKey.length > 0) siteJars.delete(siteKey);
+}
+
+/** 字节数组按块转字符串，避免大包展开 String.fromCharCode(...arr) 触发参数过多/栈溢出 */
+function bytesToLatin1(bytes: Uint8Array): string {
+  let out: string = '';
+  const CHUNK: number = 4096;
+  for (let i: number = 0; i < bytes.length; i += CHUNK) {
+    const end: number = Math.min(bytes.length, i + CHUNK);
+    out += String.fromCharCode(...bytes.subarray(i, end));
+  }
+  return out;
+}
+
 function queryParam(url: string, key: string): string {
   const q: number = url.indexOf('?');
   if (q < 0) return '';
@@ -84,7 +100,10 @@ const hlsCache: Map<string, HlsEntry> = new Map();
 const HLS_TTL_MS: number = 30 * 60 * 1000;
 // 复用编解码器实例，避免每个代理分片都分配（Base64Helper/TextEncoder 无状态可共享）
 const sharedEncoder: util.TextEncoder = new util.TextEncoder();
+const sharedDecoder: util.TextDecoder = new util.TextDecoder();
 const sharedBase64: util.Base64Helper = new util.Base64Helper();
+const HLS_CACHE_MAX: number = 12;
+const xmlAttrRegex: Map<string, RegExp> = new Map();
 
 function readU32(b: Uint8Array, o: number): number {
   return ((b[o] << 24) | (b[o + 1] << 16) | (b[o + 2] << 8) | b[o + 3]) >>> 0;
@@ -138,7 +157,12 @@ function parseSidx(b: Uint8Array): SidxInfo | null {
 
 function xmlAttr(s: string, name: string): string {
   // 前面必须空白/开头：否则 width 会命中 bandwidth="..."
-  const m: RegExpExecArray | null = new RegExp('(?:^|\\s)' + name + '="([^"]*)"').exec(s);
+  let re: RegExp | undefined = xmlAttrRegex.get(name);
+  if (!re) {
+    re = new RegExp('(?:^|\\s)' + name + '="([^"]*)"');
+    xmlAttrRegex.set(name, re);
+  }
+  const m: RegExpExecArray | null = re.exec(s);
   return m !== null ? m[1] : '';
 }
 
@@ -196,7 +220,7 @@ export class LocalProxyServer {
           let raw: string = '';
           if (typeof info.message === 'string') raw = info.message as string;
           else if (info.message instanceof ArrayBuffer) {
-            try { raw = String.fromCharCode(...new Uint8Array(info.message as ArrayBuffer)); } catch (_) { raw = ''; }
+            try { raw = bytesToLatin1(new Uint8Array(info.message as ArrayBuffer)); } catch (_) { raw = ''; }
           }
           this.handleRequest(conn, raw);
         });
@@ -493,6 +517,11 @@ export class LocalProxyServer {
         hlsCache.delete(key);
         entry = null;
       }
+      if (entry !== null) {
+        // LRU：命中后移到队尾
+        hlsCache.delete(key);
+        hlsCache.set(key, entry);
+      }
       if (entry === null) {
         const jarPath: string = siteJars.get(params['siteKey'] ?? '') ?? '';
         const ret: string = await jvm.callProxyAsync(jarPath, JSON.stringify(jvmParams));
@@ -514,7 +543,7 @@ export class LocalProxyServer {
           await this.hlsError(conn, 502, 'hls: empty mpd');
           return;
         }
-        const mpdText: string = new util.TextDecoder().decodeToString(mpdBuf);
+        const mpdText: string = sharedDecoder.decodeToString(mpdBuf);
         entry = parseHlsReps(mpdText);
         if (entry.video === null) {
           await this.hlsError(conn, 502, 'hls: mpd has no video representation');
@@ -523,8 +552,17 @@ export class LocalProxyServer {
         hilog.info(DOMAIN, TAG, 'hls mpd parsed: video bw=%{public}d %{public}dx%{public}d codecs=%{public}s audio=%{public}s',
           entry.video.bandwidth, entry.video.width, entry.video.height, entry.video.codecs,
           entry.audio !== null ? 'yes' : 'no');
-        if (hlsCache.size > 12) hlsCache.clear();
-        entry.at = Date.now();
+        // 按 TTL 清理过期项，再按 LRU 淘汰最老项（不再整表 clear 误伤刚用到的条目）
+        const now: number = Date.now();
+        for (const hk of Array.from(hlsCache.keys())) {
+          const hv: HlsEntry | undefined = hlsCache.get(hk);
+          if (hv !== undefined && hv.at !== undefined && now - hv.at > HLS_TTL_MS) hlsCache.delete(hk);
+        }
+        if (hlsCache.size >= HLS_CACHE_MAX) {
+          const oldest: string | undefined = hlsCache.keys().next().value as string | undefined;
+          if (oldest !== undefined) hlsCache.delete(oldest);
+        }
+        entry.at = now;
         hlsCache.set(key, entry);
       }
       let text: string = '';
@@ -561,7 +599,7 @@ export class LocalProxyServer {
         await this.hlsError(conn, 404, 'hls: unknown mode=' + mode);
         return;
       }
-      const body: Uint8Array = new util.TextEncoder().encodeInto(text);
+      const body: Uint8Array = sharedEncoder.encodeInto(text);
       await this.sendBinary(conn, httpHeader(200, 'application/vnd.apple.mpegurl', body.length, '', ''), body);
     } catch (e) {
       hilog.error(DOMAIN, TAG, 'handleHls failed: %{public}s', JSON.stringify(e));
