@@ -95,6 +95,12 @@ function push(r: ParseRecord): void {
 
 /** 某源最近的记录（最多 limit 条，新的在前） */
 export function getSourceRecords(sourceKey: string, limit: number): ParseRecord[] {
+  // 每源最新一条是最常用调用（全源状态/statusItems），直接走 O(1) 索引，
+  // 不再倒序扫全 2000 条历史记录。
+  if (limit === 1) {
+    const latest: ParseRecord | undefined = latestBySource.get(sourceKey);
+    return latest === undefined ? [] : [latest];
+  }
   const out: ParseRecord[] = [];
   for (let i: number = records.length - 1; i >= 0 && out.length < limit; i--) {
     if (records[i].sourceKey === sourceKey) { out.push(records[i]); }
