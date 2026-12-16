@@ -78,8 +78,13 @@ interface HlsRep {
 interface HlsEntry {
   video: HlsRep | null; audio: HlsRep | null;
   videoSidx: SidxInfo | null; audioSidx: SidxInfo | null;
+  at?: number;
 }
 const hlsCache: Map<string, HlsEntry> = new Map();
+const HLS_TTL_MS: number = 30 * 60 * 1000;
+// 复用编解码器实例，避免每个代理分片都分配（Base64Helper/TextEncoder 无状态可共享）
+const sharedEncoder: util.TextEncoder = new util.TextEncoder();
+const sharedBase64: util.Base64Helper = new util.Base64Helper();
 
 function readU32(b: Uint8Array, o: number): number {
   return ((b[o] << 24) | (b[o + 1] << 16) | (b[o + 2] << 8) | b[o + 3]) >>> 0;
@@ -292,7 +297,7 @@ export class LocalProxyServer {
       const contentType: string = String(obj['contentType'] ?? 'application/octet-stream');
       const location: string = String(obj['location'] ?? '');
       const b64: string = String(obj['bodyBase64'] ?? '');
-      let body: Uint8Array = b64.length > 0 ? new util.Base64Helper().decodeSync(b64) : new Uint8Array(0);
+      let body: Uint8Array = b64.length > 0 ? sharedBase64.decodeSync(b64) : new Uint8Array(0);
       hilog.info(DOMAIN, TAG, 'proxy do=%{public}s status=%{public}d ct=%{public}s len=%{public}d',
         params['do'] ?? '', status, contentType, body.length);
       const head: string = httpHeader(status, contentType, body.length, location, '');
@@ -300,7 +305,7 @@ export class LocalProxyServer {
         await this.sendText(conn, head);
       } else {
         // 头 + 二进制 body 拼到一个 ArrayBuffer 一次发出，避免多次 send 乱序
-        const headBytes: Uint8Array = new util.TextEncoder().encode(head);
+        const headBytes: Uint8Array = sharedEncoder.encode(head);
         const buf: Uint8Array = new Uint8Array(headBytes.length + body.length);
         buf.set(headBytes, 0);
         buf.set(body, headBytes.length);
@@ -352,7 +357,7 @@ export class LocalProxyServer {
       const head: string = whole
         ? httpHeader(200, ct, body.length, '', '')
         : httpHeader(resp.responseCode === 200 ? 200 : resp.responseCode, ct, body.length, '', cr);
-      const headBytes: Uint8Array = new util.TextEncoder().encode(head);
+      const headBytes: Uint8Array = sharedEncoder.encode(head);
       const buf: Uint8Array = new Uint8Array(headBytes.length + body.length);
       buf.set(headBytes, 0);
       buf.set(body, headBytes.length);
@@ -407,7 +412,7 @@ export class LocalProxyServer {
   }
 
   private async sendBinary(conn: socket.TCPSocketConnection, head: string, body: Uint8Array): Promise<void> {
-    const headBytes: Uint8Array = new util.TextEncoder().encode(head);
+    const headBytes: Uint8Array = sharedEncoder.encode(head);
     const buf: Uint8Array = new Uint8Array(headBytes.length + body.length);
     buf.set(headBytes, 0);
     buf.set(body, headBytes.length);
@@ -484,6 +489,10 @@ export class LocalProxyServer {
       }
       const key: string = JSON.stringify(jvmParams);
       let entry: HlsEntry | null = hlsCache.get(key) ?? null;
+      if (entry !== null && entry.at !== undefined && Date.now() - entry.at > HLS_TTL_MS) {
+        hlsCache.delete(key);
+        entry = null;
+      }
       if (entry === null) {
         const jarPath: string = siteJars.get(params['siteKey'] ?? '') ?? '';
         const ret: string = jvm.callProxy(jarPath, JSON.stringify(jvmParams));
@@ -500,7 +509,7 @@ export class LocalProxyServer {
           return;
         }
         const b64: string = String(obj['bodyBase64'] ?? '');
-        const mpdBuf: Uint8Array = b64.length > 0 ? new util.Base64Helper().decodeSync(b64) : new Uint8Array(0);
+        const mpdBuf: Uint8Array = b64.length > 0 ? sharedBase64.decodeSync(b64) : new Uint8Array(0);
         if (mpdBuf.length === 0) {
           await this.hlsError(conn, 502, 'hls: empty mpd');
           return;
@@ -515,6 +524,7 @@ export class LocalProxyServer {
           entry.video.bandwidth, entry.video.width, entry.video.height, entry.video.codecs,
           entry.audio !== null ? 'yes' : 'no');
         if (hlsCache.size > 12) hlsCache.clear();
+        entry.at = Date.now();
         hlsCache.set(key, entry);
       }
       let text: string = '';
