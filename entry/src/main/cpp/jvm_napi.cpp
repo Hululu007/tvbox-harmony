@@ -29,6 +29,7 @@
 #include <string>
 #include <mutex>
 #include <vector>
+#include <map>
 
 // JNI_CreateJavaVM 崩溃防护：native SIGSEGV 会直接闪退，用 sigsetjmp 兜住写错误。
 // 注意：siglongjmp 跨 JNI 不保证安全，但至少能拿到"崩在 JVM 启动"的信息而非白屏闪退。
@@ -74,6 +75,21 @@ static JNIEnv *getJniEnv() {
 }
 // 保持调用点写法不变：所有 g_env-> 都走线程安全的 getJniEnv()
 #define g_env getJniEnv()
+
+// 缓存 SpiderRunner 的静态方法 ID：JNI FindClass/GetStaticMethodID 每次调用都要查类表
+static std::map<std::string, jmethodID> g_methodCache;
+static jmethodID cachedMethod(const char *name, const char *sig) {
+    if (g_runnerClass == nullptr) return nullptr;
+    const std::string key = std::string(name) + "\u0000" + sig;
+    auto it = g_methodCache.find(key);
+    if (it != g_methodCache.end()) return it->second;
+    JNIEnv *env = getJniEnv();
+    if (env == nullptr) return nullptr;
+    jmethodID mid = env->GetStaticMethodID(g_runnerClass, name, sig);
+    if (mid != nullptr) g_methodCache[key] = mid;
+    return mid;
+}
+
 
 
 // JNI_CreateJavaVM 函数指针（从 libjvm.so 动态取）
@@ -381,8 +397,7 @@ napi_value Call(napi_env env, napi_callback_info info) {
             g_env->ExceptionClear();
             ret = err("FindClass SpiderRunner failed");
         } else {
-            jmethodID mid = g_env->GetStaticMethodID(runner, "call",
-                "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
+            jmethodID mid = cachedMethod("call", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
             if (mid == nullptr) {
                 g_env->ExceptionClear();
                 ret = err("GetStaticMethodID call failed");
@@ -444,8 +459,7 @@ napi_value Convert(napi_env env, napi_callback_info info) {
             g_env->ExceptionClear();
             ret = err("FindClass SpiderRunner failed");
         } else {
-            jmethodID mid = g_env->GetStaticMethodID(runner, "convert",
-                "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
+            jmethodID mid = cachedMethod("convert", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
             if (mid == nullptr) {
                 g_env->ExceptionClear();
                 ret = err("GetStaticMethodID convert failed");
@@ -493,8 +507,7 @@ napi_value CallJar(napi_env env, napi_callback_info info) {
             g_env->ExceptionClear();
             ret = err("FindClass SpiderRunner failed");
         } else {
-            jmethodID mid = g_env->GetStaticMethodID(runner, "callJar",
-                "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
+            jmethodID mid = cachedMethod("callJar", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
             if (mid == nullptr) {
                 g_env->ExceptionClear();
                 ret = err("GetStaticMethodID callJar failed");
@@ -550,7 +563,7 @@ napi_value GuardWarmup(napi_env env, napi_callback_info info) {
             g_env->ExceptionClear();
             ret = err("FindClass SpiderRunner failed");
         } else {
-            jmethodID mid = g_env->GetStaticMethodID(runner, "guardWarmup", "(Ljava/lang/String;J)Ljava/lang/String;");
+            jmethodID mid = cachedMethod("guardWarmup", "(Ljava/lang/String;J)Ljava/lang/String;");
             if (mid == nullptr) {
                 g_env->ExceptionClear();
                 ret = err("GetStaticMethodID guardWarmup failed");
@@ -635,8 +648,7 @@ static std::string jvmAsyncInvoke(JNIEnv *je, int kind, const std::string *args)
         if (a6 != nullptr) je->DeleteLocalRef(a6);
         if (res != nullptr) je->DeleteLocalRef(res);
     } else {
-        jmethodID mid = je->GetStaticMethodID(runner, "convert",
-            "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
+        jmethodID mid = cachedMethod("convert", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
         if (mid == nullptr) { je->ExceptionClear(); if (localClass) je->DeleteLocalRef(runner); return err("GetStaticMethodID convert failed"); }
         jstring a0 = stdToJstring(je, args[0]); jstring a1 = stdToJstring(je, args[1]);
         jstring res = static_cast<jstring>(je->CallStaticObjectMethod(runner, mid, a0, a1));
@@ -839,8 +851,7 @@ static napi_value CallProxy(napi_env env, napi_callback_info info) {
             g_env->ExceptionClear();
             ret = err("FindClass SpiderRunner failed");
         } else {
-            jmethodID mid = g_env->GetStaticMethodID(runner, "callProxy",
-                "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
+            jmethodID mid = cachedMethod("callProxy", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
             if (mid == nullptr) {
                 g_env->ExceptionClear();
                 g_env->DeleteLocalRef(runner);
@@ -880,8 +891,7 @@ static napi_value SetPanCredentials(napi_env env, napi_callback_info info) {
             g_env->ExceptionClear();
             ret = err("FindClass SpiderRunner failed");
         } else {
-            jmethodID mid = g_env->GetStaticMethodID(runner, "setPanCredentials",
-                "(Ljava/lang/String;)Ljava/lang/String;");
+            jmethodID mid = cachedMethod("setPanCredentials", "(Ljava/lang/String;)Ljava/lang/String;");
             if (mid == nullptr) {
                 g_env->ExceptionClear();
                 g_env->DeleteLocalRef(runner);
