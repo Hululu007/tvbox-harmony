@@ -110,6 +110,7 @@ struct LivePlayPage {
   private gestureStartBrightness: number = 0.5;
   private gestureStartVolume: number = 0;
   private gestureHudTimer: number = -1;
+  private surfaceTimerId: number = -1;
   @State containerW: number = 0;
   @State containerH: number = 0;
   private avPlayer: media.AVPlayer | null = null;
@@ -349,10 +350,11 @@ struct LivePlayPage {
           } catch (_eAri) {}
           if (this.surfaceId.length === 0) {
             let waited: number = 0;
-            const t = setInterval(() => {
+            if (this.surfaceTimerId !== -1) clearInterval(this.surfaceTimerId);
+            this.surfaceTimerId = setInterval(() => {
               waited += 100;
-              if (this.surfaceId.length > 0) { clearInterval(t); this.tryPrepare(); }
-              else if (waited >= 3000) { clearInterval(t); this.tryPrepare(); }
+              if (this.surfaceId.length > 0) { clearInterval(this.surfaceTimerId); this.surfaceTimerId = -1; this.tryPrepare(); }
+              else if (waited >= 3000) { clearInterval(this.surfaceTimerId); this.surfaceTimerId = -1; this.tryPrepare(); }
             }, 100);
           } else {
             player.surfaceId = this.surfaceId;
@@ -500,6 +502,8 @@ struct LivePlayPage {
       clearTimeout(this.pendingClickTimerId);
       this.pendingClickTimerId = -1;
     }
+    if (this.surfaceTimerId !== -1) { clearInterval(this.surfaceTimerId); this.surfaceTimerId = -1; }
+    if (this.gestureHudTimer !== -1) { clearTimeout(this.gestureHudTimer); this.gestureHudTimer = -1; }
     this.clearLoadTimeout();
   }
 

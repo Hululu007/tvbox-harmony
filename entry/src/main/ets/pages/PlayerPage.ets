@@ -120,6 +120,7 @@ struct PlayerPage {
   private volumeQueued: number = -1;
   private volumeCb: ((e: audio.VolumeEvent) => void) | null = null;
   private gestureHudTimer: number = -1;
+  private surfaceTimerId: number = -1;
   private lastDoubleTapTime: number = 0;
   private lastPanEndTime: number = 0;
   private pendingClickTimerId: number = -1;
@@ -406,6 +407,8 @@ struct PlayerPage {
     if (this.manualLandscape) { this.restoreAutoRotation(); }
     this.keepScreenOn(false);
     this.restoreSystemBars();
+    if (this.surfaceTimerId !== -1) { clearInterval(this.surfaceTimerId); this.surfaceTimerId = -1; }
+    if (this.gestureHudTimer !== -1) { clearTimeout(this.gestureHudTimer); this.gestureHudTimer = -1; }
     this.stopNetSpeedTimer();
     this.stopProgressSaveTimer();
     this.clearLoadingWatchdog();
@@ -618,14 +621,17 @@ struct PlayerPage {
           if (this.surfaceId.length === 0) {
             console.info('[Player] surfaceId not ready, waiting...');
             let surfaceWait: number = 0;
-            const surfaceTimer = setInterval(() => {
+            if (this.surfaceTimerId !== -1) clearInterval(this.surfaceTimerId);
+            this.surfaceTimerId = setInterval(() => {
               surfaceWait += 100;
               if (this.surfaceId.length > 0) {
-                clearInterval(surfaceTimer);
+                clearInterval(this.surfaceTimerId);
+                this.surfaceTimerId = -1;
                 console.info('[Player] surfaceId now available: ' + this.surfaceId);
                 this.tryPrepare();
               } else if (surfaceWait >= 3000) {
-                clearInterval(surfaceTimer);
+                clearInterval(this.surfaceTimerId);
+                this.surfaceTimerId = -1;
                 console.error('[Player] surfaceId timeout, preparing without surface');
                 this.tryPrepare();
               }
