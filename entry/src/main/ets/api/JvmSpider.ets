@@ -121,7 +121,8 @@ export class JvmSpider extends Spider {
       } catch (_e) {
         return;
       }
-      const key: string = 'jvmjar_' + shortHash(bean.jar);
+      // v2: NativeAmns 的 System.load 补丁需要重新转换缓存的 jar
+      const key: string = 'jvmjar2_' + shortHash(bean.jar);
       const outJar: string = filesDir + '/' + key + '.jar';
       // 已转换过 → 直接用
       try {

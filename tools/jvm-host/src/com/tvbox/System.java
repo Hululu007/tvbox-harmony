@@ -14,6 +14,7 @@ public final class System {
             File f = new File(path);
             f.setReadable(true, false);
             f.setExecutable(true, false);
+            java.lang.System.err.println("[tvbox.System.load] exec=" + f.canExecute() + " path=" + path);
         } catch (Throwable ignore) {}
         java.lang.System.load(path);
     }
