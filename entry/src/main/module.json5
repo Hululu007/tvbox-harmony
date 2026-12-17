@@ -8,6 +8,10 @@
       {
         "name": "network_config",
         "resource": "$profile:network_config"
+      },
+      {
+        "name": "ohos.arkui.UIMaterial.state",
+        "value": "enable"
       }
     ],
     "deviceTypes": [

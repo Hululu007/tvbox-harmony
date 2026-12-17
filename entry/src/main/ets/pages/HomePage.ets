@@ -25,6 +25,7 @@ import { window } from '@kit.ArkUI';
 import { getBottomSafeAreaVp, getTopSafeAreaVp, getTopSafeAreaSync, getLeftSafeAreaVp, getRightSafeAreaVp, getBreakpoint, getBreakpointByWidth, Breakpoint, BP_SM, isWide, isLandscape } from '../utils/ScreenAdapter';
 import { DS, Motion } from '../utils/DesignSystem';
 import { Palette } from '../utils/ThemeManager';
+import { GlassScene, blurStyleFor, blurOptions, tintFor } from '../utils/MaterialSpec';
 import { display } from '@kit.ArkUI';
 const WEEK_DAYS: string[] = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
 
@@ -913,8 +914,8 @@ struct HomePage {
           .onClick((): void => { this.switchHomeSource(bean.key); })
       }, (bean: SourceBean, index: number): string => bean.key)
     }
-    .backgroundColor(Palette.surface(this.isDark))
-    .backgroundBlurStyle(BlurStyle.Regular, { colorMode: this.isDark ? ThemeColorMode.DARK : ThemeColorMode.LIGHT })
+    .backgroundColor(tintFor(GlassScene.PANEL))
+    .backgroundBlurStyle(blurStyleFor(GlassScene.PANEL), blurOptions(this.isDark))
     .radius(12)
   }
 
@@ -1058,11 +1059,10 @@ struct HomePage {
         .alignItems(HorizontalAlign.Center)
         .width(72)
         .padding({ top: 10, bottom: 10 })
-        .backgroundColor(Palette.glass(this.isDark))
-        .backgroundBlurStyle(BlurStyle.Regular, { colorMode: this.isDark ? ThemeColorMode.DARK : ThemeColorMode.LIGHT })
+        .backgroundColor(tintFor(GlassScene.FLOATING_PILL))
+        .backgroundBlurStyle(blurStyleFor(GlassScene.FLOATING_PILL), blurOptions(this.isDark))
         .borderRadius(32)
-        .border({ width: 1, color: Palette.glassBorder(this.isDark) })
-        .shadow({ radius: 24, color: $r('app.color.shadow_soft'), offsetX: 0, offsetY: 8 })
+        .border({ width: 1, color: $r('app.color.glass_border_bright') })
       }
       .width('100%')
       .height('100%')
@@ -1084,11 +1084,10 @@ struct HomePage {
         .alignItems(VerticalAlign.Center)
         .height(64)
         .padding({ left: 10, right: 10 })
-        .backgroundColor(Palette.glass(this.isDark))
-        .backgroundBlurStyle(BlurStyle.Regular, { colorMode: this.isDark ? ThemeColorMode.DARK : ThemeColorMode.LIGHT })
+        .backgroundColor(tintFor(GlassScene.FLOATING_PILL))
+        .backgroundBlurStyle(blurStyleFor(GlassScene.FLOATING_PILL), blurOptions(this.isDark))
         .borderRadius(32)
-        .border({ width: 1, color: Palette.glassBorder(this.isDark) })
-        .shadow({ radius: 24, color: $r('app.color.shadow_soft'), offsetX: 0, offsetY: 8 })
+        .border({ width: 1, color: $r('app.color.glass_border_bright') })
       }
       .width('100%')
       .justifyContent(FlexAlign.Center)
@@ -1381,8 +1380,8 @@ struct HomePage {
       left: DS.hPadding(this.bp) + this.leftInset,
       right: (this.isLand ? 88 : DS.hPadding(this.bp)) + this.rightInset
     })
-    .backgroundColor(Palette.glass(this.isDark))
-    .backgroundBlurStyle(BlurStyle.Regular, { colorMode: this.isDark ? ThemeColorMode.DARK : ThemeColorMode.LIGHT })
+    .backgroundColor(tintFor(GlassScene.PANEL))
+    .backgroundBlurStyle(blurStyleFor(GlassScene.PANEL), blurOptions(this.isDark))
     .border({ width: 1, color: Palette.glassBorder(this.isDark) })
     .borderRadius(20)
     .shadow({ radius: 24, color: $r('app.color.overlay_subtle'), offsetY: 6 })
@@ -1448,8 +1447,8 @@ struct HomePage {
           }
           .width('100%')
           .padding({ left: 16, right: 16, top: 6, bottom: 6 })
-          .backgroundColor(Palette.glass(this.isDark))
-          .backgroundBlurStyle(BlurStyle.Regular, { colorMode: this.isDark ? ThemeColorMode.DARK : ThemeColorMode.LIGHT })
+          .backgroundColor(tintFor(GlassScene.APP_TOP_BAR))
+          .backgroundBlurStyle(blurStyleFor(GlassScene.APP_TOP_BAR), blurOptions(this.isDark))
           .border({ width: { bottom: 0.5 }, color: Palette.glassBorder(this.isDark) })
           .transition(TransitionEffect.OPACITY.combine(TransitionEffect.translate({ y: -8 })).animation({ duration: 220, curve: Curve.EaseOut }))
         }
@@ -1479,10 +1478,10 @@ struct HomePage {
             Button('去设置')
               .fontSize(16)
               .fontColor(Palette.textPrimary(this.isDark))
-              .backgroundColor(Palette.glass(this.isDark))
-              .backgroundBlurStyle(BlurStyle.Regular, { colorMode: this.isDark ? ThemeColorMode.DARK : ThemeColorMode.LIGHT })
+              .backgroundColor(tintFor(GlassScene.FLOATING_PILL))
+              .backgroundBlurStyle(blurStyleFor(GlassScene.FLOATING_PILL), blurOptions(this.isDark))
               .borderRadius(20)
-              .border({ width: 1, color: Palette.glassBorder(this.isDark) })
+              .border({ width: 1, color: $r('app.color.glass_border_bright') })
               .padding({ left: 32, right: 32, top: 12, bottom: 12 })
               .animation({ duration: 180, curve: Curve.EaseOut })
               .clickEffect({ level: ClickEffectLevel.MIDDLE, scale: 0.96 })

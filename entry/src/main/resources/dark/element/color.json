@@ -183,6 +183,22 @@
     {
       "name": "media_border_light",
       "value": "#22FFFFFF"
+    },
+    {
+      "name": "glass_floating",
+      "value": "#1FFFFFFF"
+    },
+    {
+      "name": "glass_card",
+      "value": "#B3000000"
+    },
+    {
+      "name": "glass_panel",
+      "value": "#E6000000"
+    },
+    {
+      "name": "glass_border_bright",
+      "value": "#66FFFFFF"
     }
   ]
 }
