@@ -6,6 +6,7 @@ import { promptAction } from '@kit.ArkUI';
 import { BackupService, BackupFileInfo, BackupStatus, BackupWebDavConfig, WebDavBackupConfig } from '../utils/BackupService';
 import { Palette } from '../utils/ThemeManager';
 import { formatError } from '../utils/HttpUtil';
+import { hilog } from '@kit.PerformanceAnalysisKit';
 
 function pad2(n: number): string { return n < 10 ? '0' + n : String(n); }
 
@@ -124,6 +125,7 @@ export struct BackupRestorePanel {
     this.wdDir = cfg.remoteDir;
     this.status = await BackupService.getBackupStatus();
     await this.loadLocalFiles();
+    hilog.info(0x0001, 'BackupRestorePanel', 'loaded local=%{public}d webdav=%{public}d', this.localFiles.length, this.webdavFiles.length);
   }
 
   private async loadLocalFiles(): Promise<void> {
@@ -264,47 +266,80 @@ export struct BackupRestorePanel {
       .margin({ left: 20, top: 14, bottom: 6 })
   }
 
-  @Builder
-  SimpleRow(label: string, subtitle: string, value: string, action: () => void) {
-    Row() {
-      Column() {
-        Text(label).fontSize(15).fontColor(Palette.textPrimary(this.isDark))
-        Text(subtitle).fontSize(12).fontColor(Palette.textSecondary(this.isDark)).margin({ top: 3 })
-      }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-      Text(value).fontSize(13).fontColor(Palette.accent())
-    }
-    .width('100%').padding({ left: 16, right: 16, top: 12, bottom: 12 })
-    .onClick(() => action())
-  }
-
   build() {
     Column() {
       this.SectionTitle('备份设置')
       Column() {
-        this.SimpleRow('定时备份', '按间隔自动备份线路/历史/收藏/设置',
-          this.status.scheduleEnabled ? '已开启' : '已关闭', () => {
-            this.status = { scheduleEnabled: !this.status.scheduleEnabled, intervalHours: this.status.intervalHours, hour: this.status.hour, exitEnabled: this.status.exitEnabled, target: this.status.target, lastBackupAt: this.status.lastBackupAt };
-            BackupService.setSchedule(this.status.scheduleEnabled, this.status.intervalHours).catch((): void => {});
-          })
-        this.SimpleRow('备份间隔', '距上次备份达到该时长后自动执行',
-          this.status.intervalHours + '小时', (): void => { this.cycleInterval(); })
-        this.SimpleRow('自动备份目标', '定时与退出备份共用',
-          this.status.target === 'local' ? '本地' : this.status.target === 'webdav' ? 'WebDAV' : '本地+WebDAV',
-          (): void => { this.cycleTarget(); })
-        this.SimpleRow('退出应用时备份', '退出前自动备份一次，短时间不重复',
-          this.status.exitEnabled ? '已开启' : '已关闭', () => {
-            this.status = { scheduleEnabled: this.status.scheduleEnabled, intervalHours: this.status.intervalHours, hour: this.status.hour, exitEnabled: !this.status.exitEnabled, target: this.status.target, lastBackupAt: this.status.lastBackupAt };
-            BackupService.setBackupOnExit(this.status.exitEnabled).catch((): void => {});
-          })
+        Row() {
+          Column() {
+            Text('定时备份').fontSize(15).fontColor(Palette.textPrimary(this.isDark))
+            Text('按间隔自动备份线路/历史/收藏/设置').fontSize(12).fontColor(Palette.textSecondary(this.isDark)).margin({ top: 3 })
+          }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+          Text(this.status.scheduleEnabled ? '已开启' : '已关闭').fontSize(13).fontColor(Palette.accent())
+        }
+        .width('100%').padding({ left: 16, right: 16, top: 12, bottom: 12 })
+        .onClick(() => {
+          this.status = { scheduleEnabled: !this.status.scheduleEnabled, intervalHours: this.status.intervalHours, hour: this.status.hour, exitEnabled: this.status.exitEnabled, target: this.status.target, lastBackupAt: this.status.lastBackupAt };
+          BackupService.setSchedule(this.status.scheduleEnabled, this.status.intervalHours).catch((): void => {});
+        })
+
+        Row() {
+          Column() {
+            Text('备份间隔').fontSize(15).fontColor(Palette.textPrimary(this.isDark))
+            Text('距上次备份达到该时长后自动执行').fontSize(12).fontColor(Palette.textSecondary(this.isDark)).margin({ top: 3 })
+          }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+          Text(this.status.intervalHours + '小时').fontSize(13).fontColor(Palette.accent())
+        }
+        .width('100%').padding({ left: 16, right: 16, top: 12, bottom: 12 })
+        .onClick(() => { this.cycleInterval(); })
+
+        Row() {
+          Column() {
+            Text('自动备份目标').fontSize(15).fontColor(Palette.textPrimary(this.isDark))
+            Text('定时与退出备份共用').fontSize(12).fontColor(Palette.textSecondary(this.isDark)).margin({ top: 3 })
+          }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+          Text(this.status.target === 'local' ? '本地' : this.status.target === 'webdav' ? 'WebDAV' : '本地+WebDAV').fontSize(13).fontColor(Palette.accent())
+        }
+        .width('100%').padding({ left: 16, right: 16, top: 12, bottom: 12 })
+        .onClick(() => { this.cycleTarget(); })
+
+        Row() {
+          Column() {
+            Text('退出应用时备份').fontSize(15).fontColor(Palette.textPrimary(this.isDark))
+            Text('退出前自动备份一次，短时间不重复').fontSize(12).fontColor(Palette.textSecondary(this.isDark)).margin({ top: 3 })
+          }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+          Text(this.status.exitEnabled ? '已开启' : '已关闭').fontSize(13).fontColor(Palette.accent())
+        }
+        .width('100%').padding({ left: 16, right: 16, top: 12, bottom: 12 })
+        .onClick(() => {
+          this.status = { scheduleEnabled: this.status.scheduleEnabled, intervalHours: this.status.intervalHours, hour: this.status.hour, exitEnabled: !this.status.exitEnabled, target: this.status.target, lastBackupAt: this.status.lastBackupAt };
+          BackupService.setBackupOnExit(this.status.exitEnabled).catch((): void => {});
+        })
       }
       .width('calc(100% - 40vp)').margin({ left: 20, right: 20 })
       .backgroundColor(Palette.surface(this.isDark)).borderRadius(14)
 
       this.SectionTitle('本地备份')
       Column() {
-        this.SimpleRow('本地备份', '生成带时间戳的备份，不覆盖旧备份', '备份', (): void => { this.doLocalBackup(); })
-        this.SimpleRow('本地还原', '从备份列表选择，可删除指定备份',
-          this.localFiles.length + '个备份', (): void => { this.openLocalDialog(); })
+        Row() {
+          Column() {
+            Text('本地备份').fontSize(15).fontColor(Palette.textPrimary(this.isDark))
+            Text('生成带时间戳的备份，不覆盖旧备份').fontSize(12).fontColor(Palette.textSecondary(this.isDark)).margin({ top: 3 })
+          }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+          Text('备份').fontSize(13).fontColor(Palette.accent())
+        }
+        .width('100%').padding({ left: 16, right: 16, top: 12, bottom: 12 })
+        .onClick(() => { this.doLocalBackup(); })
+
+        Row() {
+          Column() {
+            Text('本地还原').fontSize(15).fontColor(Palette.textPrimary(this.isDark))
+            Text('从备份列表选择，可删除指定备份').fontSize(12).fontColor(Palette.textSecondary(this.isDark)).margin({ top: 3 })
+          }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+          Text(this.localFiles.length + '个备份').fontSize(13).fontColor(Palette.accent())
+        }
+        .width('100%').padding({ left: 16, right: 16, top: 12, bottom: 12 })
+        .onClick(() => { this.openLocalDialog(); })
       }
       .width('calc(100% - 40vp)').margin({ left: 20, right: 20 })
       .backgroundColor(Palette.surface(this.isDark)).borderRadius(14)
@@ -336,9 +371,25 @@ export struct BackupRestorePanel {
       .backgroundColor(Palette.surface(this.isDark)).borderRadius(14)
 
       Column() {
-        this.SimpleRow('WebDAV 备份', '上传到备份专用 WebDAV，带时间戳', '备份', (): void => { this.doWebDavBackup(); })
-        this.SimpleRow('WebDAV 还原', '从远端列表选择，可删除指定备份',
-          this.webdavFiles.length + '个备份', (): void => { this.openWebDavDialog(); })
+        Row() {
+          Column() {
+            Text('WebDAV 备份').fontSize(15).fontColor(Palette.textPrimary(this.isDark))
+            Text('上传到备份专用 WebDAV，带时间戳').fontSize(12).fontColor(Palette.textSecondary(this.isDark)).margin({ top: 3 })
+          }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+          Text('备份').fontSize(13).fontColor(Palette.accent())
+        }
+        .width('100%').padding({ left: 16, right: 16, top: 12, bottom: 12 })
+        .onClick(() => { this.doWebDavBackup(); })
+
+        Row() {
+          Column() {
+            Text('WebDAV 还原').fontSize(15).fontColor(Palette.textPrimary(this.isDark))
+            Text('从远端列表选择，可删除指定备份').fontSize(12).fontColor(Palette.textSecondary(this.isDark)).margin({ top: 3 })
+          }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+          Text(this.webdavFiles.length + '个备份').fontSize(13).fontColor(Palette.accent())
+        }
+        .width('100%').padding({ left: 16, right: 16, top: 12, bottom: 12 })
+        .onClick(() => { this.openWebDavDialog(); })
       }
       .width('calc(100% - 40vp)').margin({ left: 20, top: 8, right: 20, bottom: 24 })
       .backgroundColor(Palette.surface(this.isDark)).borderRadius(14)
