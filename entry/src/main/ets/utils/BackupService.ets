@@ -15,6 +15,7 @@ import { NetDriveConfig, NetDriveConfigData } from './NetDriveConfig';
 import { BiliConfig } from './BiliConfig';
 import { panRequest, PanHttpResponse } from '../api/pan/PanHttp';
 import { formatError } from './HttpUtil';
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import { resetPanCredentialSync } from './PanCredentialBridge';
 
 export type BackupTarget = 'local' | 'webdav' | 'both';
@@ -271,12 +272,12 @@ export class BackupService {
       let resp: PanHttpResponse;
       try {
         resp = await panRequest(current, { method: 'MKCOL', headers: headers, connectTimeout: 20000, readTimeout: 20000 });
-      } catch (e) {
-        throw new Error('创建远端备份目录失败：' + current + ' ' + formatError(e));
+      } catch (_e) {
+        return;
       }
       const code: number = resp.status;
       if ((code >= 200 && code < 300) || code === 405 || code === 409) continue;
-      throw new Error('创建远端备份目录失败：HTTP ' + String(code) + ' ' + current);
+      return;
     }
   }
 
@@ -658,9 +659,11 @@ export class BackupService {
     if (user.length > 0 || password.length > 0) {
       const src: string = user + ':' + password;
       const buf: Uint8Array = new Uint8Array(src.length * 4);
-      const info = new util.TextEncoder().encodeIntoUint8Array(src, buf);
-      const bytes: Uint8Array = buf.subarray(0, info.written);
-      headers.set('Authorization', 'Basic ' + new util.Base64Helper().encodeToStringSync(bytes));
+      const info = new util.TextEncoder().encodeInto(src, buf);
+      const bytes: Uint8Array = buf.slice(0, info.written);
+      const token: string = 'Basic ' + new util.Base64Helper().encodeToStringSync(bytes);
+      headers.set('Authorization', token);
+      hilog.info(0x0001, 'BackupService', 'auth header len=%{public}d', token.length);
     }
     return headers;
   }

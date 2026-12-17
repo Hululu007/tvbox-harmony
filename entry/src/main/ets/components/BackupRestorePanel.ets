@@ -283,7 +283,6 @@ export struct BackupRestorePanel {
       const dp = new picker.DocumentViewPicker(ctx);
       const opt = new picker.DocumentSaveOptions();
       opt.newFileNames = [file.name];
-      opt.fileSuffixChoices = ['备份文件|json'];
       const uris: string[] = await dp.save(opt);
       if (uris.length === 0) return;
       const ok: boolean = writeRuleTextToUri(uris[0], text);
