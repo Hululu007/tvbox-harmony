@@ -494,7 +494,7 @@ struct MpvPlayerPage {
             Row() {
               Scroll() {
                 Row() {
-                  Text(this.hasResume ? '重播' : '恢复播放')
+                  Text('重播')
                     .fontSize(14)
                     .fontColor($r('app.color.media_text'))
                     .height(36)
