@@ -35,7 +35,7 @@ import { SeriesDataSource } from '../components/SeriesDataSource';
 import { appendCrashLog } from '../utils/CrashLog';
 import { PreferencesUtil } from '../utils/PreferencesUtil';
 import { VideoSkipConfig, loadVideoSkipConfig as loadSkipCfg, saveVideoSkipConfig as saveSkipCfg } from '../utils/VideoSkipConfig';
-import { FloatPlayerService, FloatPlayParams } from '../utils/FloatPlayerService';
+import { FloatPlayerService, FloatPlayParams, FloatEpisode } from '../utils/FloatPlayerService';
 import { registerPanProxy, getLocalProxyServer } from '../util/LocalProxyServer';
 
 interface PlayerParams {
@@ -1762,8 +1762,9 @@ struct PlayerPage {
     if (this.floatEnterTriggered || this.mpvBridge) { return; }
     const ctx: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
     PreferencesUtil.getBool('float_play_enabled', false).then((enabled: boolean): void => {
-      if (!enabled || this.playUrl.length === 0 || !this.isPlaying) { return; }
+      if (!enabled || this.playUrl.length === 0) { return; }
       this.floatEnterTriggered = true;
+      const eps: FloatEpisode[] = this.getCurrentSeries().map((s: VodSeries): FloatEpisode => ({ name: s.name, url: s.url }));
       const params: FloatPlayParams = {
         url: this.playUrl,
         title: this.name + (this.epName.length > 0 ? ' · ' + this.epName : ''),
@@ -1773,6 +1774,8 @@ struct PlayerPage {
         flag: this.flag,
         vodId: this.vodId,
         pic: this.vodInfo !== null ? this.vodInfo.pic : '',
+        episodes: eps,
+        epIndex: this.epIndex,
         resumeMs: this.currentTime
       };
       FloatPlayerService.enterFloatPlay(params, ctx).catch((): void => {});

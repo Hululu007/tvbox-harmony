@@ -10,7 +10,7 @@ import { OrientationManager } from '../utils/OrientationManager';
 import { Palette } from '../utils/ThemeManager';
 import { PreferencesUtil } from '../utils/PreferencesUtil';
 import { VideoSkipConfig, loadVideoSkipConfig as loadSkipCfg, saveVideoSkipConfig as saveSkipCfg } from '../utils/VideoSkipConfig';
-import { FloatPlayerService, FloatPlayParams } from '../utils/FloatPlayerService';
+import { FloatPlayerService, FloatPlayParams, FloatEpisode } from '../utils/FloatPlayerService';
 import { SourceViewModel } from '../viewmodel/SourceViewModel';
 import { HistoryRepository } from '../data/Database';
 import { hilog } from '@kit.PerformanceAnalysisKit';
@@ -264,6 +264,7 @@ struct MpvPlayerPage {
       this.floatEnterTriggered = true;
       const rec: Record<string, string> = {};
       this.headers.forEach((v: string, k: string): void => { rec[k] = v; });
+      const eps: FloatEpisode[] = this.episodes.map((e: MpvEpisode): FloatEpisode => ({ name: e.name, url: e.url }));
       const params: FloatPlayParams = {
         url: this.url,
         title: this.title,
@@ -273,6 +274,8 @@ struct MpvPlayerPage {
         flag: this.flag,
         vodId: this.vodId,
         pic: this.pic,
+        episodes: eps,
+        epIndex: this.epIndex,
         resumeMs: Math.round(this.currentPositionSec * 1000)
       };
       FloatPlayerService.enterFloatPlay(params, ctx).catch((): void => {});

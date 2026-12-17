@@ -1,18 +1,18 @@
 /**
  * 小窗播放运行时服务
  *
- * 结论：真正的全局悬浮窗 window.WindowType.TYPE_FLOAT 需要受限权限
- * ohos.permission.SYSTEM_FLOAT_WINDOW，该权限仅对 2in1 设备受限开放；
- * 在 phone/tablet 上未申请证书就声明会导致安装失败，因此不采用。
- * 系统画中画(PiPWindow)需要持有正在播放的 XComponent 存活，现有播放器在
- * aboutToDisappear 会释放 AVPlayer，直接切 PiP 会得到黑屏。
- * 本实现使用无需权限的应用子窗口(TYPE_DIALOG)加载 FloatPlayerPage，
- * 作为最小可编译、可运行的小窗播放降级方案。
+ * 使用无需权限的应用子窗口(TYPE_DIALOG)加载 FloatPlayerPage。
+ * 支持复用已存在窗口、拖动、缩放；播放参数经 AppStorage 传给小窗页面。
  */
 import { window } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { PreferencesUtil, getInjectedContext } from '../utils/PreferencesUtil';
+
+export interface FloatEpisode {
+  name: string;
+  url: string;
+}
 
 /** 小窗播放参数（播放器页面退出时传入） */
 export interface FloatPlayParams {
@@ -24,13 +24,13 @@ export interface FloatPlayParams {
   flag: string;
   vodId: string;
   pic: string;
+  episodes?: FloatEpisode[];
+  epIndex?: number;
   /** 续播位置，毫秒，可选 */
   resumeMs?: number;
 }
 
-/** 持久化开关 key（由主会话在 SettingsPage 写入） */
 export const FLOAT_PLAY_ENABLED_KEY: string = 'float_play_enabled';
-/** AppStorage 中向小窗页面传递参数的 key */
 export const FLOAT_PARAMS_STORAGE_KEY: string = 'floatPlayParams';
 
 const FLOAT_WINDOW_NAME: string = 'tvboxFloatPlayer';
@@ -41,40 +41,47 @@ const TAG: string = 'FloatPlayerService';
 class FloatPlayerServiceImpl {
   private floatWindow: window.Window | null = null;
   private entering: boolean = false;
+  private x: number = 40;
+  private y: number = 120;
+  private width: number = 360;
+  private height: number = 220;
 
-  /** 当前是否存在小窗 */
   isFloatPlaying(): boolean {
     return this.floatWindow !== null;
   }
 
-  /**
-   * 进入小窗播放。仅当 float_play_enabled 打开且 url 有效时生效。
-   * 幂等：已有小窗会先销毁再重建。
-   * @param params 播放参数
-   * @param ctx 调用方 UIAbilityContext（mpv 独立进程无注入 context，必须显式传入）
-   */
+  /** 进入小窗播放。已存在同名窗口时复用，避免 createWindow 名称冲突导致时有时无。 */
   async enterFloatPlay(params: FloatPlayParams, ctx?: common.UIAbilityContext): Promise<boolean> {
     if (this.entering) { return false; }
     this.entering = true;
     try {
       const enabled: boolean = await PreferencesUtil.getBool(FLOAT_PLAY_ENABLED_KEY, false);
       if (!enabled || params.url.length === 0) { return false; }
-      await this.destroyWindow();
       const context: common.UIAbilityContext | null = ctx !== undefined ? ctx : getInjectedContext();
       if (context === null) {
         hilog.warn(DOMAIN, TAG, 'enterFloatPlay: no UIAbilityContext');
         return false;
       }
       AppStorage.setOrCreate<FloatPlayParams>(FLOAT_PARAMS_STORAGE_KEY, params);
-      const config: window.Configuration = {
-        name: FLOAT_WINDOW_NAME,
-        windowType: window.WindowType.TYPE_DIALOG,
-        ctx: context
-      };
-      const win: window.Window = await window.createWindow(config);
+
+      let win: window.Window | null = null;
+      try {
+        win = window.findWindow(FLOAT_WINDOW_NAME);
+      } catch (_e) {
+        win = null;
+      }
+      if (win === null) {
+        const config: window.Configuration = {
+          name: FLOAT_WINDOW_NAME,
+          windowType: window.WindowType.TYPE_DIALOG,
+          ctx: context
+        };
+        win = await window.createWindow(config);
+      }
       this.floatWindow = win;
-      await win.resize(360, 220);
-      await win.moveWindowToAsync(40, 120);
+      try { await win.setWindowLayoutFullScreen(false); } catch (_e) {}
+      await win.resize(this.width, this.height);
+      await win.moveWindowToAsync(this.x, this.y);
       await win.setUIContent(FLOAT_PAGE);
       await win.showWindow();
       hilog.info(DOMAIN, TAG, 'enterFloatPlay: sub-window shown');
@@ -88,7 +95,24 @@ class FloatPlayerServiceImpl {
     }
   }
 
-  /** 退出并销毁小窗（小窗页面关闭按钮调用） */
+  /** 小窗内拖动：增量移动窗口 */
+  async moveBy(dx: number, dy: number): Promise<void> {
+    const win: window.Window | null = this.floatWindow;
+    if (win === null) { return; }
+    this.x = Math.max(0, this.x + Math.round(dx));
+    this.y = Math.max(0, this.y + Math.round(dy));
+    try { await win.moveWindowToAsync(this.x, this.y); } catch (_e) {}
+  }
+
+  /** 小窗右下角拖拽：增量调整大小 */
+  async resizeBy(dw: number, dh: number): Promise<void> {
+    const win: window.Window | null = this.floatWindow;
+    if (win === null) { return; }
+    this.width = Math.max(240, Math.min(1200, this.width + Math.round(dw)));
+    this.height = Math.max(150, Math.min(800, this.height + Math.round(dh)));
+    try { await win.resize(this.width, this.height); } catch (_e) {}
+  }
+
   exitFloatPlay(): void {
     this.destroyWindow().catch((): void => {});
   }
