@@ -34,6 +34,7 @@ import { PlaybackManager } from '../utils/PlaybackManager';
 import { SeriesDataSource } from '../components/SeriesDataSource';
 import { appendCrashLog } from '../utils/CrashLog';
 import { PreferencesUtil } from '../utils/PreferencesUtil';
+import { registerPanProxy, getLocalProxyServer } from '../util/LocalProxyServer';
 
 interface PlayerParams {
   vodId: string;
@@ -827,7 +828,7 @@ struct PlayerPage {
     }
   }
 
-  private applyPanItem(index: number): void {
+  private async applyPanItem(index: number): Promise<void> {
     if (index < 0 || index >= this.panItems.length) { return; }
     const item: PanPlayItem = this.panItems[index];
     this.panItemIndex = index;
@@ -838,6 +839,15 @@ struct PlayerPage {
     this.playHeaders = merged;
     if (item.position !== undefined && item.position > 0) {
       this.savedResumeMs = item.position;
+    }
+    const useProxy: boolean = await PreferencesUtil.getBool('pan_local_proxy', false);
+    if (useProxy) {
+      const started: boolean = await getLocalProxyServer().start();
+      if (started) {
+        this.playUrl = registerPanProxy(this.playUrl, this.playHeaders);
+        this.playHeaders = new Map<string, string>();
+        hilog.info(0x0001, 'YSC', 'PanResolver via local proxy: %{public}s', this.playUrl);
+      }
     }
   }
 
@@ -949,7 +959,7 @@ struct PlayerPage {
             }).catch((): void => {});
             return;
           }
-          this.applyPanItem(selectedPanIndex >= 0 ? selectedPanIndex : 0);
+          await this.applyPanItem(selectedPanIndex >= 0 ? selectedPanIndex : 0);
           hilog.info(0x0001, 'YSC', 'PanResolver ok, url=%{public}s headers=%{public}d', this.playUrl, this.playHeaders.size);
         } catch (pe) {
           this.hasError = true;

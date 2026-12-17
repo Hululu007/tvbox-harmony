@@ -39,6 +39,35 @@ export function unregisterProxyJar(siteKey: string): void {
   if (siteKey.length > 0) siteJars.delete(siteKey);
 }
 
+interface PanProxyEntry {
+  url: string;
+  headers: Map<string, string>;
+  expiresAt: number;
+}
+
+const panProxyEntries: Map<string, PanProxyEntry> = new Map<string, PanProxyEntry>();
+let panProxySeq: number = 0;
+const PAN_PROXY_TTL_MS: number = 30 * 60 * 1000;
+
+/** 注册一个网盘直链代理任务，返回只含 id 的本地 URL（不把 Cookie 放进 URL） */
+export function registerPanProxy(url: string, headers: Map<string, string>): string {
+  panProxySeq++;
+  const id: string = 'p' + String(Date.now()) + '_' + String(panProxySeq);
+  panProxyEntries.set(id, { url: url, headers: headers, expiresAt: Date.now() + PAN_PROXY_TTL_MS });
+  return 'http://' + HOST + ':' + PORT + '/pan?id=' + id;
+}
+
+/** 清理过期代理任务 */
+function cleanupPanProxy(): void {
+  const now: number = Date.now();
+  const expired: string[] = [];
+  panProxyEntries.forEach((_v: PanProxyEntry, k: string): void => {
+    const e: PanProxyEntry | undefined = panProxyEntries.get(k);
+    if (e !== undefined && e.expiresAt < now) expired.push(k);
+  });
+  for (const k of expired) panProxyEntries.delete(k);
+}
+
 /** 字节数组按块转字符串，避免大包展开 String.fromCharCode(...arr) 触发参数过多/栈溢出 */
 function bytesToLatin1(bytes: Uint8Array): string {
   let out: string = '';
@@ -65,7 +94,11 @@ function queryParam(url: string, key: string): string {
 }
 
 function httpHeader(status: number, contentType: string, len: number, location: string, contentRange: string): string {
-  const reason: string = status === 200 ? 'OK' : status === 302 ? 'Found' : status === 404 ? 'Not Found' : 'Error';
+  const reason: string = status === 200 ? 'OK'
+    : (status === 206 ? 'Partial Content'
+      : (status === 302 ? 'Found'
+        : (status === 404 ? 'Not Found'
+          : (status === 416 ? 'Range Not Satisfiable' : 'Error'))));
   let h: string = 'HTTP/1.1 ' + status + ' ' + reason + '\r\n';
   h += 'Content-Type: ' + contentType + '\r\n';
   h += 'Content-Length: ' + len + '\r\n';
@@ -248,7 +281,8 @@ export class LocalProxyServer {
       const line: string = raw.split('\r\n')[0];
       const parts: string[] = line.split(' ');
       const path: string = parts.length >= 2 ? parts[1] : '/';
-      if (!path.startsWith('/proxy')) {
+      const isPanProxy: boolean = path.startsWith('/pan');
+      if (!path.startsWith('/proxy') && !isPanProxy) {
         await this.sendText(conn, httpHeader(404, 'text/plain', 2, '', '') + 'NO');
         try { conn.close(); } catch (_) {}
         return;
@@ -281,6 +315,11 @@ export class LocalProxyServer {
         if (ci > 0 && line.substring(0, ci).toLowerCase() === 'range') {
           reqRange = line.substring(ci + 1).trim();
         }
+      }
+      // 网盘 header 注入代理：/pan?id=xxx，支持 Range 透传
+      if (isPanProxy) {
+        await this.handlePan(conn, params['id'] ?? '', reqRange);
+        return;
       }
       // HLS 桥：/proxy.m3u8?...&hls=main|video|audio
       const hlsMode: string = params['hls'] ?? '';
@@ -352,6 +391,48 @@ export class LocalProxyServer {
       hilog.error(DOMAIN, TAG, 'handle: %{public}s', String(e));
     }
     try { conn.close(); } catch (_) {}
+  }
+
+  /** 网盘直链代理：注入 Cookie/Referer/UA，支持 Range 透传 */
+  private async handlePan(conn: socket.TCPSocketConnection, id: string, reqRange: string): Promise<void> {
+    cleanupPanProxy();
+    const entry: PanProxyEntry | undefined = panProxyEntries.get(id);
+    if (entry === undefined) {
+      await this.sendText(conn, httpHeader(404, 'text/plain', 2, '', '') + 'NO');
+      try { conn.close(); } catch (_e) {}
+      return;
+    }
+    let client: http.HttpRequest | null = null;
+    try {
+      const header: Record<string, string> = {};
+      entry.headers.forEach((v: string, k: string): void => { header[k] = v; });
+      if (reqRange.length > 0) header['Range'] = reqRange;
+      client = http.createHttp();
+      const resp: http.HttpResponse = await client.request(entry.url, {
+        method: http.RequestMethod.GET,
+        header: header,
+        expectDataType: http.HttpDataType.ARRAY_BUFFER,
+        usingCache: false,
+        connectTimeout: 15000,
+        readTimeout: 60000
+      });
+      if (resp.responseCode < 200 || resp.responseCode >= 300) {
+        const msg: string = 'PAN HTTP ' + String(resp.responseCode);
+        hilog.error(DOMAIN, TAG, 'pan proxy status=%{public}d', resp.responseCode);
+        await this.sendText(conn, httpHeader(resp.responseCode, 'text/plain', msg.length, '', '') + msg);
+        return;
+      }
+      const ct: string = String(resp.header['content-type'] ?? resp.header['Content-Type'] ?? 'application/octet-stream');
+      const cr: string = String(resp.header['content-range'] ?? resp.header['Content-Range'] ?? '');
+      const body: Uint8Array = new Uint8Array(resp.result as ArrayBuffer);
+      const head: string = httpHeader(resp.responseCode === 206 ? 206 : 200, ct, body.length, '', cr);
+      await this.sendBinary(conn, head, body);
+    } catch (e) {
+      hilog.error(DOMAIN, TAG, 'pan proxy failed: %{public}s', String(e));
+      await this.sendText(conn, httpHeader(502, 'text/plain', 3, '', '') + 'ERR');
+    } finally {
+      if (client !== null) { try { client.destroy(); } catch (_e) {} }
+    }
   }
 
   /** 带 B站 header 请求真实分片（m4s），二进制透传给 AVPlayer。

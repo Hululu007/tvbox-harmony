@@ -162,6 +162,7 @@ struct SettingsPage {
   @State materialLowPower: boolean = false;
   @State materialDiag: string = '';
   @State mpvFallback: boolean = false;
+  @State panLocalProxy: boolean = false;
   @State playerEngine: string = '系统内核';
     @State filterNonVideo: boolean = false;
   @State sourceFilterKeywords: string = '';
@@ -256,6 +257,7 @@ struct SettingsPage {
     this.themeMode = ThemeManager.getSavedMode();
     this.orientMode = OrientationManager.getSavedMode();
     PreferencesUtil.getBool('player_mpv_fallback', false).then((v: boolean): void => { this.mpvFallback = v; }).catch((): void => {});
+    PreferencesUtil.getBool('pan_local_proxy', false).then((v: boolean): void => { this.panLocalProxy = v; }).catch((): void => {});
     PreferencesUtil.get('player_engine', '系统内核').then((v: string): void => { this.playerEngine = v; }).catch((): void => {});
     const mc: MaterialGlobalConfig = MaterialPrefs.current();
     this.materialEnabled = mc.enabled;
@@ -2866,6 +2868,8 @@ struct SettingsPage {
               this.SettingSelectRow({ label: '默认播放器', subtitle: '系统内核稳定；mpv 内核格式与轨道能力更强', value: this.playerEngine, options: ['系统内核', 'mpv 内核'], onSelect: (index: number): void => { const v: string = index === 0 ? '系统内核' : 'mpv 内核'; this.playerEngine = v; PreferencesUtil.put('player_engine', v).catch((): void => {}); } })
               this.RowDivider()
               this.SettingToggleRow({ label: 'mpv 兜底播放', subtitle: '系统内核播放失败时自动用 mpv 重试', isOn: this.mpvFallback, onChange: (v: boolean): void => { this.mpvFallback = v; PreferencesUtil.putBool('player_mpv_fallback', v).catch((): void => {}); } })
+              this.RowDivider()
+              this.SettingToggleRow({ label: '网盘本地代理', subtitle: '本机 127.0.0.1 注入 Cookie/Referer/UA 并透传 Range，兼容不支持 header 的播放器', isOn: this.panLocalProxy, onChange: (v: boolean): void => { this.panLocalProxy = v; PreferencesUtil.putBool('pan_local_proxy', v).catch((): void => {}); } })
               this.RowDivider()
               this.SettingRow({ label: 'mpv 播放器', subtitle: '手动输入地址或使用 mpv 内核播放', value: '打开', isPill: false, action: (): void => { const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext; ctx.startAbility({ bundleName: 'com.wyf.tvbox', abilityName: 'MpvPlayerAbility', parameters: { url: '', title: 'mpv 播放器' } }).catch((): void => {}); } })
             }
