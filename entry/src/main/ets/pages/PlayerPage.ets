@@ -2371,7 +2371,7 @@ struct PlayerPage {
         .visibility(this.showControls ? Visibility.Visible : Visibility.None)
 
       // 屏幕中央悬浮播控：播放/暂停、上一集、下一集（仅图标，跟随控制栏显隐，锁屏时隐藏）
-      if (this.showControls && !this.screenLocked && !this.mpvBridge && this.engineResolved) {
+      if (this.showControls && !this.screenLocked && !this.showSkipSettings && !this.mpvBridge && this.engineResolved) {
         Row({ space: 24 }) {
           Button() {
             SymbolGlyph($r('sys.symbol.backward_end_fill'))
@@ -2636,6 +2636,7 @@ struct PlayerPage {
         .height('100%')
         .backgroundColor($r('app.color.media_overlay_strong'))
         .hitTestBehavior(HitTestMode.Block)
+        .zIndex(40)
         .transition(TransitionEffect.OPACITY.combine(TransitionEffect.scale({ x: 0.94, y: 0.94 })).animation({ duration: 220, curve: Curve.EaseOut }))
       }
       if (this.showResumeDialog) {
