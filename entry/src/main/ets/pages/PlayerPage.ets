@@ -79,6 +79,7 @@ struct PlayerPage {
   @State vodInfo: VodInfo | null = null;
   @State currentFlagIndex: number = 0;
   @State showControls: boolean = true;
+  @State screenLocked: boolean = false;
   @State manualLandscape: boolean = false;
   private avPlayer: media.AVPlayer | null = null;
   private castHelper: CastSessionHelper = new CastSessionHelper();
@@ -264,6 +265,36 @@ struct PlayerPage {
       this.sysVolume = clamped;
     } catch (e) {
       hilog.warn(0x0001, 'YSC', 'setSystemVolume failed: %{public}s', JSON.stringify(e) ?? '');
+    }
+  }
+
+  private toggleScreenLock(): void {
+    this.screenLocked = !this.screenLocked;
+    if (this.screenLocked) {
+      this.showControls = false;
+      this.showEpisodes = false;
+      this.showSpeedMenu = false;
+      this.showResumeDialog = false;
+      if (this.hideTimerId !== -1) {
+        clearTimeout(this.hideTimerId);
+        this.hideTimerId = -1;
+      }
+    } else {
+      this.showControlsAutoHide();
+    }
+    this.showGestureFeedback('', this.screenLocked ? '已锁定屏幕' : '已解锁屏幕');
+  }
+
+  private async toggleOrientation(): Promise<void> {
+    const mode: 'landscape' | 'portrait' = this.isLand ? 'portrait' : 'landscape';
+    try {
+      const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      await OrientationManager.applyMode(ctx, mode);
+      this.isLand = !this.isLand;
+      this.manualLandscape = this.isLand;
+      this.showGestureFeedback('', this.isLand ? '已切换横屏' : '已切换竖屏');
+    } catch (e) {
+      hilog.error(0x0001, 'YSC', 'toggleOrientation failed: %{public}s', JSON.stringify(e));
     }
   }
 
@@ -1404,6 +1435,7 @@ struct PlayerPage {
   }
 
   onPlayerClick() {
+    if (this.screenLocked) { return; }
     // 双击后 300ms 内忽略单击（双击第二下也会触发 TapGesture count=1）
     if (Date.now() - this.lastDoubleTapTime < 300) {
       return;
@@ -1444,6 +1476,7 @@ struct PlayerPage {
 
   // 双击：播�?暂停
   private onPlayerDoubleClick(): void {
+    if (this.screenLocked) { return; }
     if (this.pendingClickTimerId !== -1) {
       clearTimeout(this.pendingClickTimerId);
       this.pendingClickTimerId = -1;
@@ -1455,6 +1488,7 @@ struct PlayerPage {
 
   // 长按临时 2 倍速，松开恢复
   private onLongPressStart(): void {
+    if (this.screenLocked) { return; }
     if (!this.avPlayer) return;
     if (this.avPlayer.state !== 'playing') return;
     this.longPressActive = true;
@@ -1464,6 +1498,7 @@ struct PlayerPage {
   }
 
   private onLongPressEnd(): void {
+    if (this.screenLocked) { return; }
     if (!this.longPressActive) return;
     this.longPressActive = false;
     this.setPlayerSpeed(this.speedBeforeLongPress);
@@ -1486,6 +1521,7 @@ struct PlayerPage {
 
   // 手势开始：记录起点在左半屏(亮度)还是右半�?音量)；同时关闭悬浮弹�?
   private onVerticalPanStart(fingerX: number, fingerY: number): void {
+    if (this.screenLocked) { return; }
     if (this.panAxis !== '') return;
     // 规避系统手势区域：顶部下拉状态栏、底部上滑返回桌�?
     if (fingerY >= 0) {
@@ -1504,6 +1540,7 @@ struct PlayerPage {
 
   // 手势更新：dy 向上为负，向上滑增大
   private onVerticalPanUpdate(dy: number): void {
+    if (this.screenLocked) { return; }
     if (this.panAxis !== 'v') return;
     const range: number = this.containerH > 0 ? this.containerH : 720;
     const delta: number = -dy / range; // 向上为正
@@ -1526,6 +1563,7 @@ struct PlayerPage {
 
   // 水平滑动快进/快退：位移比例映射；同时关闭悬浮弹框
   private onHorizPanStart(): void {
+    if (this.screenLocked) { return; }
     if (this.panAxis !== '') return;
     this.panAxis = 'h';
     if (this.pendingClickTimerId !== -1) { clearTimeout(this.pendingClickTimerId); this.pendingClickTimerId = -1; }
@@ -1541,6 +1579,7 @@ struct PlayerPage {
   }
 
   private onHorizPanUpdate(dx: number): void {
+    if (this.screenLocked) { return; }
     if (this.panAxis !== 'h') return;
     if (this.duration <= 0) return;
     const range: number = this.containerW > 0 ? this.containerW : 1280;
@@ -2044,30 +2083,11 @@ struct PlayerPage {
 
           // 底部控制�?
           Column() {
-            // 按钮行：播放键在左，其余控制按钮靠右（与直播UI一致）
+            // 按钮行：播放/上一集/下一集已移到屏幕中央悬浮按钮，这里只保留次要控制
             Row() {
-              Row() {
-                SymbolGlyph(this.isPlaying ? $r('sys.symbol.pause_fill') : $r('sys.symbol.play_fill'))
-                  .fontSize(24)
-                  .fontColor([$r('app.color.media_text')])
-                  .renderingStrategy(SymbolRenderingStrategy.SINGLE)
-              }
-              .width(44)
-              .height(44)
-              .borderRadius(22)
-              .backgroundColor($r('app.color.media_overlay'))
-              .justifyContent(FlexAlign.Center)
-              .alignItems(VerticalAlign.Center)
-              .accessibilityDescription(this.isPlaying ? '暂停' : '播放')
-              .stateStyles({
-                pressed: { opacity: 0.6 },
-                disabled: { opacity: 0.4 }
-              })
-              .onClick(() => this.togglePlay())
-
               Blank()
 
-              // 右侧控制按钮组（窄屏可横向滚动，避免溢出截断�?
+              // 右侧控制按钮组（窄屏可横向滚动，避免溢出截断）
               Scroll() {
                 Row() {
                   Text(this.restartFromZero ? '恢复播放' : '从头播放')
@@ -2101,36 +2121,6 @@ struct PlayerPage {
                       disabled: { opacity: 0.4 }
                     })
                     .onClick(() => this.toggleEpisodes())
-
-                  Text('上一集')
-                    .fontSize(14)
-                    .fontColor($r('app.color.media_text'))
-                    .height(36)
-                    .padding({ left: 12, right: 12 })
-                    .borderRadius(18)
-                    .backgroundColor($r('app.color.media_overlay'))
-                    .border({ width: 1, color: $r('app.color.media_text_tertiary') })
-                    .margin({ left: 8 })
-                    .stateStyles({
-                      pressed: { opacity: 0.6 },
-                      disabled: { opacity: 0.4 }
-                    })
-                    .onClick(() => this.prevEpisode())
-
-                  Text('下一集')
-                    .fontSize(14)
-                    .fontColor($r('app.color.media_text'))
-                    .height(36)
-                    .padding({ left: 12, right: 12 })
-                    .borderRadius(18)
-                    .backgroundColor($r('app.color.media_overlay'))
-                    .border({ width: 1, color: $r('app.color.media_text_tertiary') })
-                    .margin({ left: 8 })
-                    .stateStyles({
-                      pressed: { opacity: 0.6 },
-                      disabled: { opacity: 0.4 }
-                    })
-                    .onClick(() => this.nextEpisode())
 
                   Text(this.getSpeedText())
                     .fontSize(14)
@@ -2220,8 +2210,100 @@ struct PlayerPage {
         .onTouch((e: TouchEvent): void => { if (e.type === TouchType.Down) { this.showControlsAutoHide(); } })
         .visibility(this.showControls ? Visibility.Visible : Visibility.Hidden)
 
+      // 屏幕中央悬浮播控：播放/暂停、上一集、下一集（仅图标，锁屏时隐藏）
+      if (!this.screenLocked && !this.mpvBridge && this.engineResolved) {
+        Row({ space: 24 }) {
+          Stack() {
+            SymbolGlyph($r('sys.symbol.backward_end_fill'))
+              .fontSize(26)
+              .fontColor([$r('app.color.media_text')])
+              .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+          }
+          .width(52)
+          .height(52)
+          .borderRadius(26)
+          .backgroundColor($r('app.color.media_overlay'))
+          .alignContent(Alignment.Center)
+          .accessibilityDescription('上一集')
+          .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
+          .onClick(() => this.prevEpisode())
 
-      // 选集悬浮弹框：从底部控制栏正上方弹出，无遮罩，保留播放器 UI（适配�?浅色�?
+          Stack() {
+            SymbolGlyph(this.isPlaying ? $r('sys.symbol.pause_fill') : $r('sys.symbol.play_fill'))
+              .fontSize(30)
+              .fontColor([$r('app.color.media_text')])
+              .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+          }
+          .width(64)
+          .height(64)
+          .borderRadius(32)
+          .backgroundColor($r('app.color.media_overlay_strong'))
+          .alignContent(Alignment.Center)
+          .accessibilityDescription(this.isPlaying ? '暂停' : '播放')
+          .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
+          .onClick(() => this.togglePlayPause())
+
+          Stack() {
+            SymbolGlyph($r('sys.symbol.forward_end_fill'))
+              .fontSize(26)
+              .fontColor([$r('app.color.media_text')])
+              .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+          }
+          .width(52)
+          .height(52)
+          .borderRadius(26)
+          .backgroundColor($r('app.color.media_overlay'))
+          .alignContent(Alignment.Center)
+          .accessibilityDescription('下一集')
+          .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
+          .onClick(() => this.nextEpisode())
+        }
+        .hitTestBehavior(HitTestMode.Block)
+      }
+
+      // 右上角：横竖屏切换 + 锁屏
+      if (!this.mpvBridge && this.engineResolved) {
+        Stack() {
+          Row({ space: 8 }) {
+            Stack() {
+              SymbolGlyph(this.isLand ? $r('sys.symbol.rectangle_portrait') : $r('sys.symbol.rectangle_portrait_rotate'))
+                .fontSize(21)
+                .fontColor([$r('app.color.media_text')])
+                .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+            }
+            .width(40)
+            .height(40)
+            .borderRadius(20)
+            .backgroundColor($r('app.color.media_overlay'))
+            .alignContent(Alignment.Center)
+            .accessibilityDescription(this.isLand ? '切换竖屏' : '切换横屏')
+            .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
+            .onClick(() => this.toggleOrientation())
+
+            Stack() {
+              SymbolGlyph(this.screenLocked ? $r('sys.symbol.lock') : $r('sys.symbol.lock_open'))
+                .fontSize(21)
+                .fontColor([$r('app.color.media_text')])
+                .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+            }
+            .width(40)
+            .height(40)
+            .borderRadius(20)
+            .backgroundColor($r('app.color.media_overlay'))
+            .alignContent(Alignment.Center)
+            .accessibilityDescription(this.screenLocked ? '解锁屏幕' : '锁定屏幕')
+            .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
+            .onClick(() => this.toggleScreenLock())
+          }
+        }
+        .width('100%')
+        .height(56 + this.topSafe)
+        .padding({ top: this.topSafe, right: 16 })
+        .alignContent(Alignment.TopEnd)
+        .hitTestBehavior(HitTestMode.Block)
+      }
+
+      // 选集悬浮弹框：从底部控制栏正上方弹出，无遮罩，保留播放器 UI（适配深/浅色）
       if (this.showEpisodes) {
         Column() {
           Column() {

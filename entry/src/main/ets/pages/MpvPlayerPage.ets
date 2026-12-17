@@ -6,6 +6,7 @@ import { router } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
 import { Media, Player, PlayerSurface } from '@mpv-ohos/mpv-arkts';
 import { MpvPlayerHolder } from '../utils/MpvPlayerHolder';
+import { OrientationManager } from '../utils/OrientationManager';
 import { SourceViewModel } from '../viewmodel/SourceViewModel';
 import { HistoryRepository } from '../data/Database';
 import { hilog } from '@kit.PerformanceAnalysisKit';
@@ -42,6 +43,8 @@ struct MpvPlayerPage {
   @Local error: string = '';
   @Local inputUrl: string = '';
   @Local showControls: boolean = true;
+  @Local screenLocked: boolean = false;
+  @Local isLand: boolean = false;
   @Local buffering: boolean = false;
   @Local episodes: MpvEpisode[] = [];
   @Local epIndex: number = 0;
@@ -68,6 +71,9 @@ struct MpvPlayerPage {
   private readonly scaleNames: string[] = ['适配', '拉伸', '原始'];
 
   aboutToAppear(): void {
+    const mode: 'system' | 'landscape' | 'portrait' = OrientationManager.getSavedMode();
+    this.isLand = mode === 'landscape';
+    this.applyOrientation(mode).catch((): void => {});
     if (!this.listenersBound) {
       this.listenersBound = true;
       this.player.stream.playing.listen((value: boolean): void => { this.playing = value; });
@@ -237,6 +243,29 @@ struct MpvPlayerPage {
     return (m < 10 ? '0' : '') + m + ':' + (s < 10 ? '0' : '') + s;
   }
 
+  private async applyOrientation(mode: 'system' | 'landscape' | 'portrait'): Promise<void> {
+    try {
+      const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+      await OrientationManager.applyMode(ctx, mode);
+    } catch (_e) {}
+  }
+
+  private toggleOrientation(): void {
+    const mode: 'landscape' | 'portrait' = this.isLand ? 'portrait' : 'landscape';
+    this.isLand = !this.isLand;
+    this.applyOrientation(mode).catch((): void => {});
+  }
+
+  private toggleScreenLock(): void {
+    this.screenLocked = !this.screenLocked;
+    if (this.screenLocked) {
+      this.showControls = false;
+      this.showEpisodes = false;
+    } else {
+      this.showControls = true;
+    }
+  }
+
   private togglePlay(): void {
     if (this.error.length > 0) { return; }
     try {
@@ -378,7 +407,7 @@ struct MpvPlayerPage {
         .alignItems(HorizontalAlign.Center)
       }
 
-      if (this.showControls && this.url.length > 0 && this.error.length === 0) {
+      if (this.showControls && !this.screenLocked && this.url.length > 0 && this.error.length === 0) {
         Column() {
           Row() {
             Text('‹')
@@ -436,19 +465,6 @@ struct MpvPlayerPage {
             }
 
             Row() {
-              Row() {
-                SymbolGlyph(this.playing ? $r('sys.symbol.pause_fill') : $r('sys.symbol.play_fill'))
-                  .fontSize(24)
-                  .fontColor(['#FFFFFFFF'])
-                  .renderingStrategy(SymbolRenderingStrategy.SINGLE)
-              }
-              .width(44)
-              .height(44)
-              .borderRadius(22)
-              .backgroundColor('#66FFFFFF')
-              .justifyContent(FlexAlign.Center)
-              .onClick(() => this.togglePlay())
-
               Blank()
 
               Row({ space: 4 }) {
@@ -465,16 +481,6 @@ struct MpvPlayerPage {
                     .padding({ left: 7, right: 7 }).backgroundColor('#33FFFFFF')
                     .borderRadius(15).border({ width: 1, color: '#66FFFFFF' })
                     .onClick(() => { this.showEpisodes = !this.showEpisodes; })
-                  Button('上集')
-                    .fontSize(11).fontColor('#FFFFFFFF').height(30)
-                    .padding({ left: 7, right: 7 }).backgroundColor('#33FFFFFF')
-                    .borderRadius(15).border({ width: 1, color: '#66FFFFFF' })
-                    .onClick(() => this.openEpisode(this.epIndex - 1))
-                  Button('下集')
-                    .fontSize(11).fontColor('#FFFFFFFF').height(30)
-                    .padding({ left: 7, right: 7 }).backgroundColor('#33FFFFFF')
-                    .borderRadius(15).border({ width: 1, color: '#66FFFFFF' })
-                    .onClick(() => this.openEpisode(this.epIndex + 1))
                 }
                 Button(this.speed.toString() + 'x')
                   .fontSize(11).fontColor('#FFFFFFFF').height(30)
@@ -526,10 +532,82 @@ struct MpvPlayerPage {
         .height('100%')
         .justifyContent(FlexAlign.SpaceBetween)
       }
+
+      if (!this.screenLocked && this.url.length > 0 && this.error.length === 0) {
+        Row({ space: 24 }) {
+          Stack() {
+            SymbolGlyph($r('sys.symbol.backward_end_fill'))
+              .fontSize(26)
+              .fontColor(['#FFFFFFFF'])
+              .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+          }
+          .width(52).height(52).borderRadius(26)
+          .backgroundColor('#66000000').alignContent(Alignment.Center)
+          .accessibilityDescription('上一集')
+          .onClick(() => this.openEpisode(this.epIndex - 1))
+
+          Stack() {
+            SymbolGlyph(this.playing ? $r('sys.symbol.pause_fill') : $r('sys.symbol.play_fill'))
+              .fontSize(30)
+              .fontColor(['#FFFFFFFF'])
+              .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+          }
+          .width(64).height(64).borderRadius(32)
+          .backgroundColor('#99000000').alignContent(Alignment.Center)
+          .accessibilityDescription(this.playing ? '暂停' : '播放')
+          .onClick(() => this.togglePlay())
+
+          Stack() {
+            SymbolGlyph($r('sys.symbol.forward_end_fill'))
+              .fontSize(26)
+              .fontColor(['#FFFFFFFF'])
+              .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+          }
+          .width(52).height(52).borderRadius(26)
+          .backgroundColor('#66000000').alignContent(Alignment.Center)
+          .accessibilityDescription('下一集')
+          .onClick(() => this.openEpisode(this.epIndex + 1))
+        }
+        .hitTestBehavior(HitTestMode.Block)
+      }
+
+      Stack() {
+        Row({ space: 8 }) {
+          Stack() {
+            SymbolGlyph(this.isLand ? $r('sys.symbol.rectangle_portrait') : $r('sys.symbol.rectangle_portrait_rotate'))
+              .fontSize(21)
+              .fontColor(['#FFFFFFFF'])
+              .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+          }
+          .width(40).height(40).borderRadius(20)
+          .backgroundColor('#66000000').alignContent(Alignment.Center)
+          .accessibilityDescription(this.isLand ? '切换竖屏' : '切换横屏')
+          .onClick(() => this.toggleOrientation())
+
+          Stack() {
+            SymbolGlyph(this.screenLocked ? $r('sys.symbol.lock') : $r('sys.symbol.lock_open'))
+              .fontSize(21)
+              .fontColor(['#FFFFFFFF'])
+              .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+          }
+          .width(40).height(40).borderRadius(20)
+          .backgroundColor('#66000000').alignContent(Alignment.Center)
+          .accessibilityDescription(this.screenLocked ? '解锁屏幕' : '锁定屏幕')
+          .onClick(() => this.toggleScreenLock())
+        }
+      }
+      .width('100%')
+      .height(64)
+      .padding({ top: 10, right: 12 })
+      .alignContent(Alignment.TopEnd)
+      .hitTestBehavior(HitTestMode.Block)
     }
     .width('100%')
     .height('100%')
     .backgroundColor('#FF000000')
-    .onClick(() => { this.showControls = !this.showControls; })
+    .onClick(() => {
+      if (this.screenLocked) { return; }
+      this.showControls = !this.showControls;
+    })
   }
 }
