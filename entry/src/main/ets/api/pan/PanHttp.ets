@@ -84,7 +84,6 @@ export async function panRequest(url: string, opts: PanHttpOptions): Promise<Pan
   else if (method === 'MKCOL') { reqMethod = http.RequestMethod.GET; customMethod = 'MKCOL'; }
 
   const options: http.HttpRequestOptions = {
-    method: reqMethod,
     header: headerObj,
     extraData: opts.body ?? '',
     expectDataType: http.HttpDataType.STRING,
@@ -94,7 +93,10 @@ export async function panRequest(url: string, opts: PanHttpOptions): Promise<Pan
     priority: 0
   };
   if (customMethod.length > 0) {
+    // WebDAV 扩展方法：不设置 method，避免 GET 语义干扰 customMethod
     (options as Record<string, Object>)['customMethod'] = customMethod;
+  } else {
+    (options as Record<string, Object>)['method'] = reqMethod;
   }
   // 关闭跟随重定向
   if (opts.noFollow === true) {
