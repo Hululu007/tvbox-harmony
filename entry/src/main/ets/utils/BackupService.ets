@@ -273,12 +273,14 @@ export class BackupService {
     try {
       if (!fileIo.accessSync(dir)) return out;
       const names: string[] = fileIo.listFileSync(dir);
-      for (const name of names) {
+      for (const rawName of names) {
+        const name: string = fileNameFromPath(rawName);
         if (!isBackupName(name)) continue;
         const path: string = dir + '/' + name;
         try {
           const st = fileIo.statSync(path);
-          if (!st.isFile()) continue;
+          // listFileSync 在部分系统版本返回带目录项，统一取文件名；不依赖 isFile()
+          if (st.size <= 0) continue;
           out.push({ name: name, path: path, size: st.size, createdAt: parseStamp(name) });
         } catch (_e) {}
       }

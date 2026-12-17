@@ -248,13 +248,13 @@ export struct BackupRestorePanel {
 
   private cycleInterval(): void {
     const idx: number = this.intervalOptions.indexOf(this.status.intervalHours);
-    this.status.intervalHours = this.intervalOptions[(idx + 1) % this.intervalOptions.length];
+    this.status = { scheduleEnabled: this.status.scheduleEnabled, intervalHours: this.intervalOptions[(idx + 1) % this.intervalOptions.length], hour: this.status.hour, exitEnabled: this.status.exitEnabled, target: this.status.target, lastBackupAt: this.status.lastBackupAt };
     BackupService.setSchedule(this.status.scheduleEnabled, this.status.intervalHours).catch((): void => {});
   }
 
   private cycleTarget(): void {
     const idx: number = this.targetOptions.indexOf(this.status.target);
-    this.status.target = this.targetOptions[(idx + 1) % this.targetOptions.length];
+    this.status = { scheduleEnabled: this.status.scheduleEnabled, intervalHours: this.status.intervalHours, hour: this.status.hour, exitEnabled: this.status.exitEnabled, target: this.targetOptions[(idx + 1) % this.targetOptions.length], lastBackupAt: this.status.lastBackupAt };
     BackupService.setBackupTarget(this.status.target as 'webdav' | 'local' | 'both').catch((): void => {});
   }
 
@@ -274,7 +274,7 @@ export struct BackupRestorePanel {
       Text(value).fontSize(13).fontColor(Palette.accent())
     }
     .width('100%').padding({ left: 16, right: 16, top: 12, bottom: 12 })
-    .onClick(action)
+    .onClick(() => action())
   }
 
   build() {
@@ -283,7 +283,7 @@ export struct BackupRestorePanel {
       Column() {
         this.SimpleRow('定时备份', '按间隔自动备份线路/历史/收藏/设置',
           this.status.scheduleEnabled ? '已开启' : '已关闭', () => {
-            this.status.scheduleEnabled = !this.status.scheduleEnabled;
+            this.status = { scheduleEnabled: !this.status.scheduleEnabled, intervalHours: this.status.intervalHours, hour: this.status.hour, exitEnabled: this.status.exitEnabled, target: this.status.target, lastBackupAt: this.status.lastBackupAt };
             BackupService.setSchedule(this.status.scheduleEnabled, this.status.intervalHours).catch((): void => {});
           })
         this.SimpleRow('备份间隔', '距上次备份达到该时长后自动执行',
@@ -293,7 +293,7 @@ export struct BackupRestorePanel {
           (): void => { this.cycleTarget(); })
         this.SimpleRow('退出应用时备份', '退出前自动备份一次，短时间不重复',
           this.status.exitEnabled ? '已开启' : '已关闭', () => {
-            this.status.exitEnabled = !this.status.exitEnabled;
+            this.status = { scheduleEnabled: this.status.scheduleEnabled, intervalHours: this.status.intervalHours, hour: this.status.hour, exitEnabled: !this.status.exitEnabled, target: this.status.target, lastBackupAt: this.status.lastBackupAt };
             BackupService.setBackupOnExit(this.status.exitEnabled).catch((): void => {});
           })
       }
