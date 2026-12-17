@@ -28,6 +28,23 @@ async function getStore(): Promise<preferences.Preferences> {
   return prefStore;
 }
 
+async function getStoreFresh(): Promise<preferences.Preferences> {
+  let context: common.UIAbilityContext | null = injectedContext;
+  if (context === null) {
+    try {
+      context = getContext() as common.UIAbilityContext;
+    } catch (_eCtx) {
+      context = null;
+    }
+  }
+  if (context === null) {
+    throw new Error('preferences context not ready');
+  }
+  await preferences.removePreferencesFromCache(context, PREF_NAME);
+  prefStore = await preferences.getPreferences(context, PREF_NAME);
+  return prefStore;
+}
+
 export function setPreferencesContext(ctx: common.UIAbilityContext): void {
   injectedContext = ctx;
 }
@@ -63,6 +80,28 @@ export class PreferencesUtil {
       return await store.get(key, defaultValue) as string;
     } catch (_e) {
       return defaultValue;
+    }
+  }
+
+  /** 跨进程场景先清缓存再读，避免另一进程写入后本进程仍读到旧值 */
+  static async getFresh(key: string, defaultValue: string): Promise<string> {
+    try {
+      const store = await getStoreFresh();
+      return await store.get(key, defaultValue) as string;
+    } catch (_e) {
+      return defaultValue;
+    }
+  }
+
+  /** 跨进程场景先清缓存再写，保证另一个进程下次读到最新值 */
+  static async putFresh(key: string, value: string): Promise<boolean> {
+    try {
+      const store = await getStoreFresh();
+      await store.put(key, value);
+      await store.flush();
+      return true;
+    } catch (_e) {
+      return false;
     }
   }
 

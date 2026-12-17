@@ -803,7 +803,7 @@ struct PlayerPage {
   }
 
   private async loadVideoSkipConfig(): Promise<void> {
-    const cfg: VideoSkipConfig = await loadSkipCfg(this.sourceKey, this.vodId, this.playUrl);
+    const cfg: VideoSkipConfig = await loadSkipCfg(this.sourceKey, this.vodId, this.playUrl, this.name);
     this.applyVideoSkipConfig(cfg);
   }
 
@@ -823,7 +823,7 @@ struct PlayerPage {
       introSec: this.videoSkipIntroSec,
       outroSec: this.videoSkipOutroSec
     };
-    const ok: boolean = await saveSkipCfg(this.sourceKey, this.vodId, this.playUrl, cfg);
+    const ok: boolean = await saveSkipCfg(this.sourceKey, this.vodId, this.playUrl, this.name, cfg);
     if (ok) {
       this.applyVideoSkipConfig(cfg);
       promptAction.showToast({ message: '片头片尾设置已保存（本剧所有集）', duration: 1600 });

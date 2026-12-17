@@ -1,7 +1,7 @@
 /**
  * 片头片尾跳过配置。
- * 以「源 + 影片/剧集 ID」为唯一键：同一部剧的所有集共享配置；
- * 不同影片互不影响。旧版本按播放地址落盘的配置会自动读取一次并迁移。
+ * 以「剧名」或「影片/剧集 ID」任一匹配即可复用配置，忽略播放源。
+ * 同一个 ID 或同一个剧名的所有集共用；旧版本按源落盘的配置会自动迁移。
  */
 import { PreferencesUtil } from './PreferencesUtil';
 
@@ -13,12 +13,26 @@ export interface VideoSkipConfig {
 
 const PREFIX: string = 'video_skip_cfg:';
 
-export function videoSkipKey(sourceKey: string, vodId: string): string {
+function idKey(vodId: string): string {
+  return PREFIX + 'id:' + vodId;
+}
+
+function nameKey(title: string): string {
+  return PREFIX + 'name:' + title;
+}
+
+function legacySeriesKey(sourceKey: string, vodId: string): string {
   return PREFIX + sourceKey + '|' + vodId;
 }
 
-function legacyKey(sourceKey: string, vodId: string, url: string): string {
+function legacyUrlKey(sourceKey: string, vodId: string, url: string): string {
   return PREFIX + sourceKey + '|' + vodId + '|' + url;
+}
+
+function normalizeTitle(title: string): string {
+  const parts: string[] = title.split(' · ');
+  const result: string = (parts.length > 1 ? parts[0] : title).trim();
+  return result;
 }
 
 function parseConfig(raw: string): VideoSkipConfig | null {
@@ -35,29 +49,49 @@ function parseConfig(raw: string): VideoSkipConfig | null {
   }
 }
 
-export async function loadVideoSkipConfig(sourceKey: string, vodId: string, url: string): Promise<VideoSkipConfig> {
-  const fallback: VideoSkipConfig = { enabled: false, introSec: 0, outroSec: 0 };
-  if (vodId.length === 0) { return fallback; }
-  try {
-    const raw: string = await PreferencesUtil.get(videoSkipKey(sourceKey, vodId), '');
-    const cfg: VideoSkipConfig | null = parseConfig(raw);
-    if (cfg !== null) { return cfg; }
-    // 兼容旧版按播放地址存储的配置，读到后迁移到剧集级 key。
-    if (url.length > 0) {
-      const oldRaw: string = await PreferencesUtil.get(legacyKey(sourceKey, vodId, url), '');
-      const oldCfg: VideoSkipConfig | null = parseConfig(oldRaw);
-      if (oldCfg !== null) {
-        await PreferencesUtil.put(videoSkipKey(sourceKey, vodId), JSON.stringify(oldCfg));
-        return oldCfg;
-      }
-    }
-    return fallback;
-  } catch (_e) {
-    return fallback;
-  }
+async function migrate(cfg: VideoSkipConfig, vodId: string, title: string): Promise<void> {
+  const raw: string = JSON.stringify(cfg);
+  if (vodId.length > 0) { await PreferencesUtil.putFresh(idKey(vodId), raw); }
+  if (title.length > 0) { await PreferencesUtil.putFresh(nameKey(title), raw); }
 }
 
-export async function saveVideoSkipConfig(sourceKey: string, vodId: string, _url: string, cfg: VideoSkipConfig): Promise<boolean> {
-  if (vodId.length === 0) { return false; }
-  return await PreferencesUtil.put(videoSkipKey(sourceKey, vodId), JSON.stringify(cfg));
+export async function loadVideoSkipConfig(sourceKey: string, vodId: string, url: string, title: string): Promise<VideoSkipConfig> {
+  const fallback: VideoSkipConfig = { enabled: false, introSec: 0, outroSec: 0 };
+  const cleanTitle: string = normalizeTitle(title);
+
+  // ID 优先，其次剧名；两者都不依赖播放源。
+  if (vodId.length > 0) {
+    const byId: VideoSkipConfig | null = parseConfig(await PreferencesUtil.getFresh(idKey(vodId), ''));
+    if (byId !== null) { return byId; }
+  }
+  if (cleanTitle.length > 0) {
+    const byName: VideoSkipConfig | null = parseConfig(await PreferencesUtil.getFresh(nameKey(cleanTitle), ''));
+    if (byName !== null) { return byName; }
+  }
+
+  // 兼容旧版按源落盘的配置，读到后迁移为 ID/剧名通用配置。
+  if (vodId.length > 0) {
+    const oldSeries: VideoSkipConfig | null = parseConfig(await PreferencesUtil.getFresh(legacySeriesKey(sourceKey, vodId), ''));
+    if (oldSeries !== null) {
+      await migrate(oldSeries, vodId, cleanTitle);
+      return oldSeries;
+    }
+    if (url.length > 0) {
+      const oldUrl: VideoSkipConfig | null = parseConfig(await PreferencesUtil.getFresh(legacyUrlKey(sourceKey, vodId, url), ''));
+      if (oldUrl !== null) {
+        await migrate(oldUrl, vodId, cleanTitle);
+        return oldUrl;
+      }
+    }
+  }
+  return fallback;
+}
+
+export async function saveVideoSkipConfig(sourceKey: string, vodId: string, url: string, title: string, cfg: VideoSkipConfig): Promise<boolean> {
+  const cleanTitle: string = normalizeTitle(title);
+  const raw: string = JSON.stringify(cfg);
+  let ok: boolean = false;
+  if (vodId.length > 0) { ok = await PreferencesUtil.putFresh(idKey(vodId), raw) || ok; }
+  if (cleanTitle.length > 0) { ok = await PreferencesUtil.putFresh(nameKey(cleanTitle), raw) || ok; }
+  return ok;
 }
