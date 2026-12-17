@@ -45,6 +45,7 @@ struct MpvPlayerPage {
   @Local showControls: boolean = true;
   @Local screenLocked: boolean = false;
   @Local isLand: boolean = false;
+  @Local orientationMode: 'system' | 'landscape' | 'portrait' = 'system';
   @Local buffering: boolean = false;
   @Local episodes: MpvEpisode[] = [];
   @Local epIndex: number = 0;
@@ -73,6 +74,7 @@ struct MpvPlayerPage {
   aboutToAppear(): void {
     const mode: 'system' | 'landscape' | 'portrait' = OrientationManager.getSavedMode();
     this.isLand = mode === 'landscape';
+    this.orientationMode = mode;
     this.applyOrientation(mode).catch((): void => {});
     if (!this.listenersBound) {
       this.listenersBound = true;
@@ -251,9 +253,11 @@ struct MpvPlayerPage {
   }
 
   private toggleOrientation(): void {
-    const mode: 'landscape' | 'portrait' = this.isLand ? 'portrait' : 'landscape';
-    this.isLand = !this.isLand;
-    this.applyOrientation(mode).catch((): void => {});
+    const modes: ('system' | 'portrait' | 'landscape')[] = ['portrait', 'landscape', 'system'];
+    const next: 'system' | 'portrait' | 'landscape' = modes[(modes.indexOf(this.orientationMode) + 1) % modes.length];
+    this.orientationMode = next;
+    this.isLand = next === 'landscape';
+    this.applyOrientation(next).catch((): void => {});
   }
 
   private toggleScreenLock(): void {
@@ -430,7 +434,11 @@ struct MpvPlayerPage {
               .borderRadius(10)
               .backgroundColor('#33000000')
             Stack() {
-              SymbolGlyph(this.isLand ? $r('sys.symbol.rectangle_portrait') : $r('sys.symbol.rectangle_portrait_rotate'))
+              SymbolGlyph(this.orientationMode === 'portrait'
+                ? $r('sys.symbol.rectangle_portrait')
+                : this.orientationMode === 'landscape'
+                  ? $r('sys.symbol.rectangle_portrait_rotate')
+                  : $r('sys.symbol.auto_mode'))
                 .fontSize(21)
                 .fontColor(['#FFFFFFFF'])
                 .renderingStrategy(SymbolRenderingStrategy.SINGLE)
@@ -439,7 +447,8 @@ struct MpvPlayerPage {
             .height(32)
             .borderRadius(16)
             .alignContent(Alignment.Center)
-            .accessibilityDescription(this.isLand ? '切换竖屏' : '切换横屏')
+            .accessibilityDescription(this.orientationMode === 'portrait' ? '当前强制竖屏，点击切换强制横屏'
+              : this.orientationMode === 'landscape' ? '当前强制横屏，点击切换自适应' : '当前自适应横竖屏，点击切换强制竖屏')
             .hitTestBehavior(HitTestMode.Block)
             .onClick(() => this.toggleOrientation())
             .margin({ left: 8 })
@@ -601,6 +610,7 @@ struct MpvPlayerPage {
       .height('100%')
       .padding({ right: 12 })
       .alignContent(Alignment.End)
+      .hitTestBehavior(HitTestMode.Transparent)
       .zIndex(30)
     }
     .width('100%')

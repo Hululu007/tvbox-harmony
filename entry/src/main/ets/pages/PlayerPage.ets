@@ -151,6 +151,7 @@ struct PlayerPage {
   @State castPickerOpen: boolean = false;
   @State bp: Breakpoint = BP_SM;
   @State isLand: boolean = false;
+  @State orientationMode: 'system' | 'landscape' | 'portrait' = 'system';
   /** 剧集 LazyForEach 数据源；状态变化时 setData */
   private seriesDS: SeriesDataSource = new SeriesDataSource();
     private foldListener: (s: display.FoldStatus) => void = (_s: display.FoldStatus): void => { this.displayListener(0); };
@@ -286,13 +287,15 @@ struct PlayerPage {
   }
 
   private async toggleOrientation(): Promise<void> {
-    const mode: 'landscape' | 'portrait' = this.isLand ? 'portrait' : 'landscape';
+    const modes: ('system' | 'portrait' | 'landscape')[] = ['portrait', 'landscape', 'system'];
+    const next: 'system' | 'portrait' | 'landscape' = modes[(modes.indexOf(this.orientationMode) + 1) % modes.length];
     try {
       const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
-      await OrientationManager.applyMode(ctx, mode);
-      this.isLand = !this.isLand;
-      this.manualLandscape = this.isLand;
-      this.showGestureFeedback('', this.isLand ? '已切换横屏' : '已切换竖屏');
+      await OrientationManager.applyMode(ctx, next);
+      this.orientationMode = next;
+      this.isLand = next === 'landscape' || (next === 'system' && isLandscape());
+      this.manualLandscape = (next === 'landscape');
+      this.showGestureFeedback('', next === 'portrait' ? '已强制竖屏' : next === 'landscape' ? '已强制横屏' : '已自适应横竖屏');
     } catch (e) {
       hilog.error(0x0001, 'YSC', 'toggleOrientation failed: %{public}s', JSON.stringify(e));
     }
@@ -305,6 +308,7 @@ struct PlayerPage {
       const win = await window.getLastWindow(ctx);
       const mode = OrientationManager.getSavedMode();
       await win.setPreferredOrientation(OrientationManager.modeToOrientation(mode));
+      this.orientationMode = mode;
       this.manualLandscape = (mode === 'landscape');
       this.topSafe = 0;
     } catch (e) {
@@ -2044,7 +2048,11 @@ struct PlayerPage {
             }
             // 横竖屏切换：与投屏按钮放在一起
             Stack() {
-              SymbolGlyph(this.isLand ? $r('sys.symbol.rectangle_portrait') : $r('sys.symbol.rectangle_portrait_rotate'))
+              SymbolGlyph(this.orientationMode === 'portrait'
+                ? $r('sys.symbol.rectangle_portrait')
+                : this.orientationMode === 'landscape'
+                  ? $r('sys.symbol.rectangle_portrait_rotate')
+                  : $r('sys.symbol.auto_mode'))
                 .fontSize(21)
                 .fontColor([$r('app.color.media_text')])
                 .renderingStrategy(SymbolRenderingStrategy.SINGLE)
@@ -2053,7 +2061,8 @@ struct PlayerPage {
             .height(32)
             .borderRadius(16)
             .alignContent(Alignment.Center)
-            .accessibilityDescription(this.isLand ? '切换竖屏' : '切换横屏')
+            .accessibilityDescription(this.orientationMode === 'portrait' ? '当前强制竖屏，点击切换强制横屏'
+              : this.orientationMode === 'landscape' ? '当前强制横屏，点击切换自适应' : '当前自适应横竖屏，点击切换强制竖屏')
             .hitTestBehavior(HitTestMode.Block)
             .onClick(() => this.toggleOrientation())
             .margin({ right: 8 })
@@ -2295,6 +2304,7 @@ struct PlayerPage {
         .height('100%')
         .padding({ right: 12 })
         .alignContent(Alignment.End)
+        .hitTestBehavior(HitTestMode.Transparent)
         .zIndex(30)
       }
 
