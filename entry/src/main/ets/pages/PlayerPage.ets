@@ -71,6 +71,8 @@ struct PlayerPage {
   @State playUrl: string = '';
   @State loading: boolean = false;
   @State hasError: boolean = false;
+  @State engineResolved: boolean = false;
+  @State mpvBridge: boolean = false;
   @State errorMsg: string = '';
   @State vodInfo: VodInfo | null = null;
   @State currentFlagIndex: number = 0;
@@ -192,6 +194,20 @@ struct PlayerPage {
       this.epName = params.epName;
       this.epUrl = params.epUrl;
     }
+    const engine: string = await PreferencesUtil.get('player_engine', '系统内核');
+    this.mpvBridge = engine === 'mpv 内核';
+    this.engineResolved = true;
+    if (this.mpvBridge) {
+      // 不创建 AVPlayer、不渲染播放器 UI：只解析播放地址后直接切到 mpv
+      this.castHelper.ensure(this.getUIContext().getHostContext() as common.UIAbilityContext).catch((): void => {});
+      this.loadDetail();
+      this.loadPlayUrl();
+      return;
+    }
+    this.initNormalPlayer();
+  }
+
+  private initNormalPlayer(): void {
     this.updateSysTime();
     this.startNetSpeedTimer();
     this.initSafeArea();
@@ -1706,6 +1722,33 @@ struct PlayerPage {
 
   build() {
     Stack({ alignContent: Alignment.Center }) {
+      if (!this.engineResolved || this.mpvBridge) {
+        Column({ space: 12 }) {
+          if (this.hasError) {
+            Text('播放地址解析失败')
+              .fontSize(15)
+              .fontColor($r('app.color.media_text'))
+            Text(this.errorMsg)
+              .fontSize(12)
+              .fontColor($r('app.color.media_text_secondary'))
+              .maxLines(3)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+          } else {
+            LoadingProgress()
+              .color(Palette.accent())
+              .width(38)
+              .height(38)
+            Text('正在切换到 mpv…')
+              .fontSize(13)
+              .fontColor($r('app.color.media_text_secondary'))
+          }
+        }
+        .width('100%')
+        .height('100%')
+        .backgroundColor($r('app.color.media_background'))
+        .justifyContent(FlexAlign.Center)
+        .alignItems(HorizontalAlign.Center)
+      } else {
       Stack({ alignContent: Alignment.Center }) {
         if (this.playUrl.length > 0) {
           XComponent({
@@ -2276,6 +2319,7 @@ struct PlayerPage {
         .backgroundColor($r('app.color.media_overlay_strong'))
         .hitTestBehavior(HitTestMode.Block)
         .transition(TransitionEffect.OPACITY.combine(TransitionEffect.scale({ x: 0.94, y: 0.94 })).animation({ duration: 220, curve: Curve.EaseOut }))
+      }
       }
     }
     .width('100%')

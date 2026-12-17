@@ -22,11 +22,17 @@ import { formatError } from '../utils/HttpUtil';
 import { Breakpoint, BP_SM, BP_MD, BP_LG, getBreakpoint, isWide, getBottomSafeAreaVp, getTopSafeAreaVp, getTopSafeAreaSync, getLeftSafeAreaVp, getRightSafeAreaVp } from '../utils/ScreenAdapter';
 import { DS } from '../utils/DesignSystem';
 import { Palette } from '../utils/ThemeManager';
+import { PreferencesUtil } from '../utils/PreferencesUtil';
 
 interface DetailParams {
   vodId: string;
   sourceKey: string;
   name: string;
+}
+
+interface MpvEpisodeParam {
+  name: string;
+  url: string;
 }
 
 @Entry
@@ -403,13 +409,42 @@ struct DetailPage {
     this.seriesDS.setData(this.getCurrentSeries());
   }
 
-  goPlayer(epIndex: number) {
+  async goPlayer(epIndex: number) {
     const info = this.vodInfo;
     if (!info) return;
     const flag = info.seriesFlags[this.currentFlagIndex];
     if (!flag) return;
     const series = info.seriesMap.get(flag.name);
     if (!series || epIndex >= series.length) return;
+
+    const engine: string = await PreferencesUtil.get('player_engine', '系统内核');
+    const episodes: MpvEpisodeParam[] = series.map((s: VodSeries): MpvEpisodeParam => ({ name: s.name, url: s.url }));
+
+    if (engine === 'mpv 内核') {
+      const playInfo = await SourceViewModel.getPlayContentWithPrefetch(this.sourceKey, flag.name, series[epIndex].url);
+      const playUrl: string = playInfo !== null && playInfo.url.length > 0 ? playInfo.url : series[epIndex].url;
+      const headers: Record<string, string> = {};
+      if (playInfo !== null) {
+        playInfo.header.forEach((v: string, k: string): void => { headers[k] = v; });
+      }
+      try {
+        const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+        ctx.startAbility({
+          bundleName: 'com.wyf.tvbox',
+          abilityName: 'MpvPlayerAbility',
+          parameters: {
+            url: playUrl,
+            title: info.name + ' · ' + series[epIndex].name,
+            headers: headers,
+            epIndex: epIndex,
+            episodes: episodes
+          }
+        }).catch((e: Error): void => { promptAction.showToast({ message: '启动 mpv 失败：' + e.message }); });
+      } catch (e) {
+        promptAction.showToast({ message: '启动 mpv 失败：' + (e as Error).message });
+      }
+      return;
+    }
 
     SourceViewModel.prefetchPlayContent(this.sourceKey, flag.name, series[epIndex].url);
     router.pushUrl({
