@@ -10,6 +10,14 @@ export default class MpvPlayerAbility extends UIAbility {
     AppStorage.setOrCreate('mpvPlayerParams', want.parameters ?? {});
   }
 
+  onNewWant(want: Want): void {
+    // Ability 复用时不会重新 onCreate/loadContent：更新参数并通知页面重新加载
+    AppStorage.setOrCreate('mpvPlayerParams', want.parameters ?? {});
+    try {
+      this.context.eventHub.emit('mpv-new-params');
+    } catch (_e) {}
+  }
+
   onWindowStageCreate(windowStage: window.WindowStage): void {
     windowStage.loadContent('pages/MpvPlayerPage', (err: Error): void => {
       if (err) { return; }

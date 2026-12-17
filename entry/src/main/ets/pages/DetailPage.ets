@@ -437,7 +437,9 @@ struct DetailPage {
             title: info.name + ' · ' + series[epIndex].name,
             headers: headers,
             epIndex: epIndex,
-            episodes: episodes
+            episodes: episodes,
+            sourceKey: this.sourceKey,
+            flag: flag.name
           }
         }).catch((e: Error): void => { promptAction.showToast({ message: '启动 mpv 失败：' + e.message }); });
       } catch (e) {

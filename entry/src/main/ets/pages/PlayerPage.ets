@@ -1656,7 +1656,9 @@ struct PlayerPage {
           headers: this.headersToRecord(),
           resumeMs: this.savedResumeMs,
           episodes: episodes,
-          epIndex: this.epIndex
+          epIndex: this.epIndex,
+          sourceKey: this.sourceKey,
+          flag: this.flag
         }
       }).catch((e: Error): void => {
         hilog.error(0x0001, 'Player', 'start mpv ability failed: %{public}s', e.message);

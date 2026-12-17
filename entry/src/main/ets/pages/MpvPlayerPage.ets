@@ -6,6 +6,7 @@ import { router } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
 import { Media, Player, PlayerSurface } from '@mpv-ohos/mpv-arkts';
 import { MpvPlayerHolder } from '../utils/MpvPlayerHolder';
+import { SourceViewModel } from '../viewmodel/SourceViewModel';
 
 interface MpvEpisode {
   name: string;
@@ -19,6 +20,8 @@ interface MpvPlayerParams {
   resumeMs?: number;
   episodes?: MpvEpisode[];
   epIndex?: number;
+  sourceKey?: string;
+  flag?: string;
 }
 
 @Entry
@@ -41,9 +44,12 @@ struct MpvPlayerPage {
   @Local scaleMode: number = 0;
   private player: Player = MpvPlayerHolder.ensure();
   private headers: Map<string, string> = new Map<string, string>();
+  private sourceKey: string = '';
+  private flag: string = '';
   private resumeSec: number = 0;
   private resumeApplied: boolean = false;
   private listenersBound: boolean = false;
+  private paramsCb: (() => void) | null = null;
   private readonly speedOptions: number[] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0];
   private readonly scaleNames: string[] = ['适配', '拉伸', '原始'];
 
@@ -68,6 +74,17 @@ struct MpvPlayerPage {
     if (params === undefined) {
       params = AppStorage.get<MpvPlayerParams>('mpvPlayerParams');
     }
+    this.applyParams(params);
+
+    // Ability 复用时不会重新 aboutToAppear，监听新播放参数
+    try {
+      const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+      this.paramsCb = (): void => { this.applyParams(AppStorage.get<MpvPlayerParams>('mpvPlayerParams')); };
+      ctx.eventHub.on('mpv-new-params', this.paramsCb);
+    } catch (_e) {}
+  }
+
+  private applyParams(params: MpvPlayerParams | undefined): void {
     if (params !== undefined) {
       const p: MpvPlayerParams = params;
       this.url = p.url;
@@ -77,11 +94,19 @@ struct MpvPlayerPage {
       this.resumeApplied = false;
       this.episodes = p.episodes !== undefined ? p.episodes : [];
       this.epIndex = p.epIndex !== undefined ? p.epIndex : 0;
+      this.sourceKey = p.sourceKey !== undefined ? p.sourceKey : '';
+      this.flag = p.flag !== undefined ? p.flag : '';
       this.headers = new Map<string, string>();
       if (p.headers !== undefined) {
         const record: Record<string, string> = p.headers;
         Object.keys(record).forEach((key: string): void => { this.headers.set(key, record[key]); });
       }
+      this.error = '';
+      this.playbackPosition = 0;
+      this.duration = 0;
+      this.showEpisodes = false;
+      this.speed = 1.0;
+      this.playing = true;
       if (this.url.length > 0) {
         this.player.open(new Media(this.url, { httpHeaders: this.headers }));
       }
@@ -90,6 +115,13 @@ struct MpvPlayerPage {
 
   aboutToDisappear(): void {
     // 单例播放器不销毁，避免下次进入时 JVM 已加载导致 mpv_create() 失败
+    if (this.paramsCb !== null) {
+      try {
+        const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+        ctx.eventHub.off('mpv-new-params', this.paramsCb);
+      } catch (_e) {}
+      this.paramsCb = null;
+    }
   }
 
   private closePage(): void {
@@ -146,14 +178,34 @@ struct MpvPlayerPage {
     this.player.open(new Media(this.url, { httpHeaders: this.headers }));
   }
 
-  private openEpisode(index: number): void {
+  private async openEpisode(index: number): Promise<void> {
     if (index < 0 || index >= this.episodes.length) { return; }
+    const ep: MpvEpisode = this.episodes[index];
+    let playUrl: string = ep.url;
+    let headers: Map<string, string> = this.headers;
+    if (this.sourceKey.length > 0 && this.flag.length > 0) {
+      try {
+        const playInfo = await SourceViewModel.getPlayContentWithPrefetch(this.sourceKey, this.flag, ep.url);
+        if (playInfo !== null && playInfo.url.length > 0) {
+          playUrl = playInfo.url;
+          headers = new Map<string, string>();
+          playInfo.header.forEach((v: string, k: string): void => { headers.set(k, v); });
+        }
+      } catch (e) {
+        this.error = '解析播放地址失败：' + (e as Error).message;
+        return;
+      }
+    }
     this.epIndex = index;
-    this.url = this.episodes[index].url;
+    this.url = playUrl;
+    this.headers = headers;
     this.error = '';
     this.hasResume = false;
     this.resumeSec = 0;
     this.showEpisodes = false;
+    this.playbackPosition = 0;
+    this.duration = 0;
+    this.playing = true;
     this.player.open(new Media(this.url, { httpHeaders: this.headers }));
   }
 
