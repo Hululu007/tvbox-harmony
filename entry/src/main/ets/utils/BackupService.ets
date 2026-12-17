@@ -242,15 +242,32 @@ export class BackupService {
     await PreferencesUtil.put(K_WD_DIR, dir);
   }
 
-  /** 确保备份专用 WebDAV 远端目录存在（逐级 MKCOL，已存在则跳过） */
+  /** 用 PROPFIND Depth:0 判断远端目录是否已存在 */
+  private static async webDavDirExists(url: string, headers: Map<string, string>): Promise<boolean> {
+    const h: Map<string, string> = new Map<string, string>(headers);
+    h.set('Depth', '0');
+    try {
+      const resp: PanHttpResponse = await panRequest(url, {
+        method: 'PROPFIND', headers: h, connectTimeout: 15000, readTimeout: 15000
+      });
+      return resp.status >= 200 && resp.status < 300;
+    } catch (_e) {
+      return false;
+    }
+  }
+
+  /** 确保备份专用 WebDAV 远端目录存在（先探测，不存在再逐级 MKCOL） */
   static async ensureBackupWebDavDir(cfg?: WebDavBackupConfig): Promise<void> {
     const conf: ResolvedWebDav = await BackupService.resolveWebDavCfg(cfg ?? {});
     if (conf.url.length === 0) return;
+    const headers: Map<string, string> = BackupService.authHeaders(conf.user, conf.password, false);
+    const target: string = BackupService.joinUrl(conf.url, conf.remoteDir, '');
+    if (await BackupService.webDavDirExists(target, headers)) return;
     const parts: string[] = conf.remoteDir.split('/').filter((p: string): boolean => p.length > 0);
     let current: string = conf.url;
-    const headers: Map<string, string> = BackupService.authHeaders(conf.user, conf.password, false);
     for (const part of parts) {
       current = current + '/' + part;
+      if (await BackupService.webDavDirExists(current, headers)) continue;
       let resp: PanHttpResponse;
       try {
         resp = await panRequest(current, { method: 'MKCOL', headers: headers, connectTimeout: 20000, readTimeout: 20000 });
@@ -639,7 +656,10 @@ export class BackupService {
     const headers: Map<string, string> = new Map<string, string>();
     if (json) headers.set('Content-Type', 'application/json; charset=utf-8');
     if (user.length > 0 || password.length > 0) {
-      const bytes: Uint8Array = new util.TextEncoder().encodeInto(user + ':' + password);
+      const src: string = user + ':' + password;
+      const buf: Uint8Array = new Uint8Array(src.length * 4);
+      const info = new util.TextEncoder().encodeIntoUint8Array(src, buf);
+      const bytes: Uint8Array = buf.subarray(0, info.written);
       headers.set('Authorization', 'Basic ' + new util.Base64Helper().encodeToStringSync(bytes));
     }
     return headers;
