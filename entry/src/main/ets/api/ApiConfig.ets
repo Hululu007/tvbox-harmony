@@ -471,7 +471,7 @@ export class ApiConfig {
     return [obj];
   }
 
-  /** 合并多个配置对象：sites 按 key + 显示名去重（重名只保留第一条），并继承各自配置级 spider */
+  /** 合并多个配置对象：sites 按 key 去重并自动改名 key#2/key#3，直播源按名称去重，并继承各自配置级 spider */
   private mergeConfigObjs(configObjs: Record<string, Object>[]): Record<string, Object> {
     const allSites: Object[] = [];
     const allLives: Object[] = [];

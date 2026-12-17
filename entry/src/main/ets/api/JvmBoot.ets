@@ -53,8 +53,8 @@ export function bootJvmAsync(ctx: common.UIAbilityContext, delayMs: number = 150
         host + '/lib/asm-tree-9.5.jar:' + host + '/lib/asm-util-9.5.jar:' +
         host + '/lib/asm-analysis-9.5.jar';
       const classPath: string = host + ':' + jars;
-      // 真机安装受限于 profile 无 ACL，ALLOW_WRITABLE_CODE_MEMORY 无法授予；
-      // 使用 -Xint 纯解释模式绕开 JIT 可写代码内存需求，避免安装/启动失败。
+      // 当前签名 profile 带 ALLOW_WRITABLE_CODE_MEMORY ACL，默认走 JIT（-Xshare:off）。
+      // 若换回无 ACL 的 profile，把下面 useInterpreter 参数改为 1 使用 -Xint 纯解释模式。
       const r: string = jvm.jreStart(resfile + '/jre', resfile + '/jre', classPath,
         ctx.bundleCodeDir, 0, ctx.filesDir);
       started = r.indexOf('"ok":true') >= 0;

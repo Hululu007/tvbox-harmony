@@ -4,7 +4,7 @@
 
 > 桌面显示名「鸿视」、包名 `com.wyf.tvbox`、仓库名 `TvBoxHarmony` 指的是同一个项目。
 
-本项目以 [yuppiesnotzhuhao/TvBoxHarmony](https://github.com/yuppiesnotzhuhao/TvBoxHarmony)（`3914aae`）为基线重写。当前工作树 435 个提交，代码规模约 96 个 `.ets` / 3.0 万行 ArkTS，另有 199 个 Rust 源文件（dexvm fork 与宿主 shim）。
+本项目以 [yuppiesnotzhuhao/TvBoxHarmony](https://github.com/yuppiesnotzhuhao/TvBoxHarmony)（`3914aae`）为基线重写。当前约 480 个提交，代码规模约 100 个 `.ets` / 3.1 万行 ArkTS，另有 199 个 Rust 源文件（dexvm fork 与宿主 shim）。
 
 一句话概括差异：**上游只能跑 JSON / XML / WebView JS 三类源；这里补上了 TVBox 生态里真正难跑的 Java `jar` 源、`csp_*` 源、加密 Guard 源和 drpy 源，并把 JS 引擎从 WebView 换成编译进 HAP 的 native QuickJS。**
 
@@ -43,7 +43,7 @@
 | `csp_<Java类名>` | `api: csp_Hxq` 等，站点 jar 或内置类 | `JvmSpider`（内嵌 HotSpot JVM） | ✅ 支持；jar 运行时 dex2jar、child-first 类加载 |
 | jar 内 JS 源 | `csp_*` + `jar`，jar 内是 JS | `CspSpider` + QuickJS | ✅ 支持 |
 | `csp_*Guard` 加密源 | 外层 jar 伪装 `.jpg`，内含加密 payload | `WexDecrypt` + 规则引擎 + `JvmSpider` | ⚠️ 部分支持；规则驱动已覆盖一部分，JVM payload 路线本地 63/85 类出真实片单 |
-| Python spider | `api: ./py/xxx.py` | — | ❌ 不支持（鸿蒙侧无 Python 运行时） |
+| Python spider | `api: ./py/xxx.py` 或 `.py` URL | — | ❌ 不支持：代码显式拒绝，`ApiConfig` 无 Python 执行器 |
 
 > 判定口径是「代码层能实际分发并调用」，不等于站点一定存活。真实订阅里大量源本身会超时、403、返回畸形 JSON 或已停服；这类失败可以在「全源检测」里逐条看到原因。
 
@@ -53,7 +53,9 @@
 
 ### 1. 内嵌 JVM：把 TVBox 的 Java spider 真正跑起来
 
-- JVM 以 `.so` 形式随 HAP 分发，通过 NAPI 启动，不 fork/exec；
+- JVM 以 `.so` 形式随 HAP 分发，通过 NAPI 在进程内 `JNI_CreateJavaVM` 启动，不 fork/exec；
+- 当前签名 profile 带 `ALLOW_WRITABLE_CODE_MEMORY` ACL，默认以 JIT 启动（`jreStart(..., 0, ...)`，对应 `-Xshare:off`）；无该 ACL 时需改用 `-Xint` 解释模式；
+- 启动固定加 `-Xverify:none`：站点 jar 大量由 dex 转 class，字节码不规范，默认验证器会误报 `VerifyError`；
 - 站点 jar 运行时 `dex2jar`（classes.dex → class jar），child-first `URLClassLoader` 优先加载站点类；
 - 修复 dex2jar 2.4 对 R8 优化 dex 的两处错误（匿名类/`TypeToken` 被错误实例化）；
 - 修复 `Pan.init` 被编译成自递归的 `invokespecial` 问题（`ClassFilePatcher`）；
@@ -88,7 +90,7 @@
 
 - `urls` 多线路配置不再只取第一条：全部并发展开、按原顺序合并；
 - 每条线路自己的 `spider` jar 注入该线路源，避免合并后 jar 全部错用第一条；
-- 重名源（同 `name` 或同 `key`）只保留先出现的那一个；直播源按名称去重；
+- 重复 `key` 不再丢源：按 `key#2` / `key#3` 自动改名保留；直播源按名称去重；
 - 配置解析容忍 BOM、`//` 注释行和尾部多余数据；
 - 相对路径（`./js/xxx.js`、`./lib/drpy2.min.js`、`../xxx.jar`）按配置 URL 自动转绝对地址；
 - 加载锁与代际号避免并发加载时旧请求覆盖新配置。
@@ -109,16 +111,16 @@
 - 新增「仅看成功」过滤；
 - 检测行实时刷新（120ms 节流更新），完成后统计成功/失败总数；
 - 加载配置后自动进入检测，并把耗时最短的可用源设为默认源（用户手选优先级更高）；
-- 诊断导出与关于页分离，反馈入口统一放到关于页。
+- 诊断导出与 JVM Spider 诊断入口统一放在「设置 → 关于 → 诊断信息」，反馈入口也在关于页；源状态 / 全源状态 / 源检测在「设置 → 数据」页；
 
 ---
 
 ## 已知边界
 
-- Python 源不支持；鸿蒙侧没有 Python 运行时。
+- Python 源不支持：`ApiConfig` 显式拒绝 `./py/*.py` 与 `.py` URL，鸿蒙侧没有 Python 运行时。
 - `csp_*Guard` 中规则驱动路线只覆盖部分源；JVM payload 路线对 dex 外部依赖和配置中心依赖仍敏感。
 - 部分源站本身已失效、反爬或返回畸形数据，属于订阅源问题，不是引擎分发失败。
-- 当前签名 profile 未包含 `ALLOW_WRITABLE_CODE_MEMORY` ACL，因此默认以 `-Xint` 纯解释模式启动 JVM（可安装、可运行，但 dex2jar/JVM 密集场景会慢）。若 DevEco 自动签名重新生成了带 ACL 的 profile，可恢复 JIT。
+- 当前签名 profile 已包含 `ALLOW_WRITABLE_CODE_MEMORY` ACL，JVM 默认走 JIT（`jreStart(..., 0, ...)`）；若换用不含该 ACL 的 profile，需把参数改为 `1` 使用 `-Xint` 纯解释模式，dex2jar / JVM 密集场景会变慢。JVM 诊断页也提供一次性的 `-Xint` 按钮（重启应用后生效）。
 - 实验性的 Rust dexvm（`DexVmEngine`）保留在仓库中，但默认解析链路是内嵌 JVM 与规则引擎。
 
 ---
@@ -179,7 +181,7 @@ hvigorw assembleHap --no-daemon
 
 ## 订阅地址
 
-在「设置 → 数据源 → 配置地址」填入订阅 JSON 地址。支持多线路 `urls` 配置、相对路径脚本、注释行与尾部杂项。首页展示当前源的推荐内容，可在设置里切换默认源或运行全源检测。
+在「设置 → 数据 → 配置地址」填入订阅 JSON 地址。支持多线路 `urls` 配置、相对路径脚本、注释行与尾部杂项。首页展示当前源的推荐内容，可在设置里切换默认源或运行全源检测。
 
 ## 首次启动与版本提示
 
