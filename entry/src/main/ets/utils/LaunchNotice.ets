@@ -3,6 +3,7 @@ import { UIContext } from '@kit.ArkUI';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { PreferencesUtil } from './PreferencesUtil';
 import { FIRST_LICENSE_NOTICE, releaseNotesFor } from './ReleaseNotes';
+import { openNoticeDialog } from './NoticeDialog';
 
 /**
  * 冷启动提示：首次版权声明 + 当前版本更新说明。
@@ -44,15 +45,7 @@ export async function showLaunchNotices(uiContext: UIContext): Promise<void> {
 }
 
 function showNoticeDialog(uiContext: UIContext, title: string, message: string, onDone?: () => void): void {
-  try {
-    uiContext.getPromptAction().showDialog({
-      title: title,
-      message: message,
-      buttons: [{ text: '知道了', color: $r('app.color.brand') }]
-    }).then((): void => { if (onDone) onDone(); }).catch((_e: Error): void => {});
-  } catch (_e) {
-    if (onDone) onDone();
-  }
+  openNoticeDialog(uiContext, title, message, onDone);
 }
 
 /** 手动入口：关于页重新查看版权声明 / 版本更新 */
