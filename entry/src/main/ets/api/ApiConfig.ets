@@ -31,6 +31,80 @@ interface WarehouseLine {
   url: string;
 }
 
+function pickEntryString(rec: Record<string, Object>, keys: string[]): string {
+  for (const k of keys) {
+    const v: Object | undefined = rec[k];
+    if (v !== undefined && v !== null) {
+      const s: string = String(v).trim();
+      if (s.length > 0 && s !== 'undefined' && s !== 'null') return s;
+    }
+  }
+  return '';
+}
+
+function toWarehouseLine(item: Object, index: number): WarehouseLine | null {
+  if (item === null || item === undefined) return null;
+  if (typeof item === 'string') {
+    const s: string = (item as string).trim();
+    if (!s.startsWith('http://') && !s.startsWith('https://')) return null;
+    return { name: '线路 ' + (index + 1), url: s };
+  }
+  if (typeof item !== 'object') return null;
+  const rec: Record<string, Object> = item as Record<string, Object>;
+  const url: string = pickEntryString(rec, ['url', 'sourceUrl', 'source', 'link', 'configUrl', 'address']);
+  if (url.length === 0) return null;
+  const nameRaw: string = pickEntryString(rec, ['name', 'sourceName', 'title', 'label', 'desc']);
+  return {
+    name: nameRaw.length > 0 ? nameRaw : ('线路 ' + (index + 1)),
+    url: url
+  };
+}
+
+/**
+ * 识别多仓 / 变体源列表：
+ *   1. 标准多仓 {"urls":[{"name":"x","url":"https://..."}]}
+ *   2. 影视仓/宝盒 {"storeHouse":[{"sourceName":"x","sourceUrl":"https://..."}]}
+ *   3. {"sources":[...]} / {"repos":[...]} / {"warehouse":[...]} / {"lines":[...]}
+ *   4. 顶层就是数组 [{"name":"x","url":"..."}] 或 ["https://..."]
+ * 普通单仓配置（含 sites）返回空数组。
+ */
+function extractWarehouseLines(root: Object): WarehouseLine[] {
+  if (root === null || root === undefined) return [];
+  const items: Object[] = [];
+  if (Array.isArray(root)) {
+    const arr: Object[] = root as Object[];
+    for (const it of arr) items.push(it);
+  } else {
+    const rec: Record<string, Object> = root as Record<string, Object>;
+    const hasSites: boolean = rec['sites'] !== undefined;
+    // 普通单仓配置（含 sites）不按多仓处理，避免误把配置里的同名扩展字段当线路列表
+    if (hasSites) return [];
+    const keys: string[] = ['urls', 'storeHouse', 'sources', 'repos', 'warehouse', 'lines'];
+    for (const k of keys) {
+      const v: Object | undefined = rec[k];
+      if (v !== undefined && Array.isArray(v)) {
+        const arr: Object[] = v as Object[];
+        for (const it of arr) items.push(it);
+      }
+    }
+    if (items.length === 0 && !hasSites) {
+      // 单个线路对象：{"name":"x","sourceUrl":"https://..."}
+      const single: WarehouseLine | null = toWarehouseLine(root, 0);
+      if (single !== null) items.push(root);
+    }
+  }
+  const out: WarehouseLine[] = [];
+  const seen: Set<string> = new Set<string>();
+  for (let i: number = 0; i < items.length; i++) {
+    const line: WarehouseLine | null = toWarehouseLine(items[i], out.length);
+    if (line === null) continue;
+    if (seen.has(line.url)) continue;
+    seen.add(line.url);
+    out.push(line);
+  }
+  return out;
+}
+
 const PREF_KEY_CONFIG_URL = 'config_url';
 const PREF_KEY_CURRENT_SOURCE = 'current_source_key';
 const PREF_KEY_CONFIG_JSON = 'config_json';
@@ -268,26 +342,20 @@ export class ApiConfig {
         jsonStr = fixContentPath(resolvedUrl, jsonStr);
       }
 
-      // 宽松解析配置（容忍 // 注释行、多个 JSON 对象/尾部杂项）
-      const checkObj: Record<string, Object> | null = this.parseConfigObjLoose(jsonStr);
-      if (checkObj !== null) {
-        jsonStr = JSON.stringify(checkObj);
-        if (checkObj['urls'] !== undefined && checkObj['sites'] === undefined) {
-          // urls 多线路配置：展开全部线路并合并（重名源只保留第一条）。
+      // 宽松解析配置（容忍 // 注释行、图片/文本噪声前缀、多个 JSON 对象/尾部杂项、顶层数组）
+      const checkRoot: Object | null = this.parseVariantRoot(jsonStr);
+      if (checkRoot !== null) {
+        const warehouseLines: WarehouseLine[] = extractWarehouseLines(checkRoot);
+        if (warehouseLines.length > 0 && this.loadDepth < 3) {
+          // 多仓 / 变体源：展开全部线路并合并（重名源只保留第一条）。
           // 不能递归调用 loadConfig —— 外层 configLoading 锁未释放，会被直接拒绝。
-          const urls = checkObj['urls'] as Object[];
-          if (urls && urls.length > 0) {
-            if (this.loadDepth >= 3) {
-              throw new Error('配置 urls 嵌套过深（>3），疑似自引用');
-            }
+          const subUrls: string[] = [];
+          for (const line of warehouseLines) {
+            if (line.url.length > 0 && subUrls.indexOf(line.url) < 0) subUrls.push(line.url);
+          }
+          if (subUrls.length > 0) {
             this.loadDepth = this.loadDepth + 1;
             try {
-              const subUrls: string[] = [];
-              for (const item of urls) {
-                const rec = item as Record<string, Object>;
-                const u: string = rec['url'] !== undefined ? String(rec['url']) : String(item);
-                if (u.trim().length > 0 && subUrls.indexOf(u.trim()) < 0) subUrls.push(u.trim());
-              }
               const fetchedSubs: Record<string, Object>[][] = await Promise.all(
                 subUrls.map(async (u: string): Promise<Record<string, Object>[]> => {
                   try {
@@ -306,12 +374,16 @@ export class ApiConfig {
               }
               const combined = this.mergeConfigObjs(subObjs);
               const mergedSites: Object[] = safeJsonArray(combined, 'sites') ?? [];
-              hilog.info(0x0001, 'YSC', 'loadConfig: urls 展开 %{public}d 条线路, 合并后 sites=%{public}d', subUrls.length, mergedSites.length);
+              hilog.info(0x0001, 'YSC', 'loadConfig: 多仓展开 %{public}d 条线路, 合并后 sites=%{public}d', subUrls.length, mergedSites.length);
               jsonStr = JSON.stringify(combined);
             } finally {
               this.loadDepth = this.loadDepth - 1;
             }
           }
+        } else if (!Array.isArray(checkRoot)) {
+          jsonStr = JSON.stringify(checkRoot);
+        } else {
+          jsonStr = JSON.stringify(checkRoot);
         }
       }
 
@@ -342,10 +414,10 @@ export class ApiConfig {
     }
   }
 
-  /** 宽松解析配置文本：去掉 BOM/整行 // 注释，截取第一个完整 JSON 对象（容忍尾部 Extra data） */
-  private parseConfigObjLoose(text: string): Record<string, Object> | null {
+  /** 去掉 BOM 与整行 // / # 注释 */
+  private stripJsonNoise(text: string): string {
     let s: string = text.replace(/^\uFEFF/, '').trim();
-    if (s.length === 0) return null;
+    if (s.length === 0) return '';
     const lines: string[] = s.split('\n');
     const kept: string[] = [];
     for (const ln of lines) {
@@ -353,46 +425,105 @@ export class ApiConfig {
       if (t.startsWith('//') || t.startsWith('#')) continue;
       kept.push(ln);
     }
-    s = kept.join('\n');
-    const start: number = s.indexOf('{');
-    if (start < 0) return null;
-    let depth: number = 0;
-    let inStr: boolean = false;
-    let esc: boolean = false;
-    let end: number = -1;
-    for (let i: number = start; i < s.length; i++) {
-      const ch: string = s.charAt(i);
-      if (inStr) {
-        if (esc) {
-          esc = false;
-        } else if (ch === '\\') {
-          esc = true;
+    return kept.join('\n');
+  }
+
+  /** 宽松解析配置文本：从任意位置尝试完整 JSON 对象（容忍图片封装前缀、尾部 Extra data） */
+  private parseConfigObjLoose(text: string): Record<string, Object> | null {
+    const s: string = this.stripJsonNoise(text);
+    if (s.length === 0) return null;
+    let search: number = 0;
+    while (search < s.length) {
+      const start: number = s.indexOf('{', search);
+      if (start < 0) return null;
+      let depth: number = 0;
+      let inStr: boolean = false;
+      let esc: boolean = false;
+      let end: number = -1;
+      for (let i: number = start; i < s.length; i++) {
+        const ch: string = s.charAt(i);
+        if (inStr) {
+          if (esc) {
+            esc = false;
+          } else if (ch === '\\') {
+            esc = true;
+          } else if (ch === '"') {
+            inStr = false;
+          }
         } else if (ch === '"') {
-          inStr = false;
+          inStr = true;
+        } else if (ch === '{') {
+          depth++;
+        } else if (ch === '}') {
+          depth--;
+          if (depth === 0) {
+            end = i;
+            break;
+          }
         }
-      } else if (ch === '"') {
-        inStr = true;
-      } else if (ch === '{') {
-        depth++;
-      } else if (ch === '}') {
-        depth--;
-        if (depth === 0) {
-          end = i;
-          break;
+      }
+      if (end >= 0) {
+        try {
+          return JSON.parse(s.substring(start, end + 1)) as Record<string, Object>;
+        } catch (_e) {
+          // 当前 { 可能是图片/文本噪声，继续找下一个
+        }
+      }
+      search = start + 1;
+    }
+    return null;
+  }
+
+  /** 解析配置根：支持对象（普通/多仓）与顶层数组（数组型多仓/变体源） */
+  private parseVariantRoot(text: string): Object | null {
+    const s: string = this.stripJsonNoise(text);
+    if (s.length === 0) return null;
+    const firstChar: string = s.charAt(0);
+    if (firstChar === '[') {
+      // 顶层数组：按括号配对截取完整 JSON 数组
+      let depth: number = 0;
+      let inStr: boolean = false;
+      let esc: boolean = false;
+      let end: number = -1;
+      for (let i: number = 0; i < s.length; i++) {
+        const ch: string = s.charAt(i);
+        if (inStr) {
+          if (esc) {
+            esc = false;
+          } else if (ch === '\\') {
+            esc = true;
+          } else if (ch === '"') {
+            inStr = false;
+          }
+        } else if (ch === '"') {
+          inStr = true;
+        } else if (ch === '[') {
+          depth++;
+        } else if (ch === ']') {
+          depth--;
+          if (depth === 0) {
+            end = i;
+            break;
+          }
+        }
+      }
+      if (end >= 0) {
+        try {
+          return JSON.parse(s.substring(0, end + 1)) as Object;
+        } catch (_e) {
+          // fallthrough
         }
       }
     }
-    if (end < 0) return null;
-    try {
-      return JSON.parse(s.substring(start, end + 1)) as Record<string, Object>;
-    } catch (_e) {
-      return null;
-    }
+    const obj: Record<string, Object> | null = this.parseConfigObjLoose(s);
+    if (obj !== null) return obj;
+    return null;
   }
 
   /**
-   * 解析多仓配置（`urls` 线路列表），返回线路 name/url。
-   * 普通配置返回空数组。用于加载前让用户选线路，避免把全部线路合并检测。
+   * 解析多仓 / 变体源配置，返回线路 name/url。
+   * 兼容：urls、storeHouse/sourceUrl、sources/repos/warehouse/lines、顶层数组、
+   * 纯文本按行 URL 列表、.jpg/.webp/.txt 伪装 JSON。普通单仓配置返回空数组。
    */
   async getWarehouseLines(rawUrl: string): Promise<Object[]> {
     if (rawUrl.length === 0) return [];
@@ -405,24 +536,24 @@ export class ApiConfig {
         const resp: string = await httpGet(resolvedUrl);
         jsonStr = fixContentPath(resolvedUrl, await findResult(resp, this.tempKey));
       }
-      const obj: Record<string, Object> | null = this.parseConfigObjLoose(jsonStr);
-      if (obj === null || obj['sites'] !== undefined || obj['urls'] === undefined) return [];
-      const arr: Object[] = obj['urls'] as Object[];
-      if (!arr || arr.length === 0) return [];
+      const root: Object | null = this.parseVariantRoot(jsonStr);
+      if (root !== null) {
+        const lines: WarehouseLine[] = extractWarehouseLines(root);
+        if (lines.length > 0) return lines as Object[];
+      }
+      // 纯文本变体：按行列出 http(s) 地址（# / // 注释跳过）
+      const plain: string[] = this.stripJsonNoise(jsonStr).split(/\r?\n/);
       const out: WarehouseLine[] = [];
       const seen: Set<string> = new Set<string>();
-      for (const item of arr) {
-        const rec: Record<string, Object> = item as Record<string, Object>;
-        const u: string = rec !== null && rec['url'] !== undefined ? String(rec['url']) : String(item);
-        const name: string = rec !== null && rec['name'] !== undefined ? String(rec['name']) :
-          (rec !== null && rec['title'] !== undefined ? String(rec['title']) : '');
-        const trimmed: string = u.trim();
-        if (trimmed.length === 0 || seen.has(trimmed)) continue;
-        seen.add(trimmed);
-        const line: WarehouseLine = { name: name, url: trimmed };
-        out.push(line);
+      for (const rawLine of plain) {
+        const t: string = rawLine.trim();
+        if (!t.startsWith('http://') && !t.startsWith('https://')) continue;
+        if (seen.has(t)) continue;
+        seen.add(t);
+        out.push({ name: '线路 ' + (out.length + 1), url: t });
       }
-      return out as Object[];
+      if (out.length > 0 && !jsonStr.includes('"sites"')) return out as Object[];
+      return [];
     } catch (err) {
       hilog.warn(0x0001, 'YSC', 'getWarehouseLines failed: %{public}s', formatError(err));
       return [];
@@ -442,16 +573,13 @@ export class ApiConfig {
       jsonStr = await findResult(rawResponse, configKey);
       jsonStr = fixContentPath(resolvedUrl, jsonStr);
     }
-    const obj: Record<string, Object> | null = this.parseConfigObjLoose(jsonStr);
-    if (obj === null) return [];
-    if (obj['urls'] !== undefined && obj['sites'] === undefined) {
-      const urls = obj['urls'] as Object[];
-      if (!urls || urls.length === 0) return [];
+    const root: Object | null = this.parseVariantRoot(jsonStr);
+    if (root === null) return [];
+    const lines: WarehouseLine[] = extractWarehouseLines(root);
+    if (lines.length > 0) {
       const subUrls: string[] = [];
-      for (const item of urls) {
-        const rec = item as Record<string, Object>;
-        const u: string = rec['url'] !== undefined ? String(rec['url']) : String(item);
-        if (u.trim().length > 0 && subUrls.indexOf(u.trim()) < 0) subUrls.push(u.trim());
+      for (const line of lines) {
+        if (line.url.length > 0 && subUrls.indexOf(line.url) < 0) subUrls.push(line.url);
       }
       const perUrl: Record<string, Object>[][] = await Promise.all(
         subUrls.map(async (u: string): Promise<Record<string, Object>[]> => {
@@ -468,7 +596,8 @@ export class ApiConfig {
       }
       return out;
     }
-    return [obj];
+    if (Array.isArray(root)) return [];
+    return [root as Record<string, Object>];
   }
 
   /** 合并多个配置对象：sites 按 key 去重并自动改名 key#2/key#3，直播源按名称去重，并继承各自配置级 spider */
