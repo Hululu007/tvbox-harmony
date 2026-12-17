@@ -11,6 +11,7 @@ import { Palette } from '../utils/ThemeManager';
 import { GlassScene, blurStyleFor, blurOptions, tintFor, materialFor } from '../utils/MaterialSpec';
 import { getTopSafeAreaVp, getTopSafeAreaSync, getBottomSafeAreaVp, getLeftSafeAreaVp, getRightSafeAreaVp, getBreakpoint, Breakpoint, BP_SM } from '../utils/ScreenAdapter';
 import { BiliConfig } from '../utils/BiliConfig';
+import { NetDriveConfig, NetDriveConfigData } from '../utils/NetDriveConfig';
 import { resetPanCredentialSync, syncPanCredentialsToJvm } from '../utils/PanCredentialBridge';
 
 interface ToastOpt { message: string; duration?: number; }
@@ -31,6 +32,12 @@ struct PanConfigPage {
   @State uc: PanCredential = emptyCredential('uc');
   @State s115: PanCredential = emptyCredential('s115');
   @State baidu: PanCredential = emptyCredential('baidu');
+  @State alistBase: string = '';
+  @State alistToken: string = '';
+  @State alistPassword: string = '';
+  @State webdavBase: string = '';
+  @State webdavUser: string = '';
+  @State webdavPassword: string = '';
   @State biliCookie: string = '';
   @State biliTime: number = 0;
   @State showRawBili: boolean = false;
@@ -125,6 +132,13 @@ struct PanConfigPage {
     this.uc = await PanConfig.get('uc');
     this.s115 = await PanConfig.get('s115');
     this.baidu = await PanConfig.get('baidu');
+    const netDrive: NetDriveConfigData = await NetDriveConfig.get();
+    this.alistBase = netDrive.alistBase;
+    this.alistToken = netDrive.alistToken;
+    this.alistPassword = netDrive.alistPassword;
+    this.webdavBase = netDrive.webdavBase;
+    this.webdavUser = netDrive.webdavUser;
+    this.webdavPassword = netDrive.webdavPassword;
     this.biliCookie = await BiliConfig.get();
     this.biliTime = await BiliConfig.getTime();
     this.sourceAli = await PanConfig.getCredentialSource('ali');
@@ -176,6 +190,44 @@ struct PanConfigPage {
     else if (kind === 'uc') this.uc = cred;
     else if (kind === 's115') this.s115 = cred;
     else this.baidu = cred;
+  }
+
+  private async saveAlistConfig(): Promise<void> {
+    const cfg: NetDriveConfigData = await NetDriveConfig.get();
+    cfg.alistBase = this.alistBase.trim();
+    cfg.alistToken = this.alistToken.trim();
+    cfg.alistPassword = this.alistPassword.trim();
+    if (await NetDriveConfig.set(cfg)) this.toast('AList 配置已保存');
+    else this.toast('AList 配置保存失败');
+  }
+
+  private async clearAlistConfig(): Promise<void> {
+    this.alistBase = '';
+    this.alistToken = '';
+    this.alistPassword = '';
+    await this.saveAlistConfig();
+  }
+
+  private async saveWebDavConfig(): Promise<void> {
+    const cfg: NetDriveConfigData = await NetDriveConfig.get();
+    cfg.webdavBase = this.webdavBase.trim();
+    cfg.webdavUser = this.webdavUser.trim();
+    cfg.webdavPassword = this.webdavPassword.trim();
+    if (await NetDriveConfig.set(cfg)) this.toast('WebDAV 配置已保存');
+    else this.toast('WebDAV 配置保存失败');
+  }
+
+  private async clearWebDavConfig(): Promise<void> {
+    this.webdavBase = '';
+    this.webdavUser = '';
+    this.webdavPassword = '';
+    await this.saveWebDavConfig();
+  }
+
+  private openNetDrivePage(url: string): void {
+    router.pushUrl({ url: url }).catch((e: Error): void => {
+      this.toast('打开失败：' + e.message);
+    });
   }
 
   private async saveAli(): Promise<void> {
@@ -290,6 +342,8 @@ struct PanConfigPage {
           this.CookieSection('uc', 'UC 网盘', '在浏览器登录 drive.uc.cn 后复制完整 Cookie')
           this.CookieSection('s115', '115 网盘', '登录 115.com 后复制含 UID/CID/SEID 的 Cookie')
           this.CookieSection('baidu', '百度网盘', '登录 pan.baidu.com 后复制含 BDUSS/STOKEN 的 Cookie')
+          this.AListSection()
+          this.WebDavSection()
           this.BiliSection()
           Column().height(24 + this.bottomSafe + this.keyboardHeight)
         }
@@ -534,6 +588,124 @@ struct PanConfigPage {
     }
     .alignItems(HorizontalAlign.Start)
     .width('100%')
+  }
+
+  @Builder
+  NetDriveStatus(configured: boolean) {
+    Row({ space: 10 }) {
+      if (configured) {
+        SymbolGlyph($r('sys.symbol.checkmark_circle_fill'))
+          .fontSize(18)
+          .fontColor([Palette.textPrimary(this.isDark)])
+          .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+        Text('已配置')
+          .fontSize(14)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(Palette.textPrimary(this.isDark))
+      } else {
+        SymbolGlyph($r('sys.symbol.exclamationmark_circle'))
+          .fontSize(18)
+          .fontColor([Palette.textSecondary(this.isDark)])
+          .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+        Text('未配置')
+          .fontSize(14)
+          .fontColor(Palette.textSecondary(this.isDark))
+      }
+    }
+    .width('100%')
+    .alignItems(VerticalAlign.Center)
+  }
+
+  @Builder
+  NetDriveActions(save: () => void, clear: () => void, browse: () => void) {
+    Row({ space: 12 }) {
+      Text('保存配置')
+        .fontSize(14)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(Palette.textPrimary(this.isDark))
+        .backgroundColor($r('app.color.glass_border'))
+        .borderRadius(8)
+        .padding({ left: 18, right: 18, top: 8, bottom: 8 })
+        .clickEffect({ level: ClickEffectLevel.LIGHT })
+        .onClick(() => save())
+
+      Text('清除')
+        .fontSize(14)
+        .fontColor(Palette.textPrimary(this.isDark))
+        .backgroundColor($r('app.color.overlay_subtle'))
+        .borderRadius(8)
+        .padding({ left: 18, right: 18, top: 8, bottom: 8 })
+        .clickEffect({ level: ClickEffectLevel.LIGHT })
+        .onClick(() => clear())
+
+      Text('浏览目录')
+        .fontSize(14)
+        .fontColor(Palette.textPrimary(this.isDark))
+        .backgroundColor($r('app.color.overlay_subtle'))
+        .borderRadius(8)
+        .padding({ left: 18, right: 18, top: 8, bottom: 8 })
+        .clickEffect({ level: ClickEffectLevel.LIGHT })
+        .onClick(() => browse())
+    }
+    .width('100%')
+    .justifyContent(FlexAlign.Start)
+    .margin({ top: 4 })
+  }
+
+  @Builder
+  AListSection() {
+    Column() {
+      this.SectionHeader('alist', 'AList 网盘', '服务地址 / Token / 分享密码')
+      if (this.expanded === 'alist') {
+        Column({ space: 10 }) {
+          this.NetDriveStatus(this.alistBase.trim().length > 0)
+          this.LabeledInput('服务地址', this.alistBase, (v: string): void => { this.alistBase = v; })
+          this.LabeledInput('Token（可选）', this.alistToken, (v: string): void => { this.alistToken = v; })
+          this.LabeledInput('分享密码（可选）', this.alistPassword, (v: string): void => { this.alistPassword = v; })
+          this.NetDriveActions(
+            (): void => { this.saveAlistConfig().catch((e: Error): void => { this.toast('保存失败：' + e.message); }); },
+            (): void => { this.clearAlistConfig().catch((e: Error): void => { this.toast('清除失败：' + e.message); }); },
+            (): void => { this.openNetDrivePage('pages/PanBrowsePage'); }
+          )
+        }
+        .padding({ left: 12, right: 12, top: 4, bottom: 12 })
+        .alignItems(HorizontalAlign.Start)
+        .transition(TransitionEffect.OPACITY.combine(TransitionEffect.translate({ y: -8 })).animation({ duration: 240, curve: Curve.EaseOut }))
+      }
+    }
+    .width('100%')
+    .backgroundColor(tintFor(GlassScene.PANEL))
+    .backgroundBlurStyle(blurStyleFor(GlassScene.PANEL), blurOptions(this.isDark))
+    .borderRadius(16)
+    .border({ width: 1, color: Palette.glassBorder(this.isDark) })
+  }
+
+  @Builder
+  WebDavSection() {
+    Column() {
+      this.SectionHeader('webdav', 'WebDAV 网盘', '服务地址 / 用户名 / 密码')
+      if (this.expanded === 'webdav') {
+        Column({ space: 10 }) {
+          this.NetDriveStatus(this.webdavBase.trim().length > 0)
+          this.LabeledInput('服务地址', this.webdavBase, (v: string): void => { this.webdavBase = v; })
+          this.LabeledInput('用户名', this.webdavUser, (v: string): void => { this.webdavUser = v; })
+          this.LabeledInput('密码', this.webdavPassword, (v: string): void => { this.webdavPassword = v; })
+          this.NetDriveActions(
+            (): void => { this.saveWebDavConfig().catch((e: Error): void => { this.toast('保存失败：' + e.message); }); },
+            (): void => { this.clearWebDavConfig().catch((e: Error): void => { this.toast('清除失败：' + e.message); }); },
+            (): void => { this.openNetDrivePage('pages/WebDavBrowsePage'); }
+          )
+        }
+        .padding({ left: 12, right: 12, top: 4, bottom: 12 })
+        .alignItems(HorizontalAlign.Start)
+        .transition(TransitionEffect.OPACITY.combine(TransitionEffect.translate({ y: -8 })).animation({ duration: 240, curve: Curve.EaseOut }))
+      }
+    }
+    .width('100%')
+    .backgroundColor(tintFor(GlassScene.PANEL))
+    .backgroundBlurStyle(blurStyleFor(GlassScene.PANEL), blurOptions(this.isDark))
+    .borderRadius(16)
+    .border({ width: 1, color: Palette.glassBorder(this.isDark) })
   }
 
   @Builder
