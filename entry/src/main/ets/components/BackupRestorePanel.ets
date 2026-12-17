@@ -231,7 +231,8 @@ export struct BackupRestorePanel {
     this.busy = '正在恢复本地备份';
     try {
       await BackupService.restoreFromLocalFile(file.name);
-      this.toast('恢复完成，请重启应用');
+      await this.reload();
+      this.toast('恢复完成，配置已热更新');
     } catch (e) {
       this.toast('恢复失败：' + formatError(e));
     } finally {
@@ -243,7 +244,8 @@ export struct BackupRestorePanel {
     this.busy = '正在恢复 WebDAV 备份';
     try {
       await BackupService.restoreFromWebDavFile(file.name, this.config());
-      this.toast('恢复完成，请重启应用');
+      await this.reload();
+      this.toast('恢复完成，配置已热更新');
     } catch (e) {
       this.toast('恢复失败：' + formatError(e));
     } finally {
@@ -312,7 +314,8 @@ export struct BackupRestorePanel {
         return;
       }
       await BackupService.importBackup(text);
-      this.toast('恢复完成，请重启应用');
+      await this.reload();
+      this.toast('恢复完成，配置已热更新');
     } catch (e) {
       this.toast('恢复失败：' + formatError(e));
     } finally {
