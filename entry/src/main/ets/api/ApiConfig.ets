@@ -845,6 +845,13 @@ export class ApiConfig {
     }
   }
 
+  /** 恢复备份后强制重载内存配置与空源/白名单缓存，避免检测仍用旧配置 */
+  async reloadFromPreferences(): Promise<boolean> {
+    this.emptyKeysLoaded = false;
+    this.whitelistLoaded = false;
+    return await this.restoreConfig();
+  }
+
   /** 解析配置 JSON - 对?parseJson */
   private parseConfigJson(jsonStr: string): void {
     this.resetConfigData();

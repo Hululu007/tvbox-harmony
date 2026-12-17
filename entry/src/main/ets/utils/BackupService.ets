@@ -15,6 +15,7 @@ import { NetDriveConfig, NetDriveConfigData } from './NetDriveConfig';
 import { BiliConfig } from './BiliConfig';
 import { panRequest, PanHttpResponse } from '../api/pan/PanHttp';
 import { formatError } from './HttpUtil';
+import { getApiConfig } from '../api/ApiConfig';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { resetPanCredentialSync } from './PanCredentialBridge';
 
@@ -218,6 +219,14 @@ export class BackupService {
       if (item.credentials !== undefined) await PanConfig.set(item.credentials);
       if (item.source !== undefined) await PanConfig.setCredentialSource(item.kind, item.source);
     }
+    // 恢复配置后立刻重载内存配置，避免“源检测”仍用恢复前的旧配置
+    try {
+      const reloaded: boolean = await getApiConfig().reloadFromPreferences();
+      hilog.info(0x0001, 'BackupService', 'importBackup config reloaded=%{public}s', String(reloaded));
+    } catch (e) {
+      hilog.warn(0x0001, 'BackupService', 'importBackup config reload failed: %{public}s', formatError(e));
+    }
+
     if (typeof payload.biliCookie === 'string') await BiliConfig.set(payload.biliCookie);
     if (payload.netDrive !== undefined && payload.netDrive !== null) {
       await NetDriveConfig.set(payload.netDrive);
