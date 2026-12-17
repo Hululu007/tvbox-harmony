@@ -21,6 +21,8 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { getTopSafeAreaVp, getTopSafeAreaSync, getBottomSafeAreaVp, getLeftSafeAreaVp, getRightSafeAreaVp, getTopCutoutVp, getBreakpoint, Breakpoint, BP_SM, isWide } from '../utils/ScreenAdapter';
 import { DS, Motion } from '../utils/DesignSystem';
 import { ThemeManager, ThemeMode, Palette } from '../utils/ThemeManager';
+import { GlassScene, blurStyleFor, blurOptions, tintFor, materialFor, ImmersiveMaterialConfig, MaterialGlobalConfig } from '../utils/MaterialSpec';
+import { MaterialPrefs } from '../utils/MaterialPrefs';
 import { OrientationManager, OrientMode } from '../utils/OrientationManager';
 import { display } from '@kit.ArkUI';
 import { common, bundleManager } from '@kit.AbilityKit';
@@ -154,6 +156,11 @@ struct SettingsPage {
   @StorageProp('emptyProbeShowResult') emptyProbeShowResult: boolean = false;
   @State themeMode: ThemeMode = 'system';
   @State orientMode: OrientMode = 'system';
+  @State materialEnabled: boolean = true;
+  @State materialShift: number = 0;
+  @State materialDarkGlass: boolean = true;
+  @State materialLowPower: boolean = false;
+  @State materialDiag: string = '';
     @State filterNonVideo: boolean = false;
   @State sourceFilterKeywords: string = '';
   @State showSourceFilterDialog: boolean = false;
@@ -246,6 +253,12 @@ struct SettingsPage {
     } catch (_e) {}
     this.themeMode = ThemeManager.getSavedMode();
     this.orientMode = OrientationManager.getSavedMode();
+    const mc: MaterialGlobalConfig = MaterialPrefs.current();
+    this.materialEnabled = mc.enabled;
+    this.materialShift = mc.intensityShift;
+    this.materialDarkGlass = mc.darkGlassEnabled;
+    this.materialLowPower = mc.allowOnLowPower;
+    this.materialDiag = ImmersiveMaterialConfig.diagnose(GlassScene.APP_TOP_BAR);
     try { display.on('change', this.displayListener); display.on('foldStatusChange', this.foldListener); } catch (e) {}
     this.loadData();
     this.refreshGuardRuleInfo();
@@ -1154,6 +1167,29 @@ struct SettingsPage {
     await OrientationManager.applyMode(ctx, next);
   }
 
+  private materialShiftLabel(): string {
+    if (this.materialShift > 0) { return '更厚'; }
+    if (this.materialShift < 0) { return '更薄'; }
+    return '标准';
+  }
+
+  private materialShiftIndex(): number {
+    return this.materialShift + 1;
+  }
+
+  private async setMaterialShiftByIndex(index: number): Promise<void> {
+    this.materialShift = index - 1;
+    await this.saveMaterialConfig();
+  }
+
+  private async saveMaterialConfig(): Promise<void> {
+    const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    const cfg: MaterialGlobalConfig = new MaterialGlobalConfig(
+      this.materialEnabled, this.materialShift, this.materialDarkGlass, this.materialLowPower);
+    await MaterialPrefs.save(ctx, cfg);
+    this.materialDiag = ImmersiveMaterialConfig.diagnose(GlassScene.APP_TOP_BAR);
+  }
+
   // 分组卡片内的一行：主标题 + 副标题 + 右侧(胶囊下拉 / 箭头)
   @Builder
   SettingRow(p: NavRowParam) {
@@ -1253,6 +1289,7 @@ struct SettingsPage {
       .layoutWeight(1)
 
       Toggle({ type: ToggleType.Switch, isOn: p.isOn })
+        .systemMaterial(materialFor(GlassScene.FLOATING_PILL))
         .selectedColor(Palette.accent())
         .switchPointColor($r('app.color.font_on_brand'))
         .onChange((v: boolean): void => { p.onChange(v); })
@@ -1299,7 +1336,7 @@ struct SettingsPage {
       .backgroundColor($r('app.color.comp_background_chip'))
       .borderRadius(16)
       .clickEffect({ level: ClickEffectLevel.LIGHT })
-      .bindMenu(this.buildMenuElements(p.options, p.value, p.onSelect))
+      .bindMenu(this.buildMenuElements(p.options, p.value, p.onSelect), { systemMaterial: materialFor(GlassScene.POPUP_MENU) })
     }
     .width('100%')
     .height(DS.settingRowHeight(this.bp))
@@ -2676,8 +2713,8 @@ struct SettingsPage {
       }, (opt: string, index: number): string => opt + index)
     }
     .constraintSize({ minWidth: 160 })
-    .backgroundColor(Palette.surface(this.isDark))
-    .backgroundBlurStyle(BlurStyle.Regular, { colorMode: this.isDark ? ThemeColorMode.DARK : ThemeColorMode.LIGHT })
+    .backgroundColor(tintFor(GlassScene.PANEL))
+    .backgroundBlurStyle(blurStyleFor(GlassScene.PANEL), blurOptions(this.isDark))
     .border({ width: 1, color: Palette.glassBorder(this.isDark) })
     .borderRadius(16)
     .padding({ top: 4, bottom: 4 })
@@ -2808,8 +2845,8 @@ struct SettingsPage {
               }
               .width('100%')
               .padding({ left: 20, right: 20, top: 8, bottom: 8 })
-              .backgroundColor(Palette.glass(this.isDark))
-              .backgroundBlurStyle(BlurStyle.Regular, { colorMode: this.isDark ? ThemeColorMode.DARK : ThemeColorMode.LIGHT })
+              .backgroundColor(tintFor(GlassScene.APP_TOP_BAR))
+              .backgroundBlurStyle(blurStyleFor(GlassScene.APP_TOP_BAR), blurOptions(this.isDark))
               .border({ width: { bottom: 0.5 }, color: Palette.glassBorder(this.isDark) })
               .margin({ bottom: 12 })
               .transition(TransitionEffect.OPACITY.combine(TransitionEffect.translate({ y: -8 })).animation({ duration: 220, curve: Curve.EaseOut }))
@@ -2821,6 +2858,26 @@ struct SettingsPage {
               this.SettingSelectRow({ label: '显示设置', subtitle: '深色 / 浅色 / 跟随系统', value: ThemeManager.modeLabel(this.themeMode), options: ['跟随系统', '浅色', '深色'], onSelect: (index: number): void => { this.setThemeByIndex(index); } })
               this.RowDivider()
               this.SettingSelectRow({ label: '横竖屏设置', subtitle: '控制应用默认显示方向', value: OrientationManager.modeLabel(this.orientMode), options: ['跟随系统', '横屏', '竖屏'], onSelect: (index: number): void => { this.setOrientByIndex(index); } })
+            }
+            .backgroundColor(Palette.surface(this.isDark))
+            .borderRadius(16)
+            .margin({ left: 20, right: 20, bottom: 18 })
+
+              this.GroupTitle('界面材质')
+            Column() {
+              this.SettingToggleRow({ label: '液态玻璃', subtitle: '启用 HarmonyOS 7 沉浸光感（设备支持时生效）', isOn: this.materialEnabled, onChange: (v: boolean): void => { this.materialEnabled = v; this.saveMaterialConfig().catch((): void => {}); } })
+              this.RowDivider()
+              this.SettingSelectRow({ label: '材质强度', subtitle: '整体加厚或减薄一档', value: this.materialShiftLabel(), options: ['更薄', '标准', '更厚'], onSelect: (index: number): void => { this.setMaterialShiftByIndex(index).catch((): void => {}); } })
+              this.RowDivider()
+              this.SettingToggleRow({ label: '深色烟熏玻璃', subtitle: '深色主题叠加烟熏底色，文字更清晰', isOn: this.materialDarkGlass, onChange: (v: boolean): void => { this.materialDarkGlass = v; this.saveMaterialConfig().catch((): void => {}); } })
+              this.RowDivider()
+              this.SettingToggleRow({ label: '低算力设备启用', subtitle: '关闭后低算力设备走纯色/模糊兜底', isOn: this.materialLowPower, onChange: (v: boolean): void => { this.materialLowPower = v; this.saveMaterialConfig().catch((): void => {}); } })
+              this.RowDivider()
+              Text(this.materialDiag)
+                .fontSize(DS.smallFont(this.bp))
+                .fontColor(Palette.textSecondary(this.isDark))
+                .width('100%')
+                .padding({ left: 16, right: 16, top: 10, bottom: 12 })
             }
             .backgroundColor(Palette.surface(this.isDark))
             .borderRadius(16)
@@ -3033,8 +3090,8 @@ struct SettingsPage {
           .width('80%')
           .constraintSize({ maxWidth: DS.dialogMaxWidth(this.bp) })
           .padding(20)
-          .backgroundColor(Palette.surface(this.isDark))
-          .backgroundBlurStyle(BlurStyle.Regular, { colorMode: this.isDark ? ThemeColorMode.DARK : ThemeColorMode.LIGHT })
+          .backgroundColor(tintFor(GlassScene.MODAL_SHEET))
+          .backgroundBlurStyle(blurStyleFor(GlassScene.MODAL_SHEET), blurOptions(this.isDark))
           .borderRadius(20)
           .margin({ bottom: this.keyboardHeight > 0 ? this.keyboardHeight / 2 : 0 })
         }
@@ -3100,8 +3157,8 @@ struct SettingsPage {
           .width('86%')
           .constraintSize({ maxWidth: DS.dialogMaxWidth(this.bp) })
           .padding({ left: 16, right: 16, top: 20, bottom: 16 })
-          .backgroundColor(Palette.surface(this.isDark))
-          .backgroundBlurStyle(BlurStyle.Regular, { colorMode: this.isDark ? ThemeColorMode.DARK : ThemeColorMode.LIGHT })
+          .backgroundColor(tintFor(GlassScene.MODAL_SHEET))
+          .backgroundBlurStyle(blurStyleFor(GlassScene.MODAL_SHEET), blurOptions(this.isDark))
           .borderRadius(20)
         }
         .width('100%')
@@ -3164,8 +3221,8 @@ struct SettingsPage {
           .constraintSize({ maxWidth: DS.dialogMaxWidth(this.bp) })
           .padding({ left: 16, right: 16, top: 20, bottom: 16 })
           .margin({ bottom: this.keyboardHeight > 0 ? this.keyboardHeight / 2 : 0 })
-          .backgroundColor(Palette.surface(this.isDark))
-          .backgroundBlurStyle(BlurStyle.Regular, { colorMode: this.isDark ? ThemeColorMode.DARK : ThemeColorMode.LIGHT })
+          .backgroundColor(tintFor(GlassScene.MODAL_SHEET))
+          .backgroundBlurStyle(blurStyleFor(GlassScene.MODAL_SHEET), blurOptions(this.isDark))
           .borderRadius(20)
         }
         .width('100%')
@@ -3237,8 +3294,8 @@ struct SettingsPage {
           .width('80%')
           .constraintSize({ maxWidth: DS.dialogMaxWidth(this.bp) })
           .padding(20)
-          .backgroundColor(Palette.surface(this.isDark))
-          .backgroundBlurStyle(BlurStyle.Regular, { colorMode: this.isDark ? ThemeColorMode.DARK : ThemeColorMode.LIGHT })
+          .backgroundColor(tintFor(GlassScene.MODAL_SHEET))
+          .backgroundBlurStyle(blurStyleFor(GlassScene.MODAL_SHEET), blurOptions(this.isDark))
           .borderRadius(20)
         }
         .width('100%')
@@ -3270,6 +3327,7 @@ struct SettingsPage {
               .alignItems(HorizontalAlign.Start)
               .layoutWeight(1)
               Toggle({ type: ToggleType.Switch, isOn: this.inputFilterNonVideo })
+                .systemMaterial(materialFor(GlassScene.FLOATING_PILL))
                 .selectedColor(Palette.accent())
                 .onChange((v: boolean): void => { this.inputFilterNonVideo = v; })
             }
@@ -3327,8 +3385,8 @@ struct SettingsPage {
           .width('80%')
           .constraintSize({ maxWidth: DS.dialogMaxWidth(this.bp) })
           .padding(20)
-          .backgroundColor(Palette.surface(this.isDark))
-          .backgroundBlurStyle(BlurStyle.Regular, { colorMode: this.isDark ? ThemeColorMode.DARK : ThemeColorMode.LIGHT })
+          .backgroundColor(tintFor(GlassScene.MODAL_SHEET))
+          .backgroundBlurStyle(blurStyleFor(GlassScene.MODAL_SHEET), blurOptions(this.isDark))
           .borderRadius(20)
           .margin({ bottom: this.keyboardHeight > 0 ? this.keyboardHeight / 2 : 0 })
         }
@@ -3358,6 +3416,7 @@ struct SettingsPage {
                 .fontColor(Palette.textPrimary(this.isDark))
                 .layoutWeight(1)
               Toggle({ type: ToggleType.Switch, isOn: this.hideEmptySources })
+                .systemMaterial(materialFor(GlassScene.FLOATING_PILL))
                 .onChange((on: boolean): void => {
                   this.toggleHideEmptySources(on).then((): void => {}).catch((): void => {});
                 })
@@ -3421,8 +3480,8 @@ struct SettingsPage {
           .width('80%')
           .constraintSize({ maxWidth: DS.dialogMaxWidth(this.bp) })
           .padding(20)
-          .backgroundColor(Palette.surface(this.isDark))
-          .backgroundBlurStyle(BlurStyle.Regular, { colorMode: this.isDark ? ThemeColorMode.DARK : ThemeColorMode.LIGHT })
+          .backgroundColor(tintFor(GlassScene.MODAL_SHEET))
+          .backgroundBlurStyle(blurStyleFor(GlassScene.MODAL_SHEET), blurOptions(this.isDark))
           .borderRadius(20)
         }
         .width('100%')
@@ -3576,8 +3635,8 @@ struct SettingsPage {
           .width('80%')
           .constraintSize({ maxWidth: DS.dialogMaxWidth(this.bp) })
           .padding(20)
-          .backgroundColor(Palette.surface(this.isDark))
-          .backgroundBlurStyle(BlurStyle.Regular, { colorMode: this.isDark ? ThemeColorMode.DARK : ThemeColorMode.LIGHT })
+          .backgroundColor(tintFor(GlassScene.MODAL_SHEET))
+          .backgroundBlurStyle(blurStyleFor(GlassScene.MODAL_SHEET), blurOptions(this.isDark))
           .borderRadius(20)
           .margin({ bottom: this.keyboardHeight > 0 ? this.keyboardHeight / 2 : 0 })
         }
@@ -3669,8 +3728,8 @@ struct SettingsPage {
           .width('80%')
           .constraintSize({ maxWidth: DS.dialogMaxWidth(this.bp) })
           .padding(20)
-          .backgroundColor(Palette.surface(this.isDark))
-          .backgroundBlurStyle(BlurStyle.Regular, { colorMode: this.isDark ? ThemeColorMode.DARK : ThemeColorMode.LIGHT })
+          .backgroundColor(tintFor(GlassScene.MODAL_SHEET))
+          .backgroundBlurStyle(blurStyleFor(GlassScene.MODAL_SHEET), blurOptions(this.isDark))
           .borderRadius(20)
         }
         .width('100%')
@@ -3762,7 +3821,7 @@ struct SettingsPage {
             .width('100%').margin({ top: 16 })
           }
           .width('80%').constraintSize({ maxWidth: DS.dialogMaxWidth(this.bp) }).padding(20)
-          .backgroundColor(Palette.surface(this.isDark)).backgroundBlurStyle(BlurStyle.Regular, { colorMode: this.isDark ? ThemeColorMode.DARK : ThemeColorMode.LIGHT }).borderRadius(20)
+          .backgroundColor(Palette.surface(this.isDark)).backgroundBlurStyle(blurStyleFor(GlassScene.MODAL_SHEET), blurOptions(this.isDark)).borderRadius(20)
         }
         .width('100%').height('100%')
         .transition(TransitionEffect.OPACITY.combine(TransitionEffect.scale({ x: 0.94, y: 0.94 })).animation({ duration: 220, curve: Curve.EaseOut }))

@@ -15,6 +15,7 @@ import { webview } from '@kit.ArkWeb';
 import { PanConfig, PanCredential, PanKind, PanCredentialSource } from '../utils/PanConfig';
 import { syncCredentialToBackend } from '../util/BackendSync';
 import { Palette } from '../utils/ThemeManager';
+import { GlassScene, blurStyleFor, blurOptions, tintFor, materialFor } from '../utils/MaterialSpec';
 import { getTopSafeAreaVp, getTopSafeAreaSync, getBottomSafeAreaVp, getLeftSafeAreaVp, getRightSafeAreaVp } from '../utils/ScreenAdapter';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 
@@ -271,8 +272,8 @@ struct PanLoginPage {
       .height(52 + this.topSafe)
       .padding({ left: 8 + this.leftSafe, right: 12 + this.rightSafe, top: this.topSafe })
       .alignItems(VerticalAlign.Center)
-      .backgroundColor(Palette.glass(this.isDark))
-      .backgroundBlurStyle(BlurStyle.Regular, { colorMode: this.isDark ? ThemeColorMode.DARK : ThemeColorMode.LIGHT })
+      .backgroundColor(tintFor(GlassScene.APP_TOP_BAR))
+      .backgroundBlurStyle(blurStyleFor(GlassScene.APP_TOP_BAR), blurOptions(this.isDark))
 
       Text(this.currentUrl)
         .fontSize(12)

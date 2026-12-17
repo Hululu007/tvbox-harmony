@@ -4,6 +4,7 @@
  */
 import { ColorHex } from '../utils/ColorHex';
 import { Palette } from '../utils/ThemeManager';
+import { GlassScene, blurStyleFor, blurOptions, tintFor, materialFor } from '../utils/MaterialSpec';
 import { router } from '@kit.ArkUI';
 import { promptAction } from '@kit.ArkUI';
 import { pasteboard } from '@kit.BasicServicesKit';
@@ -2000,6 +2001,7 @@ struct PlayerPage {
                 step: 1,
                 style: SliderStyle.OutSet
               })
+                .systemMaterial(materialFor(GlassScene.FLOATING_PILL))
                 .layoutWeight(1)
                 .blockColor($r('app.color.media_text'))
                 .trackColor($r('app.color.media_track'))
@@ -2115,8 +2117,8 @@ struct PlayerPage {
             }
           }
           .width(this.bp === BP_SM ? 320 : 420)
-          .backgroundColor(Palette.glass(this.isDark))
-          .backgroundBlurStyle(BlurStyle.Regular, { colorMode: this.isDark ? ThemeColorMode.DARK : ThemeColorMode.LIGHT })
+          .backgroundColor(tintFor(GlassScene.PANEL))
+          .backgroundBlurStyle(blurStyleFor(GlassScene.PANEL), blurOptions(this.isDark))
           .border({ width: 1, color: Palette.glassBorder(this.isDark) })
           .borderRadius(16)
           .shadow({ radius: 16, color: $r('app.color.shadow_medium'), offsetX: 0, offsetY: 4 })

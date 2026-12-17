@@ -9,6 +9,7 @@ import { wantAgent } from '@kit.AbilityKit';
 import { bootJvmAsync } from '../api/JvmBoot';
 import { PlaybackManager } from '../utils/PlaybackManager';
 import { showLaunchNotices } from '../utils/LaunchNotice';
+import { MaterialPrefs } from '../utils/MaterialPrefs';
 import { PanConfig } from '../utils/PanConfig';
 import { fileIo } from '@kit.CoreFileKit';
 import qjs from 'libqjs_napi.so';
@@ -85,6 +86,8 @@ export default class EntryAbility extends UIAbility {
     }
     // 预热网盘凭证到内存：AssetStoreKit 只有异步 API，getSync 依赖这个缓存
     try { await PanConfig.loadAll(); } catch (_ePan) {}
+    // 材质用户配置必须在首帧前读入 AppStorage，否则 materialFor 走默认值
+    try { await MaterialPrefs.load(this.context); } catch (_eMat) {}
     windowStage.loadContent('pages/HomePage', (err) => {
       if (err.code) {
         hilog.error(DOMAIN, 'EntryAbility', 'Failed to load content. %{public}s', JSON.stringify(err) ?? '');

@@ -15,6 +15,7 @@ import { common } from '@kit.AbilityKit';
 import { OrientationManager } from '../utils/OrientationManager';
 import { getTopSafeAreaVp, getTopSafeAreaSync, getBottomSafeAreaVp } from '../utils/ScreenAdapter';
 import { Palette } from '../utils/ThemeManager';
+import { GlassScene, blurStyleFor, blurOptions, tintFor, materialFor } from '../utils/MaterialSpec';
 import { statistics } from '@kit.NetworkKit';
 import { bundleManager } from '@kit.AbilityKit';
 import { window } from '@kit.ArkUI';
@@ -1546,8 +1547,8 @@ struct LivePlayPage {
           }
           .width(this.isNarrowScreen() ? 108 : 220)
           .height('100%')
-          .backgroundColor(Palette.glass(this.isDark))
-          .backgroundBlurStyle(BlurStyle.Regular, { colorMode: this.isDark ? ThemeColorMode.DARK : ThemeColorMode.LIGHT })
+          .backgroundColor(tintFor(GlassScene.PANEL))
+          .backgroundBlurStyle(blurStyleFor(GlassScene.PANEL), blurOptions(this.isDark))
           .border({ width: 1, color: Palette.glassBorder(this.isDark) })
           .padding({ left: 8, right: 8, top: 56 + this.topSafe, bottom: 12 + this.bottomSafe })
 
@@ -1618,8 +1619,8 @@ struct LivePlayPage {
           }
           .width(this.isNarrowScreen() ? (this.containerW > 0 ? this.containerW - 108 : 252) : 300)
           .height('100%')
-          .backgroundColor(Palette.glass(this.isDark))
-          .backgroundBlurStyle(BlurStyle.Regular, { colorMode: this.isDark ? ThemeColorMode.DARK : ThemeColorMode.LIGHT })
+          .backgroundColor(tintFor(GlassScene.PANEL))
+          .backgroundBlurStyle(blurStyleFor(GlassScene.PANEL), blurOptions(this.isDark))
           .border({ width: 1, color: Palette.glassBorder(this.isDark) })
           .borderRadius({ topRight: 20, bottomRight: 20 })
           .padding({ left: 8, right: 8, top: 56 + this.topSafe, bottom: 12 + this.bottomSafe })
@@ -1946,8 +1947,8 @@ struct LivePlayPage {
             .edgeEffect(EdgeEffect.Spring)
           }
           .width(280)
-          .backgroundColor(Palette.glass(this.isDark))
-          .backgroundBlurStyle(BlurStyle.Regular, { colorMode: this.isDark ? ThemeColorMode.DARK : ThemeColorMode.LIGHT })
+          .backgroundColor(tintFor(GlassScene.PANEL))
+          .backgroundBlurStyle(blurStyleFor(GlassScene.PANEL), blurOptions(this.isDark))
           .border({ width: 1, color: Palette.glassBorder(this.isDark) })
           .borderRadius(16)
           .shadow({ radius: 16, color: $r('app.color.shadow_medium'), offsetX: 0, offsetY: 4 })
@@ -1981,6 +1982,7 @@ struct LivePlayPage {
                 .fontColor(Palette.textPrimary(this.isDark))
                 .layoutWeight(1)
               Toggle({ type: ToggleType.Switch, isOn: this.timeoutEnabled })
+                .systemMaterial(materialFor(GlassScene.FLOATING_PILL))
                 .selectedColor(Palette.accent())
                 .onChange((isOn: boolean): void => { this.setTimeoutEnabled(isOn); })
             }
@@ -2008,8 +2010,8 @@ struct LivePlayPage {
             }
           }
           .width(240)
-          .backgroundColor(Palette.glass(this.isDark))
-          .backgroundBlurStyle(BlurStyle.Regular, { colorMode: this.isDark ? ThemeColorMode.DARK : ThemeColorMode.LIGHT })
+          .backgroundColor(tintFor(GlassScene.PANEL))
+          .backgroundBlurStyle(blurStyleFor(GlassScene.PANEL), blurOptions(this.isDark))
           .border({ width: 1, color: Palette.glassBorder(this.isDark) })
           .borderRadius(16)
           .shadow({ radius: 16, color: $r('app.color.shadow_medium'), offsetX: 0, offsetY: 4 })
@@ -2065,8 +2067,8 @@ struct LivePlayPage {
             .edgeEffect(EdgeEffect.Spring)
           }
           .width(320)
-          .backgroundColor(Palette.glass(this.isDark))
-          .backgroundBlurStyle(BlurStyle.Regular, { colorMode: this.isDark ? ThemeColorMode.DARK : ThemeColorMode.LIGHT })
+          .backgroundColor(tintFor(GlassScene.PANEL))
+          .backgroundBlurStyle(blurStyleFor(GlassScene.PANEL), blurOptions(this.isDark))
           .border({ width: 1, color: Palette.glassBorder(this.isDark) })
           .borderRadius(16)
           .shadow({ radius: 16, color: $r('app.color.shadow_medium'), offsetX: 0, offsetY: 4 })

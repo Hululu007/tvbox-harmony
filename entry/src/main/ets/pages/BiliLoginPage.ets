@@ -13,6 +13,7 @@ import { webview } from '@kit.ArkWeb';
 import { BiliConfig } from '../utils/BiliConfig';
 import { resetPanCredentialSync, syncPanCredentialsToJvm } from '../utils/PanCredentialBridge';
 import { Palette } from '../utils/ThemeManager';
+import { GlassScene, blurStyleFor, blurOptions, tintFor, materialFor } from '../utils/MaterialSpec';
 import { getTopSafeAreaVp, getTopSafeAreaSync, getBottomSafeAreaVp, getLeftSafeAreaVp, getRightSafeAreaVp } from '../utils/ScreenAdapter';
 
 interface ToastOpt { message: string; duration?: number; }
@@ -160,8 +161,8 @@ struct BiliLoginPage {
       .width('100%').height(52 + this.topSafe)
       .padding({ left: 8 + this.leftSafe, right: 12 + this.rightSafe, top: this.topSafe })
       .alignItems(VerticalAlign.Center)
-      .backgroundColor(Palette.glass(this.isDark))
-      .backgroundBlurStyle(BlurStyle.Regular, { colorMode: this.isDark ? ThemeColorMode.DARK : ThemeColorMode.LIGHT })
+      .backgroundColor(tintFor(GlassScene.APP_TOP_BAR))
+      .backgroundBlurStyle(blurStyleFor(GlassScene.APP_TOP_BAR), blurOptions(this.isDark))
 
       Text('登录后点右上角【抓取 Cookie】。需要含 buvid3（建议也登录以获取 SESSDATA）。')
         .fontSize(12).fontColor(Palette.textTertiary(this.isDark))

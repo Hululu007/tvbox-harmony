@@ -25,7 +25,7 @@ import { window } from '@kit.ArkUI';
 import { getBottomSafeAreaVp, getTopSafeAreaVp, getTopSafeAreaSync, getLeftSafeAreaVp, getRightSafeAreaVp, getBreakpoint, getBreakpointByWidth, Breakpoint, BP_SM, isWide, isLandscape } from '../utils/ScreenAdapter';
 import { DS, Motion } from '../utils/DesignSystem';
 import { Palette } from '../utils/ThemeManager';
-import { GlassScene, blurStyleFor, blurOptions, tintFor } from '../utils/MaterialSpec';
+import { GlassScene, blurStyleFor, blurOptions, tintFor, materialFor } from '../utils/MaterialSpec';
 import { display } from '@kit.ArkUI';
 const WEEK_DAYS: string[] = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
 
@@ -872,7 +872,7 @@ struct HomePage {
         .padding({ left: 12, right: 10, top: 6, bottom: 6 })
         .borderRadius(999)
         .backgroundColor($r('app.color.brand_container'))
-        .bindMenu(this.SourceSwitchMenu())
+        .bindMenu(this.SourceSwitchMenu(), { systemMaterial: materialFor(GlassScene.POPUP_MENU) })
       }
 
       // 搜索入口：视觉 36vp / 热区 44vp
@@ -1179,6 +1179,11 @@ struct HomePage {
     .margin({ bottom: 12 })
   }
 
+  private headerHeight(): number {
+    return (isWide(this.bp) ? 44 : DS.topBarHeight(this.bp)) + this.topInset
+      + (isWide(this.bp) ? 44 : DS.categoryBarHeight(this.bp));
+  }
+
   private getRowsFor(items: VodItem[]): RowData[] {
     const cols: number = this.gridCols();
     const rows: RowData[] = [];
@@ -1429,33 +1434,6 @@ struct HomePage {
   build() {
     Stack() {
       Column() {
-        // 顶部栏：应用名 + 时钟
-        this.TopBar()
-
-        // 空源检测提示条
-        if (this.emptyProbing || this.emptyProbeShowResult) {
-          Row() {
-            Text(this.emptyProbing
-              ? ('正在检测 ' + this.emptyProbeDone + '/' + this.emptyProbeTotal +
-                 '  ·  成功 ' + this.emptyProbeOk + '  ·  失败 ' + this.emptyProbeFound)
-              : ('检测完成，成功 ' + this.emptyProbeOk + ' 个，失败 ' + this.emptyProbeFound + ' 个'))
-              .fontSize(12)
-              .fontColor(Palette.textPrimary(this.isDark))
-              .layoutWeight(1)
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-          }
-          .width('100%')
-          .padding({ left: 16, right: 16, top: 6, bottom: 6 })
-          .backgroundColor(tintFor(GlassScene.APP_TOP_BAR))
-          .backgroundBlurStyle(blurStyleFor(GlassScene.APP_TOP_BAR), blurOptions(this.isDark))
-          .border({ width: { bottom: 0.5 }, color: Palette.glassBorder(this.isDark) })
-          .transition(TransitionEffect.OPACITY.combine(TransitionEffect.translate({ y: -8 })).animation({ duration: 220, curve: Curve.EaseOut }))
-        }
-
-        // 分类横向滚动条
-        this.CategoryBar()
-
         // 内容区域
         if (!this.configLoaded) {
           Column() {
@@ -1565,6 +1543,41 @@ struct HomePage {
       .width('100%')
       .height('100%')
       .backgroundColor(Palette.bg(this.isDark))
+
+      // 顶部玻璃栏：叠在内容之上，让滚动内容从下方穿过
+      Column() {
+        // 顶部栏：应用名 + 时钟
+        this.TopBar()
+
+        // 空源检测提示条
+        if (this.emptyProbing || this.emptyProbeShowResult) {
+          Row() {
+            Text(this.emptyProbing
+              ? ('正在检测 ' + this.emptyProbeDone + '/' + this.emptyProbeTotal +
+                 '  ·  成功 ' + this.emptyProbeOk + '  ·  失败 ' + this.emptyProbeFound)
+              : ('检测完成，成功 ' + this.emptyProbeOk + ' 个，失败 ' + this.emptyProbeFound + ' 个'))
+              .fontSize(12)
+              .fontColor(Palette.textPrimary(this.isDark))
+              .layoutWeight(1)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+          }
+          .width('100%')
+          .padding({ left: 16, right: 16, top: 6, bottom: 6 })
+          .border({ width: { bottom: 0.5 }, color: Palette.glassBorder(this.isDark) })
+          .transition(TransitionEffect.OPACITY.combine(TransitionEffect.translate({ y: -8 })).animation({ duration: 220, curve: Curve.EaseOut }))
+        }
+
+        // 分类横向滚动条
+        this.CategoryBar()
+
+      }
+      .width('100%')
+      .align(Alignment.Top)
+      .position({ x: 0, y: 0 })
+      .backgroundColor(tintFor(GlassScene.APP_TOP_BAR))
+      .backgroundBlurStyle(blurStyleFor(GlassScene.APP_TOP_BAR), blurOptions(this.isDark))
+      .systemMaterial(materialFor(GlassScene.APP_TOP_BAR))
 
       // 首页内容加载指示（无内容时中央显示 spinner）
       if (this.configLoaded && this.hasHomeSource && this.loading

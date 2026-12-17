@@ -8,6 +8,7 @@ import { NetworkImage } from '../components/NetworkImage';
 import { getTopSafeAreaVp, getTopSafeAreaSync, getBottomSafeAreaVp, getLeftSafeAreaVp, getRightSafeAreaVp, getBreakpoint, Breakpoint, BP_SM, isWide } from '../utils/ScreenAdapter';
 import { DS } from '../utils/DesignSystem';
 import { Palette } from '../utils/ThemeManager';
+import { GlassScene, blurStyleFor, blurOptions, tintFor, materialFor } from '../utils/MaterialSpec';
 import { display } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
 import { window } from '@kit.ArkUI';
@@ -150,8 +151,8 @@ struct FavoritePage {
       .width('100%')
       .height(56 + this.topSafe)
       .padding({ top: this.topSafe })
-      .backgroundColor(Palette.topBar(this.isDark))
-      .backgroundBlurStyle(BlurStyle.Regular, { colorMode: this.isDark ? ThemeColorMode.DARK : ThemeColorMode.LIGHT })
+      .backgroundColor(tintFor(GlassScene.APP_TOP_BAR))
+      .backgroundBlurStyle(blurStyleFor(GlassScene.APP_TOP_BAR), blurOptions(this.isDark))
       .alignItems(VerticalAlign.Center)
 
       if (this.records.length > 0) {

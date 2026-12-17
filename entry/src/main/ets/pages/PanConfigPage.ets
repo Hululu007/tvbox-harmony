@@ -8,6 +8,7 @@ import { window } from '@kit.ArkUI';
 import { PanConfig, PanCredential, PanKind, PanCredentialSource, emptyCredential } from '../utils/PanConfig';
 import { syncCredentialToBackend } from '../util/BackendSync';
 import { Palette } from '../utils/ThemeManager';
+import { GlassScene, blurStyleFor, blurOptions, tintFor, materialFor } from '../utils/MaterialSpec';
 import { getTopSafeAreaVp, getTopSafeAreaSync, getBottomSafeAreaVp, getLeftSafeAreaVp, getRightSafeAreaVp, getBreakpoint, Breakpoint, BP_SM } from '../utils/ScreenAdapter';
 import { BiliConfig } from '../utils/BiliConfig';
 import { resetPanCredentialSync, syncPanCredentialsToJvm } from '../utils/PanCredentialBridge';
@@ -279,8 +280,8 @@ struct PanConfigPage {
       .height(52 + this.topSafe)
       .padding({ left: 8 + this.leftSafe, right: 8 + this.rightSafe, top: this.topSafe })
       .alignItems(VerticalAlign.Center)
-      .backgroundColor(Palette.glass(this.isDark))
-      .backgroundBlurStyle(BlurStyle.Regular, { colorMode: this.isDark ? ThemeColorMode.DARK : ThemeColorMode.LIGHT })
+      .backgroundColor(tintFor(GlassScene.APP_TOP_BAR))
+      .backgroundBlurStyle(blurStyleFor(GlassScene.APP_TOP_BAR), blurOptions(this.isDark))
 
       Scroll() {
         Column({ space: 12 }) {
@@ -324,8 +325,8 @@ struct PanConfigPage {
       }
     }
     .width('100%')
-    .backgroundColor(Palette.glass(this.isDark))
-    .backgroundBlurStyle(BlurStyle.Regular, { colorMode: this.isDark ? ThemeColorMode.DARK : ThemeColorMode.LIGHT })
+    .backgroundColor(tintFor(GlassScene.PANEL))
+    .backgroundBlurStyle(blurStyleFor(GlassScene.PANEL), blurOptions(this.isDark))
     .borderRadius(16)
     .border({ width: 1, color: Palette.glassBorder(this.isDark) })
   }
@@ -356,8 +357,8 @@ struct PanConfigPage {
       }
     }
     .width('100%')
-    .backgroundColor(Palette.glass(this.isDark))
-    .backgroundBlurStyle(BlurStyle.Regular, { colorMode: this.isDark ? ThemeColorMode.DARK : ThemeColorMode.LIGHT })
+    .backgroundColor(tintFor(GlassScene.PANEL))
+    .backgroundBlurStyle(blurStyleFor(GlassScene.PANEL), blurOptions(this.isDark))
     .borderRadius(16)
     .border({ width: 1, color: Palette.glassBorder(this.isDark) })
   }
@@ -620,8 +621,8 @@ struct PanConfigPage {
       }
     }
     .width('100%')
-    .backgroundColor(Palette.glass(this.isDark))
-    .backgroundBlurStyle(BlurStyle.Regular, { colorMode: this.isDark ? ThemeColorMode.DARK : ThemeColorMode.LIGHT })
+    .backgroundColor(tintFor(GlassScene.PANEL))
+    .backgroundBlurStyle(blurStyleFor(GlassScene.PANEL), blurOptions(this.isDark))
     .borderRadius(16)
     .border({ width: 1, color: Palette.glassBorder(this.isDark) })
   }
