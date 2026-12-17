@@ -154,9 +154,11 @@ export struct BackupRestorePanel {
   }
 
   private async saveWebDavConfig(): Promise<void> {
+    this.wdDir = this.wdDir.trim() || 'hmtvbox';
     await BackupService.setBackupWebDavConfig({
       url: this.wdUrl, user: this.wdUser, password: this.wdPassword, remoteDir: this.wdDir
     });
+    await BackupService.ensureBackupWebDavDir(this.config());
     this.toast('备份 WebDAV 设置已保存');
   }
 

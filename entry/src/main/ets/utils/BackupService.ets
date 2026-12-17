@@ -13,7 +13,8 @@ import { HistoryRepository, CollectRepository, HistoryRecord, CollectRecord } fr
 import { PanConfig, PanKind, PanCredential, PanCredentialSource } from './PanConfig';
 import { NetDriveConfig, NetDriveConfigData } from './NetDriveConfig';
 import { BiliConfig } from './BiliConfig';
-import { panRequest } from '../api/pan/PanHttp';
+import { panRequest, PanHttpResponse } from '../api/pan/PanHttp';
+import { formatError } from './HttpUtil';
 import { resetPanCredentialSync } from './PanCredentialBridge';
 
 export type BackupTarget = 'local' | 'webdav' | 'both';
@@ -97,6 +98,7 @@ const K_WD_DIR: string = WD_PREFIX + 'dir';
 const BACKUP_PREFIX: string = 'tvbox_backup_';
 const BACKUP_SUFFIX: string = '.json';
 const LEGACY_BACKUP_FILE: string = 'tvbox_backup.json';
+const DEFAULT_WEBDAV_BACKUP_DIR: string = 'hmtvbox';
 const MIN_AUTO_GAP_MS: number = 60 * 1000;
 
 let autoRunning: boolean = false;
@@ -228,15 +230,37 @@ export class BackupService {
       url: await PreferencesUtil.get(K_WD_URL, ''),
       user: await PreferencesUtil.get(K_WD_USER, ''),
       password: await PreferencesUtil.get(K_WD_PASSWORD, ''),
-      remoteDir: await PreferencesUtil.get(K_WD_DIR, '')
+      remoteDir: (await PreferencesUtil.get(K_WD_DIR, '')).trim() || DEFAULT_WEBDAV_BACKUP_DIR
     };
   }
 
   static async setBackupWebDavConfig(cfg: BackupWebDavConfig): Promise<void> {
+    const dir: string = (cfg.remoteDir ?? '').trim() || DEFAULT_WEBDAV_BACKUP_DIR;
     await PreferencesUtil.put(K_WD_URL, (cfg.url ?? '').trim());
     await PreferencesUtil.put(K_WD_USER, cfg.user ?? '');
     await PreferencesUtil.put(K_WD_PASSWORD, cfg.password ?? '');
-    await PreferencesUtil.put(K_WD_DIR, (cfg.remoteDir ?? '').trim());
+    await PreferencesUtil.put(K_WD_DIR, dir);
+  }
+
+  /** 确保备份专用 WebDAV 远端目录存在（逐级 MKCOL，已存在则跳过） */
+  static async ensureBackupWebDavDir(cfg?: WebDavBackupConfig): Promise<void> {
+    const conf: ResolvedWebDav = await BackupService.resolveWebDavCfg(cfg ?? {});
+    if (conf.url.length === 0) return;
+    const parts: string[] = conf.remoteDir.split('/').filter((p: string): boolean => p.length > 0);
+    let current: string = conf.url;
+    const headers: Map<string, string> = BackupService.authHeaders(conf.user, conf.password, false);
+    for (const part of parts) {
+      current = current + '/' + part;
+      let resp: PanHttpResponse;
+      try {
+        resp = await panRequest(current, { method: 'MKCOL', headers: headers, connectTimeout: 20000, readTimeout: 20000 });
+      } catch (e) {
+        throw new Error('创建远端备份目录失败：' + current + ' ' + formatError(e));
+      }
+      const code: number = resp.status;
+      if ((code >= 200 && code < 300) || code === 405 || code === 409) continue;
+      throw new Error('创建远端备份目录失败：HTTP ' + String(code) + ' ' + current);
+    }
   }
 
   // ---------------------------------------------------------------- 本地备份
@@ -340,6 +364,7 @@ export class BackupService {
   /** 备份到 WebDAV（HTTP PUT），使用备份专用配置，文件名带时间戳 */
   static async backupToWebDav(cfg: WebDavBackupConfig): Promise<void> {
     const conf: ResolvedWebDav = await BackupService.resolveWebDavCfg(cfg);
+    await BackupService.ensureBackupWebDavDir(cfg);
     const name: string = cfg && cfg.filename && cfg.filename.length > 0
       ? cfg.filename : timestampName(Date.now());
     const json: string = await BackupService.exportBackup();
@@ -362,6 +387,7 @@ export class BackupService {
     const conf: ResolvedWebDav = await BackupService.resolveWebDavCfg(cfg);
     const headers: Map<string, string> = BackupService.authHeaders(conf.user, conf.password, false);
     headers.set('Depth', '1');
+    headers.set('Content-Type', 'application/xml; charset=utf-8');
     const url: string = BackupService.joinUrl(conf.url, conf.remoteDir, '');
     const resp = await panRequest(url, {
       method: 'PROPFIND',
@@ -561,7 +587,7 @@ export class BackupService {
     if (user.length === 0) user = saved.user;
     let password: string = c.password ?? '';
     if (password.length === 0) password = saved.password;
-    let dir: string = (saved.remoteDir ?? '').trim();
+    let dir: string = (saved.remoteDir ?? '').trim() || DEFAULT_WEBDAV_BACKUP_DIR;
     if (url.length === 0) {
       throw new Error('备份 WebDAV 地址未配置（请在 备份还原 页填写）');
     }

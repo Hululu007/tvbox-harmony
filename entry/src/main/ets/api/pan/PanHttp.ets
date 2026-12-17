@@ -74,12 +74,14 @@ export async function panRequest(url: string, opts: PanHttpOptions): Promise<Pan
   }
   const method: string = (opts.method ?? 'GET').toUpperCase();
   let reqMethod: http.RequestMethod = http.RequestMethod.GET;
+  let customMethod: string = '';
   if (method === 'POST') reqMethod = http.RequestMethod.POST;
   else if (method === 'HEAD') reqMethod = http.RequestMethod.HEAD;
   else if (method === 'PUT') reqMethod = http.RequestMethod.PUT;
   else if (method === 'DELETE') reqMethod = http.RequestMethod.DELETE;
   else if (method === 'OPTIONS') reqMethod = http.RequestMethod.OPTIONS;
-  else if (method === 'PROPFIND') reqMethod = 'PROPFIND' as http.RequestMethod;
+  else if (method === 'PROPFIND') { reqMethod = http.RequestMethod.GET; customMethod = 'PROPFIND'; }
+  else if (method === 'MKCOL') { reqMethod = http.RequestMethod.GET; customMethod = 'MKCOL'; }
 
   const options: http.HttpRequestOptions = {
     method: reqMethod,
@@ -91,6 +93,9 @@ export async function panRequest(url: string, opts: PanHttpOptions): Promise<Pan
     usingCache: false,
     priority: 0
   };
+  if (customMethod.length > 0) {
+    (options as Record<string, Object>)['customMethod'] = customMethod;
+  }
   // 关闭跟随重定向
   if (opts.noFollow === true) {
     (options as Record<string, Object>)['usingProtocol'] = http.HttpProtocol.HTTP1_1;
