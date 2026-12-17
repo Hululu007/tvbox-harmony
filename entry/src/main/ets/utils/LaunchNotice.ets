@@ -1,12 +1,14 @@
 import { bundleManager } from '@kit.AbilityKit';
 import { UIContext } from '@kit.ArkUI';
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import { PreferencesUtil } from './PreferencesUtil';
 import { FIRST_LICENSE_NOTICE, releaseNotesFor } from './ReleaseNotes';
 
 /**
- * 冷启动提示：首次版权声明 + 版本更新说明。
+ * 冷启动提示：首次版权声明 + 当前版本更新说明。
  * 放在 Ability 层调用，避免应用恢复到非首页时 HomePage.aboutToAppear 不触发导致提示丢失。
- * 两个偏好键在弹窗前写入，保证多入口调用时只弹一次。
+ * 使用 v2 确认键：旧版写入的 license_notice_seen / last_seen_version 不再作为依据，
+ * 保证升级到带本逻辑的版本后能真正弹出一次。
  */
 export async function showLaunchNotices(uiContext: UIContext): Promise<void> {
   let version: string = '';
@@ -18,30 +20,42 @@ export async function showLaunchNotices(uiContext: UIContext): Promise<void> {
   }
   if (version.length === 0) return;
 
-  const licenseSeen: boolean = await PreferencesUtil.getBool('license_notice_seen', false);
-  const lastVersion: string = await PreferencesUtil.get('last_seen_version', '');
+  const licenseAck: boolean = await PreferencesUtil.getBool('license_ack_v2', false);
+  const versionAck: boolean = await PreferencesUtil.getBool('version_ack_' + version, false);
+  hilog.info(0x0001, 'LaunchNotice',
+    'check version=%{public}s licenseAck=%{public}s versionAck=%{public}s',
+    version, String(licenseAck), String(versionAck));
 
-  if (!licenseSeen) {
-    await PreferencesUtil.putBool('license_notice_seen', true);
-    await PreferencesUtil.put('last_seen_version', version);
-    showTextDialog(uiContext, '版权声明', FIRST_LICENSE_NOTICE);
+  const showLicense: boolean = !licenseAck;
+  const showVersion: boolean = !versionAck;
+  if (!showLicense && !showVersion) return;
+
+  // 先落确认标记，避免 Ability 与 HomePage 两个入口重复弹窗
+  if (showLicense) await PreferencesUtil.putBool('license_ack_v2', true);
+  if (showVersion) await PreferencesUtil.putBool('version_ack_' + version, true);
+
+  if (showLicense) {
+    showNoticeDialog(uiContext, '版权声明', FIRST_LICENSE_NOTICE, (): void => {
+      if (showVersion) showNoticeDialog(uiContext, '版本更新', releaseNotesFor(version));
+    });
     return;
   }
-  if (lastVersion !== version) {
-    await PreferencesUtil.put('last_seen_version', version);
-    showTextDialog(uiContext, '版本更新', releaseNotesFor(version));
-  }
+  showNoticeDialog(uiContext, '版本更新', releaseNotesFor(version));
 }
 
-/** 供设置页「关于」手动查看，复用同一套弹窗样式 */
-export function showTextDialog(uiContext: UIContext, title: string, message: string): void {
+function showNoticeDialog(uiContext: UIContext, title: string, message: string, onDone?: () => void): void {
   try {
     uiContext.getPromptAction().showDialog({
       title: title,
       message: message,
       buttons: [{ text: '知道了', color: $r('app.color.brand') }]
-    }).catch((_e: Error): void => {});
+    }).then((): void => { if (onDone) onDone(); }).catch((_e: Error): void => {});
   } catch (_e) {
-    // 弹窗失败不打断当前流程
+    if (onDone) onDone();
   }
+}
+
+/** 手动入口：关于页重新查看版权声明 / 版本更新 */
+export function showTextDialog(uiContext: UIContext, title: string, message: string): void {
+  showNoticeDialog(uiContext, title, message);
 }
