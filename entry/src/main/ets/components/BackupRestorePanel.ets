@@ -221,7 +221,8 @@ export struct BackupRestorePanel {
     if (this.localDialog !== null) this.localDialog.open();
   }
 
-  private openWebDavDialog(): void {
+  private async openWebDavDialog(): Promise<void> {
+    await this.loadWebDavFiles();
     this.dialogFiles.splice(0, this.dialogFiles.length, ...this.webdavFiles);
     if (this.webDavDialog !== null) this.webDavDialog.open();
   }
@@ -481,8 +482,6 @@ export struct BackupRestorePanel {
           Text('保存设置').fontSize(13).fontColor('#FFFFFF').backgroundColor(Palette.accent())
             .padding({ left: 14, right: 14, top: 7, bottom: 7 }).borderRadius(14)
             .onClick(() => { this.saveWebDavConfig().catch((): void => {}); })
-          Text('读取远端列表').fontSize(13).fontColor(Palette.accent()).margin({ left: 16 })
-            .onClick(() => { this.loadWebDavFiles(); })
         }.margin({ top: 12 })
       }
       .width('calc(100% - 40vp)').padding(16).margin({ left: 20, right: 20 })
