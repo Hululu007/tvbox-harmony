@@ -72,6 +72,11 @@ struct MpvPlayerPage {
   private paramsCb: (() => void) | null = null;
   private readonly speedOptions: number[] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0];
   private defaultSpeed: number = 1.0;
+  private skipIntroOutro: boolean = false;
+  private skipIntroSec: number = 0;
+  private skipOutroSec: number = 0;
+  private skipIntroDone: boolean = false;
+  private skipOutroDone: boolean = false;
   private readonly scaleNames: string[] = ['默认', '拉伸', '平铺'];
 
   aboutToAppear(): void {
@@ -82,12 +87,16 @@ struct MpvPlayerPage {
     PreferencesUtil.get('default_play_speed', '1').then((v: string): void => {
       this.defaultSpeed = Number(v) || 1;
     }).catch((): void => {});
+    PreferencesUtil.getBool('skip_intro_outro', false).then((v: boolean): void => { this.skipIntroOutro = v; }).catch((): void => {});
+    PreferencesUtil.get('skip_intro_sec', '0').then((v: string): void => { this.skipIntroSec = Number(v) || 0; }).catch((): void => {});
+    PreferencesUtil.get('skip_outro_sec', '0').then((v: string): void => { this.skipOutroSec = Number(v) || 0; }).catch((): void => {});
     if (!this.listenersBound) {
       this.listenersBound = true;
       this.player.stream.playing.listen((value: boolean): void => { this.playing = value; });
       this.player.stream.position.listen((value: number): void => {
         this.playbackPosition = value;
         this.currentPositionSec = value;
+        this.applySkipIntroOutro(value);
         if (this.currentDurationSec > 0 && Date.now() - this.lastHistorySave >= 3000) {
           this.lastHistorySave = Date.now();
           this.saveHistory();
@@ -151,6 +160,8 @@ struct MpvPlayerPage {
       }
       this.error = '';
       this.playbackPosition = 0;
+      this.currentPositionSec = 0;
+      this.resetSkipFlags();
       this.duration = 0;
       this.showEpisodes = false;
       this.speed = this.defaultSpeed;
@@ -242,6 +253,25 @@ struct MpvPlayerPage {
     }
     this.closePage();
     return true;
+  }
+
+  private resetSkipFlags(): void {
+    this.skipIntroDone = false;
+    this.skipOutroDone = false;
+  }
+
+  private applySkipIntroOutro(seconds: number): void {
+    if (!this.skipIntroOutro || this.currentDurationSec <= 0) { return; }
+    if (!this.skipIntroDone && this.skipIntroSec > 0 && seconds < this.skipIntroSec) {
+      this.skipIntroDone = true;
+      try { this.player.seek(this.skipIntroSec); } catch (_e) {}
+      return;
+    }
+    this.skipIntroDone = true;
+    if (!this.skipOutroDone && this.skipOutroSec > 0 && seconds >= this.currentDurationSec - this.skipOutroSec) {
+      this.skipOutroDone = true;
+      try { this.player.seek(Math.max(0, this.currentDurationSec - 0.5)); } catch (_e) {}
+    }
   }
 
   private formatTime(seconds: number): string {

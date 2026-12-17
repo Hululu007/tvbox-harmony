@@ -165,6 +165,9 @@ struct SettingsPage {
   @State panLocalProxy: boolean = false;
   @State playerEngine: string = '系统内核';
   @State defaultSpeed: number = 1.0;
+  @State skipIntroOutro: boolean = false;
+  @State skipIntroSec: number = 0;
+  @State skipOutroSec: number = 0;
     @State filterNonVideo: boolean = false;
   @State sourceFilterKeywords: string = '';
   @State showSourceFilterDialog: boolean = false;
@@ -261,6 +264,9 @@ struct SettingsPage {
     PreferencesUtil.getBool('pan_local_proxy', false).then((v: boolean): void => { this.panLocalProxy = v; }).catch((): void => {});
     PreferencesUtil.get('player_engine', '系统内核').then((v: string): void => { this.playerEngine = v; }).catch((): void => {});
     PreferencesUtil.get('default_play_speed', '1').then((v: string): void => { this.defaultSpeed = Number(v) || 1; }).catch((): void => {});
+    PreferencesUtil.getBool('skip_intro_outro', false).then((v: boolean): void => { this.skipIntroOutro = v; }).catch((): void => {});
+    PreferencesUtil.get('skip_intro_sec', '0').then((v: string): void => { this.skipIntroSec = Number(v) || 0; }).catch((): void => {});
+    PreferencesUtil.get('skip_outro_sec', '0').then((v: string): void => { this.skipOutroSec = Number(v) || 0; }).catch((): void => {});
     const mc: MaterialGlobalConfig = MaterialPrefs.current();
     this.materialEnabled = mc.enabled;
     this.materialShift = mc.intensityShift;
@@ -2872,6 +2878,14 @@ struct SettingsPage {
               this.SettingSelectRow({ label: '默认播放器', subtitle: '系统内核稳定；mpv 内核格式与轨道能力更强', value: this.playerEngine, options: ['系统内核', 'mpv 内核'], onSelect: (index: number): void => { const v: string = index === 0 ? '系统内核' : 'mpv 内核'; this.playerEngine = v; PreferencesUtil.put('player_engine', v).catch((): void => {}); } })
               this.RowDivider()
               this.SettingSelectRow({ label: '默认播放速度', subtitle: '两个播放器打开视频时自动应用', value: 'x' + this.defaultSpeed.toFixed(1), options: ['x0.5', 'x0.75', 'x1.0', 'x1.25', 'x1.5', 'x2.0', 'x3.0'], onSelect: (index: number): void => { const speeds: number[] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0]; this.defaultSpeed = speeds[index]; PreferencesUtil.put('default_play_speed', this.defaultSpeed.toString()).catch((): void => {}); } })
+              this.RowDivider()
+              this.SettingToggleRow({ label: '跳过片头片尾', subtitle: '播放时按下面设置的秒数自动跳过', isOn: this.skipIntroOutro, onChange: (v: boolean): void => { this.skipIntroOutro = v; PreferencesUtil.putBool('skip_intro_outro', v).catch((): void => {}); } })
+              if (this.skipIntroOutro) {
+                this.RowDivider()
+                this.SettingSelectRow({ label: '片头秒数', subtitle: '开场自动快进到该位置', value: this.skipIntroSec + '秒', options: ['0秒', '10秒', '30秒', '60秒', '90秒', '120秒'], onSelect: (index: number): void => { this.skipIntroSec = [0, 10, 30, 60, 90, 120][index]; PreferencesUtil.put('skip_intro_sec', this.skipIntroSec.toString()).catch((): void => {}); } })
+                this.RowDivider()
+                this.SettingSelectRow({ label: '片尾秒数', subtitle: '剩余时间少于该值时自动接近结尾', value: this.skipOutroSec + '秒', options: ['0秒', '10秒', '30秒', '60秒', '90秒', '120秒'], onSelect: (index: number): void => { this.skipOutroSec = [0, 10, 30, 60, 90, 120][index]; PreferencesUtil.put('skip_outro_sec', this.skipOutroSec.toString()).catch((): void => {}); } })
+              }
               this.RowDivider()
               this.SettingToggleRow({ label: 'mpv 兜底播放', subtitle: '系统内核播放失败时自动用 mpv 重试', isOn: this.mpvFallback, onChange: (v: boolean): void => { this.mpvFallback = v; PreferencesUtil.putBool('player_mpv_fallback', v).catch((): void => {}); } })
               this.RowDivider()

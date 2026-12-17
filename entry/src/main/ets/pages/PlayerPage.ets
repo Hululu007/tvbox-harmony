@@ -143,6 +143,11 @@ struct PlayerPage {
   private pendingClickTimerId: number = -1;
   private longPressActive: boolean = false;
   private speedBeforeLongPress: number = 1.0;
+  private skipIntroOutro: boolean = false;
+  private skipIntroMs: number = 0;
+  private skipOutroMs: number = 0;
+  private skipIntroDone: boolean = false;
+  private skipOutroDone: boolean = false;
   private horizSeeking: boolean = false;
   private gestureStartSeekTime: number = 0;
   private gestureSeekTarget: number = 0;
@@ -231,6 +236,9 @@ struct PlayerPage {
       this.playbackSpeed = speed;
       this.setPlayerSpeed(speed);
     }).catch((): void => {});
+    PreferencesUtil.getBool('skip_intro_outro', false).then((v: boolean): void => { this.skipIntroOutro = v; }).catch((): void => {});
+    PreferencesUtil.get('skip_intro_sec', '0').then((v: string): void => { this.skipIntroMs = (Number(v) || 0) * 1000; }).catch((): void => {});
+    PreferencesUtil.get('skip_outro_sec', '0').then((v: string): void => { this.skipOutroMs = (Number(v) || 0) * 1000; }).catch((): void => {});
     this.castHelper.ensure(this.getUIContext().getHostContext() as common.UIAbilityContext).then((): void => { this.updateCastMetadata(); });
     this.loadPlayUrl();
     this.loadDetail();
@@ -759,6 +767,7 @@ struct PlayerPage {
       if (!this.isSeeking) {
         this.currentTime = time;
         this.sliderValue = time;
+        this.applySkipIntroOutro(time);
       }
     });
 
@@ -785,6 +794,25 @@ struct PlayerPage {
         this.volumeSetInFlight = false;
       });
     } catch (_eOn) {}
+  }
+
+  private resetSkipFlags(): void {
+    this.skipIntroDone = false;
+    this.skipOutroDone = false;
+  }
+
+  private applySkipIntroOutro(timeMs: number): void {
+    if (!this.skipIntroOutro || !this.avPlayer || this.isSeeking || this.duration <= 0) { return; }
+    if (!this.skipIntroDone && this.skipIntroMs > 0 && timeMs < this.skipIntroMs) {
+      this.skipIntroDone = true;
+      try { this.avPlayer.seek(this.skipIntroMs); } catch (_e) {}
+      return;
+    }
+    this.skipIntroDone = true;
+    if (!this.skipOutroDone && this.skipOutroMs > 0 && timeMs >= this.duration - this.skipOutroMs) {
+      this.skipOutroDone = true;
+      try { this.avPlayer.seek(Math.max(0, this.duration - 500)); } catch (_e) {}
+    }
   }
 
   setPlayerSpeed(speed: number): void {
@@ -1126,6 +1154,7 @@ struct PlayerPage {
     this.restartFromZero = true;
     if (this.avPlayer) { try { this.avPlayer.seek(0); } catch (_e) {} }
     this.currentTime = 0;
+    this.resetSkipFlags();
     this.startRestartRevertTimer();
     this.showControlsAutoHide();
   }
@@ -1243,6 +1272,7 @@ struct PlayerPage {
     this.restartFromZero = false;
     this.mpvFallbackTried = false;
     this.currentTime = 0;
+    this.resetSkipFlags();
     this.epIndex = index;
     this.epName = series[index].name;
     this.epUrl = series[index].url;
