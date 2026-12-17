@@ -2042,6 +2042,21 @@ struct PlayerPage {
                 .fontColor($r('app.color.media_text_secondary'))
                 .margin({ right: 12 })
             }
+            // 横竖屏切换：与投屏按钮放在一起
+            Stack() {
+              SymbolGlyph(this.isLand ? $r('sys.symbol.rectangle_portrait') : $r('sys.symbol.rectangle_portrait_rotate'))
+                .fontSize(21)
+                .fontColor([$r('app.color.media_text')])
+                .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+            }
+            .width(32)
+            .height(32)
+            .borderRadius(16)
+            .alignContent(Alignment.Center)
+            .accessibilityDescription(this.isLand ? '切换竖屏' : '切换横屏')
+            .hitTestBehavior(HitTestMode.Block)
+            .onClick(() => this.toggleOrientation())
+            .margin({ right: 8 })
             // 投屏按钮（AVCastPicker）：系统默认投播图标，支持 DLNA / Cast+
             AVCastPicker({
               normalColor: ColorHex.white,
@@ -2208,10 +2223,10 @@ struct PlayerPage {
         .alignItems(HorizontalAlign.Start)
         .hitTestBehavior(this.showControls ? HitTestMode.Transparent : HitTestMode.None)
         .onTouch((e: TouchEvent): void => { if (e.type === TouchType.Down) { this.showControlsAutoHide(); } })
-        .visibility(this.showControls ? Visibility.Visible : Visibility.Hidden)
+        .visibility(this.showControls ? Visibility.Visible : Visibility.None)
 
-      // 屏幕中央悬浮播控：播放/暂停、上一集、下一集（仅图标，锁屏时隐藏）
-      if (!this.screenLocked && !this.mpvBridge && this.engineResolved) {
+      // 屏幕中央悬浮播控：播放/暂停、上一集、下一集（仅图标，跟随控制栏显隐，锁屏时隐藏）
+      if (this.showControls && !this.screenLocked && !this.mpvBridge && this.engineResolved) {
         Row({ space: 24 }) {
           Stack() {
             SymbolGlyph($r('sys.symbol.backward_end_fill'))
@@ -2226,6 +2241,7 @@ struct PlayerPage {
           .alignContent(Alignment.Center)
           .accessibilityDescription('上一集')
           .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
+          .hitTestBehavior(HitTestMode.Block)
           .onClick(() => this.prevEpisode())
 
           Stack() {
@@ -2241,6 +2257,7 @@ struct PlayerPage {
           .alignContent(Alignment.Center)
           .accessibilityDescription(this.isPlaying ? '暂停' : '播放')
           .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
+          .hitTestBehavior(HitTestMode.Block)
           .onClick(() => this.togglePlayPause())
 
           Stack() {
@@ -2256,30 +2273,15 @@ struct PlayerPage {
           .alignContent(Alignment.Center)
           .accessibilityDescription('下一集')
           .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
+          .hitTestBehavior(HitTestMode.Block)
           .onClick(() => this.nextEpisode())
         }
-        .hitTestBehavior(HitTestMode.Block)
       }
 
       // 右上角：横竖屏切换 + 锁屏
       if (!this.mpvBridge && this.engineResolved) {
         Stack() {
           Row({ space: 8 }) {
-            Stack() {
-              SymbolGlyph(this.isLand ? $r('sys.symbol.rectangle_portrait') : $r('sys.symbol.rectangle_portrait_rotate'))
-                .fontSize(21)
-                .fontColor([$r('app.color.media_text')])
-                .renderingStrategy(SymbolRenderingStrategy.SINGLE)
-            }
-            .width(40)
-            .height(40)
-            .borderRadius(20)
-            .backgroundColor($r('app.color.media_overlay'))
-            .alignContent(Alignment.Center)
-            .accessibilityDescription(this.isLand ? '切换竖屏' : '切换横屏')
-            .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
-            .onClick(() => this.toggleOrientation())
-
             Stack() {
               SymbolGlyph(this.screenLocked ? $r('sys.symbol.lock') : $r('sys.symbol.lock_open'))
                 .fontSize(21)
@@ -2293,6 +2295,7 @@ struct PlayerPage {
             .alignContent(Alignment.Center)
             .accessibilityDescription(this.screenLocked ? '解锁屏幕' : '锁定屏幕')
             .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
+            .hitTestBehavior(HitTestMode.Block)
             .onClick(() => this.toggleScreenLock())
           }
         }
@@ -2300,7 +2303,6 @@ struct PlayerPage {
         .height(56 + this.topSafe)
         .padding({ top: this.topSafe, right: 16 })
         .alignContent(Alignment.TopEnd)
-        .hitTestBehavior(HitTestMode.Block)
       }
 
       // 选集悬浮弹框：从底部控制栏正上方弹出，无遮罩，保留播放器 UI（适配深/浅色）

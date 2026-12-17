@@ -429,6 +429,20 @@ struct MpvPlayerPage {
               .padding({ left: 8, right: 8, top: 4, bottom: 4 })
               .borderRadius(10)
               .backgroundColor('#33000000')
+            Stack() {
+              SymbolGlyph(this.isLand ? $r('sys.symbol.rectangle_portrait') : $r('sys.symbol.rectangle_portrait_rotate'))
+                .fontSize(21)
+                .fontColor(['#FFFFFFFF'])
+                .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+            }
+            .width(32)
+            .height(32)
+            .borderRadius(16)
+            .alignContent(Alignment.Center)
+            .accessibilityDescription(this.isLand ? '切换竖屏' : '切换横屏')
+            .hitTestBehavior(HitTestMode.Block)
+            .onClick(() => this.toggleOrientation())
+            .margin({ left: 8 })
           }
           .width('100%')
           .padding({ left: 8, right: 12, top: 10, bottom: 8 })
@@ -533,7 +547,8 @@ struct MpvPlayerPage {
         .justifyContent(FlexAlign.SpaceBetween)
       }
 
-      if (!this.screenLocked && this.url.length > 0 && this.error.length === 0) {
+      // 屏幕中央悬浮播控：播放/暂停、上一集、下一集（仅图标，跟随控制栏显隐，锁屏时隐藏）
+      if (this.showControls && !this.screenLocked && this.url.length > 0 && this.error.length === 0) {
         Row({ space: 24 }) {
           Stack() {
             SymbolGlyph($r('sys.symbol.backward_end_fill'))
@@ -544,6 +559,7 @@ struct MpvPlayerPage {
           .width(52).height(52).borderRadius(26)
           .backgroundColor('#66000000').alignContent(Alignment.Center)
           .accessibilityDescription('上一集')
+          .hitTestBehavior(HitTestMode.Block)
           .onClick(() => this.openEpisode(this.epIndex - 1))
 
           Stack() {
@@ -555,6 +571,7 @@ struct MpvPlayerPage {
           .width(64).height(64).borderRadius(32)
           .backgroundColor('#99000000').alignContent(Alignment.Center)
           .accessibilityDescription(this.playing ? '暂停' : '播放')
+          .hitTestBehavior(HitTestMode.Block)
           .onClick(() => this.togglePlay())
 
           Stack() {
@@ -566,24 +583,14 @@ struct MpvPlayerPage {
           .width(52).height(52).borderRadius(26)
           .backgroundColor('#66000000').alignContent(Alignment.Center)
           .accessibilityDescription('下一集')
+          .hitTestBehavior(HitTestMode.Block)
           .onClick(() => this.openEpisode(this.epIndex + 1))
         }
-        .hitTestBehavior(HitTestMode.Block)
       }
 
+      // 右上角锁定屏幕（横竖屏按钮已放到顶栏）
       Stack() {
         Row({ space: 8 }) {
-          Stack() {
-            SymbolGlyph(this.isLand ? $r('sys.symbol.rectangle_portrait') : $r('sys.symbol.rectangle_portrait_rotate'))
-              .fontSize(21)
-              .fontColor(['#FFFFFFFF'])
-              .renderingStrategy(SymbolRenderingStrategy.SINGLE)
-          }
-          .width(40).height(40).borderRadius(20)
-          .backgroundColor('#66000000').alignContent(Alignment.Center)
-          .accessibilityDescription(this.isLand ? '切换竖屏' : '切换横屏')
-          .onClick(() => this.toggleOrientation())
-
           Stack() {
             SymbolGlyph(this.screenLocked ? $r('sys.symbol.lock') : $r('sys.symbol.lock_open'))
               .fontSize(21)
@@ -593,6 +600,7 @@ struct MpvPlayerPage {
           .width(40).height(40).borderRadius(20)
           .backgroundColor('#66000000').alignContent(Alignment.Center)
           .accessibilityDescription(this.screenLocked ? '解锁屏幕' : '锁定屏幕')
+          .hitTestBehavior(HitTestMode.Block)
           .onClick(() => this.toggleScreenLock())
         }
       }
@@ -600,7 +608,6 @@ struct MpvPlayerPage {
       .height(64)
       .padding({ top: 10, right: 12 })
       .alignContent(Alignment.TopEnd)
-      .hitTestBehavior(HitTestMode.Block)
     }
     .width('100%')
     .height('100%')
