@@ -49,7 +49,7 @@ struct BackupFileDialog {
                     .onClick(() => { this.controller.close(); this.onRestore(file); })
                   Text('删除').fontSize(13).fontColor('#E53935')
                     .padding({ left: 14, right: 14, top: 6, bottom: 6 })
-                    .onClick(() => { this.onDelete(file); })
+                    .onClick(() => { this.onDelete(file); this.controller.close(); })
                 }.margin({ top: 8 })
               }
               .width('100%').alignItems(HorizontalAlign.Start)
