@@ -23,6 +23,7 @@ import { Breakpoint, BP_SM, BP_MD, BP_LG, getBreakpoint, isWide, getBottomSafeAr
 import { DS } from '../utils/DesignSystem';
 import { Palette } from '../utils/ThemeManager';
 import { PreferencesUtil } from '../utils/PreferencesUtil';
+import { DoubanRating } from '../utils/DoubanRating';
 
 interface DetailParams {
   vodId: string;
@@ -45,6 +46,7 @@ struct DetailPage {
   @State loading: boolean = false;
   @State hasError: boolean = false;
   @State errorMsg: string = '';
+  @State doubanRating: string = '';
   @State currentFlagIndex: number = 0;
   @State isCollected: boolean = false;
   @State watchedEps: Set<string> = new Set<string>();
@@ -257,6 +259,13 @@ struct DetailPage {
     info.seriesFlags = info.seriesFlags.slice().sort((a: VodSeriesFlag, b: VodSeriesFlag): number => score(a) - score(b));
   }
 
+  private async fetchDoubanRating(info: VodInfo): Promise<void> {
+    this.doubanRating = '';
+    const title: string = (info.name && info.name !== '片名') ? info.name : this.name;
+    const rate: string = await DoubanRating.getRating(title, info.year);
+    this.doubanRating = rate;
+  }
+
   async loadDetail() {
     this.loading = true;
     this.hasError = false;
@@ -267,6 +276,7 @@ struct DetailPage {
         this.vodInfo = info;
         this.currentFlagIndex = 0;
         this.seriesDS.setData(this.getCurrentSeries());
+        this.fetchDoubanRating(info).catch((): void => {});
       } else {
         // 详情拿到了(info 有标题/图)但无播放线路：显示详情，不再自动跳聚合搜索。
         // 自动跳搜索会让用户以为"点详情变成搜索"，且搜索词固定来自列表页 name。
@@ -274,6 +284,7 @@ struct DetailPage {
           this.vodInfo = info;
           this.seriesDS.setData(this.getCurrentSeries());
           this.loading = false;
+          this.fetchDoubanRating(info).catch((): void => {});
         } else {
           // 详情彻底失败(占位/空)：才回退到聚合搜索找可播版本
           this.loading = false;
@@ -700,6 +711,21 @@ struct DetailPage {
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .layoutWeight(1)
+      }
+      .width('100%')
+      .margin({ top: 6 })
+    }
+
+    // 豆瓣评分行（精确匹配才显示）
+    if (this.doubanRating.length > 0) {
+      Row() {
+        Text('豆瓣评分：')
+          .fontSize(this.breakpoint === BP_SM ? 13 : 15)
+          .fontColor(Palette.textSecondary(this.isDark))
+        Text(this.doubanRating)
+          .fontSize(this.breakpoint === BP_SM ? 14 : 16)
+          .fontWeight(FontWeight.Bold)
+          .fontColor('#FFC000')
       }
       .width('100%')
       .margin({ top: 6 })
