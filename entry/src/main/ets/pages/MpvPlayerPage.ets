@@ -3,7 +3,9 @@
  * 仅处理播放核心能力：播放/暂停、进度、倍速、外挂 Header、错误显示。
  */
 import { router } from '@kit.ArkUI';
+import { common } from '@kit.AbilityKit';
 import { Media, MpvLogLevel, Player, PlayerConfig, PlayerSurface } from '@mpv-ohos/mpv-arkts';
+import { MpvPlayerHolder } from '../utils/MpvPlayerHolder';
 
 interface MpvPlayerParams {
   url: string;
@@ -25,12 +27,7 @@ struct MpvPlayerPage {
   @Local inputUrl: string = '';
   @Local showControls: boolean = true;
   @Local buffering: boolean = false;
-  private player: Player = new Player(new PlayerConfig({
-    hwdec: true,
-    osc: false,
-    osd: false,
-    logLevel: MpvLogLevel.Warn
-  }));
+  private player: Player = MpvPlayerHolder.ensure();
   private pendingResumeSec: number = 0;
   private resumeApplied: boolean = false;
   private readonly speedOptions: number[] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0];
@@ -49,15 +46,20 @@ struct MpvPlayerPage {
       }
     });
 
-    const params = router.getParams() as MpvPlayerParams | undefined;
+    let params = router.getParams() as MpvPlayerParams | undefined;
+    if (params === undefined) {
+      params = AppStorage.get<MpvPlayerParams>('mpvPlayerParams');
+    }
     if (params !== undefined) {
       this.url = params.url;
       this.title = params.title !== undefined ? params.title : 'mpv 播放';
       this.pendingResumeSec = params.resumeMs !== undefined ? params.resumeMs / 1000 : 0;
+      const p: MpvPlayerParams = params;
       const headers: Map<string, string> = new Map<string, string>();
-      if (params.headers !== undefined) {
-        Object.keys(params.headers).forEach((key: string): void => {
-          headers.set(key, params.headers![key]);
+      if (p.headers !== undefined) {
+        const record: Record<string, string> = p.headers;
+        Object.keys(record).forEach((key: string): void => {
+          headers.set(key, record[key]);
         });
       }
       if (this.url.length > 0) {
@@ -67,11 +69,19 @@ struct MpvPlayerPage {
   }
 
   aboutToDisappear(): void {
-    try { this.player.destroy(); } catch (_e) {}
+    // 单例播放器不销毁，避免下次进入时 JVM 已加载导致 mpv_create() 失败
+  }
+
+  private closePage(): void {
+    try {
+      (getContext(this) as common.UIAbilityContext).terminateSelf();
+    } catch (_e) {
+      router.back();
+    }
   }
 
   onBackPress(): boolean {
-    router.back();
+    this.closePage();
     return true;
   }
 
@@ -161,7 +171,7 @@ struct MpvPlayerPage {
               .width(44)
               .height(44)
               .textAlign(TextAlign.Center)
-              .onClick(() => router.back())
+              .onClick(() => this.closePage())
             Text(this.title)
               .fontSize(16)
               .fontColor('#FFFFFFFF')

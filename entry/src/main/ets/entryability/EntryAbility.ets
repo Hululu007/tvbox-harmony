@@ -10,6 +10,7 @@ import { bootJvmAsync } from '../api/JvmBoot';
 import { PlaybackManager } from '../utils/PlaybackManager';
 import { showLaunchNotices } from '../utils/LaunchNotice';
 import { MaterialPrefs } from '../utils/MaterialPrefs';
+import { MpvPlayerHolder } from '../utils/MpvPlayerHolder';
 import { PanConfig } from '../utils/PanConfig';
 import { fileIo } from '@kit.CoreFileKit';
 import qjs from 'libqjs_napi.so';
@@ -22,6 +23,8 @@ export default class EntryAbility extends UIAbility {
     setPreferencesContext(this.context);
     AppStorage.setOrCreate('currentColorMode', this.context.config.colorMode);
     ThemeManager.refreshIsDark(this.context.config.colorMode ?? ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET);
+    // mpv native 必须在 JVM native 加载前创建，否则 mpv_create() 返回 null
+    MpvPlayerHolder.ensure();
     // 应用已保存的主题模式（需先初始化 Preferences）
     // 首帧后异步启动 JVM（独立模块 JvmBoot，无循环依赖）；csp_ Java spider 需要它。
     bootJvmAsync(this.context, 1500);

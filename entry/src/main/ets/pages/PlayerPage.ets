@@ -1615,17 +1615,23 @@ struct PlayerPage {
   private openMpvPage(): void {
     if (this.playUrl.length === 0 || this.mpvFallbackTried) { return; }
     this.mpvFallbackTried = true;
-    router.pushUrl({
-      url: 'pages/MpvPlayerPage',
-      params: {
-        url: this.playUrl,
-        title: this.name + (this.epName.length > 0 ? ' · ' + this.epName : ''),
-        headers: this.headersToRecord(),
-        resumeMs: this.savedResumeMs
-      }
-    }).catch((e: Error): void => {
-      hilog.error(0x0001, 'Player', 'open mpv page failed: %{public}s', e.message);
-    });
+    try {
+      const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+      ctx.startAbility({
+        bundleName: 'com.wyf.tvbox',
+        abilityName: 'MpvPlayerAbility',
+        parameters: {
+          url: this.playUrl,
+          title: this.name + (this.epName.length > 0 ? ' · ' + this.epName : ''),
+          headers: this.headersToRecord(),
+          resumeMs: this.savedResumeMs
+        }
+      }).catch((e: Error): void => {
+        hilog.error(0x0001, 'Player', 'start mpv ability failed: %{public}s', e.message);
+      });
+    } catch (e) {
+      hilog.error(0x0001, 'Player', 'start mpv ability failed: %{public}s', (e as Error).message);
+    }
   }
 
   private async tryMpvFallback(): Promise<void> {
