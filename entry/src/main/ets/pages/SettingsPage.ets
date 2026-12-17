@@ -95,7 +95,7 @@ const TAG: string = 'SettingsPage';
 @Entry
 @Component
 struct SettingsPage {
-  @State settingsTab: number = 0;  // 0通用 1数据 2赞助 3关于
+  @State settingsTab: number = 0;  // 0通用 1数据 2备份还原 3赞助 4关于
   @State sponsorTab: number = 0;   // 0支付宝 1微信
   @State showDiagDialog: boolean = false;
   @State diagSourceKey: string = '';
@@ -258,7 +258,7 @@ struct SettingsPage {
       const params: Record<string, Object> = router.getParams() as Record<string, Object>;
       if (params !== null && params !== undefined) {
         const tab = params['tab'] as number;
-        if (tab >= 0 && tab <= 3) this.settingsTab = tab;
+        if (tab >= 0 && tab <= 4) this.settingsTab = tab;
       }
     } catch (_e) {}
     this.themeMode = ThemeManager.getSavedMode();
@@ -1421,7 +1421,7 @@ struct SettingsPage {
   @Builder
   SettingsTabBar() {
     Row() {
-      ForEach(['通用', '数据', '赞助', '关于'], (label: string, index: number) => {
+      ForEach(['通用', '数据', '备份还原', '赞助', '关于'], (label: string, index: number) => {
         Column() {
           Text(label)
             .fontSize(DS.categoryFont(this.bp))
@@ -2973,29 +2973,6 @@ struct SettingsPage {
 
             } else if (this.settingsTab === 1) {
               this.GroupTitle('数据')
-              this.GroupTitle('数据备份与还原')
-              Column() {
-                this.SettingToggleRow({ label: '定时备份', subtitle: '按间隔自动备份线路/历史/收藏/设置', isOn: this.backupScheduleEnabled, onChange: (v: boolean): void => { this.backupScheduleEnabled = v; BackupService.setSchedule(v, this.backupIntervalHours).catch((): void => {}); } })
-                if (this.backupScheduleEnabled) {
-                  this.RowDivider()
-                  this.SettingSelectRow({ label: '备份间隔', subtitle: '距上次备份达到该时长后自动执行', value: this.backupIntervalHours + '小时', options: ['6小时', '12小时', '24小时', '48小时', '72小时'], onSelect: (index: number): void => { this.setBackupIntervalByIndex(index); } })
-                  this.RowDivider()
-                  this.SettingSelectRow({ label: '自动备份目标', subtitle: 'WebDAV 需先在网盘配置中填好地址账号密码', value: this.backupTarget === 'local' ? '本地' : this.backupTarget === 'webdav' ? 'WebDAV' : '本地+WebDAV', options: ['本地', 'WebDAV', '本地+WebDAV'], onSelect: (index: number): void => { this.setBackupTargetByIndex(index); } })
-                }
-                this.RowDivider()
-                this.SettingToggleRow({ label: '退出应用时备份', subtitle: '退出前自动备份一次，短时间不重复', isOn: this.backupExitEnabled, onChange: (v: boolean): void => { this.backupExitEnabled = v; BackupService.setBackupOnExit(v).catch((): void => {}); } })
-                this.RowDivider()
-                this.SettingRow({ label: '本地备份', subtitle: '备份线路、历史、收藏、设置、Cookie/网盘配置', value: '备份', isPill: false, action: (): void => { this.doLocalBackup().catch((): void => {}); } })
-                this.RowDivider()
-                this.SettingRow({ label: '本地还原', subtitle: '从最近一次本地备份恢复，会覆盖现有数据', value: '还原', isPill: false, action: (): void => { this.doLocalRestore().catch((): void => {}); } })
-                this.RowDivider()
-                this.SettingRow({ label: 'WebDAV 备份', subtitle: '使用已配置的 WebDAV 账号上传备份', value: '备份', isPill: false, action: (): void => { this.doWebDavBackup().catch((): void => {}); } })
-                this.RowDivider()
-                this.SettingRow({ label: 'WebDAV 还原', subtitle: '从 WebDAV 下载备份并恢复，会覆盖现有数据', value: '还原', isPill: false, action: (): void => { this.doWebDavRestore().catch((): void => {}); } })
-              }
-              .backgroundColor(Palette.surface(this.isDark))
-              .borderRadius(16)
-              .margin({ left: 20, right: 20, bottom: 18 })
               this.GroupTitle('数据源')
             Column() {
               this.SettingRow({ label: '配置地址', subtitle: '订阅配置的URL', value: this.getConfigUrlDisplay(), isPill: false, action: (): void => { this.openConfigUrlDialog(); } })
@@ -3025,6 +3002,14 @@ struct SettingsPage {
             .margin({ left: 20, right: 20, bottom: 18 })
 
             } else if (this.settingsTab === 2) {
+              this.GroupTitle('备份还原')
+              Column() {
+                this.SettingRow({ label: '备份还原', subtitle: '本地 / WebDAV 多版本备份，独立 WebDAV 设置，选择版本恢复', value: '进入', isPill: false, action: (): void => { router.pushUrl({ url: 'pages/BackupRestorePage' }).catch((): void => {}); } })
+              }
+              .backgroundColor(Palette.surface(this.isDark))
+              .borderRadius(16)
+              .margin({ left: 20, right: 20, bottom: 18 })
+            } else if (this.settingsTab === 3) {
               this.SponsorPanel()
             } else {
               this.AboutPanel()

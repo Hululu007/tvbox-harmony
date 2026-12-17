@@ -8,6 +8,7 @@
     "pages/MpvPlayerPage",
     "pages/FloatPlayerPage",
     "pages/SettingsPage",
+    "pages/BackupRestorePage",
     "pages/LivePlayPage",
     "pages/HistoryPage",
     "pages/FavoritePage",

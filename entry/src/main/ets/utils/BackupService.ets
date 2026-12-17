@@ -1,15 +1,9 @@
 /**
  * BackupService - 设置数据备份 / 还原服务层
  *
- * 备份范围：
- *   - PreferencesUtil 全部关键设置（含线路 config_history / live_history、
- *     播放器设置、搜索历史、排序、Cookie/Pan、AList/WebDAV 等，统一走 preferences 快照）
- *   - history 表（播放历史） / collect 表（收藏）
- *
- * 目标：本地文件（应用 filesDir/backup）与 WebDAV（HTTP PUT / GET）。
- * 定时 / 退出备份的状态用 PreferencesUtil 持久化，避免重复触发。
- *
- * 本文件只提供服务层 API，不含任何 UI。
+ * 备份范围：偏好设置、网盘凭证、Bili Cookie、网盘配置、播放历史、收藏。
+ * 每个备份文件都带时间戳，新备份不覆盖旧备份。
+ * WebDAV 备份使用独立配置（backup_wd_*），不与 Cookie/网盘配置里的 WebDAV 共用。
  */
 import { fileIo } from '@kit.CoreFileKit';
 import { common } from '@kit.AbilityKit';
@@ -22,30 +16,43 @@ import { BiliConfig } from './BiliConfig';
 import { panRequest } from '../api/pan/PanHttp';
 import { resetPanCredentialSync } from './PanCredentialBridge';
 
-/** 备份目标：仅本地 / 仅 WebDAV / 两者都写 */
 export type BackupTarget = 'local' | 'webdav' | 'both';
 
-/** WebDAV 备份参数；user/password/url 缺省时从 NetDriveConfig 读取，不硬编码 */
+/** 备份专用 WebDAV 配置，独立于 Cookie/网盘配置 */
+export interface BackupWebDavConfig {
+  url: string;
+  user: string;
+  password: string;
+  remoteDir: string;
+}
+
+/** 备份文件信息（本地与 WebDAV 共用） */
+export interface BackupFileInfo {
+  name: string;
+  path: string;
+  size: number;
+  createdAt: number;
+}
+
+/** WebDAV 备份参数；filename/name 指定具体文件，缺省时生成带时间戳的新文件 */
 export interface WebDavBackupConfig {
   url?: string;
   user?: string;
   password?: string;
   filename?: string;
+  name?: string;
 }
 
-/** 单条网盘凭证备份项 */
 export interface BackupPanItem {
   kind: PanKind;
   credentials: PanCredential;
   source: PanCredentialSource;
 }
 
-/** 备份文件顶层结构（version=1） */
 export interface BackupPayload {
   version: number;
   app: string;
   createdAt: number;
-  /** 除备份服务自身状态外的全部偏好项（string / number / boolean） */
   preferences: Record<string, Object>;
   pan: BackupPanItem[];
   biliCookie: string;
@@ -54,7 +61,6 @@ export interface BackupPayload {
   collect: CollectRecord[];
 }
 
-/** 定时 / 退出备份当前状态（供设置页展示） */
 export interface BackupStatus {
   scheduleEnabled: boolean;
   intervalHours: number;
@@ -68,12 +74,11 @@ interface ResolvedWebDav {
   url: string;
   user: string;
   password: string;
-  filename: string;
+  remoteDir: string;
 }
 
 const BACKUP_VERSION: number = 1;
 const APP_TAG: string = 'tvbox-harmony';
-/** 备份服务自身状态前缀：不写入备份文件，还原时也不覆盖 */
 const STATE_PREFIX: string = 'backup_state_';
 const K_SCHEDULE_ENABLED: string = STATE_PREFIX + 'schedule_enabled';
 const K_INTERVAL_HOURS: string = STATE_PREFIX + 'interval_hours';
@@ -82,23 +87,62 @@ const K_LAST_BACKUP_AT: string = STATE_PREFIX + 'last_backup_at';
 const K_EXIT_ENABLED: string = STATE_PREFIX + 'exit_enabled';
 const K_TARGET: string = STATE_PREFIX + 'target';
 
-const LOCAL_BACKUP_FILE: string = 'tvbox_backup.json';
-const DEFAULT_WEBDAV_FILE: string = 'tvbox_backup.json';
-/** 自动备份最小间隔：避免定时与退出备份在短时间内重复写盘 */
+/** 备份专用 WebDAV 配置键：不与 cookie 配置里的 webdav 共用 */
+const WD_PREFIX: string = 'backup_wd_';
+const K_WD_URL: string = WD_PREFIX + 'url';
+const K_WD_USER: string = WD_PREFIX + 'user';
+const K_WD_PASSWORD: string = WD_PREFIX + 'password';
+const K_WD_DIR: string = WD_PREFIX + 'dir';
+
+const BACKUP_PREFIX: string = 'tvbox_backup_';
+const BACKUP_SUFFIX: string = '.json';
+const LEGACY_BACKUP_FILE: string = 'tvbox_backup.json';
 const MIN_AUTO_GAP_MS: number = 60 * 1000;
 
 let autoRunning: boolean = false;
 let exitBackupDone: boolean = false;
 
+function timestampName(now: number): string {
+  const d: Date = new Date(now);
+  const pad = (n: number): string => n < 10 ? '0' + n : String(n);
+  return BACKUP_PREFIX + String(d.getFullYear()) + pad(d.getMonth() + 1) + pad(d.getDate()) +
+    '_' + pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds()) + BACKUP_SUFFIX;
+}
+
+function parseStamp(name: string): number {
+  if (name === LEGACY_BACKUP_FILE) return 0;
+  const core: string = name.startsWith(BACKUP_PREFIX) && name.endsWith(BACKUP_SUFFIX)
+    ? name.substring(BACKUP_PREFIX.length, name.length - BACKUP_SUFFIX.length) : '';
+  if (core.length !== 15 || core[8] !== '_') return 0;
+  const y: number = Number(core.substring(0, 4));
+  const mo: number = Number(core.substring(4, 6));
+  const d: number = Number(core.substring(6, 8));
+  const h: number = Number(core.substring(9, 11));
+  const mi: number = Number(core.substring(11, 13));
+  const s: number = Number(core.substring(13, 15));
+  if (y < 2000 || mo < 1 || mo > 12 || d < 1 || d > 31) return 0;
+  return new Date(y, mo - 1, d, h, mi, s).getTime();
+}
+
+function fileNameFromPath(raw: string): string {
+  const decoded: string = raw.indexOf('%') >= 0 ? decodeURIComponent(raw) : raw;
+  const idx: number = decoded.lastIndexOf('/');
+  return idx >= 0 ? decoded.substring(idx + 1) : decoded;
+}
+
+function isBackupName(name: string): boolean {
+  return name === LEGACY_BACKUP_FILE ||
+    (name.startsWith(BACKUP_PREFIX) && name.endsWith(BACKUP_SUFFIX));
+}
+
 export class BackupService {
   // ---------------------------------------------------------------- 导出 / 导入
 
-  /** 把全部设置与数据库内容序列化为备份 JSON 字符串 */
   static async exportBackup(): Promise<string> {
     const raw: Record<string, Object> = await PreferencesUtil.getAll();
     const prefs: Record<string, Object> = {};
     for (const key of Object.keys(raw)) {
-      if (key.startsWith(STATE_PREFIX)) continue;
+      if (key.startsWith(STATE_PREFIX) || key.startsWith(WD_PREFIX)) continue;
       prefs[key] = raw[key];
     }
 
@@ -127,7 +171,6 @@ export class BackupService {
     return JSON.stringify(payload);
   }
 
-  /** 校验并还原一份备份 JSON；格式错误直接抛错，不改动任何数据 */
   static async importBackup(json: string): Promise<void> {
     if (json === null || json.length === 0) throw new Error('备份数据为空');
     let parsed: Object;
@@ -146,10 +189,9 @@ export class BackupService {
       throw new Error('备份数据缺少设置项');
     }
 
-    // 1) 通用偏好项：按原始类型写回（string -> put，number -> putInt，boolean -> putBool）
     const prefs: Record<string, Object> = payload.preferences;
     for (const key of Object.keys(prefs)) {
-      if (key.startsWith(STATE_PREFIX)) continue;
+      if (key.startsWith(STATE_PREFIX) || key.startsWith(WD_PREFIX)) continue;
       const value: Object = prefs[key];
       if (typeof value === 'boolean') {
         await PreferencesUtil.putBool(key, value === true);
@@ -160,7 +202,6 @@ export class BackupService {
       }
     }
 
-    // 2) Cookie / Pan 配置：走公共 API 以同步进程内凭证缓存
     const panList: BackupPanItem[] = Array.isArray(payload.pan) ? payload.pan : [];
     for (const item of panList) {
       if (item === null || item.kind === undefined) continue;
@@ -172,25 +213,42 @@ export class BackupService {
       await NetDriveConfig.set(payload.netDrive);
     }
 
-    // 3) 数据库：整表替换播放历史与收藏
     const history: HistoryRecord[] = Array.isArray(payload.history) ? payload.history : [];
     const collect: CollectRecord[] = Array.isArray(payload.collect) ? payload.collect : [];
     await HistoryRepository.replaceAll(history);
     await CollectRepository.replaceAll(collect);
 
-    // 4) 凭证变更后强制重新同步到内嵌 JVM（下次抓流即生效）
     resetPanCredentialSync();
+  }
+
+  // ---------------------------------------------------------------- 备份专用 WebDAV 配置
+
+  static async getBackupWebDavConfig(): Promise<BackupWebDavConfig> {
+    return {
+      url: await PreferencesUtil.get(K_WD_URL, ''),
+      user: await PreferencesUtil.get(K_WD_USER, ''),
+      password: await PreferencesUtil.get(K_WD_PASSWORD, ''),
+      remoteDir: await PreferencesUtil.get(K_WD_DIR, '')
+    };
+  }
+
+  static async setBackupWebDavConfig(cfg: BackupWebDavConfig): Promise<void> {
+    await PreferencesUtil.put(K_WD_URL, (cfg.url ?? '').trim());
+    await PreferencesUtil.put(K_WD_USER, cfg.user ?? '');
+    await PreferencesUtil.put(K_WD_PASSWORD, cfg.password ?? '');
+    await PreferencesUtil.put(K_WD_DIR, (cfg.remoteDir ?? '').trim());
   }
 
   // ---------------------------------------------------------------- 本地备份
 
-  /** 备份到本地文件，返回文件绝对路径 */
+  /** 备份到本地文件，返回文件绝对路径（文件名带时间戳，不覆盖旧备份） */
   static async backupToLocal(): Promise<string> {
     const dir: string = BackupService.localBackupDir();
     try {
       if (!fileIo.accessSync(dir)) fileIo.mkdirSync(dir, true);
     } catch (_e) {}
-    const path: string = dir + '/' + LOCAL_BACKUP_FILE;
+    const name: string = timestampName(Date.now());
+    const path: string = dir + '/' + name;
     const json: string = await BackupService.exportBackup();
     let file: fileIo.File | null = null;
     try {
@@ -208,9 +266,32 @@ export class BackupService {
     return path;
   }
 
-  /** 从本地文件还原 */
-  static async restoreFromLocal(): Promise<void> {
-    const path: string = BackupService.localBackupDir() + '/' + LOCAL_BACKUP_FILE;
+  /** 列出本地备份，按时间倒序 */
+  static async listLocalBackups(): Promise<BackupFileInfo[]> {
+    const dir: string = BackupService.localBackupDir();
+    const out: BackupFileInfo[] = [];
+    try {
+      if (!fileIo.accessSync(dir)) return out;
+      const names: string[] = fileIo.listFileSync(dir);
+      for (const name of names) {
+        if (!isBackupName(name)) continue;
+        const path: string = dir + '/' + name;
+        try {
+          const st = fileIo.statSync(path);
+          if (!st.isFile()) continue;
+          out.push({ name: name, path: path, size: st.size, createdAt: parseStamp(name) });
+        } catch (_e) {}
+      }
+    } catch (_e) {}
+    out.sort((a: BackupFileInfo, b: BackupFileInfo): number => b.createdAt - a.createdAt);
+    return out;
+  }
+
+  /** 还原指定本地备份 */
+  static async restoreFromLocalFile(name: string): Promise<void> {
+    const safeName: string = fileNameFromPath(name);
+    if (!isBackupName(safeName)) throw new Error('备份文件名无效');
+    const path: string = BackupService.localBackupDir() + '/' + safeName;
     let text: string = '';
     try {
       if (!fileIo.accessSync(path)) throw new Error('本地备份文件不存在');
@@ -232,14 +313,37 @@ export class BackupService {
     await BackupService.importBackup(text);
   }
 
+  /** 兼容旧调用：还原最新本地备份 */
+  static async restoreFromLocal(): Promise<void> {
+    const list: BackupFileInfo[] = await BackupService.listLocalBackups();
+    if (list.length === 0) throw new Error('没有本地备份文件');
+    await BackupService.restoreFromLocalFile(list[0].name);
+  }
+
+  /** 删除指定本地备份 */
+  static async deleteLocalBackup(name: string): Promise<void> {
+    const safeName: string = fileNameFromPath(name);
+    if (!isBackupName(safeName)) throw new Error('备份文件名无效');
+    const path: string = BackupService.localBackupDir() + '/' + safeName;
+    try {
+      if (fileIo.accessSync(path)) fileIo.unlinkSync(path);
+    } catch (e) {
+      const msg: string = e instanceof Error ? e.message : String(e);
+      throw new Error('删除本地备份失败：' + msg);
+    }
+  }
+
   // ---------------------------------------------------------------- WebDAV 备份
 
-  /** 备份到 WebDAV（HTTP PUT）；凭据缺省时从 NetDriveConfig 读取 */
+  /** 备份到 WebDAV（HTTP PUT），使用备份专用配置，文件名带时间戳 */
   static async backupToWebDav(cfg: WebDavBackupConfig): Promise<void> {
     const conf: ResolvedWebDav = await BackupService.resolveWebDavCfg(cfg);
+    const name: string = cfg && cfg.filename && cfg.filename.length > 0
+      ? cfg.filename : timestampName(Date.now());
     const json: string = await BackupService.exportBackup();
     const headers: Map<string, string> = BackupService.authHeaders(conf.user, conf.password, true);
-    const resp = await panRequest(conf.url + '/' + conf.filename, {
+    const url: string = BackupService.joinUrl(conf.url, conf.remoteDir, name);
+    const resp = await panRequest(url, {
       method: 'PUT',
       body: json,
       headers: headers,
@@ -251,11 +355,53 @@ export class BackupService {
     }
   }
 
-  /** 从 WebDAV 还原（HTTP GET） */
-  static async restoreFromWebDav(cfg: WebDavBackupConfig): Promise<void> {
+  /** 列出 WebDAV 远端备份（PROPFIND Depth:1） */
+  static async listWebDavBackups(cfg: WebDavBackupConfig): Promise<BackupFileInfo[]> {
     const conf: ResolvedWebDav = await BackupService.resolveWebDavCfg(cfg);
     const headers: Map<string, string> = BackupService.authHeaders(conf.user, conf.password, false);
-    const resp = await panRequest(conf.url + '/' + conf.filename, {
+    headers.set('Depth', '1');
+    const url: string = BackupService.joinUrl(conf.url, conf.remoteDir, '');
+    const resp = await panRequest(url, {
+      method: 'PROPFIND',
+      headers: headers,
+      connectTimeout: 20000,
+      readTimeout: 30000
+    });
+    if (resp.status < 200 || resp.status >= 300) {
+      throw new Error('读取 WebDAV 备份列表失败：HTTP ' + String(resp.status));
+    }
+    const names: string[] = [];
+    const re = /<(?:[A-Za-z0-9]+:)?href>([^<]+)<\/(?:[A-Za-z0-9]+:)?href>/g;
+    let m: RegExpExecArray | null = re.exec(resp.body);
+    while (m !== null) {
+      const raw: string = m[1];
+      if (!raw.endsWith('/')) {
+        const name: string = fileNameFromPath(raw);
+        if (isBackupName(name) && names.indexOf(name) < 0) names.push(name);
+      }
+      m = re.exec(resp.body);
+    }
+    const out: BackupFileInfo[] = [];
+    for (const name of names) {
+      out.push({
+        name: name,
+        path: BackupService.joinUrl(conf.url, conf.remoteDir, name),
+        size: 0,
+        createdAt: parseStamp(name)
+      });
+    }
+    out.sort((a: BackupFileInfo, b: BackupFileInfo): number => b.createdAt - a.createdAt);
+    return out;
+  }
+
+  /** 从 WebDAV 还原指定文件 */
+  static async restoreFromWebDavFile(name: string, cfg: WebDavBackupConfig): Promise<void> {
+    const conf: ResolvedWebDav = await BackupService.resolveWebDavCfg(cfg);
+    const safeName: string = fileNameFromPath(name);
+    if (!isBackupName(safeName)) throw new Error('备份文件名无效');
+    const headers: Map<string, string> = BackupService.authHeaders(conf.user, conf.password, false);
+    const url: string = BackupService.joinUrl(conf.url, conf.remoteDir, safeName);
+    const resp = await panRequest(url, {
       method: 'GET',
       headers: headers,
       connectTimeout: 20000,
@@ -268,27 +414,48 @@ export class BackupService {
     await BackupService.importBackup(resp.body);
   }
 
+  /** 兼容旧调用：还原固定文件名 */
+  static async restoreFromWebDav(cfg: WebDavBackupConfig): Promise<void> {
+    const name: string = cfg && (cfg.name ?? cfg.filename ?? '').length > 0
+      ? ((cfg.name ?? cfg.filename) as string) : LEGACY_BACKUP_FILE;
+    await BackupService.restoreFromWebDavFile(name, cfg);
+  }
+
+  /** 删除指定 WebDAV 备份 */
+  static async deleteWebDavBackup(name: string, cfg: WebDavBackupConfig): Promise<void> {
+    const conf: ResolvedWebDav = await BackupService.resolveWebDavCfg(cfg);
+    const safeName: string = fileNameFromPath(name);
+    if (!isBackupName(safeName)) throw new Error('备份文件名无效');
+    const headers: Map<string, string> = BackupService.authHeaders(conf.user, conf.password, false);
+    const url: string = BackupService.joinUrl(conf.url, conf.remoteDir, safeName);
+    const resp = await panRequest(url, {
+      method: 'DELETE',
+      headers: headers,
+      connectTimeout: 20000,
+      readTimeout: 30000
+    });
+    if (resp.status < 200 || resp.status >= 300) {
+      throw new Error('删除 WebDAV 备份失败：HTTP ' + String(resp.status));
+    }
+  }
+
   // ---------------------------------------------------------------- 定时 / 退出备份
 
-  /** 设置定时备份：enabled 开关、intervalHours 间隔小时、hour 可选指定每天整点 */
   static async setSchedule(enabled: boolean, intervalHours: number, hour?: number): Promise<void> {
     await PreferencesUtil.putBool(K_SCHEDULE_ENABLED, enabled);
     if (intervalHours > 0) await PreferencesUtil.putInt(K_INTERVAL_HOURS, intervalHours);
     if (hour !== undefined && hour >= 0 && hour <= 23) await PreferencesUtil.putInt(K_HOUR, hour);
   }
 
-  /** 设置退出 App 时是否备份 */
   static async setBackupOnExit(enabled: boolean): Promise<void> {
     await PreferencesUtil.putBool(K_EXIT_ENABLED, enabled);
     if (!enabled) exitBackupDone = false;
   }
 
-  /** 设置自动备份目标（定时与退出共用） */
   static async setBackupTarget(target: BackupTarget): Promise<void> {
     await PreferencesUtil.put(K_TARGET, target);
   }
 
-  /** 读取当前定时/退出备份状态 */
   static async getBackupStatus(): Promise<BackupStatus> {
     return {
       scheduleEnabled: await PreferencesUtil.getBool(K_SCHEDULE_ENABLED, false),
@@ -300,7 +467,6 @@ export class BackupService {
     };
   }
 
-  /** 到期则执行一次自动备份；返回是否实际执行。重复调用/短时间重复触发会被拦截 */
   static async runScheduledIfDue(): Promise<boolean> {
     if (autoRunning) return false;
     const enabled: boolean = await PreferencesUtil.getBool(K_SCHEDULE_ENABLED, false);
@@ -324,7 +490,6 @@ export class BackupService {
     }
   }
 
-  /** 退出 App 时按配置备份；每个进程只执行一次，且与定时备份共用去重窗口 */
   static async backupOnExitIfEnabled(): Promise<boolean> {
     if (exitBackupDone || autoRunning) return false;
     const enabled: boolean = await PreferencesUtil.getBool(K_EXIT_ENABLED, false);
@@ -374,24 +539,34 @@ export class BackupService {
     return ctx.filesDir + '/backup';
   }
 
+  private static joinUrl(base: string, dir: string, name: string): string {
+    let url: string = (base ?? '').trim();
+    while (url.endsWith('/')) url = url.substring(0, url.length - 1);
+    let d: string = (dir ?? '').trim();
+    while (d.startsWith('/')) d = d.substring(1);
+    while (d.endsWith('/')) d = d.substring(0, d.length - 1);
+    if (d.length > 0) url = url + '/' + d;
+    if (name.length > 0) url = url + '/' + name;
+    return url;
+  }
+
   private static async resolveWebDavCfg(cfg: WebDavBackupConfig): Promise<ResolvedWebDav> {
     const c: WebDavBackupConfig = cfg === undefined || cfg === null ? {} : cfg;
-    const nd: NetDriveConfigData = await NetDriveConfig.get();
+    const saved: BackupWebDavConfig = await BackupService.getBackupWebDavConfig();
     let url: string = (c.url ?? '').trim();
-    if (url.length === 0) url = nd.webdavBase.trim();
+    if (url.length === 0) url = saved.url.trim();
     let user: string = c.user ?? '';
-    if (user.length === 0) user = nd.webdavUser;
+    if (user.length === 0) user = saved.user;
     let password: string = c.password ?? '';
-    if (password.length === 0) password = nd.webdavPassword;
-    const nameCfg: string = c.filename ?? '';
-    let filename: string = nameCfg.length > 0 ? nameCfg : DEFAULT_WEBDAV_FILE;
+    if (password.length === 0) password = saved.password;
+    let dir: string = (saved.remoteDir ?? '').trim();
     if (url.length === 0) {
-      throw new Error('WebDAV 地址未配置（请在网盘配置中填写，或传入 cfg.url）');
+      throw new Error('备份 WebDAV 地址未配置（请在 备份还原 页填写）');
     }
     while (url.endsWith('/')) url = url.substring(0, url.length - 1);
-    while (filename.startsWith('/')) filename = filename.substring(1);
-    if (filename.length === 0) filename = DEFAULT_WEBDAV_FILE;
-    return { url: url, user: user, password: password, filename: filename };
+    while (dir.startsWith('/')) dir = dir.substring(1);
+    while (dir.endsWith('/')) dir = dir.substring(0, dir.length - 1);
+    return { url: url, user: user, password: password, remoteDir: dir };
   }
 
   private static authHeaders(user: string, password: string, json: boolean): Map<string, string> {
@@ -405,7 +580,6 @@ export class BackupService {
   }
 }
 
-// 同时导出同名模块级函数，方便按函数式风格调用（与 BackupService 静态方法等价）
 export async function exportBackup(): Promise<string> { return await BackupService.exportBackup(); }
 export async function importBackup(json: string): Promise<void> { await BackupService.importBackup(json); }
 export async function backupToLocal(): Promise<string> { return await BackupService.backupToLocal(); }
