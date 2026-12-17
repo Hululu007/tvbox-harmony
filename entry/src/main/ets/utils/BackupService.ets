@@ -100,6 +100,13 @@ const BACKUP_PREFIX: string = 'tvbox_backup_';
 const BACKUP_SUFFIX: string = '.json';
 const LEGACY_BACKUP_FILE: string = 'tvbox_backup.json';
 const DEFAULT_WEBDAV_BACKUP_DIR: string = 'hmtvbox';
+/** 对齐 legado-harmony 的 PROPFIND 请求体（自定义方法请求体走 body 字段） */
+const DAV_PROPFIND_BODY: string =
+  '<?xml version="1.0" encoding="utf-8"?>' +
+  '<d:propfind xmlns:d="DAV:"><d:prop>' +
+  '<d:displayname/><d:resourcetype/><d:getcontentlength/>' +
+  '<d:getlastmodified/><d:getcontenttype/>' +
+  '</d:prop></d:propfind>';
 const MIN_AUTO_GAP_MS: number = 60 * 1000;
 
 let autoRunning: boolean = false;
@@ -247,9 +254,11 @@ export class BackupService {
   private static async webDavDirExists(url: string, headers: Map<string, string>): Promise<boolean> {
     const h: Map<string, string> = new Map<string, string>(headers);
     h.set('Depth', '0');
+    h.set('Content-Type', 'application/xml; charset=utf-8');
     try {
       const resp: PanHttpResponse = await panRequest(url, {
-        method: 'PROPFIND', headers: h, connectTimeout: 15000, readTimeout: 15000
+        method: 'PROPFIND', headers: h, body: DAV_PROPFIND_BODY,
+        connectTimeout: 15000, readTimeout: 15000
       });
       return resp.status >= 200 && resp.status < 300;
     } catch (_e) {
@@ -428,6 +437,7 @@ export class BackupService {
     const resp = await panRequest(url, {
       method: 'PROPFIND',
       headers: headers,
+      body: DAV_PROPFIND_BODY,
       connectTimeout: 20000,
       readTimeout: 30000
     });

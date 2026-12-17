@@ -84,19 +84,23 @@ export async function panRequest(url: string, opts: PanHttpOptions): Promise<Pan
   else if (method === 'MKCOL') { reqMethod = http.RequestMethod.GET; customMethod = 'MKCOL'; }
 
   const options: http.HttpRequestOptions = {
+    method: reqMethod,
     header: headerObj,
-    extraData: opts.body ?? '',
     expectDataType: http.HttpDataType.STRING,
     connectTimeout: opts.connectTimeout ?? 15000,
     readTimeout: opts.readTimeout ?? 15000,
     usingCache: false,
-    priority: 0
+    priority: 0,
+    maxRedirects: 5
   };
   if (customMethod.length > 0) {
-    // WebDAV 扩展方法：不设置 method，避免 GET 语义干扰 customMethod
+    // 对齐 legado-harmony：customMethod 优先于 method；请求体必须走 body，extraData 对自定义方法不可靠
     (options as Record<string, Object>)['customMethod'] = customMethod;
+    if (opts.body !== undefined && opts.body.length > 0) {
+      (options as Record<string, Object>)['body'] = opts.body;
+    }
   } else {
-    (options as Record<string, Object>)['method'] = reqMethod;
+    (options as Record<string, Object>)['extraData'] = opts.body ?? '';
   }
   // 关闭跟随重定向
   if (opts.noFollow === true) {
