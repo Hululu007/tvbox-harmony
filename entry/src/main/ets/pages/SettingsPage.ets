@@ -2589,6 +2589,8 @@ struct SettingsPage {
           '· QuickJS（quickjs-ng）— MIT — © Fabrice Bellard 等\n' +
           '· mbedTLS 3.6.4 — Apache-2.0 — © Arm Limited\n' +
           '· OpenJDK JRE — GPL-2.0 + Classpath Exception — © Oracle / OpenJDK 贡献者\n' +
+          '· mpv-arkts（@mpv-ohos/mpv-arkts）— MIT — © 2026 ErBW_s\n' +
+          '· libmpv / FFmpeg（mpv 播放内核，可选依赖）— LGPL-3.0-or-later — © mpv / FFmpeg 贡献者\n' +
           '· dexlib2（dex-translator / dex-reader / dex-ir）— Apache-2.0 — © Google / smali\n' +
           '· ASM 9.5 — BSD-3-Clause — © OW2\n' +
           '· OkHttp / Okio / Gson / Picasso — Apache-2.0 — © Square, Inc. / Google\n' +
