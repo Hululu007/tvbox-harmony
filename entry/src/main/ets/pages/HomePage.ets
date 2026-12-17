@@ -1293,7 +1293,7 @@ struct HomePage {
         }
       }
       .width('100%')
-      .padding({ left: DS.hPadding(this.bp) + this.leftInset, right: (this.isLand ? 88 : DS.hPadding(this.bp)) + this.rightInset, top: 12 + Math.max(this.headerHeight() - 40, 0), bottom: 80 + this.bottomInset })
+      .padding({ left: DS.hPadding(this.bp) + this.leftInset, right: (this.isLand ? 88 : DS.hPadding(this.bp)) + this.rightInset, top: 12 + this.headerHeight(), bottom: 80 + this.bottomInset })
       .onAreaChange((_: Area, newArea: Area): void => {
         this.scrollContentHeight = newArea.height as number;
         this.checkReachEnd();
