@@ -835,8 +835,8 @@ struct MpvPlayerPage {
         .width('100%')
         .height('100%')
         .backgroundColor($r('app.color.media_overlay_strong'))
-        .hitTestBehavior(HitTestMode.Block)
         .zIndex(40)
+        .hitTestBehavior(HitTestMode.Transparent)
       }
     }
     .width('100%')

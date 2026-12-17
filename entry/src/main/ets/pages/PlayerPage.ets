@@ -2635,8 +2635,8 @@ struct PlayerPage {
         .width('100%')
         .height('100%')
         .backgroundColor($r('app.color.media_overlay_strong'))
-        .hitTestBehavior(HitTestMode.Block)
         .zIndex(40)
+        .hitTestBehavior(HitTestMode.Transparent)
         .transition(TransitionEffect.OPACITY.combine(TransitionEffect.scale({ x: 0.94, y: 0.94 })).animation({ duration: 220, curve: Curve.EaseOut }))
       }
       if (this.showResumeDialog) {
