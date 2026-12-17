@@ -314,6 +314,24 @@ export class BackupService {
   }
 
   /** 还原指定本地备份 */
+  /** 读取本地备份原文，供导出/下载使用 */
+  static async readLocalBackup(name: string): Promise<string> {
+    const safeName: string = fileNameFromPath(name);
+    if (!isBackupName(safeName)) throw new Error('备份文件名无效');
+    const path: string = BackupService.localBackupDir() + '/' + safeName;
+    if (!fileIo.accessSync(path)) throw new Error('本地备份文件不存在');
+    const st = fileIo.statSync(path);
+    if (st.size <= 0) throw new Error('本地备份文件为空');
+    const buf = new ArrayBuffer(st.size);
+    const file = fileIo.openSync(path, fileIo.OpenMode.READ_ONLY);
+    try {
+      fileIo.readSync(file.fd, buf);
+    } finally {
+      fileIo.closeSync(file);
+    }
+    return new util.TextDecoder('utf-8').decodeToString(new Uint8Array(buf));
+  }
+
   static async restoreFromLocalFile(name: string): Promise<void> {
     const safeName: string = fileNameFromPath(name);
     if (!isBackupName(safeName)) throw new Error('备份文件名无效');
@@ -420,6 +438,26 @@ export class BackupService {
     }
     out.sort((a: BackupFileInfo, b: BackupFileInfo): number => b.createdAt - a.createdAt);
     return out;
+  }
+
+  /** 读取指定 WebDAV 备份原文，供导出/下载使用 */
+  static async readWebDavBackup(name: string, cfg: WebDavBackupConfig): Promise<string> {
+    const conf: ResolvedWebDav = await BackupService.resolveWebDavCfg(cfg);
+    const safeName: string = fileNameFromPath(name);
+    if (!isBackupName(safeName)) throw new Error('备份文件名无效');
+    const headers: Map<string, string> = BackupService.authHeaders(conf.user, conf.password, false);
+    const url: string = BackupService.joinUrl(conf.url, conf.remoteDir, safeName);
+    const resp = await panRequest(url, {
+      method: 'GET',
+      headers: headers,
+      connectTimeout: 20000,
+      readTimeout: 30000
+    });
+    if (resp.status < 200 || resp.status >= 300) {
+      throw new Error('读取 WebDAV 备份失败：HTTP ' + String(resp.status));
+    }
+    if (resp.body.length === 0) throw new Error('WebDAV 备份文件为空');
+    return resp.body;
   }
 
   /** 从 WebDAV 还原指定文件 */

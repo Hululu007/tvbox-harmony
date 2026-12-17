@@ -3,6 +3,9 @@
  * 直接嵌入设置页的「备份还原」Tab，不额外套一层入口。
  */
 import { promptAction } from '@kit.ArkUI';
+import { picker } from '@kit.CoreFileKit';
+import { common } from '@kit.AbilityKit';
+import { readRuleTextFromUri, writeRuleTextToUri } from '../api/GuardRuleStore';
 import { BackupService, BackupFileInfo, BackupStatus, BackupTarget, BackupWebDavConfig, WebDavBackupConfig } from '../utils/BackupService';
 import { Palette } from '../utils/ThemeManager';
 import { formatError } from '../utils/HttpUtil';
@@ -25,6 +28,7 @@ struct BackupFileDialog {
   files: BackupFileInfo[] = [];
   onRestore: (file: BackupFileInfo) => void = (): void => {};
   onDelete: (file: BackupFileInfo) => void = (): void => {};
+  onDownload: (file: BackupFileInfo) => void = (): void => {};
 
   build() {
     Column() {
@@ -49,6 +53,9 @@ struct BackupFileDialog {
                   Text('恢复').fontSize(13).fontColor('#FFFFFF').backgroundColor(Palette.accent())
                     .padding({ left: 14, right: 14, top: 6, bottom: 6 }).borderRadius(14)
                     .onClick(() => { this.controller.close(); this.onRestore(file); })
+                  Text('下载').fontSize(13).fontColor(Palette.accent())
+                    .padding({ left: 14, right: 14, top: 6, bottom: 6 })
+                    .onClick(() => { this.onDownload(file); })
                   Text('删除').fontSize(13).fontColor('#E53935')
                     .padding({ left: 14, right: 14, top: 6, bottom: 6 })
                     .onClick(() => { this.onDelete(file); this.controller.close(); })
@@ -96,7 +103,8 @@ export struct BackupRestorePanel {
         title: '选择本地备份恢复',
         files: this.dialogFiles,
         onRestore: (file: BackupFileInfo): void => { this.restoreLocal(file); },
-        onDelete: (file: BackupFileInfo): void => { this.deleteLocal(file); }
+        onDelete: (file: BackupFileInfo): void => { this.deleteLocal(file); },
+        onDownload: (file: BackupFileInfo): void => { this.downloadBackup(file, false); }
       }),
       customStyle: true,
       alignment: DialogAlignment.Center
@@ -106,7 +114,8 @@ export struct BackupRestorePanel {
         title: '选择 WebDAV 备份恢复',
         files: this.dialogFiles,
         onRestore: (file: BackupFileInfo): void => { this.restoreWebDav(file); },
-        onDelete: (file: BackupFileInfo): void => { this.deleteWebDav(file); }
+        onDelete: (file: BackupFileInfo): void => { this.deleteWebDav(file); },
+        onDownload: (file: BackupFileInfo): void => { this.downloadBackup(file, true); }
       }),
       customStyle: true,
       alignment: DialogAlignment.Center
@@ -263,6 +272,54 @@ export struct BackupRestorePanel {
     }
   }
 
+  /** 将本地或 WebDAV 备份导出到用户选择的文件位置 */
+  private async downloadBackup(file: BackupFileInfo, fromWebDav: boolean): Promise<void> {
+    this.busy = '正在导出备份';
+    try {
+      const text: string = fromWebDav
+        ? await BackupService.readWebDavBackup(file.name, this.config())
+        : await BackupService.readLocalBackup(file.name);
+      const ctx = getContext(this) as common.UIAbilityContext;
+      const dp = new picker.DocumentViewPicker(ctx);
+      const opt = new picker.DocumentSaveOptions();
+      opt.newFileNames = [file.name];
+      opt.fileSuffixChoices = ['备份文件|json'];
+      const uris: string[] = await dp.save(opt);
+      if (uris.length === 0) return;
+      const ok: boolean = writeRuleTextToUri(uris[0], text);
+      this.toast(ok ? '备份已保存到所选位置' : '备份保存失败');
+    } catch (e) {
+      this.toast('导出备份失败：' + formatError(e));
+    } finally {
+      this.busy = '';
+    }
+  }
+
+  /** 从用户选择的本地 JSON 备份文件恢复 */
+  private async restoreFromPickedFile(): Promise<void> {
+    this.busy = '正在读取本地备份文件';
+    try {
+      const ctx = getContext(this) as common.UIAbilityContext;
+      const dp = new picker.DocumentViewPicker(ctx);
+      const opt = new picker.DocumentSelectOptions();
+      opt.maxSelectNumber = 1;
+      opt.fileSuffixFilters = ['.json'];
+      const uris: string[] = await dp.select(opt);
+      if (uris.length === 0) return;
+      const text: string = readRuleTextFromUri(uris[0]);
+      if (text.length === 0) {
+        this.toast('文件读取失败或内容为空');
+        return;
+      }
+      await BackupService.importBackup(text);
+      this.toast('恢复完成，请重启应用');
+    } catch (e) {
+      this.toast('恢复失败：' + formatError(e));
+    } finally {
+      this.busy = '';
+    }
+  }
+
   private cycleInterval(): void {
     const idx: number = this.intervalOptions.indexOf(this.status.intervalHours);
     this.status = { scheduleEnabled: this.status.scheduleEnabled, intervalHours: this.intervalOptions[(idx + 1) % this.intervalOptions.length], hour: this.status.hour, exitEnabled: this.status.exitEnabled, target: this.status.target, lastBackupAt: this.status.lastBackupAt };
@@ -391,6 +448,17 @@ export struct BackupRestorePanel {
         }
         .width('100%').padding({ left: 16, right: 16, top: 12, bottom: 12 })
         .onClick(() => { this.openLocalDialog(); })
+
+        Row() {
+          Column() {
+            Text('从本地文件恢复').fontSize(15).fontColor(Palette.textPrimary(this.isDark))
+            Text('浏览并选择本机 .json 备份文件恢复').fontSize(12).fontColor(Palette.textSecondary(this.isDark)).margin({ top: 3 })
+          }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+          SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(16)
+            .fontColor([Palette.textSecondary(this.isDark)])
+        }
+        .width('100%').padding({ left: 16, right: 16, top: 12, bottom: 12 })
+        .onClick(() => { this.restoreFromPickedFile(); })
       }
       .width('calc(100% - 40vp)').margin({ left: 20, right: 20 })
       .backgroundColor(Palette.surface(this.isDark)).borderRadius(14)
@@ -407,7 +475,7 @@ export struct BackupRestorePanel {
           .type(InputType.Password)
           .fontSize(14).fontColor(Palette.textPrimary(this.isDark)).margin({ top: 8 })
           .onChange((v: string): void => { this.wdPassword = v; })
-        TextInput({ text: this.wdDir, placeholder: '远端目录（可空，如 tvbox）' })
+        TextInput({ text: this.wdDir, placeholder: '远端目录（可空，默认 hmtvbox）' })
           .fontSize(14).fontColor(Palette.textPrimary(this.isDark)).margin({ top: 8 })
           .onChange((v: string): void => { this.wdDir = v; })
         Row() {
