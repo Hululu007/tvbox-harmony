@@ -659,9 +659,9 @@ struct PanConfigPage {
       if (this.expanded === 'alist') {
         Column({ space: 10 }) {
           this.NetDriveStatus(this.alistBase.trim().length > 0)
-          this.LabeledInput('服务地址', this.alistBase, (v: string): void => { this.alistBase = v; })
-          this.LabeledInput('Token（可选）', this.alistToken, (v: string): void => { this.alistToken = v; })
-          this.LabeledInput('分享密码（可选）', this.alistPassword, (v: string): void => { this.alistPassword = v; })
+          this.LabeledSingleInput('服务地址', this.alistBase, (v: string): void => { this.alistBase = v; })
+          this.LabeledSingleInput('Token（可选）', this.alistToken, (v: string): void => { this.alistToken = v; })
+          this.LabeledSingleInput('分享密码（可选）', this.alistPassword, (v: string): void => { this.alistPassword = v; })
           this.NetDriveActions(
             (): void => { this.saveAlistConfig().catch((e: Error): void => { this.toast('保存失败：' + e.message); }); },
             (): void => { this.clearAlistConfig().catch((e: Error): void => { this.toast('清除失败：' + e.message); }); },
@@ -687,9 +687,9 @@ struct PanConfigPage {
       if (this.expanded === 'webdav') {
         Column({ space: 10 }) {
           this.NetDriveStatus(this.webdavBase.trim().length > 0)
-          this.LabeledInput('服务地址', this.webdavBase, (v: string): void => { this.webdavBase = v; })
-          this.LabeledInput('用户名', this.webdavUser, (v: string): void => { this.webdavUser = v; })
-          this.LabeledInput('密码', this.webdavPassword, (v: string): void => { this.webdavPassword = v; })
+          this.LabeledSingleInput('服务地址', this.webdavBase, (v: string): void => { this.webdavBase = v; })
+          this.LabeledSingleInput('用户名', this.webdavUser, (v: string): void => { this.webdavUser = v; })
+          this.LabeledSingleInput('密码', this.webdavPassword, (v: string): void => { this.webdavPassword = v; })
           this.NetDriveActions(
             (): void => { this.saveWebDavConfig().catch((e: Error): void => { this.toast('保存失败：' + e.message); }); },
             (): void => { this.clearWebDavConfig().catch((e: Error): void => { this.toast('清除失败：' + e.message); }); },
@@ -706,6 +706,28 @@ struct PanConfigPage {
     .backgroundBlurStyle(blurStyleFor(GlassScene.PANEL), blurOptions(this.isDark))
     .borderRadius(16)
     .border({ width: 1, color: Palette.glassBorder(this.isDark) })
+  }
+
+  @Builder
+  LabeledSingleInput(label: string, value: string, onChange: (v: string) => void) {
+    Column() {
+      Text(label)
+        .fontSize(12)
+        .fontColor(Palette.textSecondary(this.isDark))
+        .margin({ bottom: 4 })
+      TextInput({ text: value })
+        .fontSize(14)
+        .fontColor(Palette.textPrimary(this.isDark))
+        .backgroundColor($r('app.color.comp_background_elevated'))
+        .borderRadius(8)
+        .padding({ left: 10, right: 10 })
+        .width('100%')
+        .height(40)
+        .copyOption(CopyOptions.LocalDevice)
+        .onChange((v: string) => { onChange(v); })
+    }
+    .alignItems(HorizontalAlign.Start)
+    .width('100%')
   }
 
   @Builder
