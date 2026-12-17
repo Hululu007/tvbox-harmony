@@ -13,6 +13,7 @@
     "pages/PanConfigPage",
     "pages/PanLoginPage",
     "pages/PanBrowsePage",
+    "pages/WebDavBrowsePage",
     "pages/BiliLoginPage"
   ]
 }

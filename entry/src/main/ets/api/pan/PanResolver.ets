@@ -17,6 +17,7 @@ import { QuarkClient } from './QuarkClient';
 import { S115Client } from './S115Client';
 import { BaiduClient } from './BaiduClient';
 import { AListClient } from './AListClient';
+import { WebDavClient } from './WebDavClient';
 
 let clientsCache: PanClient[] | null = null;
 
@@ -29,6 +30,7 @@ function getClients(): PanClient[] {
   list.push(new S115Client());
   list.push(new BaiduClient());
   list.push(new AListClient());
+  list.push(new WebDavClient());
   clientsCache = list;
   return list;
 }

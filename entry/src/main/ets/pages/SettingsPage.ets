@@ -2912,6 +2912,8 @@ struct SettingsPage {
               this.RowDivider()
               this.SettingRow({ label: 'AList 网盘', subtitle: '浏览 AList 目录并直接播放', value: '进入浏览', isPill: false, action: (): void => { router.pushUrl({ url: 'pages/PanBrowsePage' }); } })
               this.RowDivider()
+              this.SettingRow({ label: 'WebDAV 网盘', subtitle: '浏览 WebDAV 目录并直接播放', value: '进入浏览', isPill: false, action: (): void => { router.pushUrl({ url: 'pages/WebDavBrowsePage' }); } })
+              this.RowDivider()
               this.SettingRow({ label: '解析接口', subtitle: '播放解析线路', value: this.getCurrentParseName(), isPill: false, action: (): void => { this.openParseDialog(); } })
               this.RowDivider()
               this.SettingRow({ label: '源状态', subtitle: '查看各源解析成功/失败记录', value: '', isPill: false, action: (): void => { this.openDiag(); } })
