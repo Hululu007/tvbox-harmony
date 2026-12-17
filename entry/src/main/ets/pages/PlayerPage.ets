@@ -2098,11 +2098,8 @@ struct PlayerPage {
 
           // 底部控制�?
           Column() {
-            // 按钮行：播放/上一集/下一集已移到屏幕中央悬浮按钮，这里只保留次要控制
+            // 按钮行：播放/上一集/下一集已移到屏幕中央悬浮按钮，这里只保留次要控制并水平居中
             Row() {
-              Blank()
-
-              // 右侧控制按钮组（窄屏可横向滚动，避免溢出截断）
               Scroll() {
                 Row() {
                   Text(this.restartFromZero ? '恢复播放' : '从头播放')
@@ -2170,10 +2167,10 @@ struct PlayerPage {
               }
               .scrollable(ScrollDirection.Horizontal)
               .scrollBar(BarState.Off)
-              .align(Alignment.End)
-              .layoutWeight(1)
+              .align(Alignment.Center)
             }
             .width('100%')
+            .justifyContent(FlexAlign.Center)
             .alignItems(VerticalAlign.Center)
             .margin({ bottom: 4 })
 
@@ -2228,7 +2225,7 @@ struct PlayerPage {
       // 屏幕中央悬浮播控：播放/暂停、上一集、下一集（仅图标，跟随控制栏显隐，锁屏时隐藏）
       if (this.showControls && !this.screenLocked && !this.mpvBridge && this.engineResolved) {
         Row({ space: 24 }) {
-          Stack() {
+          Button() {
             SymbolGlyph($r('sys.symbol.backward_end_fill'))
               .fontSize(26)
               .fontColor([$r('app.color.media_text')])
@@ -2236,15 +2233,14 @@ struct PlayerPage {
           }
           .width(52)
           .height(52)
+          .padding(0)
           .borderRadius(26)
           .backgroundColor($r('app.color.media_overlay'))
-          .alignContent(Alignment.Center)
           .accessibilityDescription('上一集')
           .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
-          .hitTestBehavior(HitTestMode.Block)
           .onClick(() => this.prevEpisode())
 
-          Stack() {
+          Button() {
             SymbolGlyph(this.isPlaying ? $r('sys.symbol.pause_fill') : $r('sys.symbol.play_fill'))
               .fontSize(30)
               .fontColor([$r('app.color.media_text')])
@@ -2252,15 +2248,14 @@ struct PlayerPage {
           }
           .width(64)
           .height(64)
+          .padding(0)
           .borderRadius(32)
           .backgroundColor($r('app.color.media_overlay_strong'))
-          .alignContent(Alignment.Center)
           .accessibilityDescription(this.isPlaying ? '暂停' : '播放')
           .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
-          .hitTestBehavior(HitTestMode.Block)
           .onClick(() => this.togglePlayPause())
 
-          Stack() {
+          Button() {
             SymbolGlyph($r('sys.symbol.forward_end_fill'))
               .fontSize(26)
               .fontColor([$r('app.color.media_text')])
@@ -2268,41 +2263,39 @@ struct PlayerPage {
           }
           .width(52)
           .height(52)
+          .padding(0)
           .borderRadius(26)
           .backgroundColor($r('app.color.media_overlay'))
-          .alignContent(Alignment.Center)
           .accessibilityDescription('下一集')
           .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
-          .hitTestBehavior(HitTestMode.Block)
           .onClick(() => this.nextEpisode())
         }
+        .zIndex(20)
       }
 
-      // 右上角：横竖屏切换 + 锁屏
+      // 锁屏按钮：垂直居中、贴屏幕最右侧
       if (!this.mpvBridge && this.engineResolved) {
         Stack() {
-          Row({ space: 8 }) {
-            Stack() {
-              SymbolGlyph(this.screenLocked ? $r('sys.symbol.lock') : $r('sys.symbol.lock_open'))
-                .fontSize(21)
-                .fontColor([$r('app.color.media_text')])
-                .renderingStrategy(SymbolRenderingStrategy.SINGLE)
-            }
-            .width(40)
-            .height(40)
-            .borderRadius(20)
-            .backgroundColor($r('app.color.media_overlay'))
-            .alignContent(Alignment.Center)
-            .accessibilityDescription(this.screenLocked ? '解锁屏幕' : '锁定屏幕')
-            .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
-            .hitTestBehavior(HitTestMode.Block)
-            .onClick(() => this.toggleScreenLock())
+          Button() {
+            SymbolGlyph(this.screenLocked ? $r('sys.symbol.lock') : $r('sys.symbol.lock_open'))
+              .fontSize(21)
+              .fontColor([$r('app.color.media_text')])
+              .renderingStrategy(SymbolRenderingStrategy.SINGLE)
           }
+          .width(40)
+          .height(40)
+          .padding(0)
+          .borderRadius(20)
+          .backgroundColor($r('app.color.media_overlay'))
+          .accessibilityDescription(this.screenLocked ? '解锁屏幕' : '锁定屏幕')
+          .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
+          .onClick(() => this.toggleScreenLock())
         }
         .width('100%')
-        .height(56 + this.topSafe)
-        .padding({ top: this.topSafe, right: 16 })
-        .alignContent(Alignment.TopEnd)
+        .height('100%')
+        .padding({ right: 12 })
+        .alignContent(Alignment.End)
+        .zIndex(30)
       }
 
       // 选集悬浮弹框：从底部控制栏正上方弹出，无遮罩，保留播放器 UI（适配深/浅色）

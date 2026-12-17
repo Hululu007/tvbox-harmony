@@ -479,8 +479,6 @@ struct MpvPlayerPage {
             }
 
             Row() {
-              Blank()
-
               Row({ space: 4 }) {
                 if (this.resumeSec > 0) {
                   Button(this.hasResume ? '从头' : '恢复')
@@ -507,10 +505,10 @@ struct MpvPlayerPage {
                   .borderRadius(15).border({ width: 1, color: '#66FFFFFF' })
                   .onClick(() => this.cycleScale())
               }
-              .layoutWeight(1)
-              .justifyContent(FlexAlign.End)
+              .justifyContent(FlexAlign.Center)
             }
             .width('100%')
+            .justifyContent(FlexAlign.Center)
             .alignItems(VerticalAlign.Center)
             .margin({ bottom: 6 })
 
@@ -550,64 +548,60 @@ struct MpvPlayerPage {
       // 屏幕中央悬浮播控：播放/暂停、上一集、下一集（仅图标，跟随控制栏显隐，锁屏时隐藏）
       if (this.showControls && !this.screenLocked && this.url.length > 0 && this.error.length === 0) {
         Row({ space: 24 }) {
-          Stack() {
+          Button() {
             SymbolGlyph($r('sys.symbol.backward_end_fill'))
               .fontSize(26)
               .fontColor(['#FFFFFFFF'])
               .renderingStrategy(SymbolRenderingStrategy.SINGLE)
           }
-          .width(52).height(52).borderRadius(26)
-          .backgroundColor('#66000000').alignContent(Alignment.Center)
+          .width(52).height(52).padding(0).borderRadius(26)
+          .backgroundColor('#66000000')
           .accessibilityDescription('上一集')
-          .hitTestBehavior(HitTestMode.Block)
           .onClick(() => this.openEpisode(this.epIndex - 1))
 
-          Stack() {
+          Button() {
             SymbolGlyph(this.playing ? $r('sys.symbol.pause_fill') : $r('sys.symbol.play_fill'))
               .fontSize(30)
               .fontColor(['#FFFFFFFF'])
               .renderingStrategy(SymbolRenderingStrategy.SINGLE)
           }
-          .width(64).height(64).borderRadius(32)
-          .backgroundColor('#99000000').alignContent(Alignment.Center)
+          .width(64).height(64).padding(0).borderRadius(32)
+          .backgroundColor('#99000000')
           .accessibilityDescription(this.playing ? '暂停' : '播放')
-          .hitTestBehavior(HitTestMode.Block)
           .onClick(() => this.togglePlay())
 
-          Stack() {
+          Button() {
             SymbolGlyph($r('sys.symbol.forward_end_fill'))
               .fontSize(26)
               .fontColor(['#FFFFFFFF'])
               .renderingStrategy(SymbolRenderingStrategy.SINGLE)
           }
-          .width(52).height(52).borderRadius(26)
-          .backgroundColor('#66000000').alignContent(Alignment.Center)
+          .width(52).height(52).padding(0).borderRadius(26)
+          .backgroundColor('#66000000')
           .accessibilityDescription('下一集')
-          .hitTestBehavior(HitTestMode.Block)
           .onClick(() => this.openEpisode(this.epIndex + 1))
         }
+        .zIndex(20)
       }
 
-      // 右上角锁定屏幕（横竖屏按钮已放到顶栏）
+      // 锁屏按钮：垂直居中、贴屏幕最右侧
       Stack() {
-        Row({ space: 8 }) {
-          Stack() {
-            SymbolGlyph(this.screenLocked ? $r('sys.symbol.lock') : $r('sys.symbol.lock_open'))
-              .fontSize(21)
-              .fontColor(['#FFFFFFFF'])
-              .renderingStrategy(SymbolRenderingStrategy.SINGLE)
-          }
-          .width(40).height(40).borderRadius(20)
-          .backgroundColor('#66000000').alignContent(Alignment.Center)
-          .accessibilityDescription(this.screenLocked ? '解锁屏幕' : '锁定屏幕')
-          .hitTestBehavior(HitTestMode.Block)
-          .onClick(() => this.toggleScreenLock())
+        Button() {
+          SymbolGlyph(this.screenLocked ? $r('sys.symbol.lock') : $r('sys.symbol.lock_open'))
+            .fontSize(21)
+            .fontColor(['#FFFFFFFF'])
+            .renderingStrategy(SymbolRenderingStrategy.SINGLE)
         }
+        .width(40).height(40).padding(0).borderRadius(20)
+        .backgroundColor('#66000000')
+        .accessibilityDescription(this.screenLocked ? '解锁屏幕' : '锁定屏幕')
+        .onClick(() => this.toggleScreenLock())
       }
       .width('100%')
-      .height(64)
-      .padding({ top: 10, right: 12 })
-      .alignContent(Alignment.TopEnd)
+      .height('100%')
+      .padding({ right: 12 })
+      .alignContent(Alignment.End)
+      .zIndex(30)
     }
     .width('100%')
     .height('100%')
