@@ -8,6 +8,7 @@ import { backgroundTaskManager } from '@kit.BackgroundTasksKit';
 import { wantAgent } from '@kit.AbilityKit';
 import { bootJvmAsync } from '../api/JvmBoot';
 import { PlaybackManager } from '../utils/PlaybackManager';
+import { showLaunchNotices } from '../utils/LaunchNotice';
 import { PanConfig } from '../utils/PanConfig';
 import { fileIo } from '@kit.CoreFileKit';
 import qjs from 'libqjs_napi.so';
@@ -91,6 +92,8 @@ export default class EntryAbility extends UIAbility {
       }
       hilog.info(DOMAIN, 'EntryAbility', 'Succeeded in loading content.');
       this.enableImmersive(windowStage);
+      // 应用可能恢复到非首页（如设置页），提示必须在 Ability 层触发，不能依赖 HomePage.aboutToAppear
+      showLaunchNotices(windowStage.getMainWindowSync().getUIContext());
     });
   }
 

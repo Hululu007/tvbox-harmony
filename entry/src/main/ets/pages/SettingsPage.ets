@@ -30,7 +30,8 @@ import { ParseRecord, getSourceRecords, summarize, kindLabel, clearRecords, reco
 import { SourceStage } from '../api/SourceStage';
 import { LanConfigServer, getLanIp } from '../utils/LanConfigServer';
 import { appendCrashLog } from '../utils/CrashLog';
-import { releaseNotesFor } from '../utils/ReleaseNotes';
+import { FIRST_LICENSE_NOTICE, releaseNotesFor } from '../utils/ReleaseNotes';
+import { showTextDialog } from '../utils/LaunchNotice';
 interface SiteBreakerState {
   timeouts: number;
   openUntil: number;
@@ -2492,6 +2493,25 @@ struct SettingsPage {
         .padding(16)
         .backgroundColor(Palette.surface(this.isDark))
         .borderRadius(16)
+
+      Row({ space: 10 }) {
+        Text('查看版权声明')
+          .fontSize(DS.smallFont(this.bp))
+          .fontColor(Palette.accent())
+          .padding({ left: 14, right: 14, top: 8, bottom: 8 })
+          .backgroundColor(Palette.surface(this.isDark))
+          .borderRadius(12)
+          .onClick(() => { showTextDialog(this.getUIContext(), '版权声明', FIRST_LICENSE_NOTICE); })
+        Text('查看更新说明')
+          .fontSize(DS.smallFont(this.bp))
+          .fontColor(Palette.accent())
+          .padding({ left: 14, right: 14, top: 8, bottom: 8 })
+          .backgroundColor(Palette.surface(this.isDark))
+          .borderRadius(12)
+          .onClick(() => { showTextDialog(this.getUIContext(), '版本更新', this.releaseNote); })
+      }
+      .width('100%')
+      .margin({ top: 8 })
 
         this.GroupTitle('反馈与交流')
       Column({ space: 8 }) {
