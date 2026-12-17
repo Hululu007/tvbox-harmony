@@ -1108,6 +1108,7 @@ struct PlayerPage {
       watchedEps: this.serializeWatchedEps(),
       epProgress: this.serializeEpProgress(),
       epUrl: this.epUrl,
+      episodes: JSON.stringify(this.getCurrentSeries().map((s: VodSeries): MpvEpisodeParam => ({ name: s.name, url: s.url }))),
       playerEngine: '系统内核'
     });
   }

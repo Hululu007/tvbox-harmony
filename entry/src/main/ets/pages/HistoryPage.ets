@@ -12,6 +12,7 @@ import { GlassScene, blurStyleFor, blurOptions, tintFor, materialFor } from '../
 import { display } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
 import { window } from '@kit.ArkUI';
+import { PreferencesUtil } from '../utils/PreferencesUtil';
 
 interface ToastOptions {
   message: string;
@@ -119,9 +120,10 @@ struct HistoryPage {
     }
   }
 
-  private openDetail(rec: HistoryRecord): void {
+  private async openDetail(rec: HistoryRecord): Promise<void> {
+    const engine: string = await PreferencesUtil.get('player_engine', '系统内核');
     const epUrl: string = rec.epUrl ?? '';
-    if (rec.playerEngine === 'mpv 内核' && epUrl.length > 0) {
+    if (engine === 'mpv 内核' && epUrl.length > 0) {
       let episodes: MpHistoryEpisode[] = [];
       try { episodes = JSON.parse(rec.episodes ?? '[]') as MpHistoryEpisode[]; } catch (_e) { episodes = []; }
       try {
