@@ -70,11 +70,13 @@ struct HomePage {
   @State leftInset: number = 0;
   @State rightInset: number = 0;
   @State showTabBar: boolean = true;
+  @State headerHidden: boolean = false;
   @State showFilter: boolean = false;
   @State filterVersion: number = 0;
   // 面板内暂存的筛选选择，点击 完成 后才会提交到 sd.filterSelect 并触发拉取
   @State pendingFilterSelect: Map<string, string> = new Map();
   private scrollAccum: number = 0;
+  private headerAccum: number = 0;
   private categoryScroller: Scroller = new Scroller();
   private clockTimer: number = -1;
   private lastBackTime: number = 0;
@@ -227,7 +229,7 @@ struct HomePage {
     this.updateRowWindow(dy);
     // 接近顶部时始终显示 Tab 栏，避免隐藏后找不回来
     // dy 就是 onDidScroll 给的 yOffset，不用再同步查一次 scroller（那是同步查询，每帧两次很浪费）
-    const curY: number = dy;
+    const curY: number = this.scroller.currentOffset().yOffset;
     if (curY <= 20) {
       this.scrollAccum = 0;
       if (!this.showTabBar) {
@@ -250,6 +252,28 @@ struct HomePage {
     } else if (this.scrollAccum < -threshold && !this.showTabBar) {
       this.showTabBar = true;
       this.scrollAccum = 0;
+    }
+  }
+
+  private onHeaderScroll(dy: number): void {
+    const curY: number = this.scroller.currentOffset().yOffset;
+    if (curY <= 20) {
+      this.headerAccum = 0;
+      if (this.headerHidden) { this.headerHidden = false; }
+      return;
+    }
+    if (Math.abs(dy) < 1) { return; }
+    if ((dy > 0 && this.headerAccum < 0) || (dy < 0 && this.headerAccum > 0)) {
+      this.headerAccum = 0;
+    }
+    this.headerAccum += dy;
+    const threshold: number = 24;
+    if (this.headerAccum > threshold && !this.headerHidden) {
+      this.headerHidden = true;
+      this.headerAccum = 0;
+    } else if (this.headerAccum < -threshold && this.headerHidden) {
+      this.headerHidden = false;
+      this.headerAccum = 0;
     }
   }
 
@@ -1269,7 +1293,7 @@ struct HomePage {
         }
       }
       .width('100%')
-      .padding({ left: DS.hPadding(this.bp) + this.leftInset, right: (this.isLand ? 88 : DS.hPadding(this.bp)) + this.rightInset, top: 12, bottom: 80 + this.bottomInset })
+      .padding({ left: DS.hPadding(this.bp) + this.leftInset, right: (this.isLand ? 88 : DS.hPadding(this.bp)) + this.rightInset, top: 12 + Math.max(this.headerHeight() - 40, 0), bottom: 80 + this.bottomInset })
       .onAreaChange((_: Area, newArea: Area): void => {
         this.scrollContentHeight = newArea.height as number;
         this.checkReachEnd();
@@ -1286,6 +1310,7 @@ struct HomePage {
     })
     .onDidScroll((xOffset: number, yOffset: number): void => {
       this.onContentScroll(yOffset);
+      this.onHeaderScroll(yOffset);
       this.checkReachEnd(yOffset);
     })
   }
@@ -1575,6 +1600,10 @@ struct HomePage {
       .width('100%')
       .align(Alignment.Top)
       .position({ x: 0, y: 0 })
+      .opacity(this.headerHidden ? 0 : 1)
+      .translate({ y: this.headerHidden ? -this.headerHeight() : 0 })
+      .animation({ duration: Motion.DUR_BASE, curve: Motion.spring() })
+      .hitTestBehavior(this.headerHidden ? HitTestMode.None : HitTestMode.Default)
       .backgroundColor(tintFor(GlassScene.APP_TOP_BAR))
       .backgroundBlurStyle(blurStyleFor(GlassScene.APP_TOP_BAR), blurOptions(this.isDark))
       .systemMaterial(materialFor(GlassScene.APP_TOP_BAR))
