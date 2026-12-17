@@ -3,10 +3,11 @@
  * 直接嵌入设置页的「备份还原」Tab，不额外套一层入口。
  */
 import { promptAction } from '@kit.ArkUI';
-import { BackupService, BackupFileInfo, BackupStatus, BackupWebDavConfig, WebDavBackupConfig } from '../utils/BackupService';
+import { BackupService, BackupFileInfo, BackupStatus, BackupTarget, BackupWebDavConfig, WebDavBackupConfig } from '../utils/BackupService';
 import { Palette } from '../utils/ThemeManager';
 import { formatError } from '../utils/HttpUtil';
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import { GlassScene, materialFor } from '../utils/MaterialSpec';
 
 function pad2(n: number): string { return n < 10 ? '0' + n : String(n); }
 
@@ -115,6 +116,18 @@ export struct BackupRestorePanel {
 
   private toast(msg: string): void {
     try { promptAction.showToast({ message: msg, duration: 2000 }); } catch (_e) {}
+  }
+
+  private buildMenuElements(options: string[], current: string, onSelect: (index: number) => void): MenuElement[] {
+    const list: MenuElement[] = [];
+    for (let i = 0; i < options.length; i++) {
+      const idx: number = i;
+      list.push({
+        value: options[i] + (options[i] === current ? ' ✓' : ''),
+        action: (): void => { onSelect(idx); }
+      } as MenuElement);
+    }
+    return list;
   }
 
   private async reload(): Promise<void> {
@@ -275,46 +288,82 @@ export struct BackupRestorePanel {
             Text('定时备份').fontSize(15).fontColor(Palette.textPrimary(this.isDark))
             Text('按间隔自动备份线路/历史/收藏/设置').fontSize(12).fontColor(Palette.textSecondary(this.isDark)).margin({ top: 3 })
           }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-          Text(this.status.scheduleEnabled ? '已开启' : '已关闭').fontSize(13).fontColor(Palette.accent())
+          Toggle({ type: ToggleType.Switch, isOn: this.status.scheduleEnabled })
+            .systemMaterial(materialFor(GlassScene.FLOATING_PILL))
+            .selectedColor(Palette.accent())
+            .switchPointColor($r('app.color.font_on_brand'))
+            .onChange((v: boolean): void => {
+              this.status = { scheduleEnabled: v, intervalHours: this.status.intervalHours, hour: this.status.hour, exitEnabled: this.status.exitEnabled, target: this.status.target, lastBackupAt: this.status.lastBackupAt };
+              BackupService.setSchedule(v, this.status.intervalHours).catch((): void => {});
+            })
         }
         .width('100%').padding({ left: 16, right: 16, top: 12, bottom: 12 })
-        .onClick(() => {
-          this.status = { scheduleEnabled: !this.status.scheduleEnabled, intervalHours: this.status.intervalHours, hour: this.status.hour, exitEnabled: this.status.exitEnabled, target: this.status.target, lastBackupAt: this.status.lastBackupAt };
-          BackupService.setSchedule(this.status.scheduleEnabled, this.status.intervalHours).catch((): void => {});
-        })
 
         Row() {
           Column() {
-            Text('备份间隔').fontSize(15).fontColor(Palette.textPrimary(this.isDark))
+            Text('备份时间').fontSize(15).fontColor(Palette.textPrimary(this.isDark))
             Text('距上次备份达到该时长后自动执行').fontSize(12).fontColor(Palette.textSecondary(this.isDark)).margin({ top: 3 })
           }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-          Text(this.status.intervalHours + '小时').fontSize(13).fontColor(Palette.accent())
+          Row() {
+            Text(this.status.intervalHours + '小时').fontSize(13).fontColor(Palette.textPrimary(this.isDark))
+            SymbolGlyph($r('sys.symbol.chevron_down')).fontSize(14)
+              .fontColor([Palette.textSecondary(this.isDark)]).margin({ left: 6 })
+          }
+          .padding({ left: 14, right: 14, top: 7, bottom: 7 })
+          .backgroundColor($r('app.color.comp_background_chip')).borderRadius(16)
+          .clickEffect({ level: ClickEffectLevel.LIGHT })
+          .bindMenu(this.buildMenuElements(
+            this.intervalOptions.map((h: number): string => h + '小时'),
+            this.status.intervalHours + '小时',
+            (idx: number): void => {
+              const hours: number = this.intervalOptions[idx];
+              this.status = { scheduleEnabled: this.status.scheduleEnabled, intervalHours: hours, hour: this.status.hour, exitEnabled: this.status.exitEnabled, target: this.status.target, lastBackupAt: this.status.lastBackupAt };
+              BackupService.setSchedule(this.status.scheduleEnabled, hours).catch((): void => {});
+            }
+          ), { systemMaterial: materialFor(GlassScene.POPUP_MENU) })
         }
         .width('100%').padding({ left: 16, right: 16, top: 12, bottom: 12 })
-        .onClick(() => { this.cycleInterval(); })
 
         Row() {
           Column() {
-            Text('自动备份目标').fontSize(15).fontColor(Palette.textPrimary(this.isDark))
+            Text('备份目标').fontSize(15).fontColor(Palette.textPrimary(this.isDark))
             Text('定时与退出备份共用').fontSize(12).fontColor(Palette.textSecondary(this.isDark)).margin({ top: 3 })
           }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-          Text(this.status.target === 'local' ? '本地' : this.status.target === 'webdav' ? 'WebDAV' : '本地+WebDAV').fontSize(13).fontColor(Palette.accent())
+          Row() {
+            Text(this.status.target === 'local' ? '本地' : this.status.target === 'webdav' ? 'WebDAV' : '本地+WebDAV').fontSize(13).fontColor(Palette.textPrimary(this.isDark))
+            SymbolGlyph($r('sys.symbol.chevron_down')).fontSize(14)
+              .fontColor([Palette.textSecondary(this.isDark)]).margin({ left: 6 })
+          }
+          .padding({ left: 14, right: 14, top: 7, bottom: 7 })
+          .backgroundColor($r('app.color.comp_background_chip')).borderRadius(16)
+          .clickEffect({ level: ClickEffectLevel.LIGHT })
+          .bindMenu(this.buildMenuElements(
+            ['本地', 'WebDAV', '本地+WebDAV'],
+            this.status.target === 'local' ? '本地' : this.status.target === 'webdav' ? 'WebDAV' : '本地+WebDAV',
+            (idx: number): void => {
+              const target: BackupTarget = (['local', 'webdav', 'both'] as BackupTarget[])[idx];
+              this.status = { scheduleEnabled: this.status.scheduleEnabled, intervalHours: this.status.intervalHours, hour: this.status.hour, exitEnabled: this.status.exitEnabled, target: target, lastBackupAt: this.status.lastBackupAt };
+              BackupService.setBackupTarget(target).catch((): void => {});
+            }
+          ), { systemMaterial: materialFor(GlassScene.POPUP_MENU) })
         }
         .width('100%').padding({ left: 16, right: 16, top: 12, bottom: 12 })
-        .onClick(() => { this.cycleTarget(); })
 
         Row() {
           Column() {
             Text('退出应用时备份').fontSize(15).fontColor(Palette.textPrimary(this.isDark))
             Text('退出前自动备份一次，短时间不重复').fontSize(12).fontColor(Palette.textSecondary(this.isDark)).margin({ top: 3 })
           }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-          Text(this.status.exitEnabled ? '已开启' : '已关闭').fontSize(13).fontColor(Palette.accent())
+          Toggle({ type: ToggleType.Switch, isOn: this.status.exitEnabled })
+            .systemMaterial(materialFor(GlassScene.FLOATING_PILL))
+            .selectedColor(Palette.accent())
+            .switchPointColor($r('app.color.font_on_brand'))
+            .onChange((v: boolean): void => {
+              this.status = { scheduleEnabled: this.status.scheduleEnabled, intervalHours: this.status.intervalHours, hour: this.status.hour, exitEnabled: v, target: this.status.target, lastBackupAt: this.status.lastBackupAt };
+              BackupService.setBackupOnExit(v).catch((): void => {});
+            })
         }
         .width('100%').padding({ left: 16, right: 16, top: 12, bottom: 12 })
-        .onClick(() => {
-          this.status = { scheduleEnabled: this.status.scheduleEnabled, intervalHours: this.status.intervalHours, hour: this.status.hour, exitEnabled: !this.status.exitEnabled, target: this.status.target, lastBackupAt: this.status.lastBackupAt };
-          BackupService.setBackupOnExit(this.status.exitEnabled).catch((): void => {});
-        })
       }
       .width('calc(100% - 40vp)').margin({ left: 20, right: 20 })
       .backgroundColor(Palette.surface(this.isDark)).borderRadius(14)
