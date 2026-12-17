@@ -78,6 +78,8 @@ struct BackupFileDialog {
 
 @Component
 export struct BackupRestorePanel {
+  // 恢复完成后由宿主（设置页）触发：弹线路选择并自动检测
+  onRestored: () => void = () => {};
   @StorageProp('isDarkMode') isDark: boolean = true;
   @State wdUrl: string = '';
   @State wdUser: string = '';
@@ -233,6 +235,7 @@ export struct BackupRestorePanel {
       await BackupService.restoreFromLocalFile(file.name);
       await this.reload();
       this.toast('恢复完成，配置已热更新');
+      setTimeout((): void => { this.onRestored(); }, 300);
     } catch (e) {
       this.toast('恢复失败：' + formatError(e));
     } finally {
@@ -246,6 +249,7 @@ export struct BackupRestorePanel {
       await BackupService.restoreFromWebDavFile(file.name, this.config());
       await this.reload();
       this.toast('恢复完成，配置已热更新');
+      setTimeout((): void => { this.onRestored(); }, 300);
     } catch (e) {
       this.toast('恢复失败：' + formatError(e));
     } finally {
@@ -316,6 +320,7 @@ export struct BackupRestorePanel {
       await BackupService.importBackup(text);
       await this.reload();
       this.toast('恢复完成，配置已热更新');
+      setTimeout((): void => { this.onRestored(); }, 300);
     } catch (e) {
       this.toast('恢复失败：' + formatError(e));
     } finally {

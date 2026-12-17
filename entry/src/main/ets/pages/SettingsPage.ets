@@ -975,6 +975,18 @@ struct SettingsPage {
     }
   }
 
+  /** 备份恢复后：用恢复出的配置地址重新加载，多仓时弹线路选择，加载后自动检测 */
+  async afterBackupRestore(): Promise<void> {
+    const url: string = await PreferencesUtil.get('config_url', '');
+    if (url.length === 0) {
+      promptAction.showToast({ message: '备份中没有配置地址，跳过线路选择' } as ToastOptions);
+      return;
+    }
+    this.configUrl = url;
+    this.inputConfigUrl = url;
+    await this.loadConfig(url);
+  }
+
   /** 加载配置 */
   async loadConfig(explicitUrl?: string): Promise<void> {
     this.scanGeneration++; // 换配置：让正在跑的旧扫描 worker 退出，不写回覆盖新配置
@@ -3003,7 +3015,7 @@ struct SettingsPage {
             .margin({ left: 20, right: 20, bottom: 18 })
 
             } else if (this.settingsTab === 2) {
-              BackupRestorePanel()
+              BackupRestorePanel({ onRestored: () => { this.afterBackupRestore().catch((): void => {}); } })
             } else if (this.settingsTab === 3) {
               this.SponsorPanel()
             } else {
