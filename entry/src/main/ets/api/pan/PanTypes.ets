@@ -13,6 +13,20 @@ export interface PanPlayItem {
   url: string;
   /** 起播需要携带的 header（Referer / UA / Cookie 等） */
   headers: Map<string, string>;
+  /** 画质标签，如 4K / 1080P / 720P */
+  quality?: string;
+  /** 线路来源名，如 阿里主账号 / AList / WebDAV */
+  sourceName?: string;
+  /** 播放格式提示：m3u8 / mp4 / mkv / mpd */
+  format?: string;
+  /** 是否需要二次解析 */
+  parse?: boolean;
+  /** 外挂字幕地址 */
+  subs?: string[];
+  /** 续播位置（ms） */
+  position?: number;
+  /** 指定播放器：system / mpv */
+  playerType?: string;
 }
 
 /** 解析结果：一个网盘文件可能返回多路清晰度 */
