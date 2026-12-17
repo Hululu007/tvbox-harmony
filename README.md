@@ -181,11 +181,18 @@ hvigorw assembleHap --no-daemon
 
 在「设置 → 数据源 → 配置地址」填入订阅 JSON 地址。支持多线路 `urls` 配置、相对路径脚本、注释行与尾部杂项。首页展示当前源的推荐内容，可在设置里切换默认源或运行全源检测。
 
+## 首次启动与版本提示
+
+- 首次打开会弹出「版权声明」：本项目为开源播放框架，不内置影视资源、不存储或分发版权内容，内容均来自用户自行配置的第三方订阅源；
+- 版本升级后会弹出「版本更新」，显示当前版本的更新摘要；
+- 「设置 → 关于」按「版本 → 反馈与交流 → 版权与许可 → 诊断信息」排序，诊断信息包含报告导出与 JVM Spider 诊断两个入口。
+
 ## 说明
 
 - 应用不内置任何视频源，所有内容来自用户自行填写的第三方订阅地址。
+- 首页提示「去设置」时直接跳转「设置 → 数据」页，方便立即填写配置地址。
 - 请遵守当地法律法规与订阅源服务条款。
-- 播放或解析异常时，可在「设置 → 关于」查看版本与诊断信息。
+- 播放或解析异常时，可在「设置 → 关于 → 诊断信息」导出诊断报告或打开 JVM Spider 诊断。
 
 ## License
 
@@ -205,7 +212,7 @@ hvigorw assembleHap --no-daemon
 | Kotlin stdlib | Apache-2.0 | © JetBrains |
 | JSON-java | JSON License | © JSON.org |
 | Protobuf / Brotli / SLF4J / PersistentCookieJar | BSD-3-Clause / MIT / MIT / Apache-2.0 | © Google / QOS.ch / Francisco Montiel |
-| drpy / drpy2 及随附 JS 库（cheerio、crypto-js 等） | LGPL-3.0 / MIT | © hjdhnx 等 |
+| drpy / drpy2 及随附 JS 库（cheerio、crypto-js、crypto-hiker、jinja-js、cat.js 等） | LGPL-3.0 / MIT / BSD-3-Clause | © hjdhnx、Jeff Mott、Cédric Mesnil、sstur 等 |
 | jsoup 接口（Rust 重写） | MIT | © Jonathan Hedley |
 
 完整第三方许可清单见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)，应用内也可在「设置 → 关于 → 版权与许可」查看。

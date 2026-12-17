@@ -30,6 +30,7 @@ import { ParseRecord, getSourceRecords, summarize, kindLabel, clearRecords, reco
 import { SourceStage } from '../api/SourceStage';
 import { LanConfigServer, getLanIp } from '../utils/LanConfigServer';
 import { appendCrashLog } from '../utils/CrashLog';
+import { releaseNotesFor } from '../utils/ReleaseNotes';
 interface SiteBreakerState {
   timeouts: number;
   openUntil: number;
@@ -214,6 +215,7 @@ struct SettingsPage {
 
 
   @State appVersion: string = '1.0.1';
+  @State releaseNote: string = '';
   @State aboutDiag: string = '';
   /** avoidAreaChange 回调引用：匿名回调无法 off，会导致监听随进出页面累积并钉住整个页面实例 */
   private avoidCb: ((data: window.AvoidAreaOptions) => void) | null = null;
@@ -230,6 +232,16 @@ struct SettingsPage {
     try {
       const info = bundleManager.getBundleInfoForSelfSync(bundleManager.BundleFlag.GET_BUNDLE_INFO_DEFAULT);
       this.appVersion = info.versionName;
+      this.releaseNote = releaseNotesFor(info.versionName);
+    } catch (_e) {
+      this.releaseNote = releaseNotesFor(this.appVersion);
+    }
+    try {
+      const params: Record<string, Object> = router.getParams() as Record<string, Object>;
+      if (params !== null && params !== undefined) {
+        const tab = params['tab'] as number;
+        if (tab >= 0 && tab <= 3) this.settingsTab = tab;
+      }
     } catch (_e) {}
     this.themeMode = ThemeManager.getSavedMode();
     this.orientMode = OrientationManager.getSavedMode();
@@ -2464,7 +2476,7 @@ struct SettingsPage {
   @Builder
   AboutPanel() {
     Column({ space: 12 }) {
-      this.GroupTitle('关于')
+      this.GroupTitle('版本')
       Column() {
         this.AboutRow()
       }
@@ -2472,44 +2484,28 @@ struct SettingsPage {
       .backgroundColor(Palette.surface(this.isDark))
       .borderRadius(16)
 
-      Column({ space: 8 }) {
-        this.GroupTitle('诊断信息')
-        Text(this.aboutDiag.length > 0 ? this.aboutDiag : '正在读取…')
-          .fontSize(DS.smallFont(this.bp))
-          .fontColor(Palette.textSecondary(this.isDark))
-          .width('100%')
-          .lineHeight(20)
-        Row() {
-          Text('📤 导出诊断信息')
-            .fontSize(DS.bodyFont(this.bp))
-            .fontColor(Palette.accent())
-            .layoutWeight(1)
-          SymbolGlyph($r('sys.symbol.chevron_right'))
-            .fontSize(14)
-            .fontColor([Palette.textTertiary(this.isDark)])
-            .renderingStrategy(SymbolRenderingStrategy.SINGLE)
-        }
+      Text(this.releaseNote)
+        .fontSize(DS.smallFont(this.bp))
+        .fontColor(Palette.textSecondary(this.isDark))
         .width('100%')
-        .height(DS.settingRowHeight(this.bp))
-        .clickEffect({ level: ClickEffectLevel.LIGHT })
-        .onClick(() => this.exportDiagnostics())
-      }
-      .width('100%')
-      .backgroundColor(Palette.surface(this.isDark))
-      .borderRadius(16)
-      .padding({ left: 16, right: 16, top: 8, bottom: 8 })
+        .lineHeight(20)
+        .padding(16)
+        .backgroundColor(Palette.surface(this.isDark))
+        .borderRadius(16)
 
-      // JVM Spider 诊断入口（侧载验证用）
-      Column() {
-        Row() {
-          Text('🧪 JVM Spider 诊断').fontSize(DS.bodyFont(this.bp)).fontColor(Palette.textPrimary(this.isDark))
-          Blank()
-          Text('›').fontSize(20).fontColor(Palette.textSecondary(this.isDark))
-        }
-        .width('100%').padding({ top: 12, bottom: 12 })
-        .onClick(() => { router.pushUrl({ url: 'pages/JvmTestPage' }); })
+        this.GroupTitle('反馈与交流')
+      Column({ space: 8 }) {
+        Text('遇到问题或者有想法，用下面任一种方式都行。点一下即可复制。')
+          .fontSize(DS.smallFont(this.bp))
+          .fontColor(Palette.textTertiary(this.isDark))
+          .width('100%')
+          .margin({ bottom: 4 })
+
+        this.feedbackRow('QQ 群', QQ_GROUP, $r('sys.symbol.square_and_pencil'))
+        this.feedbackRow('邮箱', MAIL, $r('sys.symbol.star'))
       }
       .width('100%')
+      .padding({ top: 16, bottom: 16, left: 16, right: 16 })
       .backgroundColor(Palette.surface(this.isDark))
       .borderRadius(16)
 
@@ -2537,7 +2533,9 @@ struct SettingsPage {
           '· JSON-java — JSON License — © JSON.org\n' +
           '· Protobuf — BSD-3-Clause — © Google；Brotli — MIT — © Google；SLF4J — MIT — © QOS.ch\n' +
           '· PersistentCookieJar — Apache-2.0 — © Francisco Montiel\n' +
-          '· drpy / drpy2 规则引擎及随附 JS 库（cheerio、crypto-js、dayjs、jsencrypt、json5、node-rsa、pako、underscore、URI.js 等，MIT）— LGPL-3.0 — © hjdhnx 等各库作者\n' +
+          '· drpy / drpy2 规则引擎及随附 JS 库（cheerio、dayjs、jsencrypt、json5、node-rsa、pako、underscore、URI.js 等）— LGPL-3.0 / MIT — © hjdhnx 等各库作者\n' +
+          '· crypto-js.js — MIT — © Jeff Mott；crypto-hiker.js（CryptoJS core）— BSD-3-Clause — © Cédric Mesnil\n' +
+          '· jinja.js（jinja-js 0.1.8）— MIT — © sstur；cat.js（打包的 cheerio / nunjucks 依赖）— MIT — 各库贡献者\n' +
           '· jsoup 接口 — MIT — © Jonathan Hedley（本项目用 Rust 重写实现）\n' +
           '· catvod spider 接口（com.github.catvod）及随附库源自公开 TVBox 生态，用于兼容 jar / csp 源')
           .fontSize(DS.smallFont(this.bp))
@@ -2585,21 +2583,47 @@ struct SettingsPage {
       .borderRadius(16)
       .padding({ left: 16, right: 16, top: 8, bottom: 8 })
 
-      this.GroupTitle('反馈与交流')
       Column({ space: 8 }) {
-        Text('遇到问题或者有想法，用下面任一种方式都行。点一下即可复制。')
+        this.GroupTitle('诊断信息')
+        Text(this.aboutDiag.length > 0 ? this.aboutDiag : '正在读取…')
           .fontSize(DS.smallFont(this.bp))
-          .fontColor(Palette.textTertiary(this.isDark))
+          .fontColor(Palette.textSecondary(this.isDark))
           .width('100%')
-          .margin({ bottom: 4 })
-
-        this.feedbackRow('QQ 群', QQ_GROUP, $r('sys.symbol.square_and_pencil'))
-        this.feedbackRow('邮箱', MAIL, $r('sys.symbol.star'))
+          .lineHeight(20)
+        Row() {
+          Text('📤 导出诊断信息')
+            .fontSize(DS.bodyFont(this.bp))
+            .fontColor(Palette.accent())
+            .layoutWeight(1)
+          SymbolGlyph($r('sys.symbol.chevron_right'))
+            .fontSize(14)
+            .fontColor([Palette.textTertiary(this.isDark)])
+            .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+        }
+        .width('100%')
+        .height(DS.settingRowHeight(this.bp))
+        .clickEffect({ level: ClickEffectLevel.LIGHT })
+        .onClick(() => this.exportDiagnostics())
       }
       .width('100%')
-      .padding({ top: 16, bottom: 16, left: 16, right: 16 })
       .backgroundColor(Palette.surface(this.isDark))
       .borderRadius(16)
+      .padding({ left: 16, right: 16, top: 8, bottom: 8 })
+
+      // JVM Spider 诊断入口（侧载验证用）
+      Column() {
+        Row() {
+          Text('🧪 JVM Spider 诊断').fontSize(DS.bodyFont(this.bp)).fontColor(Palette.textPrimary(this.isDark))
+          Blank()
+          Text('›').fontSize(20).fontColor(Palette.textSecondary(this.isDark))
+        }
+        .width('100%').padding({ top: 12, bottom: 12 })
+        .onClick(() => { router.pushUrl({ url: 'pages/JvmTestPage' }); })
+      }
+      .width('100%')
+      .backgroundColor(Palette.surface(this.isDark))
+      .borderRadius(16)
+
     }
     .width('100%')
   }

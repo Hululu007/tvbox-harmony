@@ -59,6 +59,10 @@
 | drpy / drpy2（规则引擎脚本） | LGPL-3.0 | © hjdhnx · https://github.com/hjdhnx/dr_py |
 | cheerio | MIT | © cheerio 贡献者 |
 | crypto-js | MIT | © Jeff Mott |
+| crypto-hiker.js（CryptoJS core 组件） | BSD-3-Clause | © Cédric Mesnil |
+| jinja.js（jinja-js 0.1.8） | MIT | © sstur |
+| cat.js（随 drpy2 打包的 cheerio / nunjucks 等依赖） | MIT | cheerio / nunjucks 各贡献者 |
+| http.js、net.js、mod.js、spider.js、similarity.js、sortName.js、live2cms.js、utils.js | 与 drpy2 同源 | © hjdhnx 等 drpy2 作者 |
 | dayjs | MIT | © iamkun |
 | jsencrypt | MIT | © Travis Tidwell |
 | json5 | MIT | © Aseem Kishore 等 |

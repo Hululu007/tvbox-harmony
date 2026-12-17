@@ -12,6 +12,7 @@ import { SourceViewModel } from '../viewmodel/SourceViewModel';
 import { AbsXml, VodItem, emptyAbsXml, HomeResult } from '../model/Movie';
 import { MovieSort, SortData, SortFilter, applyCustomOrder } from '../model/MovieSort';
 import { PreferencesUtil } from '../utils/PreferencesUtil';
+import { FIRST_LICENSE_NOTICE, releaseNotesFor } from '../utils/ReleaseNotes';
 import { SourceBean } from '../model/SourceBean';
 import { VodCard } from '../components/VodCard';
 import { preloadImages } from '../components/NetworkImage';
@@ -19,7 +20,7 @@ import { LoadingIndicator } from '../components/LoadingIndicator';
 import { EmptyState } from '../components/EmptyState';
 import { formatError } from '../utils/HttpUtil';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { common, Want } from '@kit.AbilityKit';
+import { common, bundleManager, Want } from '@kit.AbilityKit';
 import { window } from '@kit.ArkUI';
 import { getBottomSafeAreaVp, getTopSafeAreaVp, getTopSafeAreaSync, getLeftSafeAreaVp, getRightSafeAreaVp, getBreakpoint, getBreakpointByWidth, Breakpoint, BP_SM, isWide, isLandscape } from '../utils/ScreenAdapter';
 import { DS, Motion } from '../utils/DesignSystem';
@@ -172,6 +173,7 @@ struct HomePage {
     // 安全区初始化不能拦住首页数据加载（冷启动偶发 window API 未就绪会抛错）
     try { await this.initInset(); } catch (e) { hilog.warn(0x0001, 'YSC', 'initInset skipped: %{public}s', String(e)); }
     this.initApp();
+    this.checkLaunchNotice();
   }
 
   // 从设置页返回时，如果订阅源发生变化（或此前未配置），重新加载首页数据
@@ -362,6 +364,42 @@ struct HomePage {
       }).catch((_e: Object): void => {});
       // 启动后后台刷新配置（联网重新拉取，检测失效地址）
       this.refreshConfigInBackground();
+    }
+  }
+
+  /** 首次启动弹版权声明；版本变化时弹更新说明（两者不会叠在一起） */
+  private async checkLaunchNotice(): Promise<void> {
+    let version: string = '';
+    try {
+      const info = bundleManager.getBundleInfoForSelfSync(bundleManager.BundleFlag.GET_BUNDLE_INFO_DEFAULT);
+      version = info.versionName;
+    } catch (_e) {
+      return;
+    }
+    if (version.length === 0) return;
+    const licenseSeen: boolean = await PreferencesUtil.getBool('license_notice_seen', false);
+    const lastVersion: string = await PreferencesUtil.get('last_seen_version', '');
+    if (!licenseSeen) {
+      await PreferencesUtil.putBool('license_notice_seen', true);
+      await PreferencesUtil.put('last_seen_version', version);
+      this.showNoticeDialog('版权声明', FIRST_LICENSE_NOTICE);
+      return;
+    }
+    if (lastVersion !== version) {
+      await PreferencesUtil.put('last_seen_version', version);
+      this.showNoticeDialog('版本更新', releaseNotesFor(version));
+    }
+  }
+
+  private showNoticeDialog(title: string, message: string): void {
+    try {
+      this.getUIContext().getPromptAction().showDialog({
+        title: title,
+        message: message,
+        buttons: [{ text: '知道了', color: $r('app.color.brand') }]
+      }).catch((_e: Error): void => {});
+    } catch (_e) {
+      // 弹窗失败不影响首页加载
     }
   }
 
@@ -783,9 +821,9 @@ struct HomePage {
     router.pushUrl({ url: 'pages/SearchPage' });
   }
 
-  goSettings() {
+  goSettings(tab: number = 0) {
     this.animateFilter(false);
-    router.pushUrl({ url: 'pages/SettingsPage' });
+    router.pushUrl({ url: 'pages/SettingsPage', params: { tab: tab } });
   }
 
   
@@ -1485,7 +1523,7 @@ struct HomePage {
               .animation({ duration: 180, curve: Curve.EaseOut })
               .clickEffect({ level: ClickEffectLevel.MIDDLE, scale: 0.96 })
               .onClick(() => {
-                this.getUIContext()?.animateTo({ duration: 200, curve: Curve.EaseOut }, () => { this.goSettings(); });
+                this.getUIContext()?.animateTo({ duration: 200, curve: Curve.EaseOut }, () => { this.goSettings(1); });
               })
           }
           .width('100%')
