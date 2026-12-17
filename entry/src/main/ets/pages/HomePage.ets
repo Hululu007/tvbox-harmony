@@ -1046,78 +1046,84 @@ struct HomePage {
     .padding({ right: (this.isLand ? 88 : 0) + this.rightInset })
     .height(isWide(this.bp) ? 44 : DS.categoryBarHeight(this.bp))
   }
+  /** 悬浮胶囊页签项（照 legado-harmony MainTabsPage.tabItem）：24vp 图标 + 12vp 文字 */
   @Builder
-  TabItem(label: string, icon: Resource, action: () => void) {
-    Column({ space: 3 }) {
+  TabItem(label: string, icon: Resource, active: boolean, itemWidth: number, action: () => void) {
+    Column({ space: 4 }) {
       SymbolGlyph(icon)
         .fontSize(24)
-        .fontColor([Palette.textPrimary(this.isDark)])
+        .fontColor([active ? Palette.accent() : Palette.textSecondary(this.isDark)])
         .renderingStrategy(SymbolRenderingStrategy.SINGLE)
       Text(label)
         .fontSize(12)
-        .fontColor(Palette.textSecondary(this.isDark))
+        .fontColor(active ? Palette.accent() : Palette.textSecondary(this.isDark))
+        .fontWeight(active ? FontWeight.Medium : FontWeight.Normal)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
     }
-    .padding({ left: 16, right: 16, top: 8, bottom: 8 })
+    .width(itemWidth)
+    .height(56)
     .justifyContent(FlexAlign.Center)
     .alignItems(HorizontalAlign.Center)
     .accessibilityDescription(label)
     .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
+    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+    .animation({ duration: 200, curve: Curve.FastOutSlowIn })
     .onClick(() => action())
   }
 
-  // 悬浮胶囊玻璃 Tab 栏（历史/直播/搜索/收藏/设置）
-  // 竖屏：底部横排；横屏/平板：屏幕左侧竖排
+  /**
+   * 悬浮胶囊底部导航（照 legado-harmony HdsTabs 悬浮胶囊规格）：
+   * 56vp 高、单项 64vp、THIN 沉浸光感、半透明底 + 1vp 细描边 + 柔和阴影。
+   * 内容铺满到屏幕底，胶囊浮在内容之上；显隐用 opacity + translate。
+   */
   @Builder
   BottomTabBar() {
     if (this.isLand) {
-      // 横屏：右侧竖排胶囊，垂直居中常驻
+      // 宽屏：右侧竖排胶囊，垂直居中
       Column() {
-        Column() {
-          this.TabItem('主页', $r('sys.symbol.house'), (): void => { this.goHomeTab() })
-          this.TabItem('直播', $r('sys.symbol.video'), (): void => { this.goLive() })
-          this.TabItem('历史', $r('sys.symbol.clock'), (): void => { this.goHistory() })
-          this.TabItem('收藏', $r('sys.symbol.star'), (): void => { this.goCollect() })
-          this.TabItem('设置', $r('sys.symbol.gearshape'), (): void => { this.goSettings() })
-        }
-        .justifyContent(FlexAlign.Center)
-        .alignItems(HorizontalAlign.Center)
-        .width(72)
-        .padding({ top: 10, bottom: 10 })
-        .backgroundColor(tintFor(GlassScene.FLOATING_PILL))
-        .backgroundBlurStyle(blurStyleFor(GlassScene.FLOATING_PILL), blurOptions(this.isDark))
-        .borderRadius(32)
-        .border({ width: 1, color: $r('app.color.glass_border_bright') })
+        this.TabItem('主页', $r('sys.symbol.house'), true, 56, (): void => { this.goHomeTab() })
+        this.TabItem('直播', $r('sys.symbol.video'), false, 56, (): void => { this.goLive() })
+        this.TabItem('历史', $r('sys.symbol.clock'), false, 56, (): void => { this.goHistory() })
+        this.TabItem('收藏', $r('sys.symbol.star'), false, 56, (): void => { this.goCollect() })
+        this.TabItem('设置', $r('sys.symbol.gearshape'), false, 56, (): void => { this.goSettings() })
       }
-      .width('100%')
-      .height('100%')
+      .width(56)
+      .height(280)
+      .borderRadius(28)
+      .clip(true)
       .justifyContent(FlexAlign.Center)
-      .alignItems(HorizontalAlign.End)
-      .padding({ right: 8 + this.rightInset })
-      .hitTestBehavior(HitTestMode.Transparent)
-    } else {
-      // 竖屏：底部横排胶囊
-      Row() {
-        Row() {
-          this.TabItem('主页', $r('sys.symbol.house'), (): void => { this.goHomeTab() })
-          this.TabItem('直播', $r('sys.symbol.video'), (): void => { this.goLive() })
-          this.TabItem('历史', $r('sys.symbol.clock'), (): void => { this.goHistory() })
-          this.TabItem('收藏', $r('sys.symbol.star'), (): void => { this.goCollect() })
-          this.TabItem('设置', $r('sys.symbol.gearshape'), (): void => { this.goSettings() })
-        }
-        .justifyContent(FlexAlign.Center)
-        .alignItems(VerticalAlign.Center)
-        .height(64)
-        .padding({ left: 10, right: 10 })
-        .backgroundColor(tintFor(GlassScene.FLOATING_PILL))
-        .backgroundBlurStyle(blurStyleFor(GlassScene.FLOATING_PILL), blurOptions(this.isDark))
-        .borderRadius(32)
-        .border({ width: 1, color: $r('app.color.glass_border_bright') })
-      }
-      .width('100%')
-      .justifyContent(FlexAlign.Center)
-      .padding({ bottom: Math.max(this.bottomInset - DS.cornerInset(this.bp) - 6, 0) })
+      .alignItems(HorizontalAlign.Center)
+      .backgroundColor(tintFor(GlassScene.BOTTOM_TAB_BAR))
+      .backgroundBlurStyle(blurStyleFor(GlassScene.BOTTOM_TAB_BAR), blurOptions(this.isDark))
+      .border({ width: 1, color: $r('app.color.glass_border_bright') })
+      .shadow({ radius: 24, color: $r('app.color.glass_border'), offsetX: 0, offsetY: 8 })
       .opacity(this.showTabBar ? 1 : 0)
-      .translate({ y: this.showTabBar ? 0 : 160 })
+      .translate({ x: this.showTabBar ? 0 : 120 })
+      .animation({ duration: Motion.DUR_BASE, curve: Motion.spring() })
+      .hitTestBehavior(this.showTabBar ? HitTestMode.Transparent : HitTestMode.None)
+    } else {
+      // 竖屏：底部横排悬浮胶囊
+      Row() {
+        this.TabItem('主页', $r('sys.symbol.house'), true, 64, (): void => { this.goHomeTab() })
+        this.TabItem('直播', $r('sys.symbol.video'), false, 64, (): void => { this.goLive() })
+        this.TabItem('历史', $r('sys.symbol.clock'), false, 64, (): void => { this.goHistory() })
+        this.TabItem('收藏', $r('sys.symbol.star'), false, 64, (): void => { this.goCollect() })
+        this.TabItem('设置', $r('sys.symbol.gearshape'), false, 64, (): void => { this.goSettings() })
+      }
+      .width(320)
+      .height(56)
+      .borderRadius(28)
+      .clip(true)
+      .justifyContent(FlexAlign.Center)
+      .alignItems(VerticalAlign.Center)
+      .backgroundColor(tintFor(GlassScene.BOTTOM_TAB_BAR))
+      .backgroundBlurStyle(blurStyleFor(GlassScene.BOTTOM_TAB_BAR), blurOptions(this.isDark))
+      .border({ width: 1, color: $r('app.color.glass_border_bright') })
+      .shadow({ radius: 24, color: $r('app.color.glass_border'), offsetX: 0, offsetY: 8 })
+      .margin({ bottom: 10 + Math.min(this.bottomInset, 8) })
+      .opacity(this.showTabBar ? 1 : 0)
+      .translate({ y: this.showTabBar ? 0 : 120 })
       .animation({ duration: Motion.DUR_BASE, curve: Motion.spring() })
       .hitTestBehavior(this.showTabBar ? HitTestMode.Transparent : HitTestMode.None)
     }
