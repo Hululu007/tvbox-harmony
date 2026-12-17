@@ -46,6 +46,7 @@ struct MpvPlayerPage {
   private headers: Map<string, string> = new Map<string, string>();
   private sourceKey: string = '';
   private flag: string = '';
+  private baseTitle: string = 'mpv 播放';
   private resumeSec: number = 0;
   private resumeApplied: boolean = false;
   private listenersBound: boolean = false;
@@ -88,7 +89,10 @@ struct MpvPlayerPage {
     if (params !== undefined) {
       const p: MpvPlayerParams = params;
       this.url = p.url;
-      this.title = p.title !== undefined ? p.title : 'mpv 播放';
+      const fullTitle: string = p.title !== undefined ? p.title : 'mpv 播放';
+      const titleParts: string[] = fullTitle.split(' · ');
+      this.baseTitle = titleParts.length > 1 ? titleParts[0] : fullTitle;
+      this.title = fullTitle;
       this.resumeSec = p.resumeMs !== undefined ? p.resumeMs / 1000 : 0;
       this.hasResume = this.resumeSec > 0;
       this.resumeApplied = false;
@@ -197,6 +201,7 @@ struct MpvPlayerPage {
       }
     }
     this.epIndex = index;
+    this.title = this.baseTitle + ' · ' + ep.name;
     this.url = playUrl;
     this.headers = headers;
     this.error = '';
@@ -365,46 +370,44 @@ struct MpvPlayerPage {
 
               Blank()
 
-              Column() {
-                Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.End }) {
-                  if (this.resumeSec > 0) {
-                    Button(this.hasResume ? '从头播放' : '恢复播放')
-                      .fontSize(13).fontColor('#FFFFFFFF').height(34)
-                      .padding({ left: 11, right: 11 }).backgroundColor('#33FFFFFF')
-                      .borderRadius(17).border({ width: 1, color: '#66FFFFFF' }).margin({ left: 7 })
-                      .onClick(() => this.toggleResume())
-                  }
-                  if (this.episodes.length > 0) {
-                    Button('选集')
-                      .fontSize(13).fontColor(this.showEpisodes ? '#FF8AB4F8' : '#FFFFFFFF').height(34)
-                      .padding({ left: 11, right: 11 }).backgroundColor('#33FFFFFF')
-                      .borderRadius(17).border({ width: 1, color: '#66FFFFFF' }).margin({ left: 7 })
-                      .onClick(() => { this.showEpisodes = !this.showEpisodes; })
-                    Button('上一集')
-                      .fontSize(13).fontColor('#FFFFFFFF').height(34)
-                      .padding({ left: 11, right: 11 }).backgroundColor('#33FFFFFF')
-                      .borderRadius(17).border({ width: 1, color: '#66FFFFFF' }).margin({ left: 7 })
-                      .onClick(() => this.openEpisode(this.epIndex - 1))
-                    Button('下一集')
-                      .fontSize(13).fontColor('#FFFFFFFF').height(34)
-                      .padding({ left: 11, right: 11 }).backgroundColor('#33FFFFFF')
-                      .borderRadius(17).border({ width: 1, color: '#66FFFFFF' }).margin({ left: 7 })
-                      .onClick(() => this.openEpisode(this.epIndex + 1))
-                  }
-                  Button(this.speed.toFixed(2) + 'x')
-                    .fontSize(13).fontColor('#FFFFFFFF').height(34)
-                    .padding({ left: 11, right: 11 }).backgroundColor('#33FFFFFF')
-                    .borderRadius(17).border({ width: 1, color: '#66FFFFFF' }).margin({ left: 7 })
-                    .onClick(() => this.cycleSpeed())
-                  Button(this.scaleNames[this.scaleMode])
-                    .fontSize(13).fontColor('#FFFFFFFF').height(34)
-                    .padding({ left: 11, right: 11 }).backgroundColor('#33FFFFFF')
-                    .borderRadius(17).border({ width: 1, color: '#66FFFFFF' }).margin({ left: 7 })
-                    .onClick(() => this.cycleScale())
+              Row({ space: 4 }) {
+                if (this.resumeSec > 0) {
+                  Button(this.hasResume ? '从头' : '恢复')
+                    .fontSize(11).fontColor('#FFFFFFFF').height(30)
+                    .padding({ left: 7, right: 7 }).backgroundColor('#33FFFFFF')
+                    .borderRadius(15).border({ width: 1, color: '#66FFFFFF' })
+                    .onClick(() => this.toggleResume())
                 }
-                .width('100%')
+                if (this.episodes.length > 0) {
+                  Button('选集')
+                    .fontSize(11).fontColor(this.showEpisodes ? '#FF8AB4F8' : '#FFFFFFFF').height(30)
+                    .padding({ left: 7, right: 7 }).backgroundColor('#33FFFFFF')
+                    .borderRadius(15).border({ width: 1, color: '#66FFFFFF' })
+                    .onClick(() => { this.showEpisodes = !this.showEpisodes; })
+                  Button('上集')
+                    .fontSize(11).fontColor('#FFFFFFFF').height(30)
+                    .padding({ left: 7, right: 7 }).backgroundColor('#33FFFFFF')
+                    .borderRadius(15).border({ width: 1, color: '#66FFFFFF' })
+                    .onClick(() => this.openEpisode(this.epIndex - 1))
+                  Button('下集')
+                    .fontSize(11).fontColor('#FFFFFFFF').height(30)
+                    .padding({ left: 7, right: 7 }).backgroundColor('#33FFFFFF')
+                    .borderRadius(15).border({ width: 1, color: '#66FFFFFF' })
+                    .onClick(() => this.openEpisode(this.epIndex + 1))
+                }
+                Button(this.speed.toString() + 'x')
+                  .fontSize(11).fontColor('#FFFFFFFF').height(30)
+                  .padding({ left: 7, right: 7 }).backgroundColor('#33FFFFFF')
+                  .borderRadius(15).border({ width: 1, color: '#66FFFFFF' })
+                  .onClick(() => this.cycleSpeed())
+                Button(this.scaleNames[this.scaleMode])
+                  .fontSize(11).fontColor('#FFFFFFFF').height(30)
+                  .padding({ left: 7, right: 7 }).backgroundColor('#33FFFFFF')
+                  .borderRadius(15).border({ width: 1, color: '#66FFFFFF' })
+                  .onClick(() => this.cycleScale())
               }
               .layoutWeight(1)
+              .justifyContent(FlexAlign.End)
             }
             .width('100%')
             .alignItems(VerticalAlign.Center)
