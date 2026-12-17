@@ -44,6 +44,11 @@ interface PlayerParams {
   epUrl: string;
 }
 
+interface MpvEpisodeParam {
+  name: string;
+  url: string;
+}
+
 interface SizeResult {
   w: number | string;
   h: number | string;
@@ -894,6 +899,12 @@ struct PlayerPage {
           return;
         }
       }
+      const engine: string = await PreferencesUtil.get('player_engine', '系统内核');
+      if (engine === 'mpv 内核') {
+        this.loading = false;
+        this.openMpvPage(true);
+        return;
+      }
       if (!this.avPlayer) {
         let waitCount: number = 0;
         while (!this.avPlayer && waitCount < 60) {
@@ -1118,6 +1129,7 @@ struct PlayerPage {
     this.savedResumeMs = 0;
     this.savedResumeEpIndex = -1;
     this.restartFromZero = false;
+    this.mpvFallbackTried = false;
     this.currentTime = 0;
     this.epIndex = index;
     this.epName = series[index].name;
@@ -1612,9 +1624,11 @@ struct PlayerPage {
     return record;
   }
 
-  private openMpvPage(): void {
-    if (this.playUrl.length === 0 || this.mpvFallbackTried) { return; }
+  private openMpvPage(force: boolean = false): void {
+    if (this.playUrl.length === 0 || (this.mpvFallbackTried && !force)) { return; }
     this.mpvFallbackTried = true;
+    const series = this.getCurrentSeries();
+    const episodes: MpvEpisodeParam[] = series.map((s: VodSeries): MpvEpisodeParam => ({ name: s.name, url: s.url }));
     try {
       const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
       ctx.startAbility({
@@ -1624,7 +1638,9 @@ struct PlayerPage {
           url: this.playUrl,
           title: this.name + (this.epName.length > 0 ? ' · ' + this.epName : ''),
           headers: this.headersToRecord(),
-          resumeMs: this.savedResumeMs
+          resumeMs: this.savedResumeMs,
+          episodes: episodes,
+          epIndex: this.epIndex
         }
       }).catch((e: Error): void => {
         hilog.error(0x0001, 'Player', 'start mpv ability failed: %{public}s', e.message);

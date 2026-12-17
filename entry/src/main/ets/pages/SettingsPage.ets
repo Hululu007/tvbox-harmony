@@ -162,6 +162,7 @@ struct SettingsPage {
   @State materialLowPower: boolean = false;
   @State materialDiag: string = '';
   @State mpvFallback: boolean = false;
+  @State playerEngine: string = '系统内核';
     @State filterNonVideo: boolean = false;
   @State sourceFilterKeywords: string = '';
   @State showSourceFilterDialog: boolean = false;
@@ -255,6 +256,7 @@ struct SettingsPage {
     this.themeMode = ThemeManager.getSavedMode();
     this.orientMode = OrientationManager.getSavedMode();
     PreferencesUtil.getBool('player_mpv_fallback', false).then((v: boolean): void => { this.mpvFallback = v; }).catch((): void => {});
+    PreferencesUtil.get('player_engine', '系统内核').then((v: string): void => { this.playerEngine = v; }).catch((): void => {});
     const mc: MaterialGlobalConfig = MaterialPrefs.current();
     this.materialEnabled = mc.enabled;
     this.materialShift = mc.intensityShift;
@@ -2860,6 +2862,8 @@ struct SettingsPage {
               this.SettingSelectRow({ label: '显示设置', subtitle: '深色 / 浅色 / 跟随系统', value: ThemeManager.modeLabel(this.themeMode), options: ['跟随系统', '浅色', '深色'], onSelect: (index: number): void => { this.setThemeByIndex(index); } })
               this.RowDivider()
               this.SettingSelectRow({ label: '横竖屏设置', subtitle: '控制应用默认显示方向', value: OrientationManager.modeLabel(this.orientMode), options: ['跟随系统', '横屏', '竖屏'], onSelect: (index: number): void => { this.setOrientByIndex(index); } })
+              this.RowDivider()
+              this.SettingSelectRow({ label: '默认播放器', subtitle: '系统内核稳定；mpv 内核格式与轨道能力更强', value: this.playerEngine, options: ['系统内核', 'mpv 内核'], onSelect: (index: number): void => { const v: string = index === 0 ? '系统内核' : 'mpv 内核'; this.playerEngine = v; PreferencesUtil.put('player_engine', v).catch((): void => {}); } })
               this.RowDivider()
               this.SettingToggleRow({ label: 'mpv 兜底播放', subtitle: '系统内核播放失败时自动用 mpv 重试', isOn: this.mpvFallback, onChange: (v: boolean): void => { this.mpvFallback = v; PreferencesUtil.putBool('player_mpv_fallback', v).catch((): void => {}); } })
               this.RowDivider()

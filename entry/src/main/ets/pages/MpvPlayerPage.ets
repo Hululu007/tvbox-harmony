@@ -1,17 +1,24 @@
 /**
- * MpvPlayerPage - mpv-arkts 可选播放内核（兜底播放器）
- * 仅处理播放核心能力：播放/暂停、进度、倍速、外挂 Header、错误显示。
+ * MpvPlayerPage - mpv-arkts 可选播放内核（可与系统 AVPlayer 互切）
+ * 控件布局对齐 AVPlayer：播放/暂停、从头/恢复、选集、上一集/下一集、倍速、比例、进度。
  */
 import { router } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
-import { Media, MpvLogLevel, Player, PlayerConfig, PlayerSurface } from '@mpv-ohos/mpv-arkts';
+import { Media, Player, PlayerSurface } from '@mpv-ohos/mpv-arkts';
 import { MpvPlayerHolder } from '../utils/MpvPlayerHolder';
+
+interface MpvEpisode {
+  name: string;
+  url: string;
+}
 
 interface MpvPlayerParams {
   url: string;
   title?: string;
   headers?: Record<string, string>;
   resumeMs?: number;
+  episodes?: MpvEpisode[];
+  epIndex?: number;
 }
 
 @Entry
@@ -27,43 +34,56 @@ struct MpvPlayerPage {
   @Local inputUrl: string = '';
   @Local showControls: boolean = true;
   @Local buffering: boolean = false;
+  @Local episodes: MpvEpisode[] = [];
+  @Local epIndex: number = 0;
+  @Local showEpisodes: boolean = false;
+  @Local hasResume: boolean = false;
+  @Local scaleMode: number = 0;
   private player: Player = MpvPlayerHolder.ensure();
-  private pendingResumeSec: number = 0;
+  private headers: Map<string, string> = new Map<string, string>();
+  private resumeSec: number = 0;
   private resumeApplied: boolean = false;
+  private listenersBound: boolean = false;
   private readonly speedOptions: number[] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0];
+  private readonly scaleNames: string[] = ['适配', '拉伸', '原始'];
 
   aboutToAppear(): void {
-    this.player.stream.playing.listen((value: boolean): void => { this.playing = value; });
-    this.player.stream.position.listen((value: number): void => { this.playbackPosition = value; });
-    this.player.stream.duration.listen((value: number): void => { this.duration = value; });
-    this.player.stream.buffering.listen((value: boolean): void => { this.buffering = value; });
-    this.player.stream.speed.listen((value: number): void => { this.speed = value; });
-    this.player.stream.error.listen((value: string): void => { this.error = value; });
-    this.player.stream.duration.listen((value: number): void => {
-      if (!this.resumeApplied && this.pendingResumeSec > 0 && value > 0) {
-        this.resumeApplied = true;
-        this.player.seek(this.pendingResumeSec);
-      }
-    });
+    if (!this.listenersBound) {
+      this.listenersBound = true;
+      this.player.stream.playing.listen((value: boolean): void => { this.playing = value; });
+      this.player.stream.position.listen((value: number): void => { this.playbackPosition = value; });
+      this.player.stream.duration.listen((value: number): void => { this.duration = value; });
+      this.player.stream.buffering.listen((value: boolean): void => { this.buffering = value; });
+      this.player.stream.speed.listen((value: number): void => { this.speed = value; });
+      this.player.stream.error.listen((value: string): void => { this.error = value; });
+      this.player.stream.duration.listen((value: number): void => {
+        if (!this.resumeApplied && this.hasResume && this.resumeSec > 0 && value > 0) {
+          this.resumeApplied = true;
+          this.player.seek(this.resumeSec);
+        }
+      });
+    }
 
     let params = router.getParams() as MpvPlayerParams | undefined;
     if (params === undefined) {
       params = AppStorage.get<MpvPlayerParams>('mpvPlayerParams');
     }
     if (params !== undefined) {
-      this.url = params.url;
-      this.title = params.title !== undefined ? params.title : 'mpv 播放';
-      this.pendingResumeSec = params.resumeMs !== undefined ? params.resumeMs / 1000 : 0;
       const p: MpvPlayerParams = params;
-      const headers: Map<string, string> = new Map<string, string>();
+      this.url = p.url;
+      this.title = p.title !== undefined ? p.title : 'mpv 播放';
+      this.resumeSec = p.resumeMs !== undefined ? p.resumeMs / 1000 : 0;
+      this.hasResume = this.resumeSec > 0;
+      this.resumeApplied = false;
+      this.episodes = p.episodes !== undefined ? p.episodes : [];
+      this.epIndex = p.epIndex !== undefined ? p.epIndex : 0;
+      this.headers = new Map<string, string>();
       if (p.headers !== undefined) {
         const record: Record<string, string> = p.headers;
-        Object.keys(record).forEach((key: string): void => {
-          headers.set(key, record[key]);
-        });
+        Object.keys(record).forEach((key: string): void => { this.headers.set(key, record[key]); });
       }
       if (this.url.length > 0) {
-        this.player.open(new Media(this.url, { httpHeaders: headers }));
+        this.player.open(new Media(this.url, { httpHeaders: this.headers }));
       }
     }
   }
@@ -81,6 +101,10 @@ struct MpvPlayerPage {
   }
 
   onBackPress(): boolean {
+    if (this.showEpisodes) {
+      this.showEpisodes = false;
+      return true;
+    }
     this.closePage();
     return true;
   }
@@ -102,18 +126,72 @@ struct MpvPlayerPage {
     }
   }
 
+  private toggleResume(): void {
+    if (this.resumeSec <= 0) { return; }
+    if (this.hasResume) {
+      this.player.seek(0);
+      this.hasResume = false;
+    } else {
+      this.player.seek(this.resumeSec);
+      this.hasResume = true;
+    }
+  }
+
   private openInputUrl(): void {
     const target: string = this.inputUrl.trim();
     if (target.length === 0) { return; }
     this.url = target;
     this.error = '';
-    this.player.open(new Media(this.url, { httpHeaders: new Map<string, string>() }));
+    this.hasResume = false;
+    this.player.open(new Media(this.url, { httpHeaders: this.headers }));
+  }
+
+  private openEpisode(index: number): void {
+    if (index < 0 || index >= this.episodes.length) { return; }
+    this.epIndex = index;
+    this.url = this.episodes[index].url;
+    this.error = '';
+    this.hasResume = false;
+    this.resumeSec = 0;
+    this.showEpisodes = false;
+    this.player.open(new Media(this.url, { httpHeaders: this.headers }));
   }
 
   private cycleSpeed(): void {
     const idx: number = this.speedOptions.findIndex((v: number): boolean => Math.abs(v - this.speed) < 0.01);
     const next: number = this.speedOptions[(idx + 1) % this.speedOptions.length];
+    this.speed = next;
     try { this.player.setSpeed(next); } catch (_e) {}
+  }
+
+  private cycleScale(): void {
+    this.scaleMode = (this.scaleMode + 1) % this.scaleNames.length;
+    try {
+      if (this.scaleMode === 0) {
+        this.player.native.setProperty('keepaspect-window', true);
+        this.player.native.setProperty('video-zoom', 0);
+      } else if (this.scaleMode === 1) {
+        this.player.native.setProperty('keepaspect-window', false);
+        this.player.native.setProperty('video-zoom', 0);
+      } else {
+        this.player.native.setProperty('keepaspect-window', true);
+        this.player.native.setProperty('video-zoom', 0.5);
+      }
+    } catch (_e) {}
+  }
+
+  @Builder
+  ControlChip(text: string, active: boolean, action: () => void) {
+    Button(text)
+      .fontSize(13)
+      .fontColor(active ? '#FF8AB4F8' : '#FFFFFFFF')
+      .height(34)
+      .padding({ left: 11, right: 11 })
+      .backgroundColor('#33FFFFFF')
+      .borderRadius(17)
+      .border({ width: 1, color: active ? '#FF8AB4F8' : '#66FFFFFF' })
+      .margin({ left: 7 })
+      .onClick(action)
   }
 
   build() {
@@ -191,16 +269,101 @@ struct MpvPlayerPage {
           Blank()
 
           Column() {
+            if (this.showEpisodes && this.episodes.length > 0) {
+              Scroll() {
+                Flex({ wrap: FlexWrap.Wrap }) {
+                  ForEach(this.episodes, (ep: MpvEpisode, index: number): void => {
+                    Text(ep.name)
+                      .fontSize(13)
+                      .fontColor(index === this.epIndex ? '#FF8AB4F8' : '#FFFFFFFF')
+                      .padding({ left: 10, right: 10, top: 7, bottom: 7 })
+                      .margin({ right: 6, bottom: 6 })
+                      .borderRadius(14)
+                      .backgroundColor('#33FFFFFF')
+                      .border({ width: 1, color: index === this.epIndex ? '#FF8AB4F8' : '#66FFFFFF' })
+                      .onClick(() => this.openEpisode(index))
+                  }, (ep: MpvEpisode, index: number): string => ep.name + index)
+                }
+              }
+              .height(128)
+              .width('100%')
+              .margin({ bottom: 6 })
+            }
+
             if (this.buffering) {
               Text('缓冲中…')
                 .fontSize(12)
                 .fontColor('#FFB4B4B4')
                 .margin({ bottom: 6 })
             }
+
+            Row() {
+              Row() {
+                SymbolGlyph(this.playing ? $r('sys.symbol.pause_fill') : $r('sys.symbol.play_fill'))
+                  .fontSize(24)
+                  .fontColor(['#FFFFFFFF'])
+                  .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+              }
+              .width(44)
+              .height(44)
+              .borderRadius(22)
+              .backgroundColor('#66FFFFFF')
+              .justifyContent(FlexAlign.Center)
+              .onClick(() => this.togglePlay())
+
+              Blank()
+
+              Column() {
+                Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.End }) {
+                  if (this.resumeSec > 0) {
+                    Button(this.hasResume ? '从头播放' : '恢复播放')
+                      .fontSize(13).fontColor('#FFFFFFFF').height(34)
+                      .padding({ left: 11, right: 11 }).backgroundColor('#33FFFFFF')
+                      .borderRadius(17).border({ width: 1, color: '#66FFFFFF' }).margin({ left: 7 })
+                      .onClick(() => this.toggleResume())
+                  }
+                  if (this.episodes.length > 0) {
+                    Button('选集')
+                      .fontSize(13).fontColor(this.showEpisodes ? '#FF8AB4F8' : '#FFFFFFFF').height(34)
+                      .padding({ left: 11, right: 11 }).backgroundColor('#33FFFFFF')
+                      .borderRadius(17).border({ width: 1, color: '#66FFFFFF' }).margin({ left: 7 })
+                      .onClick(() => { this.showEpisodes = !this.showEpisodes; })
+                    Button('上一集')
+                      .fontSize(13).fontColor('#FFFFFFFF').height(34)
+                      .padding({ left: 11, right: 11 }).backgroundColor('#33FFFFFF')
+                      .borderRadius(17).border({ width: 1, color: '#66FFFFFF' }).margin({ left: 7 })
+                      .onClick(() => this.openEpisode(this.epIndex - 1))
+                    Button('下一集')
+                      .fontSize(13).fontColor('#FFFFFFFF').height(34)
+                      .padding({ left: 11, right: 11 }).backgroundColor('#33FFFFFF')
+                      .borderRadius(17).border({ width: 1, color: '#66FFFFFF' }).margin({ left: 7 })
+                      .onClick(() => this.openEpisode(this.epIndex + 1))
+                  }
+                  Button(this.speed.toFixed(2) + 'x')
+                    .fontSize(13).fontColor('#FFFFFFFF').height(34)
+                    .padding({ left: 11, right: 11 }).backgroundColor('#33FFFFFF')
+                    .borderRadius(17).border({ width: 1, color: '#66FFFFFF' }).margin({ left: 7 })
+                    .onClick(() => this.cycleSpeed())
+                  Button(this.scaleNames[this.scaleMode])
+                    .fontSize(13).fontColor('#FFFFFFFF').height(34)
+                    .padding({ left: 11, right: 11 }).backgroundColor('#33FFFFFF')
+                    .borderRadius(17).border({ width: 1, color: '#66FFFFFF' }).margin({ left: 7 })
+                    .onClick(() => this.cycleScale())
+                }
+                .width('100%')
+              }
+              .layoutWeight(1)
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Center)
+            .margin({ bottom: 6 })
+
             Row() {
               Text(this.formatTime(this.playbackPosition))
                 .fontSize(12)
                 .fontColor('#FFFFFFFF')
+                .width(52)
+                .textAlign(TextAlign.End)
               Slider({
                 value: this.playbackPosition,
                 min: 0,
@@ -210,41 +373,17 @@ struct MpvPlayerPage {
               })
                 .layoutWeight(1)
                 .margin({ left: 10, right: 10 })
-                .onChange((value: number): void => {
-                  this.player.seek(value);
-                })
+                .onChange((value: number): void => { this.player.seek(value); })
               Text(this.formatTime(this.duration))
                 .fontSize(12)
-                .fontColor('#FFFFFFFF')
-            }
-            .width('100%')
-            .padding({ left: 16, right: 16 })
-
-            Row() {
-              Text(this.playing ? '❚❚' : '▶')
-                .fontSize(20)
-                .fontColor('#FFFFFFFF')
-                .width(56)
-                .height(44)
-                .textAlign(TextAlign.Center)
-                .onClick(() => this.togglePlay())
-              Text(this.speed.toFixed(2) + 'x')
-                .fontSize(14)
-                .fontColor('#FFFFFFFF')
-                .width(56)
-                .height(44)
-                .textAlign(TextAlign.Center)
-                .onClick(() => this.cycleSpeed())
-              Text('系统内核返回后继续播放')
-                .fontSize(12)
                 .fontColor('#FFB4B4B4')
-                .layoutWeight(1)
-                .textAlign(TextAlign.End)
+                .width(52)
+                .textAlign(TextAlign.Start)
             }
             .width('100%')
-            .padding({ left: 16, right: 16, top: 4, bottom: 18 })
           }
           .width('100%')
+          .padding({ left: 16, right: 16, top: 16, bottom: 18 })
           .backgroundColor('#99000000')
         }
         .width('100%')
