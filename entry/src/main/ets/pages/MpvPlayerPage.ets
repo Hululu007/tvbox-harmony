@@ -2,7 +2,7 @@
  * MpvPlayerPage - mpv-arkts 可选播放内核（可与系统 AVPlayer 互切）
  * 控件布局对齐 AVPlayer：播放/暂停、从头/恢复、选集、上一集/下一集、倍速、比例、进度。
  */
-import { router } from '@kit.ArkUI';
+import { router, promptAction } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
 import { Media, Player, PlayerSurface } from '@mpv-ohos/mpv-arkts';
 import { MpvPlayerHolder } from '../utils/MpvPlayerHolder';
@@ -319,8 +319,13 @@ struct MpvPlayerPage {
       introSec: this.videoSkipIntroSec,
       outroSec: this.videoSkipOutroSec
     };
-    await saveSkipCfg(this.sourceKey, this.vodId, this.url, cfg);
-    this.applyVideoSkipConfig(cfg);
+    const ok: boolean = await saveSkipCfg(this.sourceKey, this.vodId, this.url, cfg);
+    if (ok) {
+      this.applyVideoSkipConfig(cfg);
+      promptAction.showToast({ message: '片头片尾设置已保存（本剧所有集）', duration: 1600 });
+    } else {
+      promptAction.showToast({ message: '片头片尾设置保存失败', duration: 2000 });
+    }
   }
 
   toggleVideoSkip(): void {
@@ -778,7 +783,7 @@ struct MpvPlayerPage {
       if (this.showSkipSettings) {
         Stack({ alignContent: Alignment.Center }) {
           Column() {
-            Text('片头片尾（当前影片）')
+            Text('片头片尾（当前影片/剧集）')
               .fontSize(18)
               .fontColor($r('app.color.media_text'))
               .fontWeight(FontWeight.Medium)
@@ -818,7 +823,7 @@ struct MpvPlayerPage {
                   .onClick(() => this.setVideoOutroSec(sec))
               }, (sec: number): string => 'mpv-outro' + sec)
             }
-            Text('仅对当前影片生效，设置已落盘')
+            Text('本剧所有集共用此设置，已落盘')
               .fontSize(12)
               .fontColor($r('app.color.media_text_secondary'))
               .margin({ top: 14 })

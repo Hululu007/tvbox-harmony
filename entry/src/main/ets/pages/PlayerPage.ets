@@ -823,8 +823,13 @@ struct PlayerPage {
       introSec: this.videoSkipIntroSec,
       outroSec: this.videoSkipOutroSec
     };
-    await saveSkipCfg(this.sourceKey, this.vodId, this.playUrl, cfg);
-    this.applyVideoSkipConfig(cfg);
+    const ok: boolean = await saveSkipCfg(this.sourceKey, this.vodId, this.playUrl, cfg);
+    if (ok) {
+      this.applyVideoSkipConfig(cfg);
+      promptAction.showToast({ message: '片头片尾设置已保存（本剧所有集）', duration: 1600 });
+    } else {
+      promptAction.showToast({ message: '片头片尾设置保存失败', duration: 2000 });
+    }
   }
 
   private resetSkipFlags(): void {
@@ -2578,7 +2583,7 @@ struct PlayerPage {
       if (this.showSkipSettings) {
         Stack({ alignContent: Alignment.Center }) {
           Column() {
-            Text('片头片尾（当前影片）')
+            Text('片头片尾（当前影片/剧集）')
               .fontSize(18)
               .fontColor($r('app.color.media_text'))
               .fontWeight(FontWeight.Medium)
@@ -2618,7 +2623,7 @@ struct PlayerPage {
                   .onClick(() => this.setVideoOutroSec(sec))
               }, (sec: number): string => 'outro' + sec)
             }
-            Text('仅对当前影片生效，设置已落盘')
+            Text('本剧所有集共用此设置，已落盘')
               .fontSize(12)
               .fontColor($r('app.color.media_text_secondary'))
               .margin({ top: 14 })
