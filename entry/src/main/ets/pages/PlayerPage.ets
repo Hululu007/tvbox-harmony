@@ -34,6 +34,7 @@ import { PlaybackManager } from '../utils/PlaybackManager';
 import { SeriesDataSource } from '../components/SeriesDataSource';
 import { appendCrashLog } from '../utils/CrashLog';
 import { PreferencesUtil } from '../utils/PreferencesUtil';
+import { FloatPlayerService, FloatPlayParams } from '../utils/FloatPlayerService';
 import { registerPanProxy, getLocalProxyServer } from '../util/LocalProxyServer';
 
 interface PlayerParams {
@@ -85,6 +86,8 @@ struct PlayerPage {
   private castHelper: CastSessionHelper = new CastSessionHelper();
   private preparing: boolean = false;
   private playStarted: boolean = false;
+  /** 小窗进入只触发一次，避免 UI 返回键与硬件返回键重复调用 */
+  private floatEnterTriggered: boolean = false;
   private prepRetryCount: number = 0;
   private xComponentController: XComponentController = new XComponentController();
   private surfaceId: string = '';
@@ -1691,13 +1694,38 @@ struct PlayerPage {
     } catch (_e) {}
   }
 
+  /**
+   * 返回/退出前的小窗接入：仅当开关打开且正在播放时进入应用内小窗。
+   * mpv 内核模式下本页只是跳转中转，实际播放在 MpvPlayerPage，故此处跳过。
+   */
+  private maybeEnterFloatPlay(): void {
+    if (this.floatEnterTriggered || this.mpvBridge) { return; }
+    const ctx: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    PreferencesUtil.getBool('float_play_enabled', false).then((enabled: boolean): void => {
+      if (!enabled || this.playUrl.length === 0 || !this.isPlaying) { return; }
+      this.floatEnterTriggered = true;
+      const params: FloatPlayParams = {
+        url: this.playUrl,
+        title: this.name + (this.epName.length > 0 ? ' · ' + this.epName : ''),
+        headers: this.headersToRecord(),
+        playerEngine: '系统内核',
+        sourceKey: this.sourceKey,
+        flag: this.flag,
+        vodId: this.vodId,
+        pic: this.vodInfo !== null ? this.vodInfo.pic : '',
+        resumeMs: this.currentTime
+      };
+      FloatPlayerService.enterFloatPlay(params, ctx).catch((): void => {});
+    }).catch((): void => {});
+  }
+
   goBack() {
     if (this.onBackPress()) { return; }
     this.saveHistory();
     router.back();
   }
 
-  // 返回键：优先收起选集/倍�?续播弹框，否则退出页�?
+  // 返回键：优先收起选集/倍速/续播弹框，否则退出页面（退出前尝试转入小窗）
   onBackPress(): boolean {
     if (this.showEpisodes || this.showSpeedMenu || this.showResumeDialog) {
       this.getUIContext()?.animateTo({ duration: 200, curve: Curve.EaseOut }, () => {
@@ -1708,6 +1736,7 @@ struct PlayerPage {
       this.showControlsAutoHide();
       return true;
     }
+    this.maybeEnterFloatPlay();
     return false;
   }
 

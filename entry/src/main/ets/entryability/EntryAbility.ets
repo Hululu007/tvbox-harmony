@@ -12,6 +12,7 @@ import { showLaunchNotices } from '../utils/LaunchNotice';
 import { MaterialPrefs } from '../utils/MaterialPrefs';
 import { MpvPlayerHolder } from '../utils/MpvPlayerHolder';
 import { PanConfig } from '../utils/PanConfig';
+import { BackupService } from '../utils/BackupService';
 import { fileIo } from '@kit.CoreFileKit';
 import qjs from 'libqjs_napi.so';
 
@@ -21,6 +22,7 @@ export default class EntryAbility extends UIAbility {
   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
     hilog.info(DOMAIN, 'EntryAbility', 'onCreate');
     setPreferencesContext(this.context);
+    BackupService.runScheduledIfDue().catch((_e: Object): void => {});
     AppStorage.setOrCreate('currentColorMode', this.context.config.colorMode);
     ThemeManager.refreshIsDark(this.context.config.colorMode ?? ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET);
     // mpv native 必须在 JVM native 加载前创建，否则 mpv_create() 返回 null
@@ -76,6 +78,7 @@ export default class EntryAbility extends UIAbility {
       this.suspendTimer = -1;
     }
     try { PlaybackManager.setCallbacks(null, null); } catch (_eCb) {}
+    BackupService.backupOnExitIfEnabled().catch((_e: Object): void => {});
     this.mainWindow = null;
   }
 
@@ -142,6 +145,7 @@ export default class EntryAbility extends UIAbility {
     PlaybackManager.resumeFromBackground();
     this.context.eventHub.emit('app-foreground');
     this.stopBackgroundRunning();
+    BackupService.runScheduledIfDue().catch((_e: Object): void => {});
   }
 
   onBackground(): void {

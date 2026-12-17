@@ -66,6 +66,16 @@ export class PreferencesUtil {
     }
   }
 
+  /** 取全部偏好项（备份服务用）；失败返回空对象 */
+  static async getAll(): Promise<Record<string, Object>> {
+    try {
+      const store = await getStore();
+      return await store.getAll() as Record<string, Object>;
+    } catch (_e) {
+      return {};
+    }
+  }
+
   static getSync(key: string, defaultValue: string): string {
     try {
       if (prefStore) {

@@ -9,6 +9,7 @@ import { MpvPlayerHolder } from '../utils/MpvPlayerHolder';
 import { OrientationManager } from '../utils/OrientationManager';
 import { Palette } from '../utils/ThemeManager';
 import { PreferencesUtil } from '../utils/PreferencesUtil';
+import { FloatPlayerService, FloatPlayParams } from '../utils/FloatPlayerService';
 import { SourceViewModel } from '../viewmodel/SourceViewModel';
 import { HistoryRepository } from '../data/Database';
 import { hilog } from '@kit.PerformanceAnalysisKit';
@@ -70,6 +71,8 @@ struct MpvPlayerPage {
   private resumeApplied: boolean = false;
   private listenersBound: boolean = false;
   private paramsCb: (() => void) | null = null;
+  /** 小窗进入只触发一次，避免 UI 返回键与硬件返回键重复调用 */
+  private floatEnterTriggered: boolean = false;
   private readonly speedOptions: number[] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0];
   private defaultSpeed: number = 1.0;
   private skipIntroOutro: boolean = false;
@@ -246,12 +249,42 @@ struct MpvPlayerPage {
     }
   }
 
+  /** 返回/退出前的小窗接入：仅当开关打开且正在播放时进入应用内小窗 */
+  private maybeEnterFloatPlay(): void {
+    if (this.floatEnterTriggered || this.url.length === 0 || this.error.length > 0) { return; }
+    const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+    PreferencesUtil.getBool('float_play_enabled', false).then((enabled: boolean): void => {
+      if (!enabled) { return; }
+      this.floatEnterTriggered = true;
+      const rec: Record<string, string> = {};
+      this.headers.forEach((v: string, k: string): void => { rec[k] = v; });
+      const params: FloatPlayParams = {
+        url: this.url,
+        title: this.title,
+        headers: rec,
+        playerEngine: 'mpv 内核',
+        sourceKey: this.sourceKey,
+        flag: this.flag,
+        vodId: this.vodId,
+        pic: this.pic,
+        resumeMs: Math.round(this.currentPositionSec * 1000)
+      };
+      FloatPlayerService.enterFloatPlay(params, ctx).catch((): void => {});
+    }).catch((): void => {});
+  }
+
+  /** 退出播放页：先尝试进入小窗，再关闭本页 */
+  private exitWithFloat(): void {
+    this.maybeEnterFloatPlay();
+    this.closePage();
+  }
+
   onBackPress(): boolean {
     if (this.showEpisodes) {
       this.showEpisodes = false;
       return true;
     }
-    this.closePage();
+    this.exitWithFloat();
     return true;
   }
 
@@ -460,7 +493,7 @@ struct MpvPlayerPage {
               .width(44)
               .height(44)
               .textAlign(TextAlign.Center)
-              .onClick(() => this.closePage())
+              .onClick(() => this.exitWithFloat())
             Text(this.title)
               .fontSize(16)
               .fontColor('#FFFFFFFF')

@@ -6,6 +6,7 @@
     "pages/DetailPage",
     "pages/PlayerPage",
     "pages/MpvPlayerPage",
+    "pages/FloatPlayerPage",
     "pages/SettingsPage",
     "pages/LivePlayPage",
     "pages/HistoryPage",

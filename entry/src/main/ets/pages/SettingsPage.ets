@@ -15,6 +15,7 @@ import { HomeResult } from '../model/Movie';
 import { ParseBean } from '../model/ParseBean';
 import { formatError } from '../utils/HttpUtil';
 import { PreferencesUtil } from '../utils/PreferencesUtil';
+import { BackupService, BackupStatus, BackupTarget } from '../utils/BackupService';
 import { SourceViewModel } from '../viewmodel/SourceViewModel';
 import { SortData, applyCustomOrder } from '../model/MovieSort';
 import { hilog } from '@kit.PerformanceAnalysisKit';
@@ -168,6 +169,11 @@ struct SettingsPage {
   @State skipIntroOutro: boolean = false;
   @State skipIntroSec: number = 0;
   @State skipOutroSec: number = 0;
+  @State floatPlayEnabled: boolean = false;
+  @State backupScheduleEnabled: boolean = false;
+  @State backupIntervalHours: number = 24;
+  @State backupExitEnabled: boolean = false;
+  @State backupTarget: string = 'local';
     @State filterNonVideo: boolean = false;
   @State sourceFilterKeywords: string = '';
   @State showSourceFilterDialog: boolean = false;
@@ -267,6 +273,13 @@ struct SettingsPage {
     PreferencesUtil.getBool('skip_intro_outro', false).then((v: boolean): void => { this.skipIntroOutro = v; }).catch((): void => {});
     PreferencesUtil.get('skip_intro_sec', '0').then((v: string): void => { this.skipIntroSec = Number(v) || 0; }).catch((): void => {});
     PreferencesUtil.get('skip_outro_sec', '0').then((v: string): void => { this.skipOutroSec = Number(v) || 0; }).catch((): void => {});
+    PreferencesUtil.getBool('float_play_enabled', false).then((v: boolean): void => { this.floatPlayEnabled = v; }).catch((): void => {});
+    BackupService.getBackupStatus().then((s: BackupStatus): void => {
+      this.backupScheduleEnabled = s.scheduleEnabled;
+      this.backupIntervalHours = s.intervalHours;
+      this.backupExitEnabled = s.exitEnabled;
+      this.backupTarget = s.target;
+    }).catch((): void => {});
     const mc: MaterialGlobalConfig = MaterialPrefs.current();
     this.materialEnabled = mc.enabled;
     this.materialShift = mc.intensityShift;
@@ -1202,6 +1215,59 @@ struct SettingsPage {
       this.materialEnabled, this.materialShift, this.materialDarkGlass, this.materialLowPower);
     await MaterialPrefs.save(ctx, cfg);
     this.materialDiag = ImmersiveMaterialConfig.diagnose(GlassScene.APP_TOP_BAR);
+  }
+
+  // ---------------------------------------------------------------- 备份还原
+  private backupTip(message: string): void {
+    try { promptAction.showToast({ message: message } as ToastOptions); } catch (_e) {}
+  }
+
+  private async doLocalBackup(): Promise<void> {
+    try {
+      const path: string = await BackupService.backupToLocal();
+      this.backupTip('本地备份完成：' + path);
+    } catch (e) {
+      this.backupTip('本地备份失败：' + formatError(e));
+    }
+  }
+
+  private async doLocalRestore(): Promise<void> {
+    try {
+      await BackupService.restoreFromLocal();
+      this.backupTip('本地还原完成，请重启应用');
+    } catch (e) {
+      this.backupTip('本地还原失败：' + formatError(e));
+    }
+  }
+
+  private async doWebDavBackup(): Promise<void> {
+    try {
+      await BackupService.backupToWebDav({});
+      this.backupTip('WebDAV 备份完成');
+    } catch (e) {
+      this.backupTip('WebDAV 备份失败：' + formatError(e));
+    }
+  }
+
+  private async doWebDavRestore(): Promise<void> {
+    try {
+      await BackupService.restoreFromWebDav({});
+      this.backupTip('WebDAV 还原完成，请重启应用');
+    } catch (e) {
+      this.backupTip('WebDAV 还原失败：' + formatError(e));
+    }
+  }
+
+  private setBackupIntervalByIndex(index: number): void {
+    const hoursList: number[] = [6, 12, 24, 48, 72];
+    this.backupIntervalHours = hoursList[index];
+    BackupService.setSchedule(this.backupScheduleEnabled, this.backupIntervalHours).catch((): void => {});
+  }
+
+  private setBackupTargetByIndex(index: number): void {
+    const targets: BackupTarget[] = ['local', 'webdav', 'both'];
+    this.backupTarget = targets[index];
+    BackupService.setBackupTarget(targets[index]).catch((): void => {});
   }
 
   // 分组卡片内的一行：主标题 + 副标题 + 右侧(胶囊下拉 / 箭头)
@@ -2887,11 +2953,32 @@ struct SettingsPage {
                 this.SettingSelectRow({ label: '片尾秒数', subtitle: '剩余时间少于该值时自动接近结尾', value: this.skipOutroSec + '秒', options: ['0秒', '10秒', '30秒', '60秒', '90秒', '120秒'], onSelect: (index: number): void => { this.skipOutroSec = [0, 10, 30, 60, 90, 120][index]; PreferencesUtil.put('skip_outro_sec', this.skipOutroSec.toString()).catch((): void => {}); } })
               }
               this.RowDivider()
+              this.SettingToggleRow({ label: '小窗播放', subtitle: '打开后退出播放页自动转为浮动小窗继续播放', isOn: this.floatPlayEnabled, onChange: (v: boolean): void => { this.floatPlayEnabled = v; PreferencesUtil.putBool('float_play_enabled', v).catch((): void => {}); } })
+              this.RowDivider()
               this.SettingToggleRow({ label: 'mpv 兜底播放', subtitle: '系统内核播放失败时自动用 mpv 重试', isOn: this.mpvFallback, onChange: (v: boolean): void => { this.mpvFallback = v; PreferencesUtil.putBool('player_mpv_fallback', v).catch((): void => {}); } })
               this.RowDivider()
               this.SettingToggleRow({ label: '网盘本地代理', subtitle: '本机 127.0.0.1 注入 Cookie/Referer/UA 并透传 Range，兼容不支持 header 的播放器', isOn: this.panLocalProxy, onChange: (v: boolean): void => { this.panLocalProxy = v; PreferencesUtil.putBool('pan_local_proxy', v).catch((): void => {}); } })
               this.RowDivider()
               this.SettingRow({ label: 'mpv 播放器', subtitle: '手动输入地址或使用 mpv 内核播放', value: '打开', isPill: false, action: (): void => { const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext; ctx.startAbility({ bundleName: 'com.wyf.tvbox', abilityName: 'MpvPlayerAbility', parameters: { url: '', title: 'mpv 播放器' } }).catch((): void => {}); } })
+              this.GroupTitle('数据备份与还原')
+              this.RowDivider()
+              this.SettingToggleRow({ label: '定时备份', subtitle: '按间隔自动备份线路/历史/收藏/设置', isOn: this.backupScheduleEnabled, onChange: (v: boolean): void => { this.backupScheduleEnabled = v; BackupService.setSchedule(v, this.backupIntervalHours).catch((): void => {}); } })
+              if (this.backupScheduleEnabled) {
+                this.RowDivider()
+                this.SettingSelectRow({ label: '备份间隔', subtitle: '距上次备份达到该时长后自动执行', value: this.backupIntervalHours + '小时', options: ['6小时', '12小时', '24小时', '48小时', '72小时'], onSelect: (index: number): void => { this.setBackupIntervalByIndex(index); } })
+                this.RowDivider()
+                this.SettingSelectRow({ label: '自动备份目标', subtitle: 'WebDAV 需先在网盘配置中填好地址账号密码', value: this.backupTarget === 'local' ? '本地' : this.backupTarget === 'webdav' ? 'WebDAV' : '本地+WebDAV', options: ['本地', 'WebDAV', '本地+WebDAV'], onSelect: (index: number): void => { this.setBackupTargetByIndex(index); } })
+              }
+              this.RowDivider()
+              this.SettingToggleRow({ label: '退出应用时备份', subtitle: '退出前自动备份一次，短时间不重复', isOn: this.backupExitEnabled, onChange: (v: boolean): void => { this.backupExitEnabled = v; BackupService.setBackupOnExit(v).catch((): void => {}); } })
+              this.RowDivider()
+              this.SettingRow({ label: '本地备份', subtitle: '备份线路、历史、收藏、设置、Cookie/网盘配置', value: '备份', isPill: false, action: (): void => { this.doLocalBackup().catch((): void => {}); } })
+              this.RowDivider()
+              this.SettingRow({ label: '本地还原', subtitle: '从最近一次本地备份恢复，会覆盖现有数据', value: '还原', isPill: false, action: (): void => { this.doLocalRestore().catch((): void => {}); } })
+              this.RowDivider()
+              this.SettingRow({ label: 'WebDAV 备份', subtitle: '使用已配置的 WebDAV 账号上传备份', value: '备份', isPill: false, action: (): void => { this.doWebDavBackup().catch((): void => {}); } })
+              this.RowDivider()
+              this.SettingRow({ label: 'WebDAV 还原', subtitle: '从 WebDAV 下载备份并恢复，会覆盖现有数据', value: '还原', isPill: false, action: (): void => { this.doWebDavRestore().catch((): void => {}); } })
             }
             .backgroundColor(Palette.surface(this.isDark))
             .borderRadius(16)

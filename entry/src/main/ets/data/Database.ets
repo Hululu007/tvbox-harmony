@@ -164,6 +164,20 @@ export class HistoryRepository {
     return list;
   }
 
+  /** 备份用：取全部历史记录（不受默认分页上限影响） */
+  static async getAllForBackup(): Promise<HistoryRecord[]> {
+    // 一百万条远超实际使用量，避免改动现有 getAll 的默认 50 条语义
+    return await HistoryRepository.getAll(1000000);
+  }
+
+  /** 还原用：用备份记录整表替换历史 */
+  static async replaceAll(records: HistoryRecord[]): Promise<void> {
+    await HistoryRepository.clearAll();
+    for (const record of records) {
+      await HistoryRepository.save(record);
+    }
+  }
+
   static async get(vodId: string, sourceKey: string): Promise<HistoryRecord | null> {
     const store = await getStore();
     const predicates = new relationalStore.RdbPredicates('history');
@@ -269,6 +283,19 @@ export class CollectRepository {
     }
     resultSet.close();
     return list;
+  }
+
+  /** 备份用：取全部收藏记录（getAll 本身已无上限） */
+  static async getAllForBackup(): Promise<CollectRecord[]> {
+    return await CollectRepository.getAll();
+  }
+
+  /** 还原用：用备份记录整表替换收藏 */
+  static async replaceAll(records: CollectRecord[]): Promise<void> {
+    await CollectRepository.clearAll();
+    for (const record of records) {
+      await CollectRepository.add(record);
+    }
   }
 
   static async has(vodId: string, sourceKey: string): Promise<boolean> {
