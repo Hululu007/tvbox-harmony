@@ -24,6 +24,7 @@ import { statistics } from '@kit.NetworkKit';
 import { bundleManager } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { PanResolver } from '../api/pan/PanResolver';
+import { PanPlayItem } from '../api/pan/PanTypes';
 import { detectPan, PanHit } from '../util/PanDetector';
 import { PanConfig, PanCredential, PanKind, PanCredentialSource } from '../utils/PanConfig';
 import { AVCastPicker } from '@kit.AVSessionKit';
@@ -86,6 +87,9 @@ struct PlayerPage {
   private xComponentController: XComponentController = new XComponentController();
   private surfaceId: string = '';
   @State playHeaders: Map<string, string> = new Map();
+  @State panItems: PanPlayItem[] = [];
+  private panItemIndex: number = -1;
+  private basePlayHeaders: Map<string, string> = new Map();
   @State showResumeDialog: boolean = false;
   @State resumePosition: number = 0;
   // 已看过的集合�?flag|epIndex' 集合，用于详情页/播放器区分已看集�?
@@ -823,7 +827,21 @@ struct PlayerPage {
     }
   }
 
-  async loadPlayUrl() {
+  private applyPanItem(index: number): void {
+    if (index < 0 || index >= this.panItems.length) { return; }
+    const item: PanPlayItem = this.panItems[index];
+    this.panItemIndex = index;
+    this.playUrl = item.url;
+    const merged: Map<string, string> = new Map<string, string>();
+    this.basePlayHeaders.forEach((v: string, k: string): void => { merged.set(k, v); });
+    item.headers.forEach((v: string, k: string): void => { merged.set(k, v); });
+    this.playHeaders = merged;
+    if (item.position !== undefined && item.position > 0) {
+      this.savedResumeMs = item.position;
+    }
+  }
+
+  async loadPlayUrl(selectedPanIndex: number = -1) {
     this.loading = true;
     this.hasError = false;
     this.errorRetryCount = 0;
@@ -834,9 +852,12 @@ struct PlayerPage {
       if (playInfo && playInfo.url.length > 0) {
         this.playUrl = playInfo.url;
         this.playHeaders = playInfo.header;
+        this.basePlayHeaders = new Map<string, string>();
+        playInfo.header.forEach((v: string, k: string): void => { this.basePlayHeaders.set(k, v); });
       } else {
         this.playUrl = this.epUrl;
         this.playHeaders = new Map();
+        this.basePlayHeaders = new Map();
       }
       this.updateCastMetadata();
       // 磁力链/电驴链：AVPlayer 不支持，本地也没有 BT 下载内核，代理层无法转成 HTTP 流。
@@ -895,19 +916,41 @@ struct PlayerPage {
       if (PanResolver.isPanUrl(this.playUrl)) {
         try {
           const panRes = await PanResolver.resolve(this.playUrl);
-          if (panRes.items.length > 0) {
-            this.playUrl = panRes.items[0].url;
-            const merged: Map<string, string> = new Map();
-            this.playHeaders.forEach((v: string, k: string) => merged.set(k, v));
-            panRes.items[0].headers.forEach((v: string, k: string) => merged.set(k, v));
-            this.playHeaders = merged;
-            hilog.info(0x0001, 'YSC', 'PanResolver ok, url=%{public}s headers=%{public}d', this.playUrl, this.playHeaders.size);
-          } else {
+          if (panRes.items.length === 0) {
             this.hasError = true;
             this.errorMsg = panRes.error;
             this.loading = false;
             return;
           }
+          this.panItems = panRes.items;
+          if (panRes.items.length > 1 && selectedPanIndex < 0) {
+            const buttons: promptAction.Button[] = [];
+            for (let i: number = 0; i < panRes.items.length; i++) {
+              const it: PanPlayItem = panRes.items[i];
+              buttons.push({ text: it.label, color: $r('app.color.font_on_brand') });
+            }
+            buttons.push({ text: '取消', color: $r('app.color.font_secondary') });
+            promptAction.showDialog({
+              title: '选择网盘线路',
+              message: '检测到 ' + String(panRes.items.length) + ' 条可用线路',
+              buttons: buttons
+            }).then((r): void => {
+              if (r.index < 0 || r.index >= panRes.items.length) {
+                this.loading = false;
+                this.hasError = true;
+                this.errorMsg = '已取消播放';
+                return;
+              }
+              this.loadPlayUrl(r.index).catch((e: Error): void => {
+                this.hasError = true;
+                this.errorMsg = e.message;
+                this.loading = false;
+              });
+            }).catch((): void => {});
+            return;
+          }
+          this.applyPanItem(selectedPanIndex >= 0 ? selectedPanIndex : 0);
+          hilog.info(0x0001, 'YSC', 'PanResolver ok, url=%{public}s headers=%{public}d', this.playUrl, this.playHeaders.size);
         } catch (pe) {
           this.hasError = true;
           this.errorMsg = '网盘解析失败：' + formatError(pe);
@@ -1677,6 +1720,27 @@ struct PlayerPage {
     if (enabled) { this.openMpvPage(); }
   }
 
+  private switchPanLine(reason: string): boolean {
+    if (this.panItems.length <= 1 || this.panItemIndex < 0 || this.panItemIndex >= this.panItems.length - 1) {
+      return false;
+    }
+    const next: number = this.panItemIndex + 1;
+    this.panItemIndex = next - 1;
+    this.isRetrying = false;
+    this.errorRetryCount = 0;
+    this.hasActuallyPlayed = false;
+    this.hasError = false;
+    try { if (this.avPlayer) { this.avPlayer.stop(); } } catch (_e) {}
+    try { if (this.avPlayer) { this.avPlayer.reset(); } } catch (_e) {}
+    promptAction.showToast({ message: reason + '，切换网盘线路 ' + String(next + 1), duration: 2500 });
+    this.loadPlayUrl(next).catch((e: Error): void => {
+      this.hasError = true;
+      this.errorMsg = e.message;
+      this.loading = false;
+    });
+    return true;
+  }
+
   handlePlaybackError(errMsg?: string): void {
     const nowTs: number = Date.now();
     if (this.hasError) { this.loading = false; return; }
@@ -1690,6 +1754,7 @@ struct PlayerPage {
     if (terminal) {
       console.error('[Player] terminal error, no retry: ' + emStr);
       appendCrashLog('play', this.sourceKey + ' ' + this.flag + ' ' + emStr);
+      if (this.switchPanLine(emStr)) { return; }
       this.hasError = true;
       this.errorMsg = '该格式不支持（请切换线路或清晰度）';
       this.errorRetryCount = 0;
@@ -1711,6 +1776,7 @@ struct PlayerPage {
         }
       }, 800);
     } else {
+      if (this.switchPanLine('当前网盘线路失败')) { return; }
       if (this.autoSwitchSource('当前线路播放失败')) {
         return;
       }
