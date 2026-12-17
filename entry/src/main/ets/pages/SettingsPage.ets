@@ -164,6 +164,7 @@ struct SettingsPage {
   @State mpvFallback: boolean = false;
   @State panLocalProxy: boolean = false;
   @State playerEngine: string = '系统内核';
+  @State defaultSpeed: number = 1.0;
     @State filterNonVideo: boolean = false;
   @State sourceFilterKeywords: string = '';
   @State showSourceFilterDialog: boolean = false;
@@ -259,6 +260,7 @@ struct SettingsPage {
     PreferencesUtil.getBool('player_mpv_fallback', false).then((v: boolean): void => { this.mpvFallback = v; }).catch((): void => {});
     PreferencesUtil.getBool('pan_local_proxy', false).then((v: boolean): void => { this.panLocalProxy = v; }).catch((): void => {});
     PreferencesUtil.get('player_engine', '系统内核').then((v: string): void => { this.playerEngine = v; }).catch((): void => {});
+    PreferencesUtil.get('default_play_speed', '1').then((v: string): void => { this.defaultSpeed = Number(v) || 1; }).catch((): void => {});
     const mc: MaterialGlobalConfig = MaterialPrefs.current();
     this.materialEnabled = mc.enabled;
     this.materialShift = mc.intensityShift;
@@ -2868,6 +2870,8 @@ struct SettingsPage {
               this.SettingSelectRow({ label: '横竖屏设置', subtitle: '控制应用默认显示方向', value: OrientationManager.modeLabel(this.orientMode), options: ['跟随系统', '横屏', '竖屏'], onSelect: (index: number): void => { this.setOrientByIndex(index); } })
               this.RowDivider()
               this.SettingSelectRow({ label: '默认播放器', subtitle: '系统内核稳定；mpv 内核格式与轨道能力更强', value: this.playerEngine, options: ['系统内核', 'mpv 内核'], onSelect: (index: number): void => { const v: string = index === 0 ? '系统内核' : 'mpv 内核'; this.playerEngine = v; PreferencesUtil.put('player_engine', v).catch((): void => {}); } })
+              this.RowDivider()
+              this.SettingSelectRow({ label: '默认播放速度', subtitle: '两个播放器打开视频时自动应用', value: 'x' + this.defaultSpeed.toFixed(1), options: ['x0.5', 'x0.75', 'x1.0', 'x1.25', 'x1.5', 'x2.0', 'x3.0'], onSelect: (index: number): void => { const speeds: number[] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0]; this.defaultSpeed = speeds[index]; PreferencesUtil.put('default_play_speed', this.defaultSpeed.toString()).catch((): void => {}); } })
               this.RowDivider()
               this.SettingToggleRow({ label: 'mpv 兜底播放', subtitle: '系统内核播放失败时自动用 mpv 重试', isOn: this.mpvFallback, onChange: (v: boolean): void => { this.mpvFallback = v; PreferencesUtil.putBool('player_mpv_fallback', v).catch((): void => {}); } })
               this.RowDivider()

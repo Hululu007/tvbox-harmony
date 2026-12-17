@@ -8,6 +8,7 @@ import { Media, Player, PlayerSurface } from '@mpv-ohos/mpv-arkts';
 import { MpvPlayerHolder } from '../utils/MpvPlayerHolder';
 import { OrientationManager } from '../utils/OrientationManager';
 import { Palette } from '../utils/ThemeManager';
+import { PreferencesUtil } from '../utils/PreferencesUtil';
 import { SourceViewModel } from '../viewmodel/SourceViewModel';
 import { HistoryRepository } from '../data/Database';
 import { hilog } from '@kit.PerformanceAnalysisKit';
@@ -70,6 +71,7 @@ struct MpvPlayerPage {
   private listenersBound: boolean = false;
   private paramsCb: (() => void) | null = null;
   private readonly speedOptions: number[] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0];
+  private defaultSpeed: number = 1.0;
   private readonly scaleNames: string[] = ['默认', '拉伸', '平铺'];
 
   aboutToAppear(): void {
@@ -77,6 +79,9 @@ struct MpvPlayerPage {
     this.isLand = mode === 'landscape';
     this.orientationMode = mode;
     this.applyOrientation(mode).catch((): void => {});
+    PreferencesUtil.get('default_play_speed', '1').then((v: string): void => {
+      this.defaultSpeed = Number(v) || 1;
+    }).catch((): void => {});
     if (!this.listenersBound) {
       this.listenersBound = true;
       this.player.stream.playing.listen((value: boolean): void => { this.playing = value; });
@@ -148,7 +153,8 @@ struct MpvPlayerPage {
       this.playbackPosition = 0;
       this.duration = 0;
       this.showEpisodes = false;
-      this.speed = 1.0;
+      this.speed = this.defaultSpeed;
+      try { this.player.setSpeed(this.defaultSpeed); } catch (_e) {}
       this.playing = true;
       let playUrl: string = this.url;
       let playHeaders: Map<string, string> = this.headers;

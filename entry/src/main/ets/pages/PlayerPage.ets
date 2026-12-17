@@ -226,6 +226,11 @@ struct PlayerPage {
     try { display.on('change', this.displayListener); display.on('foldStatusChange', this.foldListener); } catch (_e) {}
     this.initSystemVolume();
     this.initAVPlayer();
+    PreferencesUtil.get('default_play_speed', '1').then((v: string): void => {
+      const speed: number = Number(v) || 1;
+      this.playbackSpeed = speed;
+      this.setPlayerSpeed(speed);
+    }).catch((): void => {});
     this.castHelper.ensure(this.getUIContext().getHostContext() as common.UIAbilityContext).then((): void => { this.updateCastMetadata(); });
     this.loadPlayUrl();
     this.loadDetail();
