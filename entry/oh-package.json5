@@ -7,7 +7,8 @@
   "author": "",
   "license": "Apache-2.0",
   "dependencies": {
-    "libqjs_napi.so": "file:./src/main/cpp/types/libqjs_napi"
+    "libqjs_napi.so": "file:./src/main/cpp/types/libqjs_napi",
+    "@mpv-ohos/mpv-arkts": "1.0.0"
   },
   "devDependencies": {}
 }

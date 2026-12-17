@@ -72,14 +72,24 @@
 | URI.js | MIT | © Rodney Rehm |
 | gbk.js、jinja.js、live2cms.js、模板.js、sortName.js、similarity.js、utils.js 等 | 与 drpy2 同源 | © hjdhnx 等 drpy2 作者 |
 
-## 6. 参考 / 兼容对象（未复制其源码）
+## 6. mpv 播放内核（可选依赖）
+
+| 组件 | 许可 | 版权 / 来源 |
+|---|---|---|
+| `@mpv-ohos/mpv-arkts` | MIT | © 2026 ErBW_s · https://github.com/mpv-ohos/mpv-arkts |
+| `libmpv.so` / FFmpeg n8.0（随 HAR 分发） | LGPL-3.0-or-later | © mpv / FFmpeg 贡献者 · https://mpv.io / https://ffmpeg.org |
+
+> mpv-arkts 的 ArkTS 包装层为 MIT；其分发的 `libmpv.so` 内含 FFmpeg n8.0 组件，实测组件许可字符串为 LGPL version 3 or later。
+> 分发时应保留本说明，并允许替换/重链接 `libmpv.so`。
+
+## 7. 参考 / 兼容对象（未复制其源码）
 
 - TVBox 协议（spider 四方法：`homeContent` / `categoryContent` / `detailContent` / `playerContent`）
   与 catvod 接口约定，用于兼容第三方 jar 源；协议参考公开 TVBox 项目。
 - jsoup 的对外接口语义（MIT，© Jonathan Hedley）：本项目以其同类接口用 Rust 重写实现
   （`scripts/dexvm-poc/src/jsoup_shims.rs`、`scripts/dexvm-poc/vendor/dexvm/src/vm/native/jsoup`）。
 
-## 7. 许可全文位置
+## 8. 许可全文位置
 
 - Apache-2.0：仓库根 `LICENSE`
 - dexvm：`scripts/dexvm-poc/vendor/dexvm/LICENSE`

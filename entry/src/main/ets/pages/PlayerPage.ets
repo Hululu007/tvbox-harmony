@@ -32,6 +32,7 @@ import { CastSessionHelper } from '../utils/CastSessionHelper';
 import { PlaybackManager } from '../utils/PlaybackManager';
 import { SeriesDataSource } from '../components/SeriesDataSource';
 import { appendCrashLog } from '../utils/CrashLog';
+import { PreferencesUtil } from '../utils/PreferencesUtil';
 
 interface PlayerParams {
   vodId: string;
@@ -146,6 +147,7 @@ struct PlayerPage {
   private lastRxBytes: number = -1;
   private appUid: number = -1;
   private errorRetryCount: number = 0;
+  private mpvFallbackTried: boolean = false;
   private maxRetryCount: number = 3;
   private playbackStartTime: number = 0;
   private hasActuallyPlayed: boolean = false;
@@ -1604,6 +1606,33 @@ struct PlayerPage {
     }
   }
 
+  private headersToRecord(): Record<string, string> {
+    const record: Record<string, string> = {};
+    this.playHeaders.forEach((v: string, k: string): void => { record[k] = v; });
+    return record;
+  }
+
+  private openMpvPage(): void {
+    if (this.playUrl.length === 0 || this.mpvFallbackTried) { return; }
+    this.mpvFallbackTried = true;
+    router.pushUrl({
+      url: 'pages/MpvPlayerPage',
+      params: {
+        url: this.playUrl,
+        title: this.name + (this.epName.length > 0 ? ' · ' + this.epName : ''),
+        headers: this.headersToRecord(),
+        resumeMs: this.savedResumeMs
+      }
+    }).catch((e: Error): void => {
+      hilog.error(0x0001, 'Player', 'open mpv page failed: %{public}s', e.message);
+    });
+  }
+
+  private async tryMpvFallback(): Promise<void> {
+    const enabled: boolean = await PreferencesUtil.getBool('player_mpv_fallback', false);
+    if (enabled) { this.openMpvPage(); }
+  }
+
   handlePlaybackError(errMsg?: string): void {
     const nowTs: number = Date.now();
     if (this.hasError) { this.loading = false; return; }
@@ -1621,6 +1650,7 @@ struct PlayerPage {
       this.errorMsg = '该格式不支持（请切换线路或清晰度）';
       this.errorRetryCount = 0;
       this.isRetrying = false;
+      this.tryMpvFallback().catch((): void => {});
       return;
     }
     this.errorRetryCount++;
@@ -1644,6 +1674,7 @@ struct PlayerPage {
       this.errorMsg = '播放失败，已重试' + this.maxRetryCount + '次';
       this.errorRetryCount = 0;
       this.isRetrying = false;
+      this.tryMpvFallback().catch((): void => {});
     }
   }
 
@@ -1759,6 +1790,14 @@ struct PlayerPage {
               disabled: { opacity: 0.4 }
             })
             .onClick(() => this.loadPlayUrl())
+          Text('用 mpv 播放')
+            .fontSize(14)
+            .fontColor($r('app.color.media_text'))
+            .backgroundColor(Palette.accent())
+            .borderRadius(8)
+            .padding({ left: 20, right: 20, top: 8, bottom: 8 })
+            .margin({ top: 10 })
+            .onClick(() => this.openMpvPage())
         }
       }
 

@@ -22,7 +22,13 @@
         "compatibleSdkVersion": "26.0.0",
         "targetSdkVersion": "26.0.0",
         "compileSdkVersion": "26.0.0",
-        "runtimeOS": "HarmonyOS"
+        "runtimeOS": "HarmonyOS",
+        "buildOption": {
+          "strictMode": {
+            "caseSensitiveCheck": true,
+            "useNormalizedOHMUrl": true
+          }
+        }
       }
     ],
     "buildModeSet": [
