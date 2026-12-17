@@ -12,6 +12,7 @@
     "pages/FavoritePage",
     "pages/PanConfigPage",
     "pages/PanLoginPage",
+    "pages/PanBrowsePage",
     "pages/BiliLoginPage"
   ]
 }

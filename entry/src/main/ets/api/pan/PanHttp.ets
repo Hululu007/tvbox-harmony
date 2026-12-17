@@ -73,10 +73,13 @@ export async function panRequest(url: string, opts: PanHttpOptions): Promise<Pan
     opts.headers.forEach((v: string, k: string) => { headerObj[k] = v; });
   }
   const method: string = (opts.method ?? 'GET').toUpperCase();
-  const reqMethod: http.RequestMethod = method === 'POST' ? http.RequestMethod.POST
-    : (method === 'HEAD' ? http.RequestMethod.HEAD
-      : (method === 'PUT' ? http.RequestMethod.PUT
-        : (method === 'DELETE' ? http.RequestMethod.DELETE : http.RequestMethod.GET)));
+  let reqMethod: http.RequestMethod = http.RequestMethod.GET;
+  if (method === 'POST') reqMethod = http.RequestMethod.POST;
+  else if (method === 'HEAD') reqMethod = http.RequestMethod.HEAD;
+  else if (method === 'PUT') reqMethod = http.RequestMethod.PUT;
+  else if (method === 'DELETE') reqMethod = http.RequestMethod.DELETE;
+  else if (method === 'OPTIONS') reqMethod = http.RequestMethod.OPTIONS;
+  else if (method === 'PROPFIND') reqMethod = 'PROPFIND' as http.RequestMethod;
 
   const options: http.HttpRequestOptions = {
     method: reqMethod,

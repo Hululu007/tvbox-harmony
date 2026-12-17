@@ -16,6 +16,7 @@ import { AliClient } from './AliClient';
 import { QuarkClient } from './QuarkClient';
 import { S115Client } from './S115Client';
 import { BaiduClient } from './BaiduClient';
+import { AListClient } from './AListClient';
 
 let clientsCache: PanClient[] | null = null;
 
@@ -27,6 +28,7 @@ function getClients(): PanClient[] {
   list.push(new QuarkClient('uc'));
   list.push(new S115Client());
   list.push(new BaiduClient());
+  list.push(new AListClient());
   clientsCache = list;
   return list;
 }
