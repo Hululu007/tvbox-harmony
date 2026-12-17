@@ -1,5 +1,6 @@
 import { AbilityConstant, UIAbility, Want } from '@kit.AbilityKit';
 import { window } from '@kit.ArkUI';
+import { setPreferencesContext } from '../utils/PreferencesUtil';
 
 /**
  * mpv 独立进程 Ability：避免与 EntryAbility 中的 JVM/QuickJS native 库混用，
@@ -7,6 +8,7 @@ import { window } from '@kit.ArkUI';
  */
 export default class MpvPlayerAbility extends UIAbility {
   onCreate(want: Want, _launchParam: AbilityConstant.LaunchParam): void {
+    setPreferencesContext(this.context);
     AppStorage.setOrCreate('mpvPlayerParams', want.parameters ?? {});
   }
 

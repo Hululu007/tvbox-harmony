@@ -34,6 +34,7 @@ import { PlaybackManager } from '../utils/PlaybackManager';
 import { SeriesDataSource } from '../components/SeriesDataSource';
 import { appendCrashLog } from '../utils/CrashLog';
 import { PreferencesUtil } from '../utils/PreferencesUtil';
+import { VideoSkipConfig, loadVideoSkipConfig as loadSkipCfg, saveVideoSkipConfig as saveSkipCfg } from '../utils/VideoSkipConfig';
 import { FloatPlayerService, FloatPlayParams } from '../utils/FloatPlayerService';
 import { registerPanProxy, getLocalProxyServer } from '../util/LocalProxyServer';
 
@@ -110,6 +111,10 @@ struct PlayerPage {
   private restartRevertTimerId: number = -1;
   @State playbackSpeed: number = 1.0;
   @State showSpeedMenu: boolean = false;
+  @State showSkipSettings: boolean = false;
+  @State videoSkipEnabled: boolean = false;
+  @State videoSkipIntroSec: number = 0;
+  @State videoSkipOutroSec: number = 0;
   @State isPlaying: boolean = true;
   @State currentTime: number = 0;
   @State duration: number = 0;
@@ -239,9 +244,6 @@ struct PlayerPage {
       this.playbackSpeed = speed;
       this.setPlayerSpeed(speed);
     }).catch((): void => {});
-    PreferencesUtil.getBool('skip_intro_outro', false).then((v: boolean): void => { this.skipIntroOutro = v; }).catch((): void => {});
-    PreferencesUtil.get('skip_intro_sec', '0').then((v: string): void => { this.skipIntroMs = (Number(v) || 0) * 1000; }).catch((): void => {});
-    PreferencesUtil.get('skip_outro_sec', '0').then((v: string): void => { this.skipOutroMs = (Number(v) || 0) * 1000; }).catch((): void => {});
     this.castHelper.ensure(this.getUIContext().getHostContext() as common.UIAbilityContext).then((): void => { this.updateCastMetadata(); });
     this.loadPlayUrl();
     this.loadDetail();
@@ -292,6 +294,7 @@ struct PlayerPage {
       this.showEpisodes = false;
       this.showSpeedMenu = false;
       this.showResumeDialog = false;
+      this.showSkipSettings = false;
       if (this.hideTimerId !== -1) {
         clearTimeout(this.hideTimerId);
         this.hideTimerId = -1;
@@ -799,6 +802,31 @@ struct PlayerPage {
     } catch (_eOn) {}
   }
 
+  private async loadVideoSkipConfig(): Promise<void> {
+    const cfg: VideoSkipConfig = await loadSkipCfg(this.sourceKey, this.vodId, this.playUrl);
+    this.applyVideoSkipConfig(cfg);
+  }
+
+  private applyVideoSkipConfig(cfg: VideoSkipConfig): void {
+    this.videoSkipEnabled = cfg.enabled;
+    this.videoSkipIntroSec = cfg.introSec;
+    this.videoSkipOutroSec = cfg.outroSec;
+    this.skipIntroOutro = cfg.enabled;
+    this.skipIntroMs = cfg.introSec * 1000;
+    this.skipOutroMs = cfg.outroSec * 1000;
+    this.resetSkipFlags();
+  }
+
+  private async saveVideoSkipConfig(): Promise<void> {
+    const cfg: VideoSkipConfig = {
+      enabled: this.videoSkipEnabled,
+      introSec: this.videoSkipIntroSec,
+      outroSec: this.videoSkipOutroSec
+    };
+    await saveSkipCfg(this.sourceKey, this.vodId, this.playUrl, cfg);
+    this.applyVideoSkipConfig(cfg);
+  }
+
   private resetSkipFlags(): void {
     this.skipIntroDone = false;
     this.skipOutroDone = false;
@@ -940,6 +968,7 @@ struct PlayerPage {
         this.playHeaders = new Map();
         this.basePlayHeaders = new Map();
       }
+      this.loadVideoSkipConfig().catch((): void => {});
       this.updateCastMetadata();
       // 磁力链/电驴链：AVPlayer 不支持，本地也没有 BT 下载内核，代理层无法转成 HTTP 流。
       // 明确告知用户并提供复制，避免进入播放器后只报笼统的 CONTAINER_ERR。
@@ -1339,6 +1368,30 @@ struct PlayerPage {
     this.showControlsAutoHide();
   }
 
+  toggleSkipSettings(): void {
+    this.getUIContext()?.animateTo({ duration: 200, curve: Curve.EaseOut }, () => {
+      const willOpen = !this.showSkipSettings;
+      this.closeOtherPopups('skip');
+      this.showSkipSettings = willOpen;
+    });
+    this.showControlsAutoHide();
+  }
+
+  toggleVideoSkip(): void {
+    this.videoSkipEnabled = !this.videoSkipEnabled;
+    this.saveVideoSkipConfig().catch((): void => {});
+  }
+
+  setVideoIntroSec(sec: number): void {
+    this.videoSkipIntroSec = sec;
+    this.saveVideoSkipConfig().catch((): void => {});
+  }
+
+  setVideoOutroSec(sec: number): void {
+    this.videoSkipOutroSec = sec;
+    this.saveVideoSkipConfig().catch((): void => {});
+  }
+
   onSpeedSelect(speed: number) {
     this.playbackSpeed = speed;
     this.setPlayerSpeed(speed);
@@ -1359,6 +1412,7 @@ struct PlayerPage {
     if (keep !== 'episodes' && this.showEpisodes) { this.showEpisodes = false; closedAny = true; }
     if (keep !== 'speed' && this.showSpeedMenu) { this.showSpeedMenu = false; closedAny = true; }
     if (keep !== 'resume' && this.showResumeDialog) { this.showResumeDialog = false; closedAny = true; }
+    if (keep !== 'skip' && this.showSkipSettings) { this.showSkipSettings = false; closedAny = true; }
     return closedAny;
   }
 
@@ -1466,7 +1520,7 @@ struct PlayerPage {
     }
     this.hideTimerId = setTimeout((): void => {
       // 选集/速率弹框打开时，延后隐藏
-      if (this.showEpisodes || this.showSpeedMenu || this.castPickerOpen) {
+      if (this.showEpisodes || this.showSpeedMenu || this.showResumeDialog || this.showSkipSettings || this.castPickerOpen) {
         this.startHideTimer();
         return;
       }
@@ -1496,10 +1550,11 @@ struct PlayerPage {
   }
 
   private handleSingleTap(): void {
-    if (this.showEpisodes || this.showSpeedMenu) {
+    if (this.showEpisodes || this.showSpeedMenu || this.showSkipSettings) {
       this.getUIContext()?.animateTo({ duration: 200, curve: Curve.EaseOut }, () => {
         this.showEpisodes = false;
         this.showSpeedMenu = false;
+        this.showSkipSettings = false;
       });
       this.showControlsAutoHide();
       return;
@@ -1727,11 +1782,12 @@ struct PlayerPage {
 
   // 返回键：优先收起选集/倍速/续播弹框，否则退出页面（退出前尝试转入小窗）
   onBackPress(): boolean {
-    if (this.showEpisodes || this.showSpeedMenu || this.showResumeDialog) {
+    if (this.showEpisodes || this.showSpeedMenu || this.showResumeDialog || this.showSkipSettings) {
       this.getUIContext()?.animateTo({ duration: 200, curve: Curve.EaseOut }, () => {
         this.showEpisodes = false;
         this.showSpeedMenu = false;
         this.showResumeDialog = false;
+        this.showSkipSettings = false;
       });
       this.showControlsAutoHide();
       return true;
@@ -1822,7 +1878,11 @@ struct PlayerPage {
           episodes: episodes,
           epIndex: this.epIndex,
           sourceKey: this.sourceKey,
-          flag: this.flag
+          flag: this.flag,
+          vodId: this.vodId,
+          name: this.name,
+          pic: this.vodInfo !== null ? this.vodInfo.pic : '',
+          speed: this.playbackSpeed
         }
       }).catch((e: Error): void => {
         hilog.error(0x0001, 'Player', 'start mpv ability failed: %{public}s', e.message);
@@ -2236,6 +2296,21 @@ struct PlayerPage {
                       disabled: { opacity: 0.4 }
                     })
                     .onClick(() => this.onScaleModeClick())
+
+                  Text('片头片尾')
+                    .fontSize(14)
+                    .fontColor(this.showSkipSettings || this.videoSkipEnabled ? Palette.accent() : $r('app.color.media_text'))
+                    .height(36)
+                    .padding({ left: 12, right: 12 })
+                    .borderRadius(18)
+                    .backgroundColor($r('app.color.media_overlay'))
+                    .border({ width: 1, color: this.showSkipSettings || this.videoSkipEnabled ? Palette.accent() : $r('app.color.media_text_tertiary') })
+                    .margin({ left: 8 })
+                    .stateStyles({
+                      pressed: { opacity: 0.6 },
+                      disabled: { opacity: 0.4 }
+                    })
+                    .onClick(() => this.toggleSkipSettings())
                 }
               }
               .scrollable(ScrollDirection.Horizontal)
@@ -2499,6 +2574,69 @@ struct PlayerPage {
         .alignItems(HorizontalAlign.End)
         .hitTestBehavior(HitTestMode.Transparent)
         .transition(TransitionEffect.OPACITY.combine(TransitionEffect.translate({ y: 16 })).animation({ duration: 220, curve: Curve.EaseOut }))
+      }
+      if (this.showSkipSettings) {
+        Stack({ alignContent: Alignment.Center }) {
+          Column() {
+            Text('片头片尾（当前影片）')
+              .fontSize(18)
+              .fontColor($r('app.color.media_text'))
+              .fontWeight(FontWeight.Medium)
+              .margin({ bottom: 12 })
+            Text(this.videoSkipEnabled ? '跳过：已开启（点击关闭）' : '跳过：已关闭（点击开启）')
+              .fontSize(14)
+              .fontColor(this.videoSkipEnabled ? Palette.accent() : $r('app.color.media_text_secondary'))
+              .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+              .borderRadius(16)
+              .backgroundColor($r('app.color.media_overlay'))
+              .onClick(() => this.toggleVideoSkip())
+
+            Text('片头秒数').fontSize(13).fontColor($r('app.color.media_text_secondary')).margin({ top: 12, bottom: 6 })
+            Row({ space: 6 }) {
+              ForEach([0, 10, 30, 60, 90, 120], (sec: number): void => {
+                Text(sec === 0 ? '关闭' : sec + '秒')
+                  .fontSize(12)
+                  .fontColor(sec === this.videoSkipIntroSec ? Palette.accent() : $r('app.color.media_text'))
+                  .padding({ left: 8, right: 8, top: 5, bottom: 5 })
+                  .borderRadius(12)
+                  .backgroundColor($r('app.color.media_overlay'))
+                  .border({ width: 1, color: sec === this.videoSkipIntroSec ? Palette.accent() : $r('app.color.media_text_tertiary') })
+                  .onClick(() => this.setVideoIntroSec(sec))
+              }, (sec: number): string => 'intro' + sec)
+            }
+
+            Text('片尾秒数').fontSize(13).fontColor($r('app.color.media_text_secondary')).margin({ top: 12, bottom: 6 })
+            Row({ space: 6 }) {
+              ForEach([0, 10, 30, 60, 90, 120], (sec: number): void => {
+                Text(sec === 0 ? '关闭' : sec + '秒')
+                  .fontSize(12)
+                  .fontColor(sec === this.videoSkipOutroSec ? Palette.accent() : $r('app.color.media_text'))
+                  .padding({ left: 8, right: 8, top: 5, bottom: 5 })
+                  .borderRadius(12)
+                  .backgroundColor($r('app.color.media_overlay'))
+                  .border({ width: 1, color: sec === this.videoSkipOutroSec ? Palette.accent() : $r('app.color.media_text_tertiary') })
+                  .onClick(() => this.setVideoOutroSec(sec))
+              }, (sec: number): string => 'outro' + sec)
+            }
+            Text('仅对当前影片生效，设置已落盘')
+              .fontSize(12)
+              .fontColor($r('app.color.media_text_secondary'))
+              .margin({ top: 14 })
+          }
+          .width('86%')
+          .constraintSize({ maxWidth: DS.dialogMaxWidth(this.bp) })
+          .padding(20)
+          .backgroundColor($r('app.color.media_panel'))
+          .backdropBlur(30)
+          .borderRadius(20)
+          .border({ width: 1, color: $r('app.color.media_border_light') })
+          .onClick(() => {})
+        }
+        .width('100%')
+        .height('100%')
+        .backgroundColor($r('app.color.media_overlay_strong'))
+        .hitTestBehavior(HitTestMode.Block)
+        .transition(TransitionEffect.OPACITY.combine(TransitionEffect.scale({ x: 0.94, y: 0.94 })).animation({ duration: 220, curve: Curve.EaseOut }))
       }
       if (this.showResumeDialog) {
         Stack({ alignContent: Alignment.Center }) {

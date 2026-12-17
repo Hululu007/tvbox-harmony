@@ -9,6 +9,7 @@ import { MpvPlayerHolder } from '../utils/MpvPlayerHolder';
 import { OrientationManager } from '../utils/OrientationManager';
 import { Palette } from '../utils/ThemeManager';
 import { PreferencesUtil } from '../utils/PreferencesUtil';
+import { VideoSkipConfig, loadVideoSkipConfig as loadSkipCfg, saveVideoSkipConfig as saveSkipCfg } from '../utils/VideoSkipConfig';
 import { FloatPlayerService, FloatPlayParams } from '../utils/FloatPlayerService';
 import { SourceViewModel } from '../viewmodel/SourceViewModel';
 import { HistoryRepository } from '../data/Database';
@@ -32,6 +33,8 @@ interface MpvPlayerParams {
   name?: string;
   pic?: string;
   resolved?: boolean;
+  /** 默认播放速度，由系统播放器拉起 mpv 时透传 */
+  speed?: number;
 }
 
 @Entry
@@ -53,6 +56,10 @@ struct MpvPlayerPage {
   @Local episodes: MpvEpisode[] = [];
   @Local epIndex: number = 0;
   @Local showEpisodes: boolean = false;
+  @Local showSkipSettings: boolean = false;
+  @Local videoSkipEnabled: boolean = false;
+  @Local videoSkipIntroSec: number = 0;
+  @Local videoSkipOutroSec: number = 0;
   @Local hasResume: boolean = false;
   @Local scaleMode: number = 0;
   private player: Player = MpvPlayerHolder.ensure();
@@ -90,9 +97,6 @@ struct MpvPlayerPage {
     PreferencesUtil.get('default_play_speed', '1').then((v: string): void => {
       this.defaultSpeed = Number(v) || 1;
     }).catch((): void => {});
-    PreferencesUtil.getBool('skip_intro_outro', false).then((v: boolean): void => { this.skipIntroOutro = v; }).catch((): void => {});
-    PreferencesUtil.get('skip_intro_sec', '0').then((v: string): void => { this.skipIntroSec = Number(v) || 0; }).catch((): void => {});
-    PreferencesUtil.get('skip_outro_sec', '0').then((v: string): void => { this.skipOutroSec = Number(v) || 0; }).catch((): void => {});
     if (!this.listenersBound) {
       this.listenersBound = true;
       this.player.stream.playing.listen((value: boolean): void => { this.playing = value; });
@@ -167,8 +171,9 @@ struct MpvPlayerPage {
       this.resetSkipFlags();
       this.duration = 0;
       this.showEpisodes = false;
-      this.speed = this.defaultSpeed;
-      try { this.player.setSpeed(this.defaultSpeed); } catch (_e) {}
+      const initialSpeed: number = p.speed !== undefined ? p.speed : this.defaultSpeed;
+      this.speed = initialSpeed;
+      try { this.player.setSpeed(initialSpeed); } catch (_e) {}
       this.playing = true;
       let playUrl: string = this.url;
       let playHeaders: Map<string, string> = this.headers;
@@ -186,6 +191,7 @@ struct MpvPlayerPage {
       }
       this.url = playUrl;
       this.headers = playHeaders;
+      this.loadVideoSkipConfig().catch((): void => {});
       if (this.url.length > 0) {
         this.openMedia(this.url, this.headers);
       }
@@ -280,12 +286,56 @@ struct MpvPlayerPage {
   }
 
   onBackPress(): boolean {
+    if (this.showSkipSettings) {
+      this.showSkipSettings = false;
+      return true;
+    }
     if (this.showEpisodes) {
       this.showEpisodes = false;
       return true;
     }
     this.exitWithFloat();
     return true;
+  }
+
+  private async loadVideoSkipConfig(): Promise<void> {
+    const cfg: VideoSkipConfig = await loadSkipCfg(this.sourceKey, this.vodId, this.url);
+    this.applyVideoSkipConfig(cfg);
+  }
+
+  private applyVideoSkipConfig(cfg: VideoSkipConfig): void {
+    this.videoSkipEnabled = cfg.enabled;
+    this.videoSkipIntroSec = cfg.introSec;
+    this.videoSkipOutroSec = cfg.outroSec;
+    this.skipIntroOutro = cfg.enabled;
+    this.skipIntroSec = cfg.introSec;
+    this.skipOutroSec = cfg.outroSec;
+    this.resetSkipFlags();
+  }
+
+  private async saveVideoSkipConfig(): Promise<void> {
+    const cfg: VideoSkipConfig = {
+      enabled: this.videoSkipEnabled,
+      introSec: this.videoSkipIntroSec,
+      outroSec: this.videoSkipOutroSec
+    };
+    await saveSkipCfg(this.sourceKey, this.vodId, this.url, cfg);
+    this.applyVideoSkipConfig(cfg);
+  }
+
+  toggleVideoSkip(): void {
+    this.videoSkipEnabled = !this.videoSkipEnabled;
+    this.saveVideoSkipConfig().catch((): void => {});
+  }
+
+  setVideoIntroSec(sec: number): void {
+    this.videoSkipIntroSec = sec;
+    this.saveVideoSkipConfig().catch((): void => {});
+  }
+
+  setVideoOutroSec(sec: number): void {
+    this.videoSkipOutroSec = sec;
+    this.saveVideoSkipConfig().catch((): void => {});
   }
 
   private resetSkipFlags(): void {
@@ -610,6 +660,18 @@ struct MpvPlayerPage {
                     .margin({ left: 8 })
                     .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
                     .onClick(() => this.cycleScale())
+
+                  Text('片头片尾')
+                    .fontSize(14)
+                    .fontColor(this.showSkipSettings || this.videoSkipEnabled ? Palette.accent() : $r('app.color.media_text'))
+                    .height(36)
+                    .padding({ left: 12, right: 12 })
+                    .borderRadius(18)
+                    .backgroundColor($r('app.color.media_overlay'))
+                    .border({ width: 1, color: this.showSkipSettings || this.videoSkipEnabled ? Palette.accent() : $r('app.color.media_text_tertiary') })
+                    .margin({ left: 8 })
+                    .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
+                    .onClick(() => { this.showSkipSettings = !this.showSkipSettings; })
                 }
               }
               .scrollable(ScrollDirection.Horizontal)
@@ -712,11 +774,76 @@ struct MpvPlayerPage {
       .alignContent(Alignment.End)
       .hitTestBehavior(HitTestMode.Transparent)
       .zIndex(30)
+
+      if (this.showSkipSettings) {
+        Stack({ alignContent: Alignment.Center }) {
+          Column() {
+            Text('片头片尾（当前影片）')
+              .fontSize(18)
+              .fontColor($r('app.color.media_text'))
+              .fontWeight(FontWeight.Medium)
+              .margin({ bottom: 12 })
+            Text(this.videoSkipEnabled ? '跳过：已开启（点击关闭）' : '跳过：已关闭（点击开启）')
+              .fontSize(14)
+              .fontColor(this.videoSkipEnabled ? Palette.accent() : $r('app.color.media_text_secondary'))
+              .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+              .borderRadius(16)
+              .backgroundColor($r('app.color.media_overlay'))
+              .onClick(() => this.toggleVideoSkip())
+
+            Text('片头秒数').fontSize(13).fontColor($r('app.color.media_text_secondary')).margin({ top: 12, bottom: 6 })
+            Row({ space: 6 }) {
+              ForEach([0, 10, 30, 60, 90, 120], (sec: number): void => {
+                Text(sec === 0 ? '关闭' : sec + '秒')
+                  .fontSize(12)
+                  .fontColor(sec === this.videoSkipIntroSec ? Palette.accent() : $r('app.color.media_text'))
+                  .padding({ left: 8, right: 8, top: 5, bottom: 5 })
+                  .borderRadius(12)
+                  .backgroundColor($r('app.color.media_overlay'))
+                  .border({ width: 1, color: sec === this.videoSkipIntroSec ? Palette.accent() : $r('app.color.media_text_tertiary') })
+                  .onClick(() => this.setVideoIntroSec(sec))
+              }, (sec: number): string => 'mpv-intro' + sec)
+            }
+
+            Text('片尾秒数').fontSize(13).fontColor($r('app.color.media_text_secondary')).margin({ top: 12, bottom: 6 })
+            Row({ space: 6 }) {
+              ForEach([0, 10, 30, 60, 90, 120], (sec: number): void => {
+                Text(sec === 0 ? '关闭' : sec + '秒')
+                  .fontSize(12)
+                  .fontColor(sec === this.videoSkipOutroSec ? Palette.accent() : $r('app.color.media_text'))
+                  .padding({ left: 8, right: 8, top: 5, bottom: 5 })
+                  .borderRadius(12)
+                  .backgroundColor($r('app.color.media_overlay'))
+                  .border({ width: 1, color: sec === this.videoSkipOutroSec ? Palette.accent() : $r('app.color.media_text_tertiary') })
+                  .onClick(() => this.setVideoOutroSec(sec))
+              }, (sec: number): string => 'mpv-outro' + sec)
+            }
+            Text('仅对当前影片生效，设置已落盘')
+              .fontSize(12)
+              .fontColor($r('app.color.media_text_secondary'))
+              .margin({ top: 14 })
+          }
+          .width('86%')
+          .constraintSize({ maxWidth: 520 })
+          .padding(20)
+          .backgroundColor($r('app.color.media_panel'))
+          .backdropBlur(30)
+          .borderRadius(20)
+          .border({ width: 1, color: $r('app.color.media_border_light') })
+          .onClick(() => {})
+        }
+        .width('100%')
+        .height('100%')
+        .backgroundColor($r('app.color.media_overlay_strong'))
+        .hitTestBehavior(HitTestMode.Block)
+        .zIndex(40)
+      }
     }
     .width('100%')
     .height('100%')
     .backgroundColor('#FF000000')
     .onClick(() => {
+      if (this.showSkipSettings) { this.showSkipSettings = false; return; }
       if (this.screenLocked) { return; }
       this.showControls = !this.showControls;
     })
