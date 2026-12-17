@@ -1106,7 +1106,9 @@ struct PlayerPage {
       duration: duration,
       position: position,
       watchedEps: this.serializeWatchedEps(),
-      epProgress: this.serializeEpProgress()
+      epProgress: this.serializeEpProgress(),
+      epUrl: this.epUrl,
+      playerEngine: '系统内核'
     });
   }
 
@@ -1654,6 +1656,7 @@ struct PlayerPage {
           url: this.playUrl,
           title: this.name + (this.epName.length > 0 ? ' · ' + this.epName : ''),
           headers: this.headersToRecord(),
+          resolved: true,
           resumeMs: this.savedResumeMs,
           episodes: episodes,
           epIndex: this.epIndex,

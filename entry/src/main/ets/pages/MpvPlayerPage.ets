@@ -7,6 +7,8 @@ import { common } from '@kit.AbilityKit';
 import { Media, Player, PlayerSurface } from '@mpv-ohos/mpv-arkts';
 import { MpvPlayerHolder } from '../utils/MpvPlayerHolder';
 import { SourceViewModel } from '../viewmodel/SourceViewModel';
+import { HistoryRepository } from '../data/Database';
+import { hilog } from '@kit.PerformanceAnalysisKit';
 
 interface MpvEpisode {
   name: string;
@@ -22,6 +24,10 @@ interface MpvPlayerParams {
   epIndex?: number;
   sourceKey?: string;
   flag?: string;
+  vodId?: string;
+  name?: string;
+  pic?: string;
+  resolved?: boolean;
 }
 
 @Entry
@@ -47,6 +53,13 @@ struct MpvPlayerPage {
   private sourceKey: string = '';
   private flag: string = '';
   private baseTitle: string = 'mpv 播放';
+  private vodId: string = '';
+  private videoName: string = '';
+  private pic: string = '';
+  private historyTimer: number = -1;
+  private lastHistorySave: number = 0;
+  private currentPositionSec: number = 0;
+  private currentDurationSec: number = 0;
   private resumeSec: number = 0;
   private resumeApplied: boolean = false;
   private listenersBound: boolean = false;
@@ -58,8 +71,18 @@ struct MpvPlayerPage {
     if (!this.listenersBound) {
       this.listenersBound = true;
       this.player.stream.playing.listen((value: boolean): void => { this.playing = value; });
-      this.player.stream.position.listen((value: number): void => { this.playbackPosition = value; });
-      this.player.stream.duration.listen((value: number): void => { this.duration = value; });
+      this.player.stream.position.listen((value: number): void => {
+        this.playbackPosition = value;
+        this.currentPositionSec = value;
+        if (this.currentDurationSec > 0 && Date.now() - this.lastHistorySave >= 3000) {
+          this.lastHistorySave = Date.now();
+          this.saveHistory();
+        }
+      });
+      this.player.stream.duration.listen((value: number): void => {
+        this.duration = value;
+        this.currentDurationSec = value;
+      });
       this.player.stream.buffering.listen((value: boolean): void => { this.buffering = value; });
       this.player.stream.speed.listen((value: number): void => { this.speed = value; });
       this.player.stream.error.listen((value: string): void => { this.error = value; });
@@ -71,21 +94,25 @@ struct MpvPlayerPage {
       });
     }
 
+    if (this.historyTimer === -1) {
+      this.historyTimer = setInterval((): void => { this.saveHistory(); }, 5000);
+    }
+
     let params = router.getParams() as MpvPlayerParams | undefined;
     if (params === undefined) {
       params = AppStorage.get<MpvPlayerParams>('mpvPlayerParams');
     }
-    this.applyParams(params);
+    this.applyParams(params).catch((e: Error): void => { this.error = e.message; });
 
     // Ability 复用时不会重新 aboutToAppear，监听新播放参数
     try {
       const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
-      this.paramsCb = (): void => { this.applyParams(AppStorage.get<MpvPlayerParams>('mpvPlayerParams')); };
+      this.paramsCb = (): void => { this.applyParams(AppStorage.get<MpvPlayerParams>('mpvPlayerParams')).catch((): void => {}); };
       ctx.eventHub.on('mpv-new-params', this.paramsCb);
     } catch (_e) {}
   }
 
-  private applyParams(params: MpvPlayerParams | undefined): void {
+  private async applyParams(params: MpvPlayerParams | undefined): Promise<void> {
     if (params !== undefined) {
       const p: MpvPlayerParams = params;
       this.url = p.url;
@@ -100,6 +127,9 @@ struct MpvPlayerPage {
       this.epIndex = p.epIndex !== undefined ? p.epIndex : 0;
       this.sourceKey = p.sourceKey !== undefined ? p.sourceKey : '';
       this.flag = p.flag !== undefined ? p.flag : '';
+      this.vodId = p.vodId !== undefined ? p.vodId : '';
+      this.videoName = p.name !== undefined ? p.name : this.baseTitle;
+      this.pic = p.pic !== undefined ? p.pic : '';
       this.headers = new Map<string, string>();
       if (p.headers !== undefined) {
         const record: Record<string, string> = p.headers;
@@ -111,14 +141,68 @@ struct MpvPlayerPage {
       this.showEpisodes = false;
       this.speed = 1.0;
       this.playing = true;
+      let playUrl: string = this.url;
+      let playHeaders: Map<string, string> = this.headers;
+      if (p.resolved !== true && this.sourceKey.length > 0 && this.flag.length > 0 && this.url.length > 0) {
+        try {
+          const info = await SourceViewModel.getPlayContentWithPrefetch(this.sourceKey, this.flag, this.url);
+          if (info !== null && info.url.length > 0) {
+            playUrl = info.url;
+            playHeaders = new Map<string, string>();
+            info.header.forEach((v: string, k: string): void => { playHeaders.set(k, v); });
+          }
+        } catch (e) {
+          this.error = '解析播放地址失败：' + (e as Error).message;
+        }
+      }
+      this.url = playUrl;
+      this.headers = playHeaders;
       if (this.url.length > 0) {
-        this.player.open(new Media(this.url, { httpHeaders: this.headers }));
+        this.openMedia(this.url, this.headers);
       }
     }
   }
 
+  private openMedia(url: string, headers: Map<string, string>): void {
+    try { this.player.stop(); } catch (_e) {}
+    this.error = '';
+    this.playbackPosition = 0;
+    this.duration = 0;
+    this.currentPositionSec = 0;
+    this.currentDurationSec = 0;
+    this.playing = true;
+    this.player.open(new Media(url, { httpHeaders: headers }));
+  }
+
+  private saveHistory(): void {
+    if (this.vodId.length === 0 || this.sourceKey.length === 0) { return; }
+    const ep: MpvEpisode | undefined = this.episodes[this.epIndex];
+    HistoryRepository.save({
+      vodId: this.vodId,
+      sourceKey: this.sourceKey,
+      name: this.videoName,
+      pic: this.pic,
+      epName: ep !== undefined ? ep.name : this.title,
+      epIndex: this.epIndex,
+      flag: this.flag,
+      updateTime: Date.now(),
+      duration: Math.round(this.currentDurationSec * 1000),
+      position: Math.round(this.currentPositionSec * 1000),
+      epUrl: ep !== undefined ? ep.url : this.url,
+      episodes: JSON.stringify(this.episodes),
+      playerEngine: 'mpv 内核'
+    }).catch((e: Error): void => {
+      hilog.error(0x0001, 'MPV_HISTORY', 'save failed: %{public}s', e.message);
+    });
+  }
+
   aboutToDisappear(): void {
     // 单例播放器不销毁，避免下次进入时 JVM 已加载导致 mpv_create() 失败
+    this.saveHistory();
+    if (this.historyTimer !== -1) {
+      clearInterval(this.historyTimer);
+      this.historyTimer = -1;
+    }
     if (this.paramsCb !== null) {
       try {
         const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
@@ -179,7 +263,7 @@ struct MpvPlayerPage {
     this.url = target;
     this.error = '';
     this.hasResume = false;
-    this.player.open(new Media(this.url, { httpHeaders: this.headers }));
+    this.openMedia(this.url, this.headers);
   }
 
   private async openEpisode(index: number): Promise<void> {
@@ -208,10 +292,7 @@ struct MpvPlayerPage {
     this.hasResume = false;
     this.resumeSec = 0;
     this.showEpisodes = false;
-    this.playbackPosition = 0;
-    this.duration = 0;
-    this.playing = true;
-    this.player.open(new Media(this.url, { httpHeaders: this.headers }));
+    this.openMedia(this.url, this.headers);
   }
 
   private cycleSpeed(): void {

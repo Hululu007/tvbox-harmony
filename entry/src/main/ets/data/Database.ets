@@ -22,12 +22,18 @@ const SQL_CREATE_HISTORY = `CREATE TABLE IF NOT EXISTS history (
   position INTEGER DEFAULT 0,
   watchedEps TEXT DEFAULT '',
   epProgress TEXT DEFAULT '',
+  epUrl TEXT DEFAULT '',
+  episodes TEXT DEFAULT '',
+  playerEngine TEXT DEFAULT '',
   UNIQUE(vodId, sourceKey)
 )`;
 
 // 老库缺失字段时自动追加
 const SQL_MIGRATE_HISTORY_WATCHED = `ALTER TABLE history ADD COLUMN watchedEps TEXT DEFAULT ''`;
 const SQL_MIGRATE_HISTORY_EPPROG = `ALTER TABLE history ADD COLUMN epProgress TEXT DEFAULT ''`;
+const SQL_MIGRATE_HISTORY_EPURL = `ALTER TABLE history ADD COLUMN epUrl TEXT DEFAULT ''`;
+const SQL_MIGRATE_HISTORY_EPISODES = `ALTER TABLE history ADD COLUMN episodes TEXT DEFAULT ''`;
+const SQL_MIGRATE_HISTORY_ENGINE = `ALTER TABLE history ADD COLUMN playerEngine TEXT DEFAULT ''`;
 
 const SQL_CREATE_COLLECT = `CREATE TABLE IF NOT EXISTS collect (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -53,6 +59,9 @@ async function getStore(): Promise<relationalStore.RdbStore> {
   await rdbStore.execute(SQL_CREATE_COLLECT);
   try { await rdbStore.execute(SQL_MIGRATE_HISTORY_WATCHED); } catch (_e) {}
   try { await rdbStore.execute(SQL_MIGRATE_HISTORY_EPPROG); } catch (_e) {}
+  try { await rdbStore.execute(SQL_MIGRATE_HISTORY_EPURL); } catch (_e) {}
+  try { await rdbStore.execute(SQL_MIGRATE_HISTORY_EPISODES); } catch (_e) {}
+  try { await rdbStore.execute(SQL_MIGRATE_HISTORY_ENGINE); } catch (_e) {}
   return rdbStore;
 }
 
@@ -70,6 +79,9 @@ export interface HistoryRecord {
   position: number;
   watchedEps?: string;
   epProgress?: string;
+  epUrl?: string;
+  episodes?: string;
+  playerEngine?: string;
 }
 
 export interface CollectRecord {
@@ -97,7 +109,10 @@ export class HistoryRepository {
       duration: record.duration,
       position: record.position,
       watchedEps: record.watchedEps ?? '',
-      epProgress: record.epProgress ?? ''
+      epProgress: record.epProgress ?? '',
+      epUrl: record.epUrl ?? '',
+      episodes: record.episodes ?? '',
+      playerEngine: record.playerEngine ?? ''
     };
     const predicates = new relationalStore.RdbPredicates('history');
     predicates.equalTo('vodId', record.vodId);
@@ -122,7 +137,7 @@ export class HistoryRepository {
     predicates.orderByDesc('updateTime');
     predicates.limitAs(limit);
     const resultSet = await store.query(predicates, [
-      'id', 'vodId', 'sourceKey', 'name', 'pic', 'epName', 'epIndex', 'flag', 'updateTime', 'duration', 'position', 'watchedEps', 'epProgress'
+      'id', 'vodId', 'sourceKey', 'name', 'pic', 'epName', 'epIndex', 'flag', 'updateTime', 'duration', 'position', 'watchedEps', 'epProgress', 'epUrl', 'episodes', 'playerEngine'
     ]);
     const list: HistoryRecord[] = [];
     while (resultSet.goToNextRow()) {
@@ -139,7 +154,10 @@ export class HistoryRepository {
         duration: resultSet.getLong(resultSet.getColumnIndex('duration')),
         position: resultSet.getLong(resultSet.getColumnIndex('position')),
         watchedEps: resultSet.getString(resultSet.getColumnIndex('watchedEps')),
-        epProgress: resultSet.getString(resultSet.getColumnIndex('epProgress'))
+        epProgress: resultSet.getString(resultSet.getColumnIndex('epProgress')),
+        epUrl: resultSet.getString(resultSet.getColumnIndex('epUrl')),
+        episodes: resultSet.getString(resultSet.getColumnIndex('episodes')),
+        playerEngine: resultSet.getString(resultSet.getColumnIndex('playerEngine'))
       });
     }
     resultSet.close();
@@ -152,7 +170,7 @@ export class HistoryRepository {
     predicates.equalTo('vodId', vodId);
     predicates.equalTo('sourceKey', sourceKey);
     const resultSet = await store.query(predicates, [
-      'id', 'vodId', 'sourceKey', 'name', 'pic', 'epName', 'epIndex', 'flag', 'updateTime', 'duration', 'position', 'watchedEps', 'epProgress'
+      'id', 'vodId', 'sourceKey', 'name', 'pic', 'epName', 'epIndex', 'flag', 'updateTime', 'duration', 'position', 'watchedEps', 'epProgress', 'epUrl', 'episodes', 'playerEngine'
     ]);
     let record: HistoryRecord | null = null;
     if (resultSet.goToNextRow()) {
@@ -169,7 +187,10 @@ export class HistoryRepository {
         duration: resultSet.getLong(resultSet.getColumnIndex('duration')),
         position: resultSet.getLong(resultSet.getColumnIndex('position')),
         watchedEps: resultSet.getString(resultSet.getColumnIndex('watchedEps')),
-        epProgress: resultSet.getString(resultSet.getColumnIndex('epProgress'))
+        epProgress: resultSet.getString(resultSet.getColumnIndex('epProgress')),
+        epUrl: resultSet.getString(resultSet.getColumnIndex('epUrl')),
+        episodes: resultSet.getString(resultSet.getColumnIndex('episodes')),
+        playerEngine: resultSet.getString(resultSet.getColumnIndex('playerEngine'))
       };
     }
     resultSet.close();

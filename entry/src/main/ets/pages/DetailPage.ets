@@ -436,10 +436,14 @@ struct DetailPage {
             url: playUrl,
             title: info.name + ' · ' + series[epIndex].name,
             headers: headers,
+            resolved: true,
             epIndex: epIndex,
             episodes: episodes,
             sourceKey: this.sourceKey,
-            flag: flag.name
+            flag: flag.name,
+            vodId: this.vodId,
+            name: info.name,
+            pic: info.pic
           }
         }).catch((e: Error): void => { promptAction.showToast({ message: '启动 mpv 失败：' + e.message }); });
       } catch (e) {

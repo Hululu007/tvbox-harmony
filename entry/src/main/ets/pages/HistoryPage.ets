@@ -18,6 +18,11 @@ interface ToastOptions {
   duration?: number;
 }
 
+interface MpHistoryEpisode {
+  name: string;
+  url: string;
+}
+
 @Entry
 @Component
 struct HistoryPage {
@@ -115,14 +120,55 @@ struct HistoryPage {
   }
 
   private openDetail(rec: HistoryRecord): void {
+    const epUrl: string = rec.epUrl ?? '';
+    if (rec.playerEngine === 'mpv 内核' && epUrl.length > 0) {
+      let episodes: MpHistoryEpisode[] = [];
+      try { episodes = JSON.parse(rec.episodes ?? '[]') as MpHistoryEpisode[]; } catch (_e) { episodes = []; }
+      try {
+        const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+        ctx.startAbility({
+          bundleName: 'com.wyf.tvbox',
+          abilityName: 'MpvPlayerAbility',
+          parameters: {
+            url: epUrl,
+            title: rec.name + (rec.epName.length > 0 ? ' · ' + rec.epName : ''),
+            headers: {},
+            resumeMs: rec.position,
+            epIndex: rec.epIndex,
+            episodes: episodes,
+            sourceKey: rec.sourceKey,
+            flag: rec.flag,
+            vodId: rec.vodId,
+            name: rec.name,
+            pic: rec.pic
+          }
+        }).catch((e: Error): void => { promptAction.showToast({ message: '续播失败：' + e.message }); });
+      } catch (e) {
+        promptAction.showToast({ message: '续播失败：' + (e as Error).message });
+      }
+      return;
+    }
+    // 系统内核：直接进播放器，PlayerPage 会按 vodId/sourceKey 恢复对应集数和进度
     router.pushUrl({
-      url: 'pages/DetailPage',
+      url: 'pages/PlayerPage',
       params: {
         vodId: rec.vodId,
         sourceKey: rec.sourceKey,
-        name: rec.name
+        name: rec.name,
+        flag: rec.flag,
+        epIndex: rec.epIndex,
+        epName: rec.epName,
+        epUrl: epUrl
       }
     });
+  }
+
+  private formatProgress(position: number, duration: number): string {
+    if (duration <= 0 || position <= 0) { return ''; }
+    const p: number = Math.min(1, position / duration);
+    const m: number = Math.floor(position / 60000);
+    const s: number = Math.floor((position % 60000) / 1000);
+    return (m < 10 ? '0' : '') + m + ':' + (s < 10 ? '0' : '') + s + ' / ' + Math.round(p * 100) + '%';
   }
 
   build() {
@@ -193,6 +239,14 @@ struct HistoryPage {
                   .textOverflow({ overflow: TextOverflow.MARQUEE })
                   .width('100%')
                   .margin({ top: 4 })
+
+                if (this.formatProgress(rec.position, rec.duration).length > 0) {
+                  Text(this.formatProgress(rec.position, rec.duration))
+                    .fontSize(11)
+                    .fontColor(Palette.textSecondary(this.isDark))
+                    .maxLines(1)
+                    .margin({ top: 2 })
+                }
               }
               .width('100%')
               .alignItems(HorizontalAlign.Center)
