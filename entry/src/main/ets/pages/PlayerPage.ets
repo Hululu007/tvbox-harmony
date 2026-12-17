@@ -2111,7 +2111,7 @@ struct PlayerPage {
             Row() {
               Scroll() {
                 Row() {
-                  Text(this.restartFromZero ? '恢复播放' : '从头播放')
+                  Text(this.restartFromZero ? '恢复播放' : '重播')
                     .fontSize(14)
                     .fontColor($r('app.color.media_text'))
                     .height(36)

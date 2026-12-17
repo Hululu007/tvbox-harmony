@@ -7,6 +7,7 @@ import { common } from '@kit.AbilityKit';
 import { Media, Player, PlayerSurface } from '@mpv-ohos/mpv-arkts';
 import { MpvPlayerHolder } from '../utils/MpvPlayerHolder';
 import { OrientationManager } from '../utils/OrientationManager';
+import { Palette } from '../utils/ThemeManager';
 import { SourceViewModel } from '../viewmodel/SourceViewModel';
 import { HistoryRepository } from '../data/Database';
 import { hilog } from '@kit.PerformanceAnalysisKit';
@@ -69,7 +70,7 @@ struct MpvPlayerPage {
   private listenersBound: boolean = false;
   private paramsCb: (() => void) | null = null;
   private readonly speedOptions: number[] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0];
-  private readonly scaleNames: string[] = ['适配', '拉伸', '原始'];
+  private readonly scaleNames: string[] = ['默认', '拉伸', '平铺'];
 
   aboutToAppear(): void {
     const mode: 'system' | 'landscape' | 'portrait' = OrientationManager.getSavedMode();
@@ -280,7 +281,10 @@ struct MpvPlayerPage {
   }
 
   private toggleResume(): void {
-    if (this.resumeSec <= 0) { return; }
+    if (this.resumeSec <= 0) {
+      this.player.seek(0);
+      return;
+    }
     if (this.hasResume) {
       this.player.seek(0);
       this.hasResume = false;
@@ -488,33 +492,60 @@ struct MpvPlayerPage {
             }
 
             Row() {
-              Row({ space: 4 }) {
-                if (this.resumeSec > 0) {
-                  Button(this.hasResume ? '从头' : '恢复')
-                    .fontSize(11).fontColor('#FFFFFFFF').height(30)
-                    .padding({ left: 7, right: 7 }).backgroundColor('#33FFFFFF')
-                    .borderRadius(15).border({ width: 1, color: '#66FFFFFF' })
+              Scroll() {
+                Row() {
+                  Text(this.hasResume ? '重播' : '恢复播放')
+                    .fontSize(14)
+                    .fontColor($r('app.color.media_text'))
+                    .height(36)
+                    .padding({ left: 12, right: 12 })
+                    .borderRadius(18)
+                    .backgroundColor($r('app.color.media_overlay'))
+                    .border({ width: 1, color: this.hasResume ? Palette.accent() : $r('app.color.media_text_tertiary') })
+                    .margin({ left: 8 })
+                    .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
                     .onClick(() => this.toggleResume())
-                }
-                if (this.episodes.length > 0) {
-                  Button('选集')
-                    .fontSize(11).fontColor(this.showEpisodes ? '#FF8AB4F8' : '#FFFFFFFF').height(30)
-                    .padding({ left: 7, right: 7 }).backgroundColor('#33FFFFFF')
-                    .borderRadius(15).border({ width: 1, color: '#66FFFFFF' })
+
+                  Text('选集')
+                    .fontSize(14)
+                    .fontColor(this.showEpisodes ? Palette.accent() : $r('app.color.media_text'))
+                    .height(36)
+                    .padding({ left: 12, right: 12 })
+                    .borderRadius(18)
+                    .backgroundColor($r('app.color.media_overlay'))
+                    .border({ width: 1, color: this.showEpisodes ? Palette.accent() : $r('app.color.media_text_tertiary') })
+                    .margin({ left: 8 })
+                    .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
                     .onClick(() => { this.showEpisodes = !this.showEpisodes; })
+
+                  Text('x' + this.speed.toFixed(1))
+                    .fontSize(14)
+                    .fontColor($r('app.color.media_text'))
+                    .height(36)
+                    .padding({ left: 12, right: 12 })
+                    .borderRadius(18)
+                    .backgroundColor($r('app.color.media_overlay'))
+                    .border({ width: 1, color: $r('app.color.media_text_tertiary') })
+                    .margin({ left: 8 })
+                    .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
+                    .onClick(() => this.cycleSpeed())
+
+                  Text(this.scaleNames[this.scaleMode])
+                    .fontSize(14)
+                    .fontColor($r('app.color.media_text'))
+                    .height(36)
+                    .padding({ left: 12, right: 12 })
+                    .borderRadius(18)
+                    .backgroundColor($r('app.color.media_overlay'))
+                    .border({ width: 1, color: $r('app.color.media_text_tertiary') })
+                    .margin({ left: 8 })
+                    .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
+                    .onClick(() => this.cycleScale())
                 }
-                Button(this.speed.toString() + 'x')
-                  .fontSize(11).fontColor('#FFFFFFFF').height(30)
-                  .padding({ left: 7, right: 7 }).backgroundColor('#33FFFFFF')
-                  .borderRadius(15).border({ width: 1, color: '#66FFFFFF' })
-                  .onClick(() => this.cycleSpeed())
-                Button(this.scaleNames[this.scaleMode])
-                  .fontSize(11).fontColor('#FFFFFFFF').height(30)
-                  .padding({ left: 7, right: 7 }).backgroundColor('#33FFFFFF')
-                  .borderRadius(15).border({ width: 1, color: '#66FFFFFF' })
-                  .onClick(() => this.cycleScale())
               }
-              .justifyContent(FlexAlign.Center)
+              .scrollable(ScrollDirection.Horizontal)
+              .scrollBar(BarState.Off)
+              .align(Alignment.Center)
             }
             .width('100%')
             .justifyContent(FlexAlign.Center)
