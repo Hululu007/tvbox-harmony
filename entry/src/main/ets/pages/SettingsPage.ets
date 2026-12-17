@@ -16,6 +16,7 @@ import { ParseBean } from '../model/ParseBean';
 import { formatError } from '../utils/HttpUtil';
 import { PreferencesUtil } from '../utils/PreferencesUtil';
 import { BackupService, BackupStatus, BackupTarget } from '../utils/BackupService';
+import { BackupRestorePanel } from '../components/BackupRestorePanel';
 import { SourceViewModel } from '../viewmodel/SourceViewModel';
 import { SortData, applyCustomOrder } from '../model/MovieSort';
 import { hilog } from '@kit.PerformanceAnalysisKit';
@@ -3002,13 +3003,7 @@ struct SettingsPage {
             .margin({ left: 20, right: 20, bottom: 18 })
 
             } else if (this.settingsTab === 2) {
-              this.GroupTitle('备份还原')
-              Column() {
-                this.SettingRow({ label: '备份还原', subtitle: '本地 / WebDAV 多版本备份，独立 WebDAV 设置，选择版本恢复', value: '进入', isPill: false, action: (): void => { router.pushUrl({ url: 'pages/BackupRestorePage' }).catch((): void => {}); } })
-              }
-              .backgroundColor(Palette.surface(this.isDark))
-              .borderRadius(16)
-              .margin({ left: 20, right: 20, bottom: 18 })
+              BackupRestorePanel()
             } else if (this.settingsTab === 3) {
               this.SponsorPanel()
             } else {
