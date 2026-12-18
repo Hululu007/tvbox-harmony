@@ -2,7 +2,7 @@
  * MpvPlayerPage - mpv-arkts 可选播放内核（可与系统 AVPlayer 互切）
  * 控件布局对齐 AVPlayer：播放/暂停、从头/恢复、选集、上一集/下一集、倍速、比例、进度。
  */
-import { router, promptAction } from '@kit.ArkUI';
+import { router, promptAction, PiPWindow, typeNode } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
 import { Media, Player, PlayerSurface } from '@mpv-ohos/mpv-arkts';
 import { MpvPlayerHolder } from '../utils/MpvPlayerHolder';
@@ -88,6 +88,12 @@ struct MpvPlayerPage {
   private paramsCb: (() => void) | null = null;
   /** 小窗进入只触发一次，避免 UI 返回键与硬件返回键重复调用 */
   private floatEnterTriggered: boolean = false;
+  private pipController: PiPWindow.PiPController | null = null;
+  private pipInited: boolean = false;
+  private pipActive: boolean = false;
+  private pipNode: typeNode.XComponent | null = null;
+  private pipStopTimer: number = -1;
+  private lastPipStopRequest: number = 0;
   private readonly speedOptions: number[] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0];
   private defaultSpeed: number = 1.0;
   private skipIntroOutro: boolean = false;
@@ -98,6 +104,9 @@ struct MpvPlayerPage {
   private readonly scaleNames: string[] = ['默认', '拉伸', '平铺'];
 
   aboutToAppear(): void {
+    this.lastPipStopRequest = Date.now();
+    AppStorage.setOrCreate<number>('pipStopRequest', this.lastPipStopRequest);
+    this.startPipStopWatcher();
     const mode: 'system' | 'landscape' | 'portrait' = OrientationManager.getSavedMode();
     this.isLand = mode === 'landscape';
     this.orientationMode = mode;
@@ -215,6 +224,7 @@ struct MpvPlayerPage {
     this.currentDurationSec = 0;
     this.playing = true;
     this.player.open(new Media(url, { httpHeaders: headers }));
+    this.ensureMpvPiP();
     setTimeout((): void => { this.autoLoadLocalSubtitle(); }, 300);
   }
 
@@ -241,6 +251,7 @@ struct MpvPlayerPage {
   }
 
   aboutToDisappear(): void {
+    if (this.pipStopTimer >= 0) { clearInterval(this.pipStopTimer); this.pipStopTimer = -1; }
     // 单例播放器不销毁，避免下次进入时 JVM 已加载导致 mpv_create() 失败
     this.saveHistory();
     if (this.historyTimer !== -1) {
@@ -266,8 +277,75 @@ struct MpvPlayerPage {
 
   /** 返回/退出前的小窗接入：仅当开关打开且正在播放时进入应用内小窗 */
   private maybeEnterFloatPlay(): void {
-    // 已统一改为系统画中画；mpv 自定义 surface 暂不支持 PiP，直接返回。
+    // 应用内手动拉起 PiP 会夺走 surface 导致不播放/无法返回；只保留退桌面自动 PiP。
     this.floatEnterTriggered = true;
+  }
+
+  private async ensureMpvPiP(): Promise<void> {
+    if (this.pipInited || !PiPWindow.isPiPEnabled()) return;
+    const enabled: boolean = PreferencesUtil.getBoolSync('float_play_enabled', true);
+    if (!enabled) return;
+    this.pipInited = true;
+    try {
+      this.pipNode = typeNode.createNode(this.getUIContext(), 'XComponent', {
+        type: XComponentType.SURFACE,
+        controller: this.player as XComponentController
+      });
+      const config: PiPWindow.PiPConfiguration = {
+        context: this.getUIContext().getHostContext() as common.UIAbilityContext,
+        componentController: this.player as XComponentController,
+        templateType: PiPWindow.PiPTemplateType.VIDEO_PLAY,
+        contentWidth: 1920,
+        contentHeight: 1080
+      };
+      const c: PiPWindow.PiPController = await PiPWindow.create(config, this.pipNode);
+      this.pipController = c;
+      c.setAutoStartEnabled(true);
+      c.on('controlEvent', (event: PiPWindow.ControlEventParam): void => {
+        if (event.controlType === PiPWindow.PiPControlType.VIDEO_PLAY_PAUSE) {
+          if (this.playing) { this.player.pause(); this.playing = false; }
+          else { this.player.play(); this.playing = true; }
+          this.syncMpvPiPStatus();
+        }
+      });
+      c.on('stateChange', (state: PiPWindow.PiPState, reason: string): void => {
+        if (state === PiPWindow.PiPState.STARTED) this.pipActive = true;
+        else if (state === PiPWindow.PiPState.STOPPED) this.pipActive = false;
+      });
+      this.syncMpvPiPStatus();
+    } catch (e) {
+      hilog.error(0x0001, 'MpvPlayerPage', 'pip init failed: %{public}s', String(e));
+    }
+  }
+
+  private syncMpvPiPStatus(): void {
+    const c: PiPWindow.PiPController | null = this.pipController;
+    if (c === null) return;
+    try {
+      c.updatePiPControlStatus(PiPWindow.PiPControlType.VIDEO_PLAY_PAUSE,
+        this.playing ? PiPWindow.PiPControlStatus.PLAY : PiPWindow.PiPControlStatus.PAUSE);
+    } catch (_e) {}
+  }
+
+  private startMpvPiP(): void {
+    const c: PiPWindow.PiPController | null = this.pipController;
+    if (c === null) { this.ensureMpvPiP().then((): void => this.startMpvPiP()); return; }
+    try { c.startPiP().catch((_e: Object): void => {}); } catch (_e) {}
+    if (!this.playing) { this.player.play(); this.playing = true; }
+  }
+
+  private startPipStopWatcher(): void {
+    if (this.pipStopTimer >= 0) return;
+    this.pipStopTimer = setInterval((): void => {
+      const req: number = AppStorage.get<number>('pipStopRequest') ?? 0;
+      if (req > this.lastPipStopRequest) {
+        this.lastPipStopRequest = req;
+        const c: PiPWindow.PiPController | null = this.pipController;
+        if (c !== null && this.pipActive) {
+          try { c.stopPiP().catch((_e: Object): void => {}); } catch (_e) {}
+        }
+      }
+    }, 400);
   }
 
   /** 退出播放页：PiP 由系统播放器负责，mpv 直接关闭 */

@@ -94,6 +94,8 @@ struct PlayerPage {
   private pipController: PiPWindow.PiPController | null = null;
   private pipInited: boolean = false;
   private pipActive: boolean = false;
+  private pipStopTimer: number = -1;
+  private lastPipStopRequest: number = 0;
   private prepRetryCount: number = 0;
   private xComponentController: XComponentController = new XComponentController();
   private surfaceId: string = '';
@@ -218,6 +220,9 @@ struct PlayerPage {
 
   async aboutToAppear() {
     AppStorage.setOrCreate<boolean>('pipSuppressed', false);
+    this.lastPipStopRequest = Date.now();
+    AppStorage.setOrCreate<number>('pipStopRequest', this.lastPipStopRequest);
+    this.startPipStopWatcher();
     const params = router.getParams() as PlayerParams;
     if (params) {
       this.vodId = params.vodId;
@@ -1983,13 +1988,21 @@ struct PlayerPage {
    * 返回/退出前的小窗接入：仅当开关打开且正在播放时进入应用内小窗。
    * mpv 内核模式下本页只是跳转中转，实际播放在 MpvPlayerPage，故此处跳过。
    */
+  private startPipStopWatcher(): void {
+    if (this.pipStopTimer >= 0) return;
+    this.pipStopTimer = setInterval((): void => {
+      const req: number = AppStorage.get<number>('pipStopRequest') ?? 0;
+      if (req > this.lastPipStopRequest) {
+        this.lastPipStopRequest = req;
+        if (this.pipActive) { this.disablePiP(); }
+      }
+    }, 400);
+  }
+
   private maybeEnterFloatPlay(): boolean {
-    if (this.floatEnterTriggered || this.mpvBridge) { return false; }
-    const enabled: boolean = PreferencesUtil.getBoolSync('float_play_enabled', true);
-    if (!enabled || this.playUrl.length === 0) { return false; }
+    // 应用内手动拉起 PiP 会夺走 surface 导致不播放/无法返回；只保留退桌面自动 PiP。
     this.floatEnterTriggered = true;
-    this.startPiPKeepPage();
-    return true;
+    return false;
   }
 
   private startPiPKeepPage(): void {
