@@ -14,6 +14,7 @@ import { FloatPlayerService, FloatPlayParams, FloatEpisode } from '../utils/Floa
 import { SourceViewModel } from '../viewmodel/SourceViewModel';
 import { HistoryRepository } from '../data/Database';
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import { SubtitleService, SubtitleCandidate } from '../utils/SubtitleService';
 
 interface MpvEpisode {
   name: string;
@@ -57,6 +58,12 @@ struct MpvPlayerPage {
   @Local epIndex: number = 0;
   @Local showEpisodes: boolean = false;
   @Local showSkipSettings: boolean = false;
+  @Local showSubtitleMenu: boolean = false;
+  @Local subtitleLabel: string = '字幕';
+  @Local subtitleBusy: boolean = false;
+  @Local subtitleCandidates: SubtitleCandidate[] = [];
+  private subtitlePath: string = '';
+  private subtitleService: SubtitleService = new SubtitleService();
   @Local videoSkipEnabled: boolean = false;
   @Local videoSkipIntroSec: number = 0;
   @Local videoSkipOutroSec: number = 0;
@@ -207,6 +214,7 @@ struct MpvPlayerPage {
     this.currentDurationSec = 0;
     this.playing = true;
     this.player.open(new Media(url, { httpHeaders: headers }));
+    setTimeout((): void => { this.attachSavedSubtitle(); }, 300);
   }
 
   private saveHistory(): void {
@@ -288,9 +296,93 @@ struct MpvPlayerPage {
     this.closePage();
   }
 
+  private subtitleTitle(): string {
+    if (this.videoName.length > 0) return this.videoName;
+    if (this.title.length > 0) return this.title;
+    return this.baseTitle;
+  }
+
+  private subtitleEpName(): string {
+    const ep: MpvEpisode | undefined = this.episodes[this.epIndex];
+    return ep === undefined ? '' : ep.name;
+  }
+
+  private attachSavedSubtitle(): void {
+    if (this.subtitlePath.length === 0) return;
+    try {
+      this.player.native.command(['sub-add', this.subtitlePath, 'select']);
+      hilog.info(0x0001, 'MpvPlayerPage', 'subtitle loaded %{public}s', this.subtitlePath);
+    } catch (e) {
+      hilog.error(0x0001, 'MpvPlayerPage', 'sub-add failed');
+    }
+  }
+
+  private async applySubtitlePath(path: string): Promise<void> {
+    this.subtitlePath = path;
+    this.subtitleLabel = '字幕✓';
+    this.attachSavedSubtitle();
+  }
+
+  private async searchOnlineSubtitle(): Promise<void> {
+    if (this.subtitleBusy) return;
+    this.subtitleBusy = true;
+    this.subtitleCandidates = [];
+    try {
+      const list: SubtitleCandidate[] = await this.subtitleService.searchOnline(this.subtitleTitle(), this.subtitleEpName());
+      this.subtitleCandidates = list;
+      promptAction.showToast({ message: list.length > 0 ? ('找到 ' + list.length + ' 个字幕') : '未找到匹配字幕' });
+    } catch (e) {
+      promptAction.showToast({ message: '在线搜索失败' });
+    } finally {
+      this.subtitleBusy = false;
+    }
+  }
+
+  private async pickLocalSubtitle(): Promise<void> {
+    try {
+      const ctx = getContext(this) as common.UIAbilityContext;
+      const path: string = await this.subtitleService.pickLocal(ctx, ctx.filesDir);
+      if (path.length === 0) return;
+      await this.applySubtitlePath(path);
+      this.showSubtitleMenu = false;
+      promptAction.showToast({ message: '本地字幕已加载' });
+    } catch (e) {
+      promptAction.showToast({ message: '本地字幕加载失败' });
+    }
+  }
+
+  private async downloadSubtitle(item: SubtitleCandidate): Promise<void> {
+    if (this.subtitleBusy) return;
+    this.subtitleBusy = true;
+    try {
+      const ctx = getContext(this) as common.UIAbilityContext;
+      const path: string = await this.subtitleService.download(item, ctx.filesDir);
+      await this.applySubtitlePath(path);
+      this.showSubtitleMenu = false;
+      promptAction.showToast({ message: '字幕已加载：' + item.language });
+    } catch (e) {
+      promptAction.showToast({ message: '字幕下载失败' });
+    } finally {
+      this.subtitleBusy = false;
+    }
+  }
+
+  private closeSubtitle(): void {
+    try { this.player.native.command(['sub-remove']); } catch (_e) {}
+    this.subtitlePath = '';
+    this.subtitleLabel = '字幕';
+    this.subtitleCandidates = [];
+    this.showSubtitleMenu = false;
+    promptAction.showToast({ message: '字幕已关闭' });
+  }
+
   onBackPress(): boolean {
     if (this.showSkipSettings) {
       this.showSkipSettings = false;
+      return true;
+    }
+    if (this.showSubtitleMenu) {
+      this.showSubtitleMenu = false;
       return true;
     }
     if (this.showEpisodes) {
@@ -669,6 +761,18 @@ struct MpvPlayerPage {
                     .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
                     .onClick(() => this.cycleScale())
 
+                  Text(this.subtitleLabel)
+                    .fontSize(14)
+                    .fontColor(this.showSubtitleMenu || this.subtitlePath.length > 0 ? Palette.accent() : $r('app.color.media_text'))
+                    .height(36)
+                    .padding({ left: 12, right: 12 })
+                    .borderRadius(18)
+                    .backgroundColor($r('app.color.media_overlay'))
+                    .border({ width: 1, color: this.showSubtitleMenu || this.subtitlePath.length > 0 ? Palette.accent() : $r('app.color.media_text_tertiary') })
+                    .margin({ left: 8 })
+                    .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
+                    .onClick(() => { this.showSubtitleMenu = !this.showSubtitleMenu; })
+
                   Text('片头片尾')
                     .fontSize(14)
                     .fontColor(this.showSkipSettings || this.videoSkipEnabled ? Palette.accent() : $r('app.color.media_text'))
@@ -783,6 +887,63 @@ struct MpvPlayerPage {
       .hitTestBehavior(HitTestMode.Transparent)
       .zIndex(30)
 
+      if (this.showSubtitleMenu) {
+        Stack({ alignContent: Alignment.Center }) {
+          Column({ space: 10 }) {
+            Text('字幕').fontSize(18).fontColor($r('app.color.media_text')).fontWeight(FontWeight.Medium)
+            Row({ space: 8 }) {
+              Text('在线自动匹配').fontSize(14).fontColor(Palette.accent())
+                .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+                .backgroundColor($r('app.color.media_overlay')).borderRadius(16)
+                .onClick(() => this.searchOnlineSubtitle())
+              Text('本地文件').fontSize(14).fontColor(Palette.accent())
+                .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+                .backgroundColor($r('app.color.media_overlay')).borderRadius(16)
+                .onClick(() => this.pickLocalSubtitle())
+              if (this.subtitlePath.length > 0) {
+                Text('关闭字幕').fontSize(14).fontColor($r('app.color.media_text'))
+                  .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+                  .backgroundColor($r('app.color.media_overlay')).borderRadius(16)
+                  .onClick(() => this.closeSubtitle())
+              }
+            }
+            if (this.subtitleBusy) {
+              LoadingProgress().width(28).height(28)
+            }
+            if (this.subtitleCandidates.length > 0) {
+              Scroll() {
+                Column({ space: 6 }) {
+                  ForEach(this.subtitleCandidates, (item: SubtitleCandidate): void => {
+                    Text(item.label)
+                      .fontSize(12)
+                      .fontColor($r('app.color.media_text'))
+                      .maxLines(2)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      .padding(10)
+                      .backgroundColor($r('app.color.media_overlay'))
+                      .borderRadius(12)
+                      .onClick(() => this.downloadSubtitle(item))
+                  }, (item: SubtitleCandidate): string => 'mpvsub' + item.id)
+                }
+              }.height(200).width('100%')
+            }
+            Text('在线源：TheSubtitleDB（无需登录）')
+              .fontSize(11).fontColor($r('app.color.media_text_secondary'))
+          }
+          .width('86%')
+          .constraintSize({ maxWidth: 520 })
+          .padding(20)
+          .backgroundColor($r('app.color.media_panel'))
+          .backdropBlur(30)
+          .borderRadius(20)
+          .border({ width: 1, color: $r('app.color.media_border_light') })
+          .onClick(() => {})
+        }
+        .width('100%').height('100%')
+        .backgroundColor($r('app.color.media_overlay_strong'))
+        .zIndex(40)
+        .hitTestBehavior(HitTestMode.Transparent)
+      }
       if (this.showSkipSettings) {
         Stack({ alignContent: Alignment.Center }) {
           Column() {
@@ -851,6 +1012,7 @@ struct MpvPlayerPage {
     .height('100%')
     .backgroundColor('#FF000000')
     .onClick(() => {
+      if (this.showSubtitleMenu) { this.showSubtitleMenu = false; return; }
       if (this.showSkipSettings) { this.showSkipSettings = false; return; }
       if (this.screenLocked) { return; }
       this.showControls = !this.showControls;

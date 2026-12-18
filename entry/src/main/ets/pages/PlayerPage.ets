@@ -37,6 +37,8 @@ import { PreferencesUtil } from '../utils/PreferencesUtil';
 import { VideoSkipConfig, loadVideoSkipConfig as loadSkipCfg, saveVideoSkipConfig as saveSkipCfg } from '../utils/VideoSkipConfig';
 import { FloatPlayerService, FloatPlayParams, FloatEpisode } from '../utils/FloatPlayerService';
 import { registerPanProxy, getLocalProxyServer } from '../util/LocalProxyServer';
+import fs from '@ohos.file.fs';
+import { SubtitleService, SubtitleCandidate } from '../utils/SubtitleService';
 
 interface PlayerParams {
   vodId: string;
@@ -112,6 +114,13 @@ struct PlayerPage {
   @State playbackSpeed: number = 1.0;
   @State showSpeedMenu: boolean = false;
   @State showSkipSettings: boolean = false;
+  @State showSubtitleMenu: boolean = false;
+  @State subtitleLabel: string = '字幕';
+  @State subtitleBusy: boolean = false;
+  @State subtitleCandidates: SubtitleCandidate[] = [];
+  private subtitlePath: string = '';
+  private subtitleFd: number = -1;
+  private subtitleService: SubtitleService = new SubtitleService();
   @State videoSkipEnabled: boolean = false;
   @State videoSkipIntroSec: number = 0;
   @State videoSkipOutroSec: number = 0;
@@ -461,6 +470,7 @@ struct PlayerPage {
   }
 
   aboutToDisappear() {
+    if (this.subtitleFd >= 0) { try { fs.closeSync(this.subtitleFd); } catch (_e) {} this.subtitleFd = -1; }
     // 亮度必须复位：手势把窗口亮度改成了具体值，不还原的话
     // 返回首页/设置页仍是那个暗度，用户观感就是"应用永久变暗"。
     if (this.brightTouched && this.brightWin) {
@@ -664,6 +674,7 @@ struct PlayerPage {
     this.preparing = true;
     player.prepare().then(() => {
       this.preparing = false;
+      this.attachSavedSubtitle();
       // prepare() resolve 即资源就绪，立即起播；DASH 的 stateChange('prepared') 事件可能延迟十几秒，
       // 不能等它（否则会被 15s loading 看门狗判超时切源）
       if (!this.playStarted) {
@@ -1411,6 +1422,84 @@ struct PlayerPage {
     this.showControlsAutoHide();
   }
 
+  private subtitleTitle(): string {
+    if (this.vodInfo !== null && this.vodInfo.name.length > 0) return this.vodInfo.name;
+    return this.name;
+  }
+
+  private attachSavedSubtitle(): void {
+    if (this.subtitlePath.length === 0 || !this.avPlayer) return;
+    try {
+      if (this.subtitleFd >= 0) { fs.closeSync(this.subtitleFd); this.subtitleFd = -1; }
+      const f = fs.openSync(this.subtitlePath, fs.OpenMode.READ_ONLY);
+      this.subtitleFd = f.fd;
+      this.avPlayer.addSubtitleFromFd(this.subtitleFd).catch((e: Error): void => {
+        hilog.error(0x0001, 'PlayerPage', 'addSubtitle failed: %{public}s', e.message);
+      });
+    } catch (e) {
+      hilog.error(0x0001, 'PlayerPage', 'open subtitle failed');
+    }
+  }
+
+  private async applySubtitlePath(path: string): Promise<void> {
+    this.subtitlePath = path;
+    this.subtitleLabel = '字幕✓';
+    this.attachSavedSubtitle();
+  }
+
+  private async searchOnlineSubtitle(): Promise<void> {
+    if (this.subtitleBusy) return;
+    this.subtitleBusy = true;
+    this.subtitleCandidates = [];
+    try {
+      const list: SubtitleCandidate[] = await this.subtitleService.searchOnline(this.subtitleTitle(), this.epName);
+      this.subtitleCandidates = list;
+      promptAction.showToast({ message: list.length > 0 ? ('找到 ' + list.length + ' 个字幕') : '未找到匹配字幕' });
+    } catch (e) {
+      promptAction.showToast({ message: '在线搜索失败' });
+    } finally {
+      this.subtitleBusy = false;
+    }
+  }
+
+  private async pickLocalSubtitle(): Promise<void> {
+    try {
+      const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      const path: string = await this.subtitleService.pickLocal(ctx, ctx.filesDir);
+      if (path.length === 0) return;
+      await this.applySubtitlePath(path);
+      this.showSubtitleMenu = false;
+      promptAction.showToast({ message: '本地字幕已加载' });
+    } catch (e) {
+      promptAction.showToast({ message: '本地字幕加载失败' });
+    }
+  }
+
+  private async downloadSubtitle(item: SubtitleCandidate): Promise<void> {
+    if (this.subtitleBusy) return;
+    this.subtitleBusy = true;
+    try {
+      const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      const path: string = await this.subtitleService.download(item, ctx.filesDir);
+      await this.applySubtitlePath(path);
+      this.showSubtitleMenu = false;
+      promptAction.showToast({ message: '字幕已加载：' + item.language });
+    } catch (e) {
+      promptAction.showToast({ message: '字幕下载失败' });
+    } finally {
+      this.subtitleBusy = false;
+    }
+  }
+
+  private closeSubtitle(): void {
+    if (this.subtitleFd >= 0) { try { fs.closeSync(this.subtitleFd); } catch (_e) {} this.subtitleFd = -1; }
+    this.subtitlePath = '';
+    this.subtitleLabel = '字幕';
+    this.subtitleCandidates = [];
+    this.showSubtitleMenu = false;
+    promptAction.showToast({ message: '字幕已关闭' });
+  }
+
   // 一次只能打开一个弹框：关闭所有悬浮弹框（
   closeOtherPopups(keep: string = ''): boolean {
     let closedAny = false;
@@ -1418,6 +1507,7 @@ struct PlayerPage {
     if (keep !== 'speed' && this.showSpeedMenu) { this.showSpeedMenu = false; closedAny = true; }
     if (keep !== 'resume' && this.showResumeDialog) { this.showResumeDialog = false; closedAny = true; }
     if (keep !== 'skip' && this.showSkipSettings) { this.showSkipSettings = false; closedAny = true; }
+    if (keep !== 'subtitle' && this.showSubtitleMenu) { this.showSubtitleMenu = false; closedAny = true; }
     return closedAny;
   }
 
@@ -1560,6 +1650,7 @@ struct PlayerPage {
         this.showEpisodes = false;
         this.showSpeedMenu = false;
         this.showSkipSettings = false;
+        this.showSubtitleMenu = false;
       });
       this.showControlsAutoHide();
       return;
@@ -1790,7 +1881,7 @@ struct PlayerPage {
 
   // 返回键：优先收起选集/倍速/续播弹框，否则退出页面（退出前尝试转入小窗）
   onBackPress(): boolean {
-    if (this.showEpisodes || this.showSpeedMenu || this.showResumeDialog || this.showSkipSettings) {
+    if (this.showEpisodes || this.showSpeedMenu || this.showResumeDialog || this.showSkipSettings || this.showSubtitleMenu) {
       this.getUIContext()?.animateTo({ duration: 200, curve: Curve.EaseOut }, () => {
         this.showEpisodes = false;
         this.showSpeedMenu = false;
@@ -2305,6 +2396,22 @@ struct PlayerPage {
                     })
                     .onClick(() => this.onScaleModeClick())
 
+                  Text(this.subtitleLabel)
+                    .fontSize(14)
+                    .fontColor(this.showSubtitleMenu || this.subtitlePath.length > 0 ? Palette.accent() : $r('app.color.media_text'))
+                    .height(36)
+                    .padding({ left: 12, right: 12 })
+                    .borderRadius(18)
+                    .backgroundColor($r('app.color.media_overlay'))
+                    .border({ width: 1, color: this.showSubtitleMenu || this.subtitlePath.length > 0 ? Palette.accent() : $r('app.color.media_text_tertiary') })
+                    .margin({ left: 8 })
+                    .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
+                    .onClick(() => {
+                      const willOpen = !this.showSubtitleMenu;
+                      this.closeOtherPopups('subtitle');
+                      this.showSubtitleMenu = willOpen;
+                    })
+
                   Text('片头片尾')
                     .fontSize(14)
                     .fontColor(this.showSkipSettings || this.videoSkipEnabled ? Palette.accent() : $r('app.color.media_text'))
@@ -2582,6 +2689,63 @@ struct PlayerPage {
         .alignItems(HorizontalAlign.End)
         .hitTestBehavior(HitTestMode.Transparent)
         .transition(TransitionEffect.OPACITY.combine(TransitionEffect.translate({ y: 16 })).animation({ duration: 220, curve: Curve.EaseOut }))
+      }
+      if (this.showSubtitleMenu) {
+        Stack({ alignContent: Alignment.Center }) {
+          Column({ space: 10 }) {
+            Text('字幕').fontSize(18).fontColor($r('app.color.media_text')).fontWeight(FontWeight.Medium)
+            Row({ space: 8 }) {
+              Text('在线自动匹配').fontSize(14).fontColor(Palette.accent())
+                .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+                .backgroundColor($r('app.color.media_overlay')).borderRadius(16)
+                .onClick(() => this.searchOnlineSubtitle())
+              Text('本地文件').fontSize(14).fontColor(Palette.accent())
+                .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+                .backgroundColor($r('app.color.media_overlay')).borderRadius(16)
+                .onClick(() => this.pickLocalSubtitle())
+              if (this.subtitlePath.length > 0) {
+                Text('关闭字幕').fontSize(14).fontColor($r('app.color.media_text'))
+                  .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+                  .backgroundColor($r('app.color.media_overlay')).borderRadius(16)
+                  .onClick(() => this.closeSubtitle())
+              }
+            }
+            if (this.subtitleBusy) {
+              LoadingProgress().width(28).height(28)
+            }
+            if (this.subtitleCandidates.length > 0) {
+              Scroll() {
+                Column({ space: 6 }) {
+                  ForEach(this.subtitleCandidates, (item: SubtitleCandidate): void => {
+                    Text(item.label)
+                      .fontSize(12)
+                      .fontColor($r('app.color.media_text'))
+                      .maxLines(2)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      .padding(10)
+                      .backgroundColor($r('app.color.media_overlay'))
+                      .borderRadius(12)
+                      .onClick(() => this.downloadSubtitle(item))
+                  }, (item: SubtitleCandidate): string => 'sub' + item.id)
+                }
+              }.height(200).width('100%')
+            }
+            Text('在线源：TheSubtitleDB（无需登录）')
+              .fontSize(11).fontColor($r('app.color.media_text_secondary'))
+          }
+          .width('86%')
+          .constraintSize({ maxWidth: DS.dialogMaxWidth(this.bp) })
+          .padding(20)
+          .backgroundColor($r('app.color.media_panel'))
+          .backdropBlur(30)
+          .borderRadius(20)
+          .border({ width: 1, color: $r('app.color.media_border_light') })
+          .onClick(() => {})
+        }
+        .width('100%').height('100%')
+        .backgroundColor($r('app.color.media_overlay_strong'))
+        .zIndex(40)
+        .hitTestBehavior(HitTestMode.Transparent)
       }
       if (this.showSkipSettings) {
         Stack({ alignContent: Alignment.Center }) {
