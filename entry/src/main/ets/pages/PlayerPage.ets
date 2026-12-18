@@ -1427,17 +1427,37 @@ struct PlayerPage {
     return this.name;
   }
 
-  private attachSavedSubtitle(): void {
+  private attachSubtitleByFd(): void {
     if (this.subtitlePath.length === 0 || !this.avPlayer) return;
     try {
       if (this.subtitleFd >= 0) { fs.closeSync(this.subtitleFd); this.subtitleFd = -1; }
       const f = fs.openSync(this.subtitlePath, fs.OpenMode.READ_ONLY);
       this.subtitleFd = f.fd;
-      this.avPlayer.addSubtitleFromFd(this.subtitleFd).catch((e: Error): void => {
-        hilog.error(0x0001, 'PlayerPage', 'addSubtitle failed: %{public}s', e.message);
+      hilog.info(0x0001, 'PlayerPage', 'subtitle fd opened=%{public}d', this.subtitleFd);
+      this.avPlayer.addSubtitleFromFd(this.subtitleFd).then((): void => {
+        hilog.info(0x0001, 'PlayerPage', 'subtitle attached by fd');
+      }).catch((e: Error): void => {
+        hilog.error(0x0001, 'PlayerPage', 'addSubtitleByFd failed: %{public}s', e.message);
       });
     } catch (e) {
-      hilog.error(0x0001, 'PlayerPage', 'open subtitle failed');
+      hilog.error(0x0001, 'PlayerPage', 'open subtitle fd failed: %{public}s', String(e));
+    }
+  }
+
+  private attachSavedSubtitle(): void {
+    if (this.subtitlePath.length === 0 || !this.avPlayer) return;
+    hilog.info(0x0001, 'PlayerPage', 'attach subtitle path=%{public}s exists=%{public}d state=%{public}s',
+      this.subtitlePath, fs.accessSync(this.subtitlePath) ? 1 : 0, this.avPlayer.state);
+    try {
+      this.avPlayer.addSubtitleFromUrl('file://' + this.subtitlePath).then((): void => {
+        hilog.info(0x0001, 'PlayerPage', 'subtitle attached by url');
+      }).catch((e: Error): void => {
+        hilog.error(0x0001, 'PlayerPage', 'addSubtitleByUrl failed: %{public}s; try fd', e.message);
+        this.attachSubtitleByFd();
+      });
+    } catch (e) {
+      hilog.error(0x0001, 'PlayerPage', 'addSubtitleByUrl throw: %{public}s; try fd', String(e));
+      this.attachSubtitleByFd();
     }
   }
 

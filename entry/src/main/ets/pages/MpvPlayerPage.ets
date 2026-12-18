@@ -313,7 +313,7 @@ struct MpvPlayerPage {
       this.player.native.command(['sub-add', this.subtitlePath, 'select']);
       hilog.info(0x0001, 'MpvPlayerPage', 'subtitle loaded %{public}s', this.subtitlePath);
     } catch (e) {
-      hilog.error(0x0001, 'MpvPlayerPage', 'sub-add failed');
+      hilog.error(0x0001, 'MpvPlayerPage', 'sub-add failed: %{public}s', String(e));
     }
   }
 
