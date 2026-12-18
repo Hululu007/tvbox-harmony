@@ -113,6 +113,7 @@ export default class EntryAbility extends UIAbility {
   private enableImmersive(windowStage: window.WindowStage): void {
     try {
       this.mainWindow = windowStage.getMainWindowSync();
+      AppStorage.setOrCreate<window.Window>('mainWindow', this.mainWindow);
       // 开启全屏沉浸式布局：内容延伸到状态栏/导航条区域
       this.mainWindow.setWindowLayoutFullScreen(true).catch((e: Object) => {
         hilog.error(DOMAIN, 'EntryAbility', 'setWindowLayoutFullScreen failed: %{public}s', JSON.stringify(e) ?? '');

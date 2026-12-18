@@ -15,6 +15,16 @@ import {
 } from '../utils/FloatPlayerService';
 import { PreferencesUtil } from '../utils/PreferencesUtil';
 
+interface FullPlayerParams {
+  vodId: string;
+  sourceKey: string;
+  name: string;
+  flag: string;
+  epIndex: number;
+  epName: string;
+  epUrl: string;
+}
+
 const FLOAT_WINDOW_NAME: string = 'tvboxFloatPlayer';
 const SPEED_OPTIONS: number[] = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 3.0];
 
@@ -53,6 +63,7 @@ struct FloatPlayerPage {
   private savedX: number = 40;
   private savedY: number = 120;
   private foregroundStoppingPiP: boolean = false;
+  private pipState: number = 0;
 
   aboutToAppear(): void {
     this.resolveWindow();
@@ -267,9 +278,12 @@ struct FloatPlayerPage {
       controller.setAutoStartEnabled(true);
       controller.on('stateChange', (state: PiPWindow.PiPState, reason: string): void => {
         hilog.info(0x0001, 'FloatPlayerPage', 'pip state=%{public}d reason=%{public}s', state, reason);
+        this.pipState = state;
         if (state === PiPWindow.PiPState.STARTED) {
           this.hideWindowForPiP();
-        } else if (state === PiPWindow.PiPState.STOPPED || state === PiPWindow.PiPState.ABOUT_TO_RESTORE) {
+        } else if (state === PiPWindow.PiPState.ABOUT_TO_RESTORE) {
+          this.restoreWindowAfterPiP();
+        } else if (state === PiPWindow.PiPState.STOPPED) {
           const restore: boolean = reason === 'panelActionRestore' || this.foregroundStoppingPiP;
           this.foregroundStoppingPiP = false;
           if (restore) {
@@ -286,6 +300,11 @@ struct FloatPlayerPage {
   }
 
   private stopPiPAndRestore(): void {
+    if (this.pipState === PiPWindow.PiPState.ABOUT_TO_RESTORE ||
+      this.pipState === PiPWindow.PiPState.STOPPED) {
+      this.restoreWindowAfterPiP();
+      return;
+    }
     const c: PiPWindow.PiPController | null = this.pipController;
     if (c !== null) {
       this.foregroundStoppingPiP = true;
@@ -295,6 +314,31 @@ struct FloatPlayerPage {
       });
     }
     this.restoreWindowAfterPiP();
+  }
+
+  private returnToFullScreen(): void {
+    const p: FloatPlayParams | null = this.params;
+    if (p === null) return;
+    const eps: FloatEpisode[] = p.episodes !== undefined ? p.episodes as FloatEpisode[] : [];
+    const ep: FloatEpisode | null = eps.length > this.epIndex ? eps[this.epIndex] : null;
+    const full: FullPlayerParams = {
+      vodId: p.vodId,
+      sourceKey: p.sourceKey,
+      name: p.title,
+      flag: p.flag,
+      epIndex: this.epIndex,
+      epName: ep !== null ? ep.name : '',
+      epUrl: ep !== null ? ep.url : p.url
+    };
+    try {
+      const main: window.Window | undefined = AppStorage.get<window.Window>('mainWindow');
+      if (main !== undefined) {
+        main.getUIContext().getRouter().pushUrl({ url: 'pages/PlayerPage', params: full }).catch((_e: Object): void => {});
+      }
+    } catch (e) {
+      hilog.error(0x0001, 'FloatPlayerPage', 'return full failed: %{public}s', String(e));
+    }
+    this.closeFloat();
   }
 
   private closeWindowForPiP(): void {
@@ -564,6 +608,8 @@ struct FloatPlayerPage {
             Button(this.sizeLabel).fontSize(11).height(26).padding({ left: 8, right: 8 })
               .backgroundColor('#44FFFFFF').margin({ left: 6 })
               .onClick((): void => { this.cycleSize().catch((): void => {}); })
+            Button('全屏').fontSize(11).height(26).padding({ left: 8, right: 8 })
+              .backgroundColor('#44FFFFFF').margin({ left: 6 }).onClick((): void => { this.returnToFullScreen(); })
             Button('×').fontSize(16).width(26).height(26).padding(0)
               .backgroundColor('#44FF5252').margin({ left: 6 }).onClick((): void => { this.closeFloat(); })
           }
