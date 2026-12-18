@@ -36,6 +36,14 @@ export function getVerticalBreakpointByVp(widthVp: number, heightVp: number): Ve
 }
 
 /** 依据 vp 宽度返回五档断点 */
+export function getGridColumns(bp: Breakpoint, vbp: VerticalBreakpoint = VB_LG): number {
+  if (bp === BP_XS) return 2;
+  if (bp === BP_SM) return 3;
+  if (bp === BP_MD) return vbp === VB_MD ? 3 : 4;
+  if (bp === BP_XL) return 6;
+  return vbp === VB_SM ? 6 : 5;
+}
+
 export function getBreakpointByVp(widthVp: number): Breakpoint {
   if (widthVp < 320) return BP_XS;
   if (widthVp < 600) return BP_SM;

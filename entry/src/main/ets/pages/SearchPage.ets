@@ -13,7 +13,7 @@ import { LoadingIndicator } from '../components/LoadingIndicator';
 import { EmptyState } from '../components/EmptyState';
 import { SourceBean } from '../model/SourceBean';
 import { formatError } from '../utils/HttpUtil';
-import { VerticalBreakpoint, getTopSafeAreaVp, getTopSafeAreaSync, getBottomSafeAreaVp, getLeftSafeAreaVp, getRightSafeAreaVp, getBreakpoint, Breakpoint, BP_SM, isWide } from '../utils/ScreenAdapter';
+import { getGridColumns, VerticalBreakpoint, getTopSafeAreaVp, getTopSafeAreaSync, getBottomSafeAreaVp, getLeftSafeAreaVp, getRightSafeAreaVp, getBreakpoint, Breakpoint, BP_SM, isWide } from '../utils/ScreenAdapter';
 import { ResponsiveWindowObserver } from '../utils/ResponsiveWindowObserver';
 import { DS } from '../utils/DesignSystem';
 import { Palette } from '../utils/ThemeManager';
@@ -400,20 +400,16 @@ struct SearchPage {
               .width('100%')
               .padding({ left: 12, right: 12, top: 8, bottom: 4 })
 
-              Grid() {
+              GridRow({ columns: getGridColumns(this.bp), gutter: { x: 10, y: 12 } }) {
                 LazyForEach(this.filteredDS, (item: VodItem, index: number) => {
-                  GridItem() {
+                  GridCol({ span: 1 }) {
                     VodCard({ item: item, pic: item.pic, note: item.note, title: item.name, bp: this.bp, onItemClick: (vod: VodItem): void => { this.goDetail(vod) } })
                   }
                 }, (item: VodItem, index: number): string => item.sourceKey + '_' + item.id + '_' + index)
               }
-              .columnsTemplate(DS.gridTemplate(this.bp))
-              .rowsGap(12)
-              .columnsGap(10)
               .padding(12)
               .width('100%')
               .layoutWeight(1)
-              .edgeEffect(EdgeEffect.Spring)
             }
             .layoutWeight(1)
           } else {

@@ -6,7 +6,7 @@ import { router, promptAction } from '@kit.ArkUI';
 import { HistoryRecord, HistoryRepository } from '../data/Database';
 import { CoverRepairService } from '../services/CoverRepairService';
 import { NetworkImage } from '../components/NetworkImage';
-import { VerticalBreakpoint, getTopSafeAreaVp, getTopSafeAreaSync, getBottomSafeAreaVp, getLeftSafeAreaVp, getRightSafeAreaVp, getBreakpoint, Breakpoint, BP_SM, isWide } from '../utils/ScreenAdapter';
+import { getGridColumns, VerticalBreakpoint, getTopSafeAreaVp, getTopSafeAreaSync, getBottomSafeAreaVp, getLeftSafeAreaVp, getRightSafeAreaVp, getBreakpoint, Breakpoint, BP_SM, isWide } from '../utils/ScreenAdapter';
 import { ResponsiveWindowObserver } from '../utils/ResponsiveWindowObserver';
 import { DS } from '../utils/DesignSystem';
 import { Palette } from '../utils/ThemeManager';
@@ -223,9 +223,9 @@ struct HistoryPage {
       .alignItems(VerticalAlign.Center)
 
       if (this.records.length > 0) {
-        Grid() {
+        GridRow({ columns: getGridColumns(this.bp), gutter: { x: 10, y: 12 } }) {
           ForEach(this.records, (rec: HistoryRecord, index: number) => {
-            GridItem() {
+            GridCol({ span: 1 }) {
               Column() {
                 Stack({ alignContent: Alignment.BottomStart }) {
                   if (rec.pic.length > 0) {
@@ -280,11 +280,7 @@ struct HistoryPage {
             }
           }, (rec: HistoryRecord, index: number): string => index + '_' + rec.vodId + '_' + rec.sourceKey)
         }
-        .columnsTemplate(DS.gridTemplate(this.bp))
-        .rowsGap(12)
-        .columnsGap(10)
         .padding({ left: 12, right: 12, top: 12, bottom: 12 + this.bottomSafe })
-        .edgeEffect(EdgeEffect.Spring)
         .layoutWeight(1)
         .width('100%')
       } else {

@@ -381,12 +381,12 @@ struct PlayerPage {
   }
 
   // 播放页不再强制横屏：按用户在「横竖屏设置」里的选择应用，默认「跟随系统」随屏幕旋转变化
-  private episodeColumnsTemplate(): string {
-    if (this.bp === BP_XS) return '1fr 1fr';
-    if (this.bp === BP_SM) return '1fr 1fr 1fr';
-    if (this.bp === BP_MD) return '1fr 1fr 1fr 1fr';
-    if (this.bp === BP_XL) return '1fr 1fr 1fr 1fr 1fr 1fr';
-    return '1fr 1fr 1fr 1fr 1fr';
+  private episodeColumns(): number {
+    if (this.bp === BP_XS) return 2;
+    if (this.bp === BP_SM) return 3;
+    if (this.bp === BP_MD) return 4;
+    if (this.bp === BP_XL) return 6;
+    return 5;
   }
 
   private async applyPlayOrientation(): Promise<void> {
@@ -3042,9 +3042,9 @@ struct PlayerPage {
 
             if (this.getCurrentSeries().length > 0) {
               Scroll() {
-                Grid() {
+                GridRow({ columns: this.episodeColumns(), gutter: { x: 6, y: 6 } }) {
                   LazyForEach(this.seriesDS, (series: VodSeries, index: number) => {
-                    GridItem() {
+                    GridCol({ span: 1 }) {
                       Text(series.name)
                         .fontSize(12)
                         .fontColor(index === this.epIndex
@@ -3069,9 +3069,6 @@ struct PlayerPage {
                     .onClick(() => this.playEpisode(index))
                   }, (series: VodSeries, index: number): string => series.name + index)
                 }
-                .columnsTemplate(this.episodeColumnsTemplate())
-                .rowsGap(6)
-                .columnsGap(6)
                 .width('100%')
               }
               .scrollBar(BarState.Off)

@@ -19,7 +19,7 @@ import { EmptyState } from '../components/EmptyState';
 import { SeriesDataSource } from '../components/SeriesDataSource';
 import { CollectRepository, HistoryRepository, HistoryRecord } from '../data/Database';
 import { formatError } from '../utils/HttpUtil';
-import { VB_SM, VB_MD, VB_LG, VerticalBreakpoint, Breakpoint, BP_XS, BP_SM, BP_MD, BP_LG, BP_XL, getBreakpoint, isWide, getBottomSafeAreaVp, getTopSafeAreaVp, getTopSafeAreaSync, getLeftSafeAreaVp, getRightSafeAreaVp } from '../utils/ScreenAdapter';
+import { getGridColumns as getGridColumnsImpl, VB_SM, VB_MD, VB_LG, VerticalBreakpoint, Breakpoint, BP_XS, BP_SM, BP_MD, BP_LG, BP_XL, getBreakpoint, isWide, getBottomSafeAreaVp, getTopSafeAreaVp, getTopSafeAreaSync, getLeftSafeAreaVp, getRightSafeAreaVp } from '../utils/ScreenAdapter';
 import { ResponsiveWindowObserver } from '../utils/ResponsiveWindowObserver';
 import { DS } from '../utils/DesignSystem';
 import { Palette } from '../utils/ThemeManager';
@@ -518,12 +518,7 @@ struct DetailPage {
   }
 
   private getGridColumns(): number {
-    if (this.breakpoint === BP_XS) return 2;
-    if (this.breakpoint === BP_SM) return 3;
-    // 方屏（高宽比 0.8~1.2）与同宽度的横向窗口展示密度不同，按官方纵向断点差异化
-    if (this.breakpoint === BP_MD) return this.vbp === VB_MD ? 3 : 4;
-    if (this.breakpoint === BP_XL) return 6;
-    return this.vbp === VB_SM ? 6 : 5;
+    return getGridColumnsImpl(this.breakpoint, this.vbp);
   }
 
   private gridColumnsTemplate(): string {
@@ -569,9 +564,9 @@ struct DetailPage {
       .alignItems(VerticalAlign.Center)
 
       if (this.searchResults.length > 0) {
-        Grid() {
+        GridRow({ columns: getGridColumnsImpl(this.breakpoint, this.vbp), gutter: { x: DS.gridGap(this.breakpoint), y: 12 } }) {
           LazyForEach(this.aggregateDS, (item: VodItem, index: number) => {
-            GridItem() {
+            GridCol({ span: 1 }) {
               Column() {
                 VodCard({
                   item: item,
@@ -589,9 +584,6 @@ struct DetailPage {
             }
           }, (item: VodItem, index: number): string => item.sourceKey + '_' + item.id + '_' + index)
         }
-        .columnsTemplate(DS.gridTemplate(this.breakpoint))
-        .rowsGap(12)
-        .columnsGap(DS.gridGap(this.breakpoint))
         .padding({ left: DS.hPadding(this.breakpoint), right: DS.hPadding(this.breakpoint), top: 8, bottom: 40 })
         .width('100%')
         .layoutWeight(1)
@@ -946,9 +938,9 @@ struct DetailPage {
           .padding({ left: DS.hPadding(this.breakpoint), right: DS.hPadding(this.breakpoint), top: 6, bottom: 4 })
 
           // 剧集网格：5列
-          Grid() {
+          GridRow({ columns: this.getGridColumns(), gutter: { x: 10, y: 10 } }) {
             LazyForEach(this.seriesDS, (series: VodSeries, index: number) => {
-              GridItem() {
+              GridCol({ span: 1 }) {
                 Stack({ alignContent: Alignment.Center }) {
                   // 底层：圆角边框背景
                   Row() {}
@@ -994,13 +986,8 @@ struct DetailPage {
               })
             }, (series: VodSeries, index: number): string => series.name + index)
           }
-          .columnsTemplate(this.gridColumnsTemplate())
-          .rowsGap(10)
-          .columnsGap(10)
           .padding({ left: DS.hPadding(this.breakpoint), right: DS.hPadding(this.breakpoint), top: 8, bottom: 10 + this.bottomInset })
           .height(this.getGridHeight())
-          .edgeEffect(EdgeEffect.Spring)
-          .scrollBar(BarState.Off)
           .width('100%')
           }
           // 该源无播放线路：不自动跳搜索，在详情内提供手动跨源搜索入口
