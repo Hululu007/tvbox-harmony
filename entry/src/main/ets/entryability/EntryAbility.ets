@@ -3,7 +3,7 @@ import { AbilityConstant, UIAbility, Want, ConfigurationConstant, Configuration 
 import { ThemeManager } from '../utils/ThemeManager';
 import { PreferencesUtil, setPreferencesContext } from '../utils/PreferencesUtil';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { window } from '@kit.ArkUI';
+import { window, KeyboardAvoidMode } from '@kit.ArkUI';
 import { backgroundTaskManager } from '@kit.BackgroundTasksKit';
 import { wantAgent } from '@kit.AbilityKit';
 import { bootJvmAsync } from '../api/JvmBoot';
@@ -157,6 +157,8 @@ export default class EntryAbility extends UIAbility {
       this.mainWindow.setWindowLayoutFullScreen(true).catch((e: Object) => {
         hilog.error(DOMAIN, 'EntryAbility', 'setWindowLayoutFullScreen failed: %{public}s', JSON.stringify(e) ?? '');
       });
+      // 键盘避让：全屏布局下显式 RESIZE，避免输入框被软键盘遮挡
+      try { this.mainWindow.getUIContext().setKeyboardAvoidMode(KeyboardAvoidMode.RESIZE); } catch (_eKb) {}
       // 状态栏/导航栏透明，图标颜色根据深浅色模式自适应
       this.updateSystemBarContentColor(AppStorage.get<boolean>('isDarkMode') ?? true);
     } catch (e) {

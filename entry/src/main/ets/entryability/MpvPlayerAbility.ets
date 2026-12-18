@@ -1,5 +1,5 @@
 import { AbilityConstant, UIAbility, Want } from '@kit.AbilityKit';
-import { window } from '@kit.ArkUI';
+import { window, KeyboardAvoidMode } from '@kit.ArkUI';
 import { setPreferencesContext } from '../utils/PreferencesUtil';
 
 /**
@@ -23,6 +23,7 @@ export default class MpvPlayerAbility extends UIAbility {
   onWindowStageCreate(windowStage: window.WindowStage): void {
     windowStage.loadContent('pages/MpvPlayerPage', (err: Error): void => {
       if (err) { return; }
+      try { windowStage.getMainWindowSync().getUIContext().setKeyboardAvoidMode(KeyboardAvoidMode.RESIZE); } catch (_e) {}
     });
   }
 
