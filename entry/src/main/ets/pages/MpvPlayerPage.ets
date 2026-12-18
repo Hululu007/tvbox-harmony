@@ -569,6 +569,11 @@ struct MpvPlayerPage {
           this.syncMpvPiPStatus();
         }
       });
+      c.on('pipWindowSizeChange', (size: PiPWindow.PiPWindowSize): void => {
+        hilog.info(0x0001, 'MpvPlayerPage', 'pip window size %{public}d x %{public}d px scale=%{public}f',
+          size.width, size.height, size.scale);
+        this.pushMpvSurfacePx(size.width, size.height);
+      });
       c.on('stateChange', (state: PiPWindow.PiPState, reason: string): void => {
         if (state === PiPWindow.PiPState.STOPPED) {
           this.pipActive = false;
@@ -576,7 +581,7 @@ struct MpvPlayerPage {
           this.pipController = null;
           this.pipInited = false;
           if (oldController !== null) {
-            try { oldController.off('stateChange'); oldController.off('controlEvent'); } catch (_e) {}
+            try { oldController.off('stateChange'); oldController.off('controlEvent'); oldController.off('pipWindowSizeChange'); } catch (_e) {}
           }
           if (this.playing) {
             setTimeout((): void => { this.ensureMpvPiP(); }, 300);
@@ -595,6 +600,11 @@ struct MpvPlayerPage {
           if (this.pipVideoWidth > 0 && this.pipVideoHeight > 0) {
             try { c.updateContentSize(this.pipVideoWidth, this.pipVideoHeight); } catch (_e) {}
           }
+          c.getPiPWindowInfo().then((info: PiPWindow.PiPWindowInfo): void => {
+            hilog.info(0x0001, 'MpvPlayerPage', 'pip window info %{public}d x %{public}d px',
+              info.size.width, info.size.height);
+            this.pushMpvSurfacePx(info.size.width, info.size.height);
+          }).catch((): void => {});
         }
       });
       this.syncMpvPiPStatus();
@@ -625,14 +635,20 @@ struct MpvPlayerPage {
   }
 
   private pushMpvSurfaceSize(): void {
-    if (this.pipSurfaceId.length === 0 || this.surfaceWidthVp <= 0 || this.surfaceHeightVp <= 0) return;
+    if (this.surfaceWidthVp <= 0 || this.surfaceHeightVp <= 0) return;
+    this.pushMpvSurfacePx(Math.round(vp2px(this.surfaceWidthVp)), Math.round(vp2px(this.surfaceHeightVp)));
+  }
+
+  private pushMpvSurfacePx(widthPx: number, heightPx: number): void {
+    if (this.pipSurfaceId.length === 0 || widthPx <= 0 || heightPx <= 0) return;
     try {
       const rect: SurfaceRect = {
         offsetX: 0,
         offsetY: 0,
-        surfaceWidth: Math.round(vp2px(this.surfaceWidthVp)),
-        surfaceHeight: Math.round(vp2px(this.surfaceHeightVp))
+        surfaceWidth: Math.round(widthPx),
+        surfaceHeight: Math.round(heightPx)
       };
+      hilog.info(0x0001, 'MpvPlayerPage', 'push mpv surface %{public}d x %{public}d px', rect.surfaceWidth, rect.surfaceHeight);
       this.player.onSurfaceChanged(this.pipSurfaceId, rect);
     } catch (_e) {}
   }
