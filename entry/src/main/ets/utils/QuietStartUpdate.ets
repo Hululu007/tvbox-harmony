@@ -3,6 +3,7 @@ import { BusinessError } from '@kit.BasicServicesKit';
 import { http } from '@kit.NetworkKit';
 import { UIContext } from '@kit.ArkUI';
 import { PreferencesUtil } from './PreferencesUtil';
+import { hilog } from '@kit.PerformanceAnalysisKit';
 
 interface UpdateOffer {
   version_code: number;
@@ -141,6 +142,7 @@ export class QuietStartUpdate {
   private busy: boolean = false;
 
   async check(ui: UIContext, manual: boolean = false): Promise<void> {
+    hilog.info(0x0001, 'QuietStartUpdate', 'check start id=%{public}d manual=%{public}d', appId(), manual ? 1 : 0);
     if (this.busy) return;
     const prompt = ui.getPromptAction();
     if (appId() <= 0) {
@@ -150,6 +152,7 @@ export class QuietStartUpdate {
     this.busy = true;
     try {
       const offer: UpdateOffer | null = await checkVersion();
+      hilog.info(0x0001, 'QuietStartUpdate', 'checkVersion done hasOffer=%{public}d', offer === null ? 0 : 1);
       if (offer === null) {
         if (manual) prompt.showToast({ message: '当前已是最新版本' });
         return;
@@ -174,6 +177,7 @@ export class QuietStartUpdate {
     } catch (err) {
       if (!manual) return;
       const reason: string = String((err as Error).message || '');
+      hilog.error(0x0001, 'QuietStartUpdate', 'check failed reason=%{public}s', reason);
       if (reason === 'APP_NOT_FOUND') {
         prompt.showToast({ message: '商店应用暂未上架，已打开发布页' });
         try {
