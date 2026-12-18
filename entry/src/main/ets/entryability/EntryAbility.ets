@@ -101,6 +101,12 @@ export default class EntryAbility extends UIAbility {
     }
     try { PlaybackManager.setCallbacks(null, null); } catch (_eCb) {}
     BackupService.backupOnExitIfEnabled().catch((_e: Object): void => {});
+    try {
+      if (this.mainWindow) {
+        this.mainWindow.off('windowSizeChange', this.windowSizeCallback);
+        this.mainWindow.off('systemDensityChange', this.densityCallback);
+      }
+    } catch (_eWin) {}
     this.mainWindow = null;
   }
 
