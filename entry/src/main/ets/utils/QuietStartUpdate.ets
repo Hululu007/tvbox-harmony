@@ -23,9 +23,15 @@ interface UpdateResult {
   update: UpdateOffer | null;
 }
 
+interface UpdateError {
+  code: string;
+  message: string;
+}
+
 interface UpdateResponse {
   ok: boolean;
   data: UpdateResult;
+  error?: UpdateError;
 }
 
 const CHANNEL: string = 'stable';
@@ -59,10 +65,12 @@ async function checkVersion(): Promise<UpdateOffer | null> {
       readTimeout: 6000,
       usingCache: false
     });
+    if (response.responseCode === 404) throw new Error('APP_NOT_FOUND');
     if (response.responseCode !== 200 || typeof response.result !== 'string') {
       throw new Error('检查更新失败');
     }
     const body = JSON.parse(response.result as string) as UpdateResponse;
+    if (body.ok !== true && body.error?.code === 'APP_NOT_FOUND') throw new Error('APP_NOT_FOUND');
     const data: UpdateResult = body.data;
     if (body.ok !== true || !data || data.app_id !== id ||
       data.bundle_name !== bundleName || data.current_version_code !== versionCode ||
@@ -119,6 +127,15 @@ async function openInstaller(ui: UIContext, offer: UpdateOffer): Promise<void> {
   }
 }
 
+async function openReleasePage(ui: UIContext): Promise<void> {
+  const context = ui.getHostContext() as common.UIAbilityContext;
+  await context.startAbility({
+    action: 'ohos.want.action.viewData',
+    entities: ['entity.system.browsable'],
+    uri: 'https://github.com/Wyf841015/tvbox-harmony/releases'
+  });
+}
+
 /** 关于页的「检查更新」；按官方文档校验包名/版本/intent，避免误跳 */
 export class QuietStartUpdate {
   private busy: boolean = false;
@@ -154,8 +171,19 @@ export class QuietStartUpdate {
       } catch (_) {
         prompt.showToast({ message: '暂时无法打开更新页面，请稍后重试' });
       }
-    } catch (_) {
-      if (manual) prompt.showToast({ message: '暂时无法检查更新，请稍后再试' });
+    } catch (err) {
+      if (!manual) return;
+      const reason: string = String((err as Error).message || '');
+      if (reason === 'APP_NOT_FOUND') {
+        prompt.showToast({ message: '商店应用暂未上架，已打开发布页' });
+        try {
+          await openReleasePage(ui);
+        } catch (_) {
+          prompt.showToast({ message: '无法打开发布页，请稍后重试' });
+        }
+      } else {
+        prompt.showToast({ message: '暂时无法检查更新：' + reason });
+      }
     } finally {
       this.busy = false;
     }
