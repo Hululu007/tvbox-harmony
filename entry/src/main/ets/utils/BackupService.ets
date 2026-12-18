@@ -150,7 +150,9 @@ export class BackupService {
   // ---------------------------------------------------------------- 导出 / 导入
 
   static async exportBackup(): Promise<string> {
+    hilog.info(0x0001, 'BackupService', 'exportBackup start');
     const raw: Record<string, Object> = await PreferencesUtil.getAll();
+    hilog.info(0x0001, 'BackupService', 'exportBackup prefs=%{public}d', Object.keys(raw).length);
     const prefs: Record<string, Object> = {};
     for (const key of Object.keys(raw)) {
       if (key.startsWith(STATE_PREFIX) || key.startsWith(WD_PREFIX)) continue;
@@ -165,8 +167,10 @@ export class BackupService {
     }
     const biliCookie: string = await BiliConfig.get();
     const netDrive: NetDriveConfigData = await NetDriveConfig.get();
+    hilog.info(0x0001, 'BackupService', 'exportBackup pan done');
     const history: HistoryRecord[] = await HistoryRepository.getAllForBackup();
     const collect: CollectRecord[] = await CollectRepository.getAllForBackup();
+    hilog.info(0x0001, 'BackupService', 'exportBackup db done');
 
     const payload: BackupPayload = {
       version: BACKUP_VERSION,
@@ -309,7 +313,9 @@ export class BackupService {
     } catch (_e) {}
     const name: string = timestampName(Date.now());
     const path: string = dir + '/' + name;
+    hilog.info(0x0001, 'BackupService', 'backupToLocal export start');
     const json: string = await BackupService.exportBackup();
+    hilog.info(0x0001, 'BackupService', 'backupToLocal export done len=%{public}d', json.length);
     let file: fileIo.File | null = null;
     try {
       file = fileIo.openSync(path,
@@ -598,13 +604,13 @@ export class BackupService {
       hilog.info(0x0001, 'BackupService', 'backupOnExit skipped: autoRunning');
       return false;
     }
+    autoRunning = true;
     try {
       const enabled: boolean = await PreferencesUtil.getBool(K_EXIT_ENABLED, false);
       hilog.info(0x0001, 'BackupService', 'backupOnExit enabled=%{public}s', enabled ? 'true' : 'false');
       if (!enabled) return false;
       const target: string = await PreferencesUtil.get(K_TARGET, 'local');
       hilog.info(0x0001, 'BackupService', 'backupOnExit target=%{public}s', target);
-      autoRunning = true;
       const ok: boolean = await BackupService.performAutoBackup(target);
       hilog.info(0x0001, 'BackupService', 'backupOnExit result=%{public}s', ok ? 'true' : 'false');
       if (ok) await PreferencesUtil.putInt(K_LAST_BACKUP_AT, Date.now());
