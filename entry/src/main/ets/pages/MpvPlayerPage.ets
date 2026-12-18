@@ -310,6 +310,12 @@ struct MpvPlayerPage {
           if (dw > 0 && dh > 0) { this.pipVideoWidth = dw; this.pipVideoHeight = dh; }
         } catch (_e) {}
       }
+      if (this.pipVideoWidth > 0 && this.pipVideoHeight > 0) {
+        try {
+          this.player.native.setProperty('video-aspect-override',
+            `${this.pipVideoWidth}:${this.pipVideoHeight}`);
+        } catch (_e) {}
+      }
       hilog.info(0x0001, 'MpvPlayerPage', 'pip content size %{public}d x %{public}d',
         this.pipVideoWidth, this.pipVideoHeight);
       const config: PiPWindow.PiPConfiguration = {
@@ -332,6 +338,7 @@ struct MpvPlayerPage {
       c.on('stateChange', (state: PiPWindow.PiPState, reason: string): void => {
         if (state === PiPWindow.PiPState.STOPPED) {
           this.pipActive = false;
+          try { this.player.native.setProperty('video-aspect-override', 'no'); } catch (_e) {}
           const oldController: PiPWindow.PiPController | null = this.pipController;
           this.pipController = null;
           this.pipInited = false;
