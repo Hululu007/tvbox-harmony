@@ -63,9 +63,10 @@ struct MpvPlayerPage {
   @Local danmakuPlaying: boolean = true;
   @Local danmakuEnabled: boolean = false;
   @Local danmakuOpacity: number = 1;
-  @Local danmakuFontScale: number = 1;
+  @Local danmakuFontSize: number = 25;
   @Local danmakuSpeed: number = 1;
   @Local danmakuArea: number = 0.75;
+  @Local danmakuRandomColor: boolean = false;
   private displayListener: (id: number) => void = (_id: number): void => { this.isLand = isLandscape(); };
   @Local duration: number = 0;
   @Local speed: number = 1.0;
@@ -137,7 +138,8 @@ struct MpvPlayerPage {
     this.startPipStopWatcher();
     PreferencesUtil.getBool('danmaku_enabled', false).then((v: boolean): void => { this.danmakuEnabled = v; }).catch((): void => {});
     PreferencesUtil.get('danmaku_opacity', '1').then((v: string): void => { this.danmakuOpacity = Number(v) || 1; }).catch((): void => {});
-    PreferencesUtil.get('danmaku_font_scale', '1').then((v: string): void => { this.danmakuFontScale = Number(v) || 1; }).catch((): void => {});
+    PreferencesUtil.get('danmaku_font_size', '25').then((v: string): void => { const n: number = Number(v); this.danmakuFontSize = n >= 12 && n <= 72 ? n : 25; }).catch((): void => {});
+    PreferencesUtil.getBool('danmaku_random_color', false).then((v: boolean): void => { this.danmakuRandomColor = v; }).catch((): void => {});
     PreferencesUtil.get('danmaku_speed', '1').then((v: string): void => { this.danmakuSpeed = Number(v) || 1; }).catch((): void => {});
     PreferencesUtil.get('danmaku_area', '0.75').then((v: string): void => { this.danmakuArea = Number(v) || 0.75; }).catch((): void => {});
     try {
@@ -279,7 +281,8 @@ struct MpvPlayerPage {
   private reloadDanmakuStyle(): void {
     PreferencesUtil.getBool('danmaku_enabled', false).then((v: boolean): void => { this.danmakuEnabled = v; }).catch((): void => {});
     PreferencesUtil.get('danmaku_opacity', '1').then((v: string): void => { this.danmakuOpacity = Number(v) || 1; }).catch((): void => {});
-    PreferencesUtil.get('danmaku_font_scale', '1').then((v: string): void => { this.danmakuFontScale = Number(v) || 1; }).catch((): void => {});
+    PreferencesUtil.get('danmaku_font_size', '25').then((v: string): void => { const n: number = Number(v); this.danmakuFontSize = n >= 12 && n <= 72 ? n : 25; }).catch((): void => {});
+    PreferencesUtil.getBool('danmaku_random_color', false).then((v: boolean): void => { this.danmakuRandomColor = v; }).catch((): void => {});
     PreferencesUtil.get('danmaku_speed', '1').then((v: string): void => { this.danmakuSpeed = Number(v) || 1; }).catch((): void => {});
     PreferencesUtil.get('danmaku_area', '0.75').then((v: string): void => { this.danmakuArea = Number(v) || 0.75; }).catch((): void => {});
   }
@@ -918,9 +921,10 @@ struct MpvPlayerPage {
             playing: this.danmakuPlaying,
             visible: true,
             dmOpacity: this.danmakuOpacity,
-            dmFontScale: this.danmakuFontScale,
+            dmFontSize: this.danmakuFontSize,
             dmSpeed: this.danmakuSpeed,
-            dmArea: this.danmakuArea
+            dmArea: this.danmakuArea,
+            dmRandomColor: this.danmakuRandomColor
           })
             .width('100%')
             .height('100%')

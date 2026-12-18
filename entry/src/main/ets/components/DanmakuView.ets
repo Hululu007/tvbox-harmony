@@ -5,7 +5,7 @@
 import { DanmakuItem } from '../utils/DanmakuService';
 
 const DANMAKU_DURATION: number = 8.0;
-const FRAME_MS: number = 33;
+const FRAME_MS: number = 16;
 
 interface DanmakuActive {
   item: DanmakuItem;
@@ -30,6 +30,15 @@ function hashOf(text: string): number {
   return h < 0 ? -h : h;
 }
 
+const RANDOM_COLORS: number[] = [
+  0xFFFFFF, 0xFF6B6B, 0xFFD93D, 0x6BCB77, 0x4D96FF, 0xFF6FD8,
+  0x9D4EDD, 0x00E5FF, 0xFF9F1C, 0xB8FF5C, 0xFFB3C7, 0x7CFFCB
+];
+
+function randomColorFor(item: DanmakuItem): number {
+  return RANDOM_COLORS[hashOf(item.id + item.text) % RANDOM_COLORS.length];
+}
+
 @ComponentV2
 export struct DanmakuView {
   @Param items: DanmakuItem[] = [];
@@ -37,9 +46,10 @@ export struct DanmakuView {
   @Param playing: boolean = true;
   @Param visible: boolean = true;
   @Param dmOpacity: number = 1;
-  @Param dmFontScale: number = 1;
+  @Param dmFontSize: number = 25;
   @Param dmSpeed: number = 1;
   @Param dmArea: number = 0.75;
+  @Param dmRandomColor: boolean = false;
 
   private settings: RenderingContextSettings = new RenderingContextSettings(true);
   private ctx: CanvasRenderingContext2D = new CanvasRenderingContext2D(this.settings);
@@ -47,6 +57,7 @@ export struct DanmakuView {
   private canvasW: number = 0;
   private canvasH: number = 0;
   private active: DanmakuActive[] = [];
+  private widthCache: Map<string, number> = new Map<string, number>();
   private lastMediaPos: number = -1;
   private lastWallMs: number = 0;
   private currentMedia: number = 0;
@@ -86,7 +97,8 @@ export struct DanmakuView {
   }
 
   private rebuildActive(): void {
-    const laneCount: number = Math.max(3, Math.floor((this.canvasH * this.dmArea) / (26 * this.dmFontScale)));
+    const size: number = Math.max(12, this.dmFontSize);
+    const laneCount: number = Math.max(3, Math.floor((this.canvasH * this.dmArea) / (size + 10)));
     const topLaneCount: number = Math.max(1, Math.floor(laneCount / 3));
     const duration: number = DANMAKU_DURATION / Math.max(0.25, this.dmSpeed);
     const next: DanmakuActive[] = [];
@@ -98,14 +110,19 @@ export struct DanmakuView {
       if (this.items[mid].time < fromTime) lo = mid + 1;
       else hi = mid;
     }
+    this.ctx.font = Math.round(size) + 'px sans-serif';
+    const widthKeySuffix: string = '|' + Math.round(size);
     for (let i: number = lo; i < this.items.length; i++) {
       const item: DanmakuItem = this.items[i];
       if (item.time > this.currentMedia) break;
       const elapsed: number = this.currentMedia - item.time;
       if (elapsed < 0 || elapsed > duration) continue;
-      const size: number = Math.max(12, item.fontSize * this.dmFontScale);
-      this.ctx.font = Math.round(size) + 'px sans-serif';
-      const textWidth: number = this.ctx.measureText(item.text).width;
+      const widthKey: string = item.id + widthKeySuffix;
+      let textWidth: number | undefined = this.widthCache.get(widthKey);
+      if (textWidth === undefined) {
+        textWidth = this.ctx.measureText(item.text).width;
+        this.widthCache.set(widthKey, textWidth);
+      }
       const lane: number = hashOf(item.id + item.text) % laneCount;
       let x: number = 0;
       let y: number = 0;
@@ -137,11 +154,10 @@ export struct DanmakuView {
       ctx.textBaseline = 'top';
       ctx.lineWidth = 2;
       ctx.strokeStyle = '#000000';
+      ctx.font = Math.round(Math.max(12, this.dmFontSize)) + 'px sans-serif';
       for (let i: number = 0; i < this.active.length; i++) {
         const a: DanmakuActive = this.active[i];
-        const size: number = Math.max(12, a.item.fontSize * this.dmFontScale);
-        ctx.font = Math.round(size) + 'px sans-serif';
-        ctx.fillStyle = colorCss(a.item.color);
+        ctx.fillStyle = colorCss(this.dmRandomColor ? randomColorFor(a.item) : a.item.color);
         ctx.strokeText(a.item.text, a.x, a.y);
         ctx.fillText(a.item.text, a.x, a.y);
       }

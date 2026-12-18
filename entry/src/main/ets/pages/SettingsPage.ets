@@ -178,7 +178,9 @@ struct SettingsPage {
   @State danmakuAuto: boolean = true;
   @State danmakuApiUrl: string = DEFAULT_DANMAKU_API;
   @State danmakuLocalPath: string = '';
-  @State danmakuFontScale: number = 1;
+  @State danmakuFontSize: number = 25;
+  @State danmakuFontSizeInput: string = '25';
+  @State danmakuRandomColor: boolean = false;
   @State danmakuOpacity: number = 1;
   @State danmakuSpeed: number = 1;
   @State danmakuArea: number = 0.75;
@@ -293,7 +295,12 @@ struct SettingsPage {
       if (v.trim().length === 0) { PreferencesUtil.put('danmaku_api_url', DEFAULT_DANMAKU_API).catch((): void => {}); }
     }).catch((): void => {});
     PreferencesUtil.get('danmaku_local_path', '').then((v: string): void => { this.danmakuLocalPath = v; }).catch((): void => {});
-    PreferencesUtil.get('danmaku_font_scale', '1').then((v: string): void => { this.danmakuFontScale = Number(v) || 1; }).catch((): void => {});
+    PreferencesUtil.get('danmaku_font_size', '25').then((v: string): void => {
+      const n: number = Number(v);
+      this.danmakuFontSize = n >= 12 && n <= 72 ? n : 25;
+      this.danmakuFontSizeInput = String(this.danmakuFontSize);
+    }).catch((): void => {});
+    PreferencesUtil.getBool('danmaku_random_color', false).then((v: boolean): void => { this.danmakuRandomColor = v; }).catch((): void => {});
     PreferencesUtil.get('danmaku_opacity', '1').then((v: string): void => { this.danmakuOpacity = Number(v) || 1; }).catch((): void => {});
     PreferencesUtil.get('danmaku_speed', '1').then((v: string): void => { this.danmakuSpeed = Number(v) || 1; }).catch((): void => {});
     PreferencesUtil.get('danmaku_area', '0.75').then((v: string): void => { this.danmakuArea = Number(v) || 0.75; }).catch((): void => {});
@@ -1229,14 +1236,16 @@ struct SettingsPage {
     await OrientationManager.applyMode(ctx, next);
   }
 
-  private danmakuFontLabel(): string {
-    const labels: string[] = ['小', '标准', '大', '超大'];
-    const vals: number[] = [0.8, 1, 1.25, 1.5];
-    let best: number = 0;
-    for (let i: number = 1; i < vals.length; i++) {
-      if (Math.abs(vals[i] - this.danmakuFontScale) < Math.abs(vals[best] - this.danmakuFontScale)) best = i;
+  private applyDanmakuFontSize(): void {
+    const n: number = Number(this.danmakuFontSizeInput.trim());
+    if (!(n >= 12 && n <= 72)) {
+      promptAction.showToast({ message: '请输入 12-72 之间的数字' });
+      return;
     }
-    return labels[best];
+    this.danmakuFontSize = Math.round(n);
+    this.danmakuFontSizeInput = String(this.danmakuFontSize);
+    PreferencesUtil.put('danmaku_font_size', this.danmakuFontSizeInput).catch((): void => {});
+    promptAction.showToast({ message: '弹幕字号已保存' });
   }
 
   private danmakuOpacityLabel(): string {
@@ -3127,7 +3136,36 @@ struct SettingsPage {
               .width('100%')
               .margin({ top: 8, bottom: 8 })
               this.RowDivider()
-              this.SettingSelectRow({ label: '弹幕字号', subtitle: '调整弹幕文字大小', value: this.danmakuFontLabel(), options: ['小', '标准', '大', '超大'], onSelect: (index: number): void => { const vals: number[] = [0.8, 1, 1.25, 1.5]; this.danmakuFontScale = vals[index]; PreferencesUtil.put('danmaku_font_scale', vals[index].toString()).catch((): void => {}); } })
+              Column() {
+                Text('弹幕字号')
+                  .fontSize(DS.bodyFont(this.bp))
+                  .fontColor(Palette.textPrimary(this.isDark))
+                Text('输入数字字号，默认 25，范围 12-72')
+                  .fontSize(DS.smallFont(this.bp))
+                  .fontColor(Palette.textSecondary(this.isDark))
+                  .margin({ top: 3 })
+                Row({ space: 8 }) {
+                  TextInput({ placeholder: '25', text: this.danmakuFontSizeInput })
+                    .fontSize(13)
+                    .layoutWeight(1)
+                    .height(36)
+                    .maxLength(3)
+                    .onChange((v: string): void => { this.danmakuFontSizeInput = v; })
+                  Text('应用')
+                    .fontSize(13)
+                    .fontColor(Palette.accent())
+                    .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+                    .borderRadius(14)
+                    .backgroundColor($r('app.color.comp_background_chip'))
+                    .onClick(() => this.applyDanmakuFontSize())
+                }
+                .width('100%')
+                .margin({ top: 8 })
+              }
+              .width('100%')
+              .padding({ left: 16, right: 16, top: 10, bottom: 10 })
+              this.RowDivider()
+              this.SettingToggleRow({ label: '随机弹幕颜色', subtitle: '每条弹幕使用不同的随机颜色', isOn: this.danmakuRandomColor, onChange: (v: boolean): void => { this.danmakuRandomColor = v; PreferencesUtil.putBool('danmaku_random_color', v).catch((): void => {}); } })
               this.RowDivider()
               this.SettingSelectRow({ label: '弹幕透明度', subtitle: '弹幕整体透明度', value: this.danmakuOpacityLabel(), options: ['100%', '80%', '60%', '40%'], onSelect: (index: number): void => { const vals: number[] = [1, 0.8, 0.6, 0.4]; this.danmakuOpacity = vals[index]; PreferencesUtil.put('danmaku_opacity', vals[index].toString()).catch((): void => {}); } })
               this.RowDivider()
