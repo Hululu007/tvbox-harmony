@@ -36,7 +36,7 @@ import { PlaybackManager } from '../utils/PlaybackManager';
 import { SeriesDataSource } from '../components/SeriesDataSource';
 import { appendCrashLog } from '../utils/CrashLog';
 import { PreferencesUtil } from '../utils/PreferencesUtil';
-import { VideoSkipConfig, loadVideoSkipConfig as loadSkipCfg, saveVideoSkipConfig as saveSkipCfg, parseSkipTimeInput } from '../utils/VideoSkipConfig';
+import { VideoSkipConfig, loadVideoSkipConfig as loadSkipCfg, saveVideoSkipConfig as saveSkipCfg } from '../utils/VideoSkipConfig';
 import { FloatPlayerService, FloatPlayParams, FloatEpisode } from '../utils/FloatPlayerService';
 import { registerPanProxy, getLocalProxyServer } from '../util/LocalProxyServer';
 import fs from '@ohos.file.fs';
@@ -135,8 +135,11 @@ struct PlayerPage {
   @State videoSkipEnabled: boolean = false;
   @State videoSkipIntroSec: number = 0;
   @State videoSkipOutroSec: number = 0;
-  @State videoSkipIntroInput: string = '';
-  @State videoSkipOutroInput: string = '';
+  @State videoSkipIntroMin: number = 0;
+  @State videoSkipIntroSecPart: number = 0;
+  @State videoSkipOutroMin: number = 0;
+  @State videoSkipOutroSecPart: number = 0;
+  private skipSaveSeq: number = 0;
   @State isPlaying: boolean = true;
   @State currentTime: number = 0;
   @State danmakuItems: DanmakuItem[] = [];
@@ -911,8 +914,10 @@ struct PlayerPage {
     this.videoSkipEnabled = cfg.enabled;
     this.videoSkipIntroSec = cfg.introSec;
     this.videoSkipOutroSec = cfg.outroSec;
-    this.videoSkipIntroInput = cfg.introSec > 0 ? String(cfg.introSec) : '';
-    this.videoSkipOutroInput = cfg.outroSec > 0 ? String(cfg.outroSec) : '';
+    this.videoSkipIntroMin = Math.floor(cfg.introSec / 60);
+    this.videoSkipIntroSecPart = cfg.introSec % 60;
+    this.videoSkipOutroMin = Math.floor(cfg.outroSec / 60);
+    this.videoSkipOutroSecPart = cfg.outroSec % 60;
     this.skipIntroOutro = cfg.enabled;
     this.skipIntroMs = cfg.introSec * 1000;
     this.skipOutroMs = cfg.outroSec * 1000;
@@ -920,18 +925,62 @@ struct PlayerPage {
   }
 
   private async saveVideoSkipConfig(): Promise<void> {
+    await this.persistVideoSkipConfig(true);
+  }
+
+  private async persistVideoSkipConfig(showToast: boolean): Promise<void> {
     const cfg: VideoSkipConfig = {
       enabled: this.videoSkipEnabled,
       introSec: this.videoSkipIntroSec,
       outroSec: this.videoSkipOutroSec
     };
+    const seq: number = ++this.skipSaveSeq;
     const ok: boolean = await saveSkipCfg(this.sourceKey, this.vodId, this.playUrl, this.name, cfg);
+    if (seq !== this.skipSaveSeq) return;
     if (ok) {
-      this.applyVideoSkipConfig(cfg);
-      promptAction.showToast({ message: '片头片尾设置已保存（本剧所有集）', duration: 1600 });
-    } else {
+      if (showToast) {
+        this.applyVideoSkipConfig(cfg);
+        promptAction.showToast({ message: '片头片尾设置已保存（本剧所有集）', duration: 1600 });
+      }
+    } else if (showToast) {
       promptAction.showToast({ message: '片头片尾设置保存失败', duration: 2000 });
     }
+  }
+
+  private adjustIntroMin(delta: number): void {
+    this.videoSkipIntroMin = Math.max(0, Math.min(99, this.videoSkipIntroMin + delta));
+    this.commitIntroTime();
+  }
+
+  private adjustIntroSec(delta: number): void {
+    this.videoSkipIntroSecPart = Math.max(0, Math.min(59, this.videoSkipIntroSecPart + delta));
+    this.commitIntroTime();
+  }
+
+  private adjustOutroMin(delta: number): void {
+    this.videoSkipOutroMin = Math.max(0, Math.min(99, this.videoSkipOutroMin + delta));
+    this.commitOutroTime();
+  }
+
+  private adjustOutroSec(delta: number): void {
+    this.videoSkipOutroSecPart = Math.max(0, Math.min(59, this.videoSkipOutroSecPart + delta));
+    this.commitOutroTime();
+  }
+
+  private commitIntroTime(): void {
+    const total: number = this.videoSkipIntroMin * 60 + this.videoSkipIntroSecPart;
+    this.videoSkipIntroSec = total;
+    this.skipIntroMs = total > 0 ? total * 1000 : 0;
+    if (this.videoSkipEnabled) { this.resetSkipFlags(); }
+    this.persistVideoSkipConfig(false).catch((): void => {});
+  }
+
+  private commitOutroTime(): void {
+    const total: number = this.videoSkipOutroMin * 60 + this.videoSkipOutroSecPart;
+    this.videoSkipOutroSec = total;
+    this.skipOutroMs = total > 0 ? total * 1000 : 0;
+    if (this.videoSkipEnabled) { this.resetSkipFlags(); }
+    this.persistVideoSkipConfig(false).catch((): void => {});
   }
 
   private resetSkipFlags(): void {
@@ -1560,36 +1609,6 @@ struct PlayerPage {
   toggleVideoSkip(): void {
     this.videoSkipEnabled = !this.videoSkipEnabled;
     this.saveVideoSkipConfig().catch((): void => {});
-  }
-
-  setVideoIntroSec(sec: number): void {
-    this.videoSkipIntroSec = sec;
-    this.videoSkipIntroInput = sec > 0 ? String(sec) : '';
-    this.saveVideoSkipConfig().catch((): void => {});
-  }
-
-  setVideoOutroSec(sec: number): void {
-    this.videoSkipOutroSec = sec;
-    this.videoSkipOutroInput = sec > 0 ? String(sec) : '';
-    this.saveVideoSkipConfig().catch((): void => {});
-  }
-
-  applyManualIntro(): void {
-    const sec: number = parseSkipTimeInput(this.videoSkipIntroInput);
-    if (sec < 0) {
-      promptAction.showToast({ message: '时间格式不正确，请输入秒数或 mm:ss' });
-      return;
-    }
-    this.setVideoIntroSec(sec);
-  }
-
-  applyManualOutro(): void {
-    const sec: number = parseSkipTimeInput(this.videoSkipOutroInput);
-    if (sec < 0) {
-      promptAction.showToast({ message: '时间格式不正确，请输入秒数或 mm:ss' });
-      return;
-    }
-    this.setVideoOutroSec(sec);
   }
 
   onSpeedSelect(speed: number) {
@@ -3164,75 +3183,106 @@ struct PlayerPage {
               .backgroundColor($r('app.color.media_overlay'))
               .onClick(() => this.toggleVideoSkip())
 
-            Text('片头秒数').fontSize(13).fontColor($r('app.color.media_text_secondary')).margin({ top: 12, bottom: 6 })
+            Text('片头时间（分 / 秒）').fontSize(13).fontColor($r('app.color.media_text_secondary')).margin({ top: 12, bottom: 6 })
             Row({ space: 6 }) {
-              ForEach([0, 10, 30, 60, 90, 120], (sec: number): void => {
-                Text(sec === 0 ? '关闭' : sec + '秒')
-                  .fontSize(12)
-                  .fontColor(sec === this.videoSkipIntroSec ? Palette.accent() : $r('app.color.media_text'))
-                  .padding({ left: 8, right: 8, top: 5, bottom: 5 })
-                  .borderRadius(12)
-                  .backgroundColor($r('app.color.media_overlay'))
-                  .border({ width: 1, color: sec === this.videoSkipIntroSec ? Palette.accent() : $r('app.color.media_text_tertiary') })
-                  .onClick(() => this.setVideoIntroSec(sec))
-              }, (sec: number): string => 'intro' + sec)
-            }
-
-            Row({ space: 6 }) {
-              TextInput({ placeholder: '片头自定义：90 或 01:30', text: this.videoSkipIntroInput })
+              Text('−').fontSize(16).fontColor($r('app.color.media_text')).width(26).height(28)
+                .textAlign(TextAlign.Center).borderRadius(10).backgroundColor($r('app.color.media_overlay'))
+                .onClick(() => this.adjustIntroMin(-1))
+            TextInput({ text: String(this.videoSkipIntroMin) })
                 .fontSize(12)
                 .fontColor($r('app.color.media_text'))
                 .placeholderColor($r('app.color.media_text_tertiary'))
                 .caretColor($r('app.color.media_text'))
                 .backgroundColor($r('app.color.media_overlay'))
-                .borderRadius(12)
-                .padding({ left: 10, right: 10 })
-                .layoutWeight(1)
+                .borderRadius(10)
+                .width(46)
                 .height(34)
-                .onChange((v: string): void => { this.videoSkipIntroInput = v; })
-              Text('应用')
+                .textAlign(TextAlign.Center)
+                .onChange((v: string): void => {
+                  const n: number = Number.parseInt(v, 10);
+                  if (!isFinite(n)) { return; }
+                  this.videoSkipIntroMin = Math.max(0, Math.min(99, n));
+                  this.commitIntroTime();
+                })
+              Text('+').fontSize(16).fontColor($r('app.color.media_text')).width(26).height(28)
+                .textAlign(TextAlign.Center).borderRadius(10).backgroundColor($r('app.color.media_overlay'))
+                .onClick(() => this.adjustIntroMin(1))
+              Text('分').fontSize(12).fontColor($r('app.color.media_text_secondary'))
+              Text('−').fontSize(16).fontColor($r('app.color.media_text')).width(26).height(28)
+                .textAlign(TextAlign.Center).borderRadius(10).backgroundColor($r('app.color.media_overlay'))
+                .onClick(() => this.adjustIntroSec(-1))
+            TextInput({ text: String(this.videoSkipIntroSecPart) })
                 .fontSize(12)
-                .fontColor(Palette.accent())
-                .padding({ left: 10, right: 10, top: 6, bottom: 6 })
-                .borderRadius(12)
+                .fontColor($r('app.color.media_text'))
+                .placeholderColor($r('app.color.media_text_tertiary'))
+                .caretColor($r('app.color.media_text'))
                 .backgroundColor($r('app.color.media_overlay'))
-                .onClick(() => this.applyManualIntro())
+                .borderRadius(10)
+                .width(46)
+                .height(34)
+                .textAlign(TextAlign.Center)
+                .onChange((v: string): void => {
+                  const n: number = Number.parseInt(v, 10);
+                  if (!isFinite(n)) { return; }
+                  this.videoSkipIntroSecPart = Math.max(0, Math.min(59, n));
+                  this.commitIntroTime();
+                })
+              Text('+').fontSize(16).fontColor($r('app.color.media_text')).width(26).height(28)
+                .textAlign(TextAlign.Center).borderRadius(10).backgroundColor($r('app.color.media_overlay'))
+                .onClick(() => this.adjustIntroSec(1))
+              Text('秒').fontSize(12).fontColor($r('app.color.media_text_secondary'))
             }
             .width('100%')
             .margin({ top: 8 })
 
-            Text('片尾秒数').fontSize(13).fontColor($r('app.color.media_text_secondary')).margin({ top: 12, bottom: 6 })
+            Text('片尾时间（分 / 秒）').fontSize(13).fontColor($r('app.color.media_text_secondary')).margin({ top: 12, bottom: 6 })
             Row({ space: 6 }) {
-              ForEach([0, 10, 30, 60, 90, 120], (sec: number): void => {
-                Text(sec === 0 ? '关闭' : sec + '秒')
-                  .fontSize(12)
-                  .fontColor(sec === this.videoSkipOutroSec ? Palette.accent() : $r('app.color.media_text'))
-                  .padding({ left: 8, right: 8, top: 5, bottom: 5 })
-                  .borderRadius(12)
-                  .backgroundColor($r('app.color.media_overlay'))
-                  .border({ width: 1, color: sec === this.videoSkipOutroSec ? Palette.accent() : $r('app.color.media_text_tertiary') })
-                  .onClick(() => this.setVideoOutroSec(sec))
-              }, (sec: number): string => 'outro' + sec)
-            }
-            Row({ space: 6 }) {
-              TextInput({ placeholder: '片尾自定义：90 或 01:30', text: this.videoSkipOutroInput })
+              Text('−').fontSize(16).fontColor($r('app.color.media_text')).width(26).height(28)
+                .textAlign(TextAlign.Center).borderRadius(10).backgroundColor($r('app.color.media_overlay'))
+                .onClick(() => this.adjustOutroMin(-1))
+            TextInput({ text: String(this.videoSkipOutroMin) })
                 .fontSize(12)
                 .fontColor($r('app.color.media_text'))
                 .placeholderColor($r('app.color.media_text_tertiary'))
                 .caretColor($r('app.color.media_text'))
                 .backgroundColor($r('app.color.media_overlay'))
-                .borderRadius(12)
-                .padding({ left: 10, right: 10 })
-                .layoutWeight(1)
+                .borderRadius(10)
+                .width(46)
                 .height(34)
-                .onChange((v: string): void => { this.videoSkipOutroInput = v; })
-              Text('应用')
+                .textAlign(TextAlign.Center)
+                .onChange((v: string): void => {
+                  const n: number = Number.parseInt(v, 10);
+                  if (!isFinite(n)) { return; }
+                  this.videoSkipOutroMin = Math.max(0, Math.min(99, n));
+                  this.commitOutroTime();
+                })
+              Text('+').fontSize(16).fontColor($r('app.color.media_text')).width(26).height(28)
+                .textAlign(TextAlign.Center).borderRadius(10).backgroundColor($r('app.color.media_overlay'))
+                .onClick(() => this.adjustOutroMin(1))
+              Text('分').fontSize(12).fontColor($r('app.color.media_text_secondary'))
+              Text('−').fontSize(16).fontColor($r('app.color.media_text')).width(26).height(28)
+                .textAlign(TextAlign.Center).borderRadius(10).backgroundColor($r('app.color.media_overlay'))
+                .onClick(() => this.adjustOutroSec(-1))
+            TextInput({ text: String(this.videoSkipOutroSecPart) })
                 .fontSize(12)
-                .fontColor(Palette.accent())
-                .padding({ left: 10, right: 10, top: 6, bottom: 6 })
-                .borderRadius(12)
+                .fontColor($r('app.color.media_text'))
+                .placeholderColor($r('app.color.media_text_tertiary'))
+                .caretColor($r('app.color.media_text'))
                 .backgroundColor($r('app.color.media_overlay'))
-                .onClick(() => this.applyManualOutro())
+                .borderRadius(10)
+                .width(46)
+                .height(34)
+                .textAlign(TextAlign.Center)
+                .onChange((v: string): void => {
+                  const n: number = Number.parseInt(v, 10);
+                  if (!isFinite(n)) { return; }
+                  this.videoSkipOutroSecPart = Math.max(0, Math.min(59, n));
+                  this.commitOutroTime();
+                })
+              Text('+').fontSize(16).fontColor($r('app.color.media_text')).width(26).height(28)
+                .textAlign(TextAlign.Center).borderRadius(10).backgroundColor($r('app.color.media_overlay'))
+                .onClick(() => this.adjustOutroSec(1))
+              Text('秒').fontSize(12).fontColor($r('app.color.media_text_secondary'))
             }
             .width('100%')
             .margin({ top: 8 })
