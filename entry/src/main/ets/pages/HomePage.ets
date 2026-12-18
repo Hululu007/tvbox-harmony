@@ -1313,8 +1313,6 @@ struct HomePage {
         GridItem() {
           this.HomeBanner()
         }
-        .columnStart(1)
-        .columnEnd(this.gridDisplayCols())
       }
       if (this.isRecommendTab && this.doubanCategories.length > 0) {
         // 推荐页按豆瓣类别分组展示，每类 10 条；与用户选择的源无关
@@ -1326,8 +1324,6 @@ struct HomePage {
             }
             .width('100%')
           }
-          .columnStart(1)
-          .columnEnd(this.gridDisplayCols())
         }, (cat: DoubanCategory): string => cat.name)
       } else {
         GridItem() {
