@@ -1467,7 +1467,7 @@ struct SettingsPage {
   @Builder
   SettingsTabBar() {
     Row() {
-      ForEach(['通用', '播放', '数据', '备份还原', '赞助', '关于'], (label: string, index: number) => {
+      ForEach(['通用', '播放', '数据', '备份', '赞助', '关于'], (label: string, index: number) => {
         Column() {
           Text(label)
             .fontSize(DS.categoryFont(this.bp))
