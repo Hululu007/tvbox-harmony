@@ -1983,33 +1983,31 @@ struct PlayerPage {
    * 返回/退出前的小窗接入：仅当开关打开且正在播放时进入应用内小窗。
    * mpv 内核模式下本页只是跳转中转，实际播放在 MpvPlayerPage，故此处跳过。
    */
-  private maybeEnterFloatPlay(): void {
-    if (this.floatEnterTriggered || this.mpvBridge) { return; }
-    PreferencesUtil.getBool('float_play_enabled', true).then((enabled: boolean): void => {
-      if (!enabled || this.playUrl.length === 0) {
-        router.back();
-        return;
-      }
-      this.floatEnterTriggered = true;
-      this.enterPiPAndBack();
-    }).catch((): void => { router.back(); });
+  private maybeEnterFloatPlay(): boolean {
+    if (this.floatEnterTriggered || this.mpvBridge) { return false; }
+    const enabled: boolean = PreferencesUtil.getBoolSync('float_play_enabled', true);
+    if (!enabled || this.playUrl.length === 0) { return false; }
+    this.floatEnterTriggered = true;
+    this.startPiPKeepPage();
+    return true;
   }
 
-  private enterPiPAndBack(): void {
+  private startPiPKeepPage(): void {
     const c0: PiPWindow.PiPController | null = this.pipController;
     if (c0 === null) {
-      this.ensurePiP().then((): void => {
-        const c: PiPWindow.PiPController | null = this.pipController;
-        if (c === null) { router.back(); return; }
-        try {
-          c.startPiP().then((): void => { router.back(); }).catch((): void => { router.back(); });
-        } catch (_e) { router.back(); }
-      });
+      this.ensurePiP().then((): void => this.startPiPNow());
       return;
     }
+    this.startPiPNow();
+  }
+
+  private startPiPNow(): void {
+    const c: PiPWindow.PiPController | null = this.pipController;
+    if (c === null) return;
     try {
-      c0.startPiP().then((): void => { router.back(); }).catch((): void => { router.back(); });
-    } catch (_e) { router.back(); }
+      c.startPiP().catch((_e: Object): void => {});
+      if (!this.isPlaying) { this.togglePlayPause(); }
+    } catch (_e) {}
   }
 
   goBack() {
@@ -2030,7 +2028,7 @@ struct PlayerPage {
       this.showControlsAutoHide();
       return true;
     }
-    this.maybeEnterFloatPlay();
+    if (this.maybeEnterFloatPlay()) { return true; }
     return false;
   }
 
