@@ -17,6 +17,10 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { image } from '@kit.ImageKit';
 import { SubtitleService, SubtitleCandidate } from '../utils/SubtitleService';
 
+interface MpvXComponentContext {
+  getXComponentSurfaceId(): string;
+}
+
 interface VideoParamsInfo {
   dw: number;
   dh: number;
@@ -794,7 +798,17 @@ struct MpvPlayerPage {
   build() {
     Stack({ alignContent: Alignment.Center }) {
       if (this.url.length > 0 && this.error.length === 0) {
-        PlayerSurface({ player: this.player, ignoreSafeArea: true })
+        XComponent({
+          id: 'mpv_pip_surface',
+          type: XComponentType.SURFACE,
+          controller: this.player
+        })
+          .onLoad((ctx: object): void => {
+            try {
+              const xc: MpvXComponentContext = ctx as MpvXComponentContext;
+              this.player.native.attachSurface(xc.getXComponentSurfaceId());
+            } catch (_e) {}
+          })
           .width('100%')
           .height('100%')
       } else if (this.url.length > 0) {
