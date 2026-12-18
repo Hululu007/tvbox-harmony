@@ -120,10 +120,6 @@ struct MpvPlayerPage {
           this.pipVideoWidth = vp.dw;
           this.pipVideoHeight = vp.dh;
           hilog.info(0x0001, 'MpvPlayerPage', 'videoParams dw=%{public}d dh=%{public}d', vp.dw, vp.dh);
-          const c: PiPWindow.PiPController | null = this.pipController;
-          if (c !== null) {
-            try { c.updateContentSize(vp.dw, vp.dh); } catch (_e) {}
-          }
         }
       });
     } catch (_e) {}
@@ -325,9 +321,6 @@ struct MpvPlayerPage {
       };
       const c: PiPWindow.PiPController = await PiPWindow.create(config);
       this.pipController = c;
-      if (this.pipVideoWidth > 0 && this.pipVideoHeight > 0) {
-        try { c.updateContentSize(this.pipVideoWidth, this.pipVideoHeight); } catch (_e) {}
-      }
       c.setAutoStartEnabled(true);
       c.on('controlEvent', (event: PiPWindow.ControlEventParam): void => {
         if (event.controlType === PiPWindow.PiPControlType.VIDEO_PLAY_PAUSE) {
