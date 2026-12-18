@@ -136,6 +136,8 @@ struct MpvPlayerPage {
   private pipSurfaceId: string = '';
   private surfaceWidthVp: number = 0;
   private surfaceHeightVp: number = 0;
+  private pipWindowW: number = 0;
+  private pipWindowH: number = 0;
   private pipController: PiPWindow.PiPController | null = null;
   private pipInited: boolean = false;
   private pipActive: boolean = false;
@@ -583,7 +585,12 @@ struct MpvPlayerPage {
       c.on('pipWindowSizeChange', (size: PiPWindow.PiPWindowSize): void => {
         hilog.info(0x0001, 'MpvPlayerPage', 'pip window size %{public}d x %{public}d px scale=%{public}f',
           size.width, size.height, size.scale);
+        this.pipWindowW = size.width;
+        this.pipWindowH = size.height;
         this.pushMpvSurfacePx(size.width, size.height);
+        setTimeout((): void => { this.pushMpvSurfacePx(this.pipWindowW, this.pipWindowH); }, 300);
+        setTimeout((): void => { this.pushMpvSurfacePx(this.pipWindowW, this.pipWindowH); }, 1000);
+        setTimeout((): void => { this.pushMpvSurfacePx(this.pipWindowW, this.pipWindowH); }, 2000);
       });
       c.on('stateChange', (state: PiPWindow.PiPState, reason: string): void => {
         if (state === PiPWindow.PiPState.STOPPED) {
@@ -681,6 +688,14 @@ struct MpvPlayerPage {
       // mpv 修改 surface 尺寸后不会自动重排，强制重建视频输出一次
       this.player.native.setProperty('video', 'no');
       this.player.native.setProperty('video', 'auto');
+      try {
+        hilog.info(0x0001, 'MpvPlayerPage', 'mpv surface prop=%{public}s osd=%{public}dx%{public}d out=%{public}dx%{public}d',
+          this.player.native.getPropertyString('ohos-surface-size'),
+          Math.round(this.player.native.getProperty('osd-dimensions/w')),
+          Math.round(this.player.native.getProperty('osd-dimensions/h')),
+          Math.round(this.player.native.getProperty('video-out-params/dw')),
+          Math.round(this.player.native.getProperty('video-out-params/dh')));
+      } catch (_e) {}
     } catch (_e) {}
   }
 
