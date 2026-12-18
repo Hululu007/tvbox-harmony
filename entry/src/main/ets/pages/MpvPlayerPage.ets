@@ -303,7 +303,16 @@ struct MpvPlayerPage {
         }
       });
       c.on('stateChange', (state: PiPWindow.PiPState, reason: string): void => {
-        if (state === PiPWindow.PiPState.STARTED) {
+        if (state === PiPWindow.PiPState.STOPPED) {
+          this.pipActive = false;
+          const oldController: PiPWindow.PiPController | null = this.pipController;
+          this.pipController = null;
+          this.pipInited = false;
+          if (oldController !== null) {
+            try { oldController.off('stateChange'); oldController.off('controlEvent'); } catch (_e) {}
+          }
+          setTimeout((): void => { this.ensureMpvPiP(); }, 300);
+        } else if (state === PiPWindow.PiPState.STARTED) {
           this.pipActive = true;
           AppStorage.setOrCreate<boolean>('pipActiveGlobal', true);
           AppStorage.setOrCreate<string>('pipRestorePage', 'pages/MpvPlayerPage');
@@ -315,7 +324,6 @@ struct MpvPlayerPage {
           AppStorage.setOrCreate<string>('pipName', this.videoName.length > 0 ? this.videoName : this.title);
           AppStorage.setOrCreate<string>('pipPic', this.pic);
         }
-        else if (state === PiPWindow.PiPState.STOPPED) this.pipActive = false;
       });
       this.syncMpvPiPStatus();
     } catch (e) {

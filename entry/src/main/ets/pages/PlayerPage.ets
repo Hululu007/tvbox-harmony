@@ -1980,6 +1980,13 @@ struct PlayerPage {
         } else if (state === PiPWindow.PiPState.STOPPED) {
           this.pipActive = false;
           AppStorage.setOrCreate<boolean>('floatPipActive', false);
+          const oldController: PiPWindow.PiPController | null = this.pipController;
+          this.pipController = null;
+          this.pipInited = false;
+          if (oldController !== null) {
+            try { oldController.off('stateChange'); oldController.off('controlEvent'); } catch (_e) {}
+          }
+          setTimeout((): void => { this.ensurePiP(); }, 300);
           if (reason === 'panelActionDelete' || reason === 'dragDelete') {
             const player: media.AVPlayer | null = this.avPlayer;
             if (player !== null) { try { player.pause(); } catch (_e) {} }
