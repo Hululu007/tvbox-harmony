@@ -1408,6 +1408,7 @@ struct MpvPlayerPage {
               }, (sec: number): string => 'mpv-intro' + sec)
             }
             .width('100%')
+            .justifyContent(this.isLand ? FlexAlign.Center : FlexAlign.Start)
             Row({ space: 6 }) {
               Text('−').fontSize(16).fontColor($r('app.color.media_text')).width(26).height(28)
                 .textAlign(TextAlign.Center).borderRadius(10).backgroundColor($r('app.color.media_overlay'))
@@ -1457,6 +1458,7 @@ struct MpvPlayerPage {
               Text('秒').fontSize(12).fontColor($r('app.color.media_text_secondary'))
             }
             .width('100%')
+            .justifyContent(this.isLand ? FlexAlign.Center : FlexAlign.Start)
             .margin({ top: 8 })
 
             Text('片尾时间（分 / 秒）').fontSize(13).fontColor($r('app.color.media_text_secondary')).margin({ top: 12, bottom: 6 })
@@ -1474,6 +1476,7 @@ struct MpvPlayerPage {
               }, (sec: number): string => 'mpv-outro' + sec)
             }
             .width('100%')
+            .justifyContent(this.isLand ? FlexAlign.Center : FlexAlign.Start)
             Row({ space: 6 }) {
               Text('−').fontSize(16).fontColor($r('app.color.media_text')).width(26).height(28)
                 .textAlign(TextAlign.Center).borderRadius(10).backgroundColor($r('app.color.media_overlay'))
@@ -1523,6 +1526,7 @@ struct MpvPlayerPage {
               Text('秒').fontSize(12).fontColor($r('app.color.media_text_secondary'))
             }
             .width('100%')
+            .justifyContent(this.isLand ? FlexAlign.Center : FlexAlign.Start)
             .margin({ top: 8 })
 
             Text('本剧所有集共用此设置，已落盘')
@@ -1530,7 +1534,7 @@ struct MpvPlayerPage {
               .fontColor($r('app.color.media_text_secondary'))
               .margin({ top: 14 })
           }
-          .alignItems(HorizontalAlign.Start)
+          .alignItems(this.isLand ? HorizontalAlign.Center : HorizontalAlign.Start)
           .width('86%')
           .constraintSize({ maxWidth: 520 })
           .padding(20)
