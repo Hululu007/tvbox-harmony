@@ -13,8 +13,10 @@ import {
   FLOAT_SIZE_PRESETS,
   FLOAT_PARAMS_STORAGE_KEY
 } from '../utils/FloatPlayerService';
+import { PreferencesUtil } from '../utils/PreferencesUtil';
 
 const FLOAT_WINDOW_NAME: string = 'tvboxFloatPlayer';
+const SPEED_OPTIONS: number[] = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 3.0];
 
 @Entry
 @Component
@@ -25,6 +27,7 @@ struct FloatPlayerPage {
   @State showControls: boolean = false;
   @State sizeLabel: string = '2x';
   @State sizeIndex: number = 1;
+  @State speed: number = 1.0;
   private params: FloatPlayParams | null = null;
   private floatWindow: window.Window | null = null;
   private dragStartX: number = 0;
@@ -51,6 +54,10 @@ struct FloatPlayerPage {
       this.title = p.title.length > 0 ? p.title : '小窗播放';
       const rec: Record<string, string> = p.headers !== undefined ? p.headers : {};
       Object.keys(rec).forEach((k: string): void => { this.headers.set(k, rec[k]); });
+    }
+    const savedSpeed: number = Number(PreferencesUtil.getSync('default_speed', '1'));
+    if (savedSpeed > 0) {
+      this.speed = savedSpeed;
     }
     this.showControls = true;
     this.initPlayer();
@@ -115,6 +122,7 @@ struct FloatPlayerPage {
           }
         } else if (state === 'prepared') {
           this.hasError = false;
+          this.setSpeed(this.speed);
           const resumeMs: number = this.params !== null && this.params!.resumeMs !== undefined
             ? this.params!.resumeMs as number : 0;
           if (resumeMs > 0) {
@@ -212,6 +220,28 @@ struct FloatPlayerPage {
       try { player.reset(); } catch (e) { this.reportError('reset', e as Object); }
     }
     this.loadSource();
+  }
+
+  private setSpeed(speed: number): void {
+    const player: media.AVPlayer | null = this.avPlayer;
+    if (player === null) { return; }
+    let ps: media.PlaybackSpeed = media.PlaybackSpeed.SPEED_FORWARD_1_00_X;
+    if (speed === 0.5) { ps = media.PlaybackSpeed.SPEED_FORWARD_0_50_X; }
+    else if (speed === 0.75) { ps = media.PlaybackSpeed.SPEED_FORWARD_0_75_X; }
+    else if (speed === 1.0) { ps = media.PlaybackSpeed.SPEED_FORWARD_1_00_X; }
+    else if (speed === 1.25) { ps = media.PlaybackSpeed.SPEED_FORWARD_1_25_X; }
+    else if (speed === 1.5) { ps = media.PlaybackSpeed.SPEED_FORWARD_1_50_X; }
+    else if (speed === 1.75) { ps = media.PlaybackSpeed.SPEED_FORWARD_1_75_X; }
+    else if (speed === 2.0) { ps = media.PlaybackSpeed.SPEED_FORWARD_2_00_X; }
+    else if (speed === 3.0) { ps = media.PlaybackSpeed.SPEED_FORWARD_3_00_X; }
+    try { player.setSpeed(ps); } catch (e) { this.reportError('setSpeed', e as Object); }
+  }
+
+  private cycleSpeed(): void {
+    const idx: number = SPEED_OPTIONS.findIndex((v: number): boolean => Math.abs(v - this.speed) < 0.01);
+    const next: number = SPEED_OPTIONS[(idx + 1) % SPEED_OPTIONS.length];
+    this.speed = next;
+    this.setSpeed(next);
   }
 
   private toggleControls(): void {
@@ -384,6 +414,8 @@ struct FloatPlayerPage {
               .backgroundColor('#44FFFFFF').margin({ left: 6 }).onClick((): void => { this.togglePlay(); })
             Button('下一集').fontSize(11).height(26).padding({ left: 8, right: 8 })
               .backgroundColor('#44FFFFFF').margin({ left: 6 }).onClick((): void => { this.switchEpisode(1); })
+            Button('x' + this.speed.toFixed(2).replace(/0+$/, '').replace(/\.$/, '')).fontSize(11).height(26).padding({ left: 8, right: 8 })
+              .backgroundColor('#44FFFFFF').margin({ left: 6 }).onClick((): void => { this.cycleSpeed(); })
             Button(this.sizeLabel).fontSize(11).height(26).padding({ left: 8, right: 8 })
               .backgroundColor('#44FFFFFF').margin({ left: 6 })
               .onClick((): void => { this.cycleSize().catch((): void => {}); })
