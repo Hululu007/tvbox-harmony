@@ -16,6 +16,27 @@ import { BackupService } from '../utils/BackupService';
 import { fileIo } from '@kit.CoreFileKit';
 import qjs from 'libqjs_napi.so';
 
+interface PipFullParams {
+  vodId: string;
+  sourceKey: string;
+  name: string;
+  flag: string;
+  epIndex: number;
+  epName: string;
+  epUrl: string;
+}
+
+interface PipMpvParams {
+  url: string;
+  title: string;
+  vodId: string;
+  sourceKey: string;
+  flag: string;
+  name: string;
+  pic: string;
+  resolved: boolean;
+}
+
 const DOMAIN: number = 0x0001;
 
 export default class EntryAbility extends UIAbility {
@@ -147,10 +168,47 @@ export default class EntryAbility extends UIAbility {
     setPreferencesContext(this.context);
     BackupService.resetExitBackupHandled();
     AppStorage.setOrCreate<boolean>('floatPipActive', false);
+    this.restoreFromPiP();
     PlaybackManager.resumeFromBackground();
     this.context.eventHub.emit('app-foreground');
     this.stopBackgroundRunning();
     BackupService.runScheduledIfDue().catch((_e: Object): void => {});
+  }
+
+  private restoreFromPiP(): void {
+    if (AppStorage.get<boolean>('pipActiveGlobal') !== true) return;
+    AppStorage.setOrCreate<boolean>('pipActiveGlobal', false);
+    const page: string = AppStorage.get<string>('pipRestorePage') ?? '';
+    const main: window.Window | undefined = AppStorage.get<window.Window>('mainWindow');
+    if (main === undefined || page.length === 0) return;
+    try {
+      if (page === 'pages/PlayerPage') {
+        const p: PipFullParams = {
+          vodId: AppStorage.get<string>('pipVodId') ?? '',
+          sourceKey: AppStorage.get<string>('pipSourceKey') ?? '',
+          name: AppStorage.get<string>('pipName') ?? '',
+          flag: AppStorage.get<string>('pipFlag') ?? '',
+          epIndex: AppStorage.get<number>('pipEpIndex') ?? 0,
+          epName: AppStorage.get<string>('pipEpName') ?? '',
+          epUrl: AppStorage.get<string>('pipEpUrl') ?? ''
+        };
+        main.getUIContext().getRouter().pushUrl({ url: page, params: p }).catch((_e: Object): void => {});
+      } else if (page === 'pages/MpvPlayerPage') {
+        const p: PipMpvParams = {
+          url: AppStorage.get<string>('pipUrl') ?? '',
+          title: AppStorage.get<string>('pipTitle') ?? '',
+          vodId: AppStorage.get<string>('pipVodId') ?? '',
+          sourceKey: AppStorage.get<string>('pipSourceKey') ?? '',
+          flag: AppStorage.get<string>('pipFlag') ?? '',
+          name: AppStorage.get<string>('pipName') ?? '',
+          pic: AppStorage.get<string>('pipPic') ?? '',
+          resolved: true
+        };
+        main.getUIContext().getRouter().pushUrl({ url: page, params: p }).catch((_e: Object): void => {});
+      }
+    } catch (e) {
+      hilog.error(DOMAIN, 'EntryAbility', 'restore pip failed: %{public}s', String(e));
+    }
   }
 
   onBackground(): void {
@@ -163,7 +221,10 @@ export default class EntryAbility extends UIAbility {
       const delayInfo: backgroundTaskManager.DelaySuspendInfo = backgroundTaskManager.requestSuspendDelay('PausePlayback', () => {
         hilog.info(DOMAIN, 'EntryAbility', 'Suspend delay expired');
       });
-      PlaybackManager.pauseForBackground();
+      const pipEnabled: boolean = PreferencesUtil.getBoolSync('float_play_enabled', true);
+      if (!pipEnabled) {
+        PlaybackManager.pauseForBackground();
+      }
       this.context.eventHub.emit('app-background');
       if (this.suspendTimer !== -1) {
         clearTimeout(this.suspendTimer);

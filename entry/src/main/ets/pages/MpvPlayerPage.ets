@@ -2,7 +2,7 @@
  * MpvPlayerPage - mpv-arkts 可选播放内核（可与系统 AVPlayer 互切）
  * 控件布局对齐 AVPlayer：播放/暂停、从头/恢复、选集、上一集/下一集、倍速、比例、进度。
  */
-import { router, promptAction, PiPWindow, typeNode } from '@kit.ArkUI';
+import { router, promptAction, PiPWindow } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
 import { Media, Player, PlayerSurface } from '@mpv-ohos/mpv-arkts';
 import { MpvPlayerHolder } from '../utils/MpvPlayerHolder';
@@ -91,9 +91,9 @@ struct MpvPlayerPage {
   private pipController: PiPWindow.PiPController | null = null;
   private pipInited: boolean = false;
   private pipActive: boolean = false;
-  private pipNode: typeNode.XComponent | null = null;
   private pipStopTimer: number = -1;
   private lastPipStopRequest: number = 0;
+  private lastPipGlobalActive: boolean = false;
   private readonly speedOptions: number[] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0];
   private defaultSpeed: number = 1.0;
   private skipIntroOutro: boolean = false;
@@ -287,10 +287,6 @@ struct MpvPlayerPage {
     if (!enabled) return;
     this.pipInited = true;
     try {
-      this.pipNode = typeNode.createNode(this.getUIContext(), 'XComponent', {
-        type: XComponentType.SURFACE,
-        controller: this.player as XComponentController
-      });
       const config: PiPWindow.PiPConfiguration = {
         context: this.getUIContext().getHostContext() as common.UIAbilityContext,
         componentController: this.player as XComponentController,
@@ -298,7 +294,7 @@ struct MpvPlayerPage {
         contentWidth: 1920,
         contentHeight: 1080
       };
-      const c: PiPWindow.PiPController = await PiPWindow.create(config, this.pipNode);
+      const c: PiPWindow.PiPController = await PiPWindow.create(config);
       this.pipController = c;
       c.setAutoStartEnabled(true);
       c.on('controlEvent', (event: PiPWindow.ControlEventParam): void => {
@@ -309,7 +305,18 @@ struct MpvPlayerPage {
         }
       });
       c.on('stateChange', (state: PiPWindow.PiPState, reason: string): void => {
-        if (state === PiPWindow.PiPState.STARTED) this.pipActive = true;
+        if (state === PiPWindow.PiPState.STARTED) {
+          this.pipActive = true;
+          AppStorage.setOrCreate<boolean>('pipActiveGlobal', true);
+          AppStorage.setOrCreate<string>('pipRestorePage', 'pages/MpvPlayerPage');
+          AppStorage.setOrCreate<string>('pipUrl', this.url);
+          AppStorage.setOrCreate<string>('pipTitle', this.title);
+          AppStorage.setOrCreate<string>('pipVodId', this.vodId);
+          AppStorage.setOrCreate<string>('pipSourceKey', this.sourceKey);
+          AppStorage.setOrCreate<string>('pipFlag', this.flag);
+          AppStorage.setOrCreate<string>('pipName', this.videoName.length > 0 ? this.videoName : this.title);
+          AppStorage.setOrCreate<string>('pipPic', this.pic);
+        }
         else if (state === PiPWindow.PiPState.STOPPED) this.pipActive = false;
       });
       this.syncMpvPiPStatus();
@@ -345,6 +352,12 @@ struct MpvPlayerPage {
           try { c.stopPiP().catch((_e: Object): void => {}); } catch (_e) {}
         }
       }
+      const globalActive: boolean = AppStorage.get<boolean>('pipActiveGlobal') === true;
+      if (this.lastPipGlobalActive && !globalActive && this.pipActive) {
+        const c2: PiPWindow.PiPController | null = this.pipController;
+        if (c2 !== null) { try { c2.stopPiP().catch((_e: Object): void => {}); } catch (_e) {} }
+      }
+      this.lastPipGlobalActive = globalActive;
     }, 400);
   }
 

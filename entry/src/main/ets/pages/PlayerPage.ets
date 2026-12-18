@@ -96,6 +96,7 @@ struct PlayerPage {
   private pipActive: boolean = false;
   private pipStopTimer: number = -1;
   private lastPipStopRequest: number = 0;
+  private lastPipGlobalActive: boolean = false;
   private prepRetryCount: number = 0;
   private xComponentController: XComponentController = new XComponentController();
   private surfaceId: string = '';
@@ -1948,6 +1949,15 @@ struct PlayerPage {
         console.info('[Player] pip state=' + state + ' reason=' + reason);
         if (state === PiPWindow.PiPState.STARTED) {
           this.pipActive = true;
+          AppStorage.setOrCreate<boolean>('pipActiveGlobal', true);
+          AppStorage.setOrCreate<string>('pipRestorePage', 'pages/PlayerPage');
+          AppStorage.setOrCreate<string>('pipVodId', this.vodId);
+          AppStorage.setOrCreate<string>('pipSourceKey', this.sourceKey);
+          AppStorage.setOrCreate<string>('pipName', this.name);
+          AppStorage.setOrCreate<string>('pipFlag', this.flag);
+          AppStorage.setOrCreate<number>('pipEpIndex', this.epIndex);
+          AppStorage.setOrCreate<string>('pipEpName', this.epName);
+          AppStorage.setOrCreate<string>('pipEpUrl', this.playUrl);
         } else if (state === PiPWindow.PiPState.ABOUT_TO_RESTORE) {
           AppStorage.setOrCreate<boolean>('floatPipActive', false);
         } else if (state === PiPWindow.PiPState.STOPPED) {
@@ -1996,6 +2006,11 @@ struct PlayerPage {
         this.lastPipStopRequest = req;
         if (this.pipActive) { this.disablePiP(); }
       }
+      const globalActive: boolean = AppStorage.get<boolean>('pipActiveGlobal') === true;
+      if (this.lastPipGlobalActive && !globalActive && this.pipActive) {
+        this.disablePiP();
+      }
+      this.lastPipGlobalActive = globalActive;
     }, 400);
   }
 
