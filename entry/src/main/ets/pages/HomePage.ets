@@ -116,8 +116,8 @@ struct HomePage {
     const den: number = this.densityVp();
     this.winW = widthPx / den;
     this.winH = heightPx / den;
-    this.bp = getBreakpointByWidth(widthPx);
-    const newIsLand: boolean = isWide(this.bp);
+    const curBp: Breakpoint = getBreakpointByWidth(widthPx);
+    const newIsLand: boolean = isWide(curBp);
     const orientationChanged: boolean = newIsLand !== this.isLand;
     this.isLand = newIsLand;
     if (orientationChanged) {
@@ -157,8 +157,7 @@ struct HomePage {
       const d = display.getDefaultDisplaySync();
       this.applyWindowSize(d.width, d.height);
     } catch (e) {
-      this.bp = getBreakpoint();
-      this.isLand = isWide(this.bp);
+      this.isLand = isWide(getBreakpoint());
     }
   }
 
@@ -297,8 +296,7 @@ struct HomePage {
     this.topInset = await getTopSafeAreaVp(ctx);
     this.leftInset = await getLeftSafeAreaVp(ctx) + DS.cornerInset(this.bp);
     this.rightInset = await getRightSafeAreaVp(ctx) + DS.cornerInset(this.bp);
-    this.bp = getBreakpoint();
-    this.isLand = isWide(this.bp);
+    this.isLand = isWide(getBreakpoint());
     // 监听安全区变化：横竖屏/导航条模式切换时动态更新，避免 Tab 栏压住小白条
     try {
       const win: window.Window = await window.getLastWindow(ctx);

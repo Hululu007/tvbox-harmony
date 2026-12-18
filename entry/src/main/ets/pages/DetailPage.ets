@@ -20,6 +20,7 @@ import { SeriesDataSource } from '../components/SeriesDataSource';
 import { CollectRepository, HistoryRepository, HistoryRecord } from '../data/Database';
 import { formatError } from '../utils/HttpUtil';
 import { Breakpoint, BP_XS, BP_SM, BP_MD, BP_LG, BP_XL, getBreakpoint, isWide, getBottomSafeAreaVp, getTopSafeAreaVp, getTopSafeAreaSync, getLeftSafeAreaVp, getRightSafeAreaVp } from '../utils/ScreenAdapter';
+import { ResponsiveWindowObserver } from '../utils/ResponsiveWindowObserver';
 import { DS } from '../utils/DesignSystem';
 import { Palette } from '../utils/ThemeManager';
 import { PreferencesUtil } from '../utils/PreferencesUtil';
@@ -61,6 +62,10 @@ struct DetailPage {
   @State searchDoneCount: number = 0;
   @State searchTotalCount: number = 0;
   @State breakpoint: Breakpoint = BP_SM;
+  private responsiveObserver = new ResponsiveWindowObserver((bp: Breakpoint, _isLand: boolean): void => {
+    this.breakpoint = bp;
+});
+
   @StorageProp('isDarkMode') isDark: boolean = true;
   @State bottomInset: number = 0;
   // 默认先留出状态栏高度，避免异步取 avoidArea 之前标题压到时钟/状态栏
@@ -84,13 +89,13 @@ struct DetailPage {
 
 
   aboutToAppear() {
+    try { this.responsiveObserver.attach(this.getUIContext().getHostContext() as common.UIAbilityContext); } catch (_eResp) {}
     const params = router.getParams() as DetailParams;
     if (params) {
       this.vodId = params.vodId;
       this.sourceKey = params.sourceKey;
       this.name = params.name;
     }
-    this.breakpoint = getBreakpoint();
     this.initAdaptation();
     this.loadDetail();
     this.checkCollect();
@@ -175,6 +180,7 @@ struct DetailPage {
   }
 
   aboutToDisappear() {
+    this.responsiveObserver.detach();
     this.aggregateGen++; // 丢弃仍在进行的聚合搜索回调（worker 内部自行结束，不再写已销毁页面）
     if (this.avoidWin && this.avoidCb) {
       try { this.avoidWin.off('avoidAreaChange', this.avoidCb); } catch (_eOff) {}
@@ -212,7 +218,6 @@ struct DetailPage {
     this.leftInset = await getLeftSafeAreaVp(ctx) + DS.cornerInset(this.breakpoint);
     this.rightInset = await getRightSafeAreaVp(ctx) + DS.cornerInset(this.breakpoint);
     this.displayListener = (_id: number): void => {
-      this.breakpoint = getBreakpoint();
       getBottomSafeAreaVp(ctx).then((v: number): void => { this.bottomInset = v + DS.cornerInset(this.breakpoint); });
       getTopSafeAreaVp(ctx).then((v: number): void => { if (v > 0) this.topInset = v; });
       getLeftSafeAreaVp(ctx).then((v: number): void => { this.leftInset = v + DS.cornerInset(this.breakpoint); });

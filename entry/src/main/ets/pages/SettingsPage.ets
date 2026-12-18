@@ -22,6 +22,7 @@ import { SourceViewModel } from '../viewmodel/SourceViewModel';
 import { SortData, applyCustomOrder } from '../model/MovieSort';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { getTopSafeAreaVp, getTopSafeAreaSync, getBottomSafeAreaVp, getLeftSafeAreaVp, getRightSafeAreaVp, getTopCutoutVp, getBreakpoint, Breakpoint, BP_SM, isWide } from '../utils/ScreenAdapter';
+import { ResponsiveWindowObserver } from '../utils/ResponsiveWindowObserver';
 import { DS, Motion } from '../utils/DesignSystem';
 import { ThemeManager, ThemeMode, Palette } from '../utils/ThemeManager';
 import { GlassScene, blurStyleFor, blurOptions, tintFor, materialFor, ImmersiveMaterialConfig, MaterialGlobalConfig } from '../utils/MaterialSpec';
@@ -145,9 +146,12 @@ struct SettingsPage {
   @State leftSafe: number = 0;
   @State rightSafe: number = 0;
   @State bp: Breakpoint = BP_SM;
+  private responsiveObserver = new ResponsiveWindowObserver((bp: Breakpoint, _isLand: boolean): void => {
+    this.bp = bp;
+});
+
     private foldListener: (s: display.FoldStatus) => void = (_s: display.FoldStatus): void => { this.displayListener(0); };
   private displayListener: (id: number) => void = (_id: number): void => {
-    this.bp = getBreakpoint();
     // 旋转/挖孔位置变化时，重新读取左右安全区，避免横屏返回键被摄像头遮挡
     const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
     getLeftSafeAreaVp(ctx).then((v: number): void => { this.leftSafe = v + DS.cornerInset(this.bp); });
@@ -263,7 +267,7 @@ struct SettingsPage {
 
 
   aboutToAppear(): void {
-    this.bp = getBreakpoint();
+    try { this.responsiveObserver.attach(this.getUIContext().getHostContext() as common.UIAbilityContext); } catch (_eResp) {}
     try {
       const info = bundleManager.getBundleInfoForSelfSync(bundleManager.BundleFlag.GET_BUNDLE_INFO_DEFAULT);
       this.appVersion = info.versionName;
@@ -327,6 +331,7 @@ struct SettingsPage {
   }
 
   aboutToDisappear(): void {
+    this.responsiveObserver.detach();
     // 退页立即取消全源扫描：递增代际让 worker 退出，并清掉待触发的延时扫描，
     // 避免后台继续 12 路请求 + 对已销毁页面写 @State。
     this.scanGeneration++;

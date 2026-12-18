@@ -12,6 +12,7 @@ import { window } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
 import { OrientationManager } from '../utils/OrientationManager';
 import { getTopSafeAreaVp, getTopSafeAreaSync, getBottomSafeAreaVp, getLeftSafeAreaVp, getRightSafeAreaVp, Breakpoint, BP_XS, BP_SM, BP_MD, BP_LG, BP_XL, getBreakpoint, isLandscape, isWide } from '../utils/ScreenAdapter';
+import { ResponsiveWindowObserver } from '../utils/ResponsiveWindowObserver';
 import { DS, Motion } from '../utils/DesignSystem';
 import { display } from '@kit.ArkUI';
 import { audio } from '@kit.AudioKit';
@@ -202,12 +203,17 @@ struct PlayerPage {
   @StorageProp('isDarkMode') isDark: boolean = true;
   @State castPickerOpen: boolean = false;
   @State bp: Breakpoint = BP_SM;
+  private responsiveObserver = new ResponsiveWindowObserver((bp: Breakpoint, isLand: boolean): void => {
+    this.bp = bp;
+    this.isLand = isLand;
+  });
+
   @State isLand: boolean = false;
   @State orientationMode: 'system' | 'landscape' | 'portrait' = 'system';
   /** 剧集 LazyForEach 数据源；状态变化时 setData */
   private seriesDS: SeriesDataSource = new SeriesDataSource();
     private foldListener: (s: display.FoldStatus) => void = (_s: display.FoldStatus): void => { this.displayListener(0); };
-  private displayListener: (id: number) => void = (id: number) => { this.bp = getBreakpoint(); this.isLand = isLandscape(); };
+  private displayListener: (id: number) => void = (id: number) => { this.isLand = isLandscape(); };
   private hideTimerId: number = -1;
   private netTimerId: number = -1;
   private lastRxBytes: number = -1;
@@ -243,6 +249,7 @@ struct PlayerPage {
 
 
   async aboutToAppear() {
+    try { this.responsiveObserver.attach(this.getUIContext().getHostContext() as common.UIAbilityContext); } catch (_eResp) {}
     AppStorage.setOrCreate<boolean>('pipSuppressed', false);
     this.lastPipStopRequest = Date.now();
     AppStorage.setOrCreate<number>('pipStopRequest', this.lastPipStopRequest);
@@ -277,7 +284,6 @@ struct PlayerPage {
     this.applyPlayOrientation();
     this.hideSystemBars();
     this.keepScreenOn(true);
-    this.bp = getBreakpoint();
     this.isLand = isLandscape();
     try { display.on('change', this.displayListener); display.on('foldStatusChange', this.foldListener); } catch (_e) {}
     this.initSystemVolume();
@@ -531,6 +537,7 @@ struct PlayerPage {
   }
 
   aboutToDisappear() {
+    this.responsiveObserver.detach();
     if (this.subtitleFd >= 0) { try { fs.closeSync(this.subtitleFd); } catch (_e) {} this.subtitleFd = -1; }
     // 亮度必须复位：手势把窗口亮度改成了具体值，不还原的话
     // 返回首页/设置页仍是那个暗度，用户观感就是"应用永久变暗"。

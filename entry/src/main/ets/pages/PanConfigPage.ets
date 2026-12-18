@@ -10,6 +10,7 @@ import { syncCredentialToBackend } from '../util/BackendSync';
 import { Palette } from '../utils/ThemeManager';
 import { GlassScene, blurStyleFor, blurOptions, tintFor, materialFor } from '../utils/MaterialSpec';
 import { getTopSafeAreaVp, getTopSafeAreaSync, getBottomSafeAreaVp, getLeftSafeAreaVp, getRightSafeAreaVp, getBreakpoint, Breakpoint, BP_SM } from '../utils/ScreenAdapter';
+import { ResponsiveWindowObserver } from '../utils/ResponsiveWindowObserver';
 import { BiliConfig } from '../utils/BiliConfig';
 import { NetDriveConfig, NetDriveConfigData } from '../utils/NetDriveConfig';
 import { resetPanCredentialSync, syncPanCredentialsToJvm } from '../utils/PanCredentialBridge';
@@ -21,6 +22,10 @@ interface ToastOpt { message: string; duration?: number; }
 struct PanConfigPage {
   @StorageProp('isDarkMode') isDark: boolean = false;
   @State bp: Breakpoint = BP_SM;
+  private responsiveObserver = new ResponsiveWindowObserver((bp: Breakpoint, _isLand: boolean): void => {
+    this.bp = bp;
+});
+
   @State topSafe: number = 0;
   @State bottomSafe: number = 0;
   @State keyboardHeight: number = 0;
@@ -59,6 +64,7 @@ struct PanConfigPage {
 
 
   aboutToDisappear(): void {
+    this.responsiveObserver.detach();
     if (this.kbWin && this.kbCb) {
       try { this.kbWin.off('keyboardHeightChange', this.kbCb); } catch (_eOffKb) {}
       this.kbCb = null;
@@ -83,7 +89,7 @@ struct PanConfigPage {
   private loadedOnce: boolean = false;
 
   aboutToAppear() {
-    this.bp = getBreakpoint();
+    try { this.responsiveObserver.attach(this.getUIContext().getHostContext() as common.UIAbilityContext); } catch (_eResp) {}
     this.initSafeArea();
     this.reload();
   }

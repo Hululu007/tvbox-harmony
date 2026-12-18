@@ -7,6 +7,7 @@ import { HistoryRecord, HistoryRepository } from '../data/Database';
 import { CoverRepairService } from '../services/CoverRepairService';
 import { NetworkImage } from '../components/NetworkImage';
 import { getTopSafeAreaVp, getTopSafeAreaSync, getBottomSafeAreaVp, getLeftSafeAreaVp, getRightSafeAreaVp, getBreakpoint, Breakpoint, BP_SM, isWide } from '../utils/ScreenAdapter';
+import { ResponsiveWindowObserver } from '../utils/ResponsiveWindowObserver';
 import { DS } from '../utils/DesignSystem';
 import { Palette } from '../utils/ThemeManager';
 import { GlassScene, blurStyleFor, blurOptions, tintFor, materialFor } from '../utils/MaterialSpec';
@@ -35,10 +36,13 @@ struct HistoryPage {
   @State leftSafe: number = 0;
   @State rightSafe: number = 0;
   @State bp: Breakpoint = BP_SM;
+  private responsiveObserver = new ResponsiveWindowObserver((bp: Breakpoint, _isLand: boolean): void => {
+    this.bp = bp;
+});
+
   @StorageProp('isDarkMode') isDark: boolean = true;
     private foldListener: (s: display.FoldStatus) => void = (_s: display.FoldStatus): void => { this.displayListener(0); };
   private displayListener: (id: number) => void = (_id: number): void => {
-    this.bp = getBreakpoint();
     const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
     getLeftSafeAreaVp(ctx).then((v: number): void => { this.leftSafe = v + DS.cornerInset(this.bp); });
     getRightSafeAreaVp(ctx).then((v: number): void => { this.rightSafe = v + DS.cornerInset(this.bp); });
@@ -50,6 +54,7 @@ struct HistoryPage {
 
 
   aboutToAppear(): void {
+    try { this.responsiveObserver.attach(this.getUIContext().getHostContext() as common.UIAbilityContext); } catch (_eResp) {}
     this.loadRecords();
     this.initSafeArea();
   }
@@ -59,6 +64,7 @@ struct HistoryPage {
   }
 
   aboutToDisappear(): void {
+    this.responsiveObserver.detach();
     if (this.avoidWin && this.avoidCb) {
       try { this.avoidWin.off('avoidAreaChange', this.avoidCb); } catch (_eOff) {}
       this.avoidCb = null;
@@ -69,7 +75,6 @@ struct HistoryPage {
   }
 
   private async initSafeArea(): Promise<void> {
-    this.bp = getBreakpoint();
     try { display.on('change', this.displayListener); display.on('foldStatusChange', this.foldListener); } catch (e) {}
     const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
     this.topSafe = await getTopSafeAreaVp(ctx);

@@ -16,6 +16,9 @@ export const BP_XL: Breakpoint = 'xl'; // >=1440vp 2in1/超大屏
 /** 应用窗口尺寸写入 AppStorage，所有页面断点/方向统一从这里读，避免分屏/自由窗口下用屏幕尺寸误判 */
 export const BP_WIDTH: string = 'BP_WIDTH';
 export const BP_HEIGHT: string = 'BP_HEIGHT';
+/** 断点字符串与横竖屏状态写入 AppStorage，页面用 @StorageProp 订阅，分屏/自由窗口也能实时刷新 */
+export const BP_KEY: string = 'BP_KEY';
+export const BP_IS_LAND: string = 'BP_IS_LAND';
 
 /** 依据 vp 宽度返回五档断点 */
 export function getBreakpointByVp(widthVp: number): Breakpoint {

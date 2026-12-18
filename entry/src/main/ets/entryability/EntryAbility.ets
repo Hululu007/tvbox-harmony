@@ -14,7 +14,7 @@ import { MpvPlayerHolder } from '../utils/MpvPlayerHolder';
 import { PanConfig } from '../utils/PanConfig';
 import { BackupService } from '../utils/BackupService';
 import { fileIo } from '@kit.CoreFileKit';
-import { BP_WIDTH, BP_HEIGHT } from '../utils/ScreenAdapter';
+import { BP_WIDTH, BP_HEIGHT, BP_KEY, BP_IS_LAND, getBreakpointByVp } from '../utils/ScreenAdapter';
 import qjs from 'libqjs_napi.so';
 
 interface PipFullParams {
@@ -139,6 +139,10 @@ export default class EntryAbility extends UIAbility {
     if (hVp > 0 && hVp !== AppStorage.get<number>(BP_HEIGHT)) {
       AppStorage.setOrCreate<number>(BP_HEIGHT, hVp);
     }
+    if (wVp > 0) {
+      AppStorage.setOrCreate<string>(BP_KEY, getBreakpointByVp(wVp));
+      AppStorage.setOrCreate<boolean>(BP_IS_LAND, hVp > 0 && wVp > hVp);
+    }
   };
   /** 后台延时取消 suspendDelay 的定时器 id（onDestroy 要能清） */
   private suspendTimer: number = -1;
@@ -150,8 +154,12 @@ export default class EntryAbility extends UIAbility {
       // 全局窗口尺寸广播：断点/横竖屏统一按应用窗口，而非物理屏幕
       try {
         const size: window.Size = this.mainWindow.getWindowProperties().windowRect;
-        AppStorage.setOrCreate<number>(BP_WIDTH, px2vp(size.width));
-        AppStorage.setOrCreate<number>(BP_HEIGHT, px2vp(size.height));
+        const wVp: number = px2vp(size.width);
+        const hVp: number = px2vp(size.height);
+        AppStorage.setOrCreate<number>(BP_WIDTH, wVp);
+        AppStorage.setOrCreate<number>(BP_HEIGHT, hVp);
+        AppStorage.setOrCreate<string>(BP_KEY, getBreakpointByVp(wVp));
+        AppStorage.setOrCreate<boolean>(BP_IS_LAND, wVp > hVp);
         this.mainWindow.on('windowSizeChange', this.windowSizeCallback);
       } catch (_eSize) {}
       // 开启全屏沉浸式布局：内容延伸到状态栏/导航条区域
