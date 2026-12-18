@@ -400,7 +400,11 @@ struct SearchPage {
               .width('100%')
               .padding({ left: 12, right: 12, top: 8, bottom: 4 })
 
-              GridRow({ columns: getGridColumns(this.bp), gutter: { x: 10, y: 12 } }) {
+              GridRow({
+                columns: { xs: 2, sm: 3, md: 4, lg: 5, xl: 6 },
+                breakpoints: { value: ['320vp', '600vp', '840vp', '1440vp'], reference: BreakpointsReference.WindowSize },
+                gutter: { x: 10, y: 12 }
+              }) {
                 LazyForEach(this.filteredDS, (item: VodItem, index: number) => {
                   GridCol({ span: 1 }) {
                     VodCard({ item: item, pic: item.pic, note: item.note, title: item.name, bp: this.bp, onItemClick: (vod: VodItem): void => { this.goDetail(vod) } })

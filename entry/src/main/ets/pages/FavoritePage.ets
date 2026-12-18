@@ -175,7 +175,11 @@ struct FavoritePage {
       .alignItems(VerticalAlign.Center)
 
       if (this.records.length > 0) {
-        GridRow({ columns: getGridColumns(this.bp), gutter: { x: 10, y: 12 } }) {
+        GridRow({
+          columns: { xs: 2, sm: 3, md: 4, lg: 5, xl: 6 },
+          breakpoints: { value: ['320vp', '600vp', '840vp', '1440vp'], reference: BreakpointsReference.WindowSize },
+          gutter: { x: 10, y: 12 }
+        }) {
           ForEach(this.records, (rec: CollectRecord, index: number) => {
             GridCol({ span: 1 }) {
               Column() {

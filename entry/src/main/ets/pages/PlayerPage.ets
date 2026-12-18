@@ -3042,7 +3042,11 @@ struct PlayerPage {
 
             if (this.getCurrentSeries().length > 0) {
               Scroll() {
-                GridRow({ columns: this.episodeColumns(), gutter: { x: 6, y: 6 } }) {
+                GridRow({
+                  columns: { xs: 2, sm: 3, md: 4, lg: 5, xl: 6 },
+                  breakpoints: { value: ['320vp', '600vp', '840vp', '1440vp'], reference: BreakpointsReference.WindowSize },
+                  gutter: { x: 6, y: 6 }
+                }) {
                   LazyForEach(this.seriesDS, (series: VodSeries, index: number) => {
                     GridCol({ span: 1 }) {
                       Text(series.name)

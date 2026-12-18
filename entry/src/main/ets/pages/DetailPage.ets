@@ -564,7 +564,11 @@ struct DetailPage {
       .alignItems(VerticalAlign.Center)
 
       if (this.searchResults.length > 0) {
-        GridRow({ columns: getGridColumnsImpl(this.breakpoint, this.vbp), gutter: { x: DS.gridGap(this.breakpoint), y: 12 } }) {
+        GridRow({
+          columns: { xs: 2, sm: 3, md: 4, lg: 5, xl: 6 },
+          breakpoints: { value: ['320vp', '600vp', '840vp', '1440vp'], reference: BreakpointsReference.WindowSize },
+          gutter: { x: DS.gridGap(this.breakpoint), y: 12 }
+        }) {
           LazyForEach(this.aggregateDS, (item: VodItem, index: number) => {
             GridCol({ span: 1 }) {
               Column() {
@@ -938,7 +942,11 @@ struct DetailPage {
           .padding({ left: DS.hPadding(this.breakpoint), right: DS.hPadding(this.breakpoint), top: 6, bottom: 4 })
 
           // 剧集网格：5列
-          GridRow({ columns: this.getGridColumns(), gutter: { x: 10, y: 10 } }) {
+          GridRow({
+            columns: { xs: 2, sm: 3, md: 4, lg: 5, xl: 6 },
+            breakpoints: { value: ['320vp', '600vp', '840vp', '1440vp'], reference: BreakpointsReference.WindowSize },
+            gutter: { x: 10, y: 10 }
+          }) {
             LazyForEach(this.seriesDS, (series: VodSeries, index: number) => {
               GridCol({ span: 1 }) {
                 Stack({ alignContent: Alignment.Center }) {
