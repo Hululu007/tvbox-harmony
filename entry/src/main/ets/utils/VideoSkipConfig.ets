@@ -13,6 +13,23 @@ export interface VideoSkipConfig {
 
 const PREFIX: string = 'video_skip_cfg:';
 
+/** 支持纯秒数或 mm:ss / hh:mm:ss，解析失败返回 -1 */
+export function parseSkipTimeInput(raw: string): number {
+  const s: string = raw.trim();
+  if (s.length === 0) return 0;
+  if (/^\d+$/.test(s)) return Number.parseInt(s, 10);
+  const parts: string[] = s.split(':');
+  if (parts.length === 2 || parts.length === 3) {
+    let total: number = 0;
+    for (let i: number = 0; i < parts.length; i++) {
+      if (!/^\d+$/.test(parts[i])) return -1;
+      total = total * 60 + Number.parseInt(parts[i], 10);
+    }
+    return total;
+  }
+  return -1;
+}
+
 function idKey(vodId: string): string {
   return PREFIX + 'id:' + vodId;
 }

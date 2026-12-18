@@ -36,7 +36,7 @@ import { PlaybackManager } from '../utils/PlaybackManager';
 import { SeriesDataSource } from '../components/SeriesDataSource';
 import { appendCrashLog } from '../utils/CrashLog';
 import { PreferencesUtil } from '../utils/PreferencesUtil';
-import { VideoSkipConfig, loadVideoSkipConfig as loadSkipCfg, saveVideoSkipConfig as saveSkipCfg } from '../utils/VideoSkipConfig';
+import { VideoSkipConfig, loadVideoSkipConfig as loadSkipCfg, saveVideoSkipConfig as saveSkipCfg, parseSkipTimeInput } from '../utils/VideoSkipConfig';
 import { FloatPlayerService, FloatPlayParams, FloatEpisode } from '../utils/FloatPlayerService';
 import { registerPanProxy, getLocalProxyServer } from '../util/LocalProxyServer';
 import fs from '@ohos.file.fs';
@@ -135,6 +135,8 @@ struct PlayerPage {
   @State videoSkipEnabled: boolean = false;
   @State videoSkipIntroSec: number = 0;
   @State videoSkipOutroSec: number = 0;
+  @State videoSkipIntroInput: string = '';
+  @State videoSkipOutroInput: string = '';
   @State isPlaying: boolean = true;
   @State currentTime: number = 0;
   @State danmakuItems: DanmakuItem[] = [];
@@ -871,6 +873,8 @@ struct PlayerPage {
     this.videoSkipEnabled = cfg.enabled;
     this.videoSkipIntroSec = cfg.introSec;
     this.videoSkipOutroSec = cfg.outroSec;
+    this.videoSkipIntroInput = cfg.introSec > 0 ? String(cfg.introSec) : '';
+    this.videoSkipOutroInput = cfg.outroSec > 0 ? String(cfg.outroSec) : '';
     this.skipIntroOutro = cfg.enabled;
     this.skipIntroMs = cfg.introSec * 1000;
     this.skipOutroMs = cfg.outroSec * 1000;
@@ -1497,12 +1501,32 @@ struct PlayerPage {
 
   setVideoIntroSec(sec: number): void {
     this.videoSkipIntroSec = sec;
+    this.videoSkipIntroInput = sec > 0 ? String(sec) : '';
     this.saveVideoSkipConfig().catch((): void => {});
   }
 
   setVideoOutroSec(sec: number): void {
     this.videoSkipOutroSec = sec;
+    this.videoSkipOutroInput = sec > 0 ? String(sec) : '';
     this.saveVideoSkipConfig().catch((): void => {});
+  }
+
+  applyManualIntro(): void {
+    const sec: number = parseSkipTimeInput(this.videoSkipIntroInput);
+    if (sec < 0) {
+      promptAction.showToast({ message: '时间格式不正确，请输入秒数或 mm:ss' });
+      return;
+    }
+    this.setVideoIntroSec(sec);
+  }
+
+  applyManualOutro(): void {
+    const sec: number = parseSkipTimeInput(this.videoSkipOutroInput);
+    if (sec < 0) {
+      promptAction.showToast({ message: '时间格式不正确，请输入秒数或 mm:ss' });
+      return;
+    }
+    this.setVideoOutroSec(sec);
   }
 
   onSpeedSelect(speed: number) {
@@ -3082,6 +3106,23 @@ struct PlayerPage {
               }, (sec: number): string => 'intro' + sec)
             }
 
+            Row({ space: 6 }) {
+              TextInput({ placeholder: '片头自定义：90 或 01:30', text: this.videoSkipIntroInput })
+                .fontSize(12)
+                .layoutWeight(1)
+                .height(34)
+                .onChange((v: string): void => { this.videoSkipIntroInput = v; })
+              Text('应用')
+                .fontSize(12)
+                .fontColor(Palette.accent())
+                .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+                .borderRadius(12)
+                .backgroundColor($r('app.color.media_overlay'))
+                .onClick(() => this.applyManualIntro())
+            }
+            .width('100%')
+            .margin({ top: 8 })
+
             Text('片尾秒数').fontSize(13).fontColor($r('app.color.media_text_secondary')).margin({ top: 12, bottom: 6 })
             Row({ space: 6 }) {
               ForEach([0, 10, 30, 60, 90, 120], (sec: number): void => {
@@ -3095,6 +3136,23 @@ struct PlayerPage {
                   .onClick(() => this.setVideoOutroSec(sec))
               }, (sec: number): string => 'outro' + sec)
             }
+            Row({ space: 6 }) {
+              TextInput({ placeholder: '片尾自定义：90 或 01:30', text: this.videoSkipOutroInput })
+                .fontSize(12)
+                .layoutWeight(1)
+                .height(34)
+                .onChange((v: string): void => { this.videoSkipOutroInput = v; })
+              Text('应用')
+                .fontSize(12)
+                .fontColor(Palette.accent())
+                .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+                .borderRadius(12)
+                .backgroundColor($r('app.color.media_overlay'))
+                .onClick(() => this.applyManualOutro())
+            }
+            .width('100%')
+            .margin({ top: 8 })
+
             Text('本剧所有集共用此设置，已落盘')
               .fontSize(12)
               .fontColor($r('app.color.media_text_secondary'))
