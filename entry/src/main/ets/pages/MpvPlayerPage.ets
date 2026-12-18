@@ -1381,7 +1381,7 @@ struct MpvPlayerPage {
       }
       .width('100%')
       .height('100%')
-      .padding({ right: 12 })
+      .padding({ right: this.isLand ? this.rightInset + 24 : 12 })
       .alignContent(Alignment.End)
       .hitTestBehavior(HitTestMode.Transparent)
       .zIndex(30)
