@@ -58,6 +58,8 @@ export struct DanmakuView {
   private canvasH: number = 0;
   private active: DanmakuActive[] = [];
   private widthCache: Map<string, number> = new Map<string, number>();
+  private laneMap: Map<string, number> = new Map<string, number>();
+  private laneKey: string = '';
   private lastMediaPos: number = -1;
   private lastWallMs: number = 0;
   private currentMedia: number = 0;
@@ -96,11 +98,71 @@ export struct DanmakuView {
     this.draw();
   }
 
+  private estimateWidth(text: string, size: number): number {
+    let w: number = 0;
+    for (let i: number = 0; i < text.length; i++) {
+      const code: number = text.charCodeAt(i);
+      w += code > 255 ? size : size * 0.55;
+    }
+    return Math.max(size, w);
+  }
+
+  private ensureLaneAssignment(size: number, totalLanes: number, topLaneCount: number,
+    bottomLaneCount: number, scrollLaneCount: number, duration: number): void {
+    const firstId: string = this.items.length > 0 ? this.items[0].id : '';
+    const lastId: string = this.items.length > 0 ? this.items[this.items.length - 1].id : '';
+    const key: string = this.items.length + ':' + firstId + ':' + lastId + ':' + Math.round(size) + ':' +
+      Math.round(this.canvasW) + ':' + Math.round(this.canvasH) + ':' + Math.round(this.dmArea * 100) + ':' +
+      Math.round(duration * 100) + ':' + totalLanes + ':' + topLaneCount + ':' + bottomLaneCount + ':' + scrollLaneCount;
+    if (this.laneKey === key) return;
+    this.laneKey = key;
+    this.laneMap.clear();
+    const scrollFree: number[] = [];
+    const topFree: number[] = [];
+    const bottomFree: number[] = [];
+    for (let i: number = 0; i < scrollLaneCount; i++) scrollFree.push(-1);
+    for (let i: number = 0; i < topLaneCount; i++) topFree.push(-1);
+    for (let i: number = 0; i < bottomLaneCount; i++) bottomFree.push(-1);
+    const gap: number = 24;
+    for (let i: number = 0; i < this.items.length; i++) {
+      const item: DanmakuItem = this.items[i];
+      const width: number = this.estimateWidth(item.text, size);
+      if (item.mode === 5) {
+        let chosen: number = -1;
+        for (let l: number = 0; l < topLaneCount; l++) {
+          if (topFree[l] <= item.time) { chosen = l; break; }
+        }
+        if (chosen < 0) continue;
+        topFree[chosen] = item.time + duration;
+        this.laneMap.set(item.id, chosen);
+      } else if (item.mode === 4) {
+        let chosen: number = -1;
+        for (let l: number = 0; l < bottomLaneCount; l++) {
+          if (bottomFree[l] <= item.time) { chosen = l; break; }
+        }
+        if (chosen < 0) continue;
+        bottomFree[chosen] = item.time + duration;
+        this.laneMap.set(item.id, chosen);
+      } else {
+        let chosen: number = -1;
+        for (let l: number = 0; l < scrollLaneCount; l++) {
+          if (scrollFree[l] <= item.time) { chosen = l; break; }
+        }
+        if (chosen < 0) continue;
+        scrollFree[chosen] = item.time + duration * (width + gap) / (this.canvasW + width);
+        this.laneMap.set(item.id, chosen);
+      }
+    }
+  }
+
   private rebuildActive(): void {
     const size: number = Math.max(12, this.dmFontSize);
-    const laneCount: number = Math.max(3, Math.floor((this.canvasH * this.dmArea) / (size + 10)));
-    const topLaneCount: number = Math.max(1, Math.floor(laneCount / 3));
+    const totalLanes: number = Math.max(3, Math.floor((this.canvasH * this.dmArea) / (size + 10)));
+    const topLaneCount: number = Math.max(1, Math.floor(totalLanes / 4));
+    const bottomLaneCount: number = Math.max(1, Math.floor(totalLanes / 4));
+    const scrollLaneCount: number = Math.max(1, totalLanes - topLaneCount - bottomLaneCount);
     const duration: number = DANMAKU_DURATION / Math.max(0.25, this.dmSpeed);
+    this.ensureLaneAssignment(size, totalLanes, topLaneCount, bottomLaneCount, scrollLaneCount, duration);
     const next: DanmakuActive[] = [];
     let lo: number = 0;
     let hi: number = this.items.length;
@@ -123,20 +185,20 @@ export struct DanmakuView {
         textWidth = this.ctx.measureText(item.text).width;
         this.widthCache.set(widthKey, textWidth);
       }
-      const lane: number = hashOf(item.id + item.text) % laneCount;
+      const lane: number | undefined = this.laneMap.get(item.id);
+      if (lane === undefined) continue;
       let x: number = 0;
       let y: number = 0;
       if (item.mode === 5) {
         x = (this.canvasW - textWidth) / 2;
-        y = 12 + (lane % topLaneCount) * (size + 10);
+        y = 12 + lane * (size + 10);
       } else if (item.mode === 4) {
         x = (this.canvasW - textWidth) / 2;
-        y = this.canvasH * this.dmArea - (size + 10) - (lane % topLaneCount) * (size + 10);
+        y = this.canvasH * this.dmArea - (size + 10) - lane * (size + 10);
       } else {
         const travel: number = this.canvasW + textWidth;
         x = this.canvasW - elapsed * travel / duration;
-        y = 12 + lane * (size + 10);
-        if (y > this.canvasH * this.dmArea - size) y = 12 + (lane % laneCount) * (size + 10);
+        y = 12 + (topLaneCount + lane) * (size + 10);
       }
       if (x + textWidth >= -10 && x <= this.canvasW + 10) {
         const active: DanmakuActive = { item: item, x: x, y: y, width: textWidth, lane: lane };
