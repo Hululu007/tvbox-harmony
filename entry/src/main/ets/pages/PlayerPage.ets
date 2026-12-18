@@ -5,7 +5,7 @@
 import { ColorHex } from '../utils/ColorHex';
 import { Palette } from '../utils/ThemeManager';
 import { GlassScene, blurStyleFor, blurOptions, tintFor, materialFor } from '../utils/MaterialSpec';
-import { router } from '@kit.ArkUI';
+import { router, PiPWindow } from '@kit.ArkUI';
 import { promptAction } from '@kit.ArkUI';
 import { pasteboard, BusinessError } from '@kit.BasicServicesKit';
 import { window } from '@kit.ArkUI';
@@ -91,6 +91,9 @@ struct PlayerPage {
   private playStarted: boolean = false;
   /** 小窗进入只触发一次，避免 UI 返回键与硬件返回键重复调用 */
   private floatEnterTriggered: boolean = false;
+  private pipController: PiPWindow.PiPController | null = null;
+  private pipInited: boolean = false;
+  private pipActive: boolean = false;
   private prepRetryCount: number = 0;
   private xComponentController: XComponentController = new XComponentController();
   private surfaceId: string = '';
@@ -733,6 +736,8 @@ struct PlayerPage {
           this.isPlaying = true;
           this.hasActuallyPlayed = true;
           this.loading = false;
+          this.ensurePiP();
+          this.syncPiPControlStatus();
           this.clearLoadingWatchdog();
           this.castHelper.setPlaying(true);
           // 起播后若控制栏正显示，启动自动隐藏计时（修复首次进入不自动隐藏）
@@ -742,6 +747,7 @@ struct PlayerPage {
           break;
         case 'paused':
           this.isPlaying = false;
+          this.syncPiPControlStatus();
           this.castHelper.setPlaying(false);
           break;
         case 'completed':
@@ -1910,6 +1916,65 @@ struct PlayerPage {
     } catch (_e) {}
   }
 
+  private async ensurePiP(): Promise<void> {
+    if (this.pipInited || this.mpvBridge || !PiPWindow.isPiPEnabled()) return;
+    this.pipInited = true;
+    try {
+      const config: PiPWindow.PiPConfiguration = {
+        context: this.getUIContext().getHostContext() as common.UIAbilityContext,
+        componentController: this.xComponentController,
+        templateType: PiPWindow.PiPTemplateType.VIDEO_PLAY,
+        contentWidth: 1920,
+        contentHeight: 1080
+      };
+      const controller: PiPWindow.PiPController = await PiPWindow.create(config);
+      this.pipController = controller;
+      controller.setAutoStartEnabled(true);
+      controller.on('controlEvent', (event: PiPWindow.ControlEventParam): void => {
+        if (event.controlType === PiPWindow.PiPControlType.VIDEO_PLAY_PAUSE) {
+          this.togglePlayPause();
+        }
+      });
+      controller.on('stateChange', (state: PiPWindow.PiPState, reason: string): void => {
+        console.info('[Player] pip state=' + state + ' reason=' + reason);
+        if (state === PiPWindow.PiPState.STARTED) {
+          this.pipActive = true;
+        } else if (state === PiPWindow.PiPState.ABOUT_TO_RESTORE) {
+          AppStorage.setOrCreate<boolean>('floatPipActive', false);
+        } else if (state === PiPWindow.PiPState.STOPPED) {
+          this.pipActive = false;
+          AppStorage.setOrCreate<boolean>('floatPipActive', false);
+          if (reason === 'panelActionDelete' || reason === 'dragDelete') {
+            const player: media.AVPlayer | null = this.avPlayer;
+            if (player !== null) { try { player.pause(); } catch (_e) {} }
+          }
+        }
+      });
+      console.info('[Player] pip controller ready, autoStart=true');
+    } catch (e) {
+      console.error('[Player] pip init failed: ' + String(e));
+    }
+  }
+
+  private syncPiPControlStatus(): void {
+    const c: PiPWindow.PiPController | null = this.pipController;
+    if (c === null) return;
+    try {
+      c.updatePiPControlStatus(PiPWindow.PiPControlType.VIDEO_PLAY_PAUSE,
+        this.isPlaying ? PiPWindow.PiPControlStatus.PLAY : PiPWindow.PiPControlStatus.PAUSE);
+    } catch (_e) {}
+  }
+
+  private disablePiP(): void {
+    const c: PiPWindow.PiPController | null = this.pipController;
+    if (c === null) return;
+    try { c.setAutoStartEnabled(false); } catch (_e) {}
+    if (this.pipActive) {
+      try { c.stopPiP().catch((_e: Object): void => {}); } catch (_e) {}
+    }
+    this.pipActive = false;
+  }
+
   /**
    * 返回/退出前的小窗接入：仅当开关打开且正在播放时进入应用内小窗。
    * mpv 内核模式下本页只是跳转中转，实际播放在 MpvPlayerPage，故此处跳过。
@@ -1920,6 +1985,7 @@ struct PlayerPage {
     PreferencesUtil.getBool('float_play_enabled', false).then((enabled: boolean): void => {
       if (!enabled || this.playUrl.length === 0) { return; }
       this.floatEnterTriggered = true;
+      this.disablePiP();
       const eps: FloatEpisode[] = this.getCurrentSeries().map((s: VodSeries): FloatEpisode => ({ name: s.name, url: s.url }));
       const params: FloatPlayParams = {
         url: this.playUrl,
