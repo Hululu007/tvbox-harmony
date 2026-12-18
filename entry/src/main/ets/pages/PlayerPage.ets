@@ -94,6 +94,8 @@ struct PlayerPage {
   private pipController: PiPWindow.PiPController | null = null;
   private pipInited: boolean = false;
   private pipActive: boolean = false;
+  private pipVideoWidth: number = 0;
+  private pipVideoHeight: number = 0;
   private pipStopTimer: number = -1;
   private lastPipStopRequest: number = 0;
   private lastPipGlobalActive: boolean = false;
@@ -534,7 +536,7 @@ struct PlayerPage {
 
   onPageHide() {
     if (this.pausedForBackground) return;
-    if (AppStorage.get<boolean>('pipActiveGlobal') === true && this.hasActuallyPlayed) {
+    if (PreferencesUtil.getBoolSync('float_play_enabled', true) && this.hasActuallyPlayed) {
       this.bgResumeMs = this.currentTime;
       return;
     }
@@ -711,6 +713,14 @@ struct PlayerPage {
     if (!this.avPlayer) return;
     const player = this.avPlayer;
 
+    player.on('videoSizeChange', (width: number, height: number): void => {
+      this.pipVideoWidth = width;
+      this.pipVideoHeight = height;
+      const c: PiPWindow.PiPController | null = this.pipController;
+      if (c !== null && width > 0 && height > 0) {
+        try { c.updateContentSize(width, height); } catch (_e) {}
+      }
+    });
     player.on('stateChange', (state: string, reason: media.StateChangeReason) => {
       switch (state) {
         case 'initialized':
@@ -1943,6 +1953,9 @@ struct PlayerPage {
       };
       const controller: PiPWindow.PiPController = await PiPWindow.create(config);
       this.pipController = controller;
+      if (this.pipVideoWidth > 0 && this.pipVideoHeight > 0) {
+        try { controller.updateContentSize(this.pipVideoWidth, this.pipVideoHeight); } catch (_e) {}
+      }
       controller.setAutoStartEnabled(true);
       controller.on('controlEvent', (event: PiPWindow.ControlEventParam): void => {
         if (event.controlType === PiPWindow.PiPControlType.VIDEO_PLAY_PAUSE) {

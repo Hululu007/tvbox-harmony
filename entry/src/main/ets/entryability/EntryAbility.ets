@@ -176,38 +176,10 @@ export default class EntryAbility extends UIAbility {
   }
 
   private restoreFromPiP(): void {
-    if (AppStorage.get<boolean>('pipActiveGlobal') !== true) return;
-    AppStorage.setOrCreate<boolean>('pipActiveGlobal', false);
-    const page: string = AppStorage.get<string>('pipRestorePage') ?? '';
-    const main: window.Window | undefined = AppStorage.get<window.Window>('mainWindow');
-    if (main === undefined || page.length === 0) return;
-    try {
-      if (page === 'pages/PlayerPage') {
-        const p: PipFullParams = {
-          vodId: AppStorage.get<string>('pipVodId') ?? '',
-          sourceKey: AppStorage.get<string>('pipSourceKey') ?? '',
-          name: AppStorage.get<string>('pipName') ?? '',
-          flag: AppStorage.get<string>('pipFlag') ?? '',
-          epIndex: AppStorage.get<number>('pipEpIndex') ?? 0,
-          epName: AppStorage.get<string>('pipEpName') ?? '',
-          epUrl: AppStorage.get<string>('pipEpUrl') ?? ''
-        };
-        main.getUIContext().getRouter().replaceUrl({ url: page, params: p }).catch((_e: Object): void => {});
-      } else if (page === 'pages/MpvPlayerPage') {
-        const p: PipMpvParams = {
-          url: AppStorage.get<string>('pipUrl') ?? '',
-          title: AppStorage.get<string>('pipTitle') ?? '',
-          vodId: AppStorage.get<string>('pipVodId') ?? '',
-          sourceKey: AppStorage.get<string>('pipSourceKey') ?? '',
-          flag: AppStorage.get<string>('pipFlag') ?? '',
-          name: AppStorage.get<string>('pipName') ?? '',
-          pic: AppStorage.get<string>('pipPic') ?? '',
-          resolved: true
-        };
-        main.getUIContext().getRouter().replaceUrl({ url: page, params: p }).catch((_e: Object): void => {});
-      }
-    } catch (e) {
-      hilog.error(DOMAIN, 'EntryAbility', 'restore pip failed: %{public}s', String(e));
+    // 官方说明：Router 管理页面时，PiP 启动后不要做页面切换，否则还原异常/重新加载。
+    // 这里只清标记，由播放页自己的 watcher 停止 PiP；返回应用时原播放页仍在栈中。
+    if (AppStorage.get<boolean>('pipActiveGlobal') === true) {
+      AppStorage.setOrCreate<boolean>('pipActiveGlobal', false);
     }
   }
 
