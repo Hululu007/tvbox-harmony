@@ -35,42 +35,6 @@ interface RowData {
   items: VodItem[];
 }
 
-/** 官方 LazyForEach 数据源：按行懒加载，行内仍使用原来的 GridRow/GridCol，样式与虚拟化版本一致 */
-class VodRowDataSource implements IDataSource {
-  private rows: RowData[] = [];
-  private listeners: DataChangeListener[] = [];
-
-  constructor(rows: RowData[]) {
-    this.rows = rows;
-  }
-
-  totalCount(): number {
-    return this.rows.length;
-  }
-
-  getData(index: number): RowData {
-    return this.rows[index];
-  }
-
-  registerDataChangeListener(listener: DataChangeListener): void {
-    if (this.listeners.indexOf(listener) < 0) {
-      this.listeners.push(listener);
-    }
-  }
-
-  unregisterDataChangeListener(listener: DataChangeListener): void {
-    const idx: number = this.listeners.indexOf(listener);
-    if (idx >= 0) {
-      this.listeners.splice(idx, 1);
-    }
-  }
-
-  updateRows(rows: RowData[]): void {
-    this.rows = rows;
-    this.listeners.forEach((listener: DataChangeListener): void => { listener.onDataChange(0); });
-  }
-}
-
 @Entry
 @Component
 struct HomePage {
@@ -554,12 +518,12 @@ struct HomePage {
     return '全部';
   }
 
-  /** 官方 LazyForEach 数据源：按行懒加载，显示结构保持虚拟化版本原样 */
-  private rowDataSource: VodRowDataSource = new VodRowDataSource([]);
+  /** 首页虚拟化前的全量行缓存 */
+  private cachedRows: RowData[] = [];
 
-  /** videoList 变化后必须调这个刷新行数据源 */
+  /** videoList 变化后必须调这个刷新行缓存 */
   private refreshRows(): void {
-    this.rowDataSource.updateRows(this.getRows());
+    this.cachedRows = this.getRows();
   }
 
   private getRows(): RowData[] {
@@ -1308,70 +1272,58 @@ struct HomePage {
 
   @Builder
   GridContent() {
-    Grid(this.scroller) {
-      if (this.isRecommendTab) {
-        GridItem() {
+    Scroll(this.scroller) {
+      Column({ space: DS.gridGap(this.bp) }) {
+        if (this.isRecommendTab) {
           this.HomeBanner()
         }
-      }
-      if (this.isRecommendTab && this.doubanCategories.length > 0) {
-        // 推荐页按豆瓣类别分组展示，每类 10 条；与用户选择的源无关
-        ForEach(this.doubanCategories, (cat: DoubanCategory) => {
-          GridItem() {
+        if (this.isRecommendTab && this.doubanCategories.length > 0) {
+          // 推荐页按豆瓣类别分组展示，每类 10 条；与用户选择的源无关
+          ForEach(this.doubanCategories, (cat: DoubanCategory) => {
             Column({ space: DS.gridGap(this.bp) }) {
               this.SectionTitle(cat.name, cat.items.length + ' 部')
               this.ItemRows(cat.items)
             }
             .width('100%')
-          }
-        }, (cat: DoubanCategory): string => cat.name)
-      } else {
-        GridItem() {
+          }, (cat: DoubanCategory): string => cat.name)
+        } else {
           if (this.isRecommendTab) {
             this.SectionTitle('为你推荐', this.videoList.length + ' 部')
           } else {
             this.SectionTitle(this.currentTidName(), this.videoList.length + ' 部')
           }
-        }
-        .columnStart(1)
-        .columnEnd(this.gridDisplayCols())
-
-        LazyForEach(this.rowDataSource, (rowData: RowData) => {
-          GridItem() {
-            GridRow({
-              columns: { xs: 2, sm: 3, md: this.vbp === VB_MD ? 3 : 4, lg: this.vbp === VB_SM ? 6 : 5, xl: 6 },
-              breakpoints: { value: ['320vp', '600vp', '840vp', '1440vp'], reference: BreakpointsReference.WindowSize },
-              gutter: { x: DS.gridGap(this.bp), y: DS.gridGap(this.bp) }
-            }) {
+          ForEach(this.cachedRows, (rowData: RowData) => {
+            Row() {
               ForEach(rowData.items, (item: VodItem) => {
-                GridCol({ span: 1 }) {
-                  Column() {
-                    VodCard({
-                      item: item,
-                      pic: item.pic, note: item.note, title: item.name,
-                      bp: this.bp,
-                      onItemClick: (vod: VodItem): void => { this.openItem(vod) }
-                    })
-                  }
-                  .width('100%')
+                Column() {
+                  VodCard({
+                    item: item,
+                    pic: item.pic, note: item.note, title: item.name,
+                    bp: this.bp,
+                    onItemClick: (vod: VodItem): void => { this.openItem(vod) }
+                  })
                 }
+                .layoutWeight(1)
+                .padding({ left: DS.gridGap(this.bp) / 2, right: DS.gridGap(this.bp) / 2 })
               }, (item: VodItem): string => item.id + '_' + item.sourceKey)
             }
             .width('100%')
-          }
-        }, (rowData: RowData): string => 'row_' + rowData.rowIndex + '_c' + rowData.items.length)
+            .margin({ left: -(DS.gridGap(this.bp) / 2), right: -(DS.gridGap(this.bp) / 2) })
+          }, (rowData: RowData): string => 'row_' + rowData.rowIndex + '_c' + rowData.items.length)
+        }
       }
+      .width('100%')
+      .padding({ left: DS.hPadding(this.bp) + this.leftInset, right: (this.isLand ? 88 : DS.hPadding(this.bp)) + this.rightInset, top: 12 + this.headerHeight(), bottom: 80 + this.bottomInset })
+      .onAreaChange((_: Area, newArea: Area): void => {
+        this.scrollContentHeight = newArea.height as number;
+        this.checkReachEnd();
+      })
     }
-    .columnsTemplate(this.gridColumnsTemplate())
-    .columnsGap(DS.gridGap(this.bp))
-    .rowsGap(DS.gridGap(this.bp))
-    .cachedCount(2)
     .width('100%')
     .layoutWeight(1)
-    .padding({ left: DS.hPadding(this.bp) + this.leftInset, right: (this.isLand ? 88 : DS.hPadding(this.bp)) + this.rightInset, top: 12 + this.headerHeight(), bottom: 80 + this.bottomInset })
     .scrollBar(BarState.Off)
     .edgeEffect(EdgeEffect.Spring)
-    .key('homeGrid_' + this.isLand + '_' + this.bp)
+    .key('homeScroll_' + this.isLand + '_' + this.bp)
     .onAreaChange((_: Area, newArea: Area): void => {
       this.scrollViewportHeight = newArea.height as number;
       this.checkReachEnd();
@@ -1381,7 +1333,6 @@ struct HomePage {
       this.onHeaderScroll(yOffset);
       this.checkReachEnd(yOffset);
     })
-    .onReachEnd((): void => { this.loadMore(); })
   }
 
   @Builder
