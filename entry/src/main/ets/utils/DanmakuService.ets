@@ -29,6 +29,7 @@ export interface DanmakuCandidate {
 
 const MAX_DANMAKU_BYTES: number = 10 * 1024 * 1024;
 const DEFAULT_TIMEOUT_MS: number = 60000;
+const COMMENT_TIMEOUT_MS: number = 120000;
 
 function unescapeXml(raw: string): string {
   let s: string = raw;
@@ -167,8 +168,13 @@ export class DanmakuService {
           if (parts.length >= 4) {
             t = Number.parseFloat(parts[0]);
             mode = normalizeMode(Number.parseInt(parts[1], 10));
-            size = Number.parseFloat(parts[2]);
-            color = colorFrom(parts[3]);
+            if (parts.length >= 5) {
+              size = Number.parseFloat(parts[2]);
+              color = colorFrom(parts[3]);
+            } else {
+              size = 25;
+              color = colorFrom(parts[2]);
+            }
           }
           content = String(rec['m']).trim();
         }
@@ -214,7 +220,7 @@ export class DanmakuService {
   /** 下载并解析弹幕文件 */
   static async load(url: string): Promise<DanmakuItem[]> {
     if (url.length === 0) return [];
-    const body: string = await httpGet(url, undefined, DEFAULT_TIMEOUT_MS);
+    const body: string = await httpGet(url, undefined, COMMENT_TIMEOUT_MS);
     if (body.length > MAX_DANMAKU_BYTES) {
       return DanmakuService.parse(body.substring(0, MAX_DANMAKU_BYTES));
     }
@@ -338,14 +344,65 @@ export class DanmakuService {
     } catch (_e) {
       // 继续尝试 dandanplay 协议
     }
+    const ep: string = DanmakuService.normalizeEpisode(episode);
     try {
-      const ep: string = DanmakuService.normalizeEpisode(episode);
       const url: string = base + '/api/v2/search/episodes?anime=' + encodeURIComponent(name) +
         '&episode=' + encodeURIComponent(ep);
       const body: string = await httpGet(url, undefined, DEFAULT_TIMEOUT_MS);
-      return DanmakuService.parseDandanplay(body, base);
+      const out: DanmakuCandidate[] = DanmakuService.parseDandanplay(body, base);
+      if (out.length > 0) return out;
     } catch (_e) {
-      return [];
     }
+    return DanmakuService.searchAnimeBangumi(base, name, ep);
+  }
+
+  /** 兼容只提供 search/anime + bangumi/{id} + comment/{id} 的代理 */
+  private static async searchAnimeBangumi(base: string, name: string, episode: string): Promise<DanmakuCandidate[]> {
+    const out: DanmakuCandidate[] = [];
+    try {
+      const searchUrl: string = base + '/api/v2/search/anime?keyword=' + encodeURIComponent(name);
+      const searchBody: string = await httpGet(searchUrl, undefined, DEFAULT_TIMEOUT_MS);
+      const parsed: ESObject = JSON.parse(searchBody) as ESObject;
+      if (parsed === null || typeof parsed !== 'object') return out;
+      const rec: Record<string, Object> = parsed as Record<string, Object>;
+      const animesObj: Object | undefined = rec['animes'];
+      if (!Array.isArray(animesObj)) return out;
+      const animes: ESObject[] = animesObj as ESObject[];
+      for (let i: number = 0; i < animes.length && i < 2; i++) {
+        const anime: Record<string, Object> = animes[i] as Record<string, Object>;
+        const bid: string = strFrom(anime['bangumiId'] !== undefined ? anime['bangumiId'] : anime['animeId'], '');
+        if (bid.length === 0) continue;
+        try {
+          const bangumiBody: string = await httpGet(base + '/api/v2/bangumi/' + bid, undefined, DEFAULT_TIMEOUT_MS);
+          const bp: ESObject = JSON.parse(bangumiBody) as ESObject;
+          if (bp === null || typeof bp !== 'object') continue;
+          const brec: Record<string, Object> = bp as Record<string, Object>;
+          const bObj: Object | undefined = brec['bangumi'];
+          if (bObj === undefined || bObj === null) continue;
+          const b: Record<string, Object> = bObj as Record<string, Object>;
+          const epsObj: Object | undefined = b['episodes'];
+          if (!Array.isArray(epsObj)) continue;
+          const eps: ESObject[] = epsObj as ESObject[];
+          const animeTitle: string = strFrom(anime['animeTitle'], name);
+          for (let j: number = 0; j < eps.length; j++) {
+            const ep: Record<string, Object> = eps[j] as Record<string, Object>;
+            const num: string = strFrom(ep['episodeNumber'], '');
+            const epTitle: string = strFrom(ep['episodeTitle'], '');
+            if (num !== episode && epTitle.indexOf('第' + episode + '') < 0) continue;
+            const eid: string = strFrom(ep['episodeId'], '');
+            if (eid.length === 0) continue;
+            const c: DanmakuCandidate = {
+              name: animeTitle + (epTitle.length > 0 ? ' ' + epTitle : ''),
+              url: base + '/api/v2/comment/' + eid + '?withRelated=true&chConvert=0'
+            };
+            out.push(c);
+            if (out.length >= 4) return out;
+          }
+        } catch (_e) {
+        }
+      }
+    } catch (_e) {
+    }
+    return out;
   }
 }
