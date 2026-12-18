@@ -22,15 +22,27 @@ export default class MpvPlayerAbility extends UIAbility {
   }
 
   onWindowStageCreate(windowStage: window.WindowStage): void {
+    const win: window.Window = windowStage.getMainWindowSync();
+    // 必须在 loadContent 之前设全屏与系统栏颜色，否则手势区会保留系统白底
+    try {
+      win.setWindowLayoutFullScreen(true).catch((): void => {});
+      const barProps: window.SystemBarProperties = {
+        statusBarColor: ColorHex.black,
+        navigationBarColor: ColorHex.black,
+        statusBarContentColor: ColorHex.white,
+        navigationBarContentColor: ColorHex.white
+      };
+      win.setWindowSystemBarProperties(barProps).catch((): void => {});
+    } catch (_e) {}
     windowStage.loadContent('pages/MpvPlayerPage', (err: Error): void => {
       if (err) { return; }
-      const win: window.Window = windowStage.getMainWindowSync();
       try { win.getUIContext().setKeyboardAvoidMode(KeyboardAvoidMode.RESIZE); } catch (_e) {}
+      // 页面加载后再设一次，部分机型首次 set 会被 loadContent 重置
       try {
         win.setWindowLayoutFullScreen(true).catch((): void => {});
         const barProps: window.SystemBarProperties = {
-          statusBarColor: ColorHex.transparent,
-          navigationBarColor: ColorHex.transparent,
+          statusBarColor: ColorHex.black,
+          navigationBarColor: ColorHex.black,
           statusBarContentColor: ColorHex.white,
           navigationBarContentColor: ColorHex.white
         };

@@ -1571,6 +1571,7 @@ struct MpvPlayerPage {
     .width('100%')
     .height('100%')
     .backgroundColor('#FF000000')
+    .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM, SafeAreaEdge.START, SafeAreaEdge.END])
     .onClick(() => {
       if (this.showSubtitleMenu) { this.showSubtitleMenu = false; return; }
       if (this.showSkipSettings) { this.showSkipSettings = false; return; }
