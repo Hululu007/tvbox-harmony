@@ -5,6 +5,7 @@
  */
 import { relationalStore } from '@kit.ArkData';
 import { common } from '@kit.AbilityKit';
+import { getInjectedContext } from '../utils/PreferencesUtil';
 
 const DB_NAME = 'weiyingshi.db';
 
@@ -49,7 +50,10 @@ let rdbStore: relationalStore.RdbStore | null = null;
 
 async function getStore(): Promise<relationalStore.RdbStore> {
   if (rdbStore) return rdbStore;
-  const context = getContext() as common.UIAbilityContext;
+  let context: common.UIAbilityContext | null = getInjectedContext();
+  if (context === null) {
+    context = getContext() as common.UIAbilityContext;
+  }
   const config: relationalStore.StoreConfig = {
     name: DB_NAME,
     securityLevel: relationalStore.SecurityLevel.S1
