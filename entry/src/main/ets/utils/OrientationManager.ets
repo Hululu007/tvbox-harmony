@@ -34,6 +34,20 @@ export class OrientationManager {
       await win.setPreferredOrientation(OrientationManager.modeToOrientation(mode));
     } catch (e) {
     }
+    await OrientationManager.saveMode(mode);
+  }
+
+  /** 只保存用户选择，不在设置页立即改变窗口方向 */
+  static async saveMode(mode: OrientMode): Promise<void> {
     await PreferencesUtil.put(ORIENT_KEY, mode);
+  }
+
+  /** 离开播放页后恢复跟随系统，不改动用户保存的方向偏好 */
+  static async resetToSystem(ctx: common.UIAbilityContext): Promise<void> {
+    try {
+      const win = await window.getLastWindow(ctx);
+      await win.setPreferredOrientation(window.Orientation.AUTO_ROTATION_RESTRICTED);
+    } catch (e) {
+    }
   }
 }

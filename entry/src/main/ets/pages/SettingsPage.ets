@@ -1214,8 +1214,7 @@ struct SettingsPage {
     const order: OrientMode[] = ['system', 'landscape', 'portrait'];
     const next: OrientMode = order[(order.indexOf(this.orientMode) + 1) % order.length];
     this.orientMode = next;
-    const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
-    await OrientationManager.applyMode(ctx, next);
+    await OrientationManager.saveMode(next);
   }
 
   private async setThemeByIndex(index: number): Promise<void> {
@@ -1232,8 +1231,7 @@ struct SettingsPage {
     if (index < 0 || index >= order.length) { return; }
     const next: OrientMode = order[index];
     this.orientMode = next;
-    const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
-    await OrientationManager.applyMode(ctx, next);
+    await OrientationManager.saveMode(next);
   }
 
   private applyDanmakuFontSize(): void {

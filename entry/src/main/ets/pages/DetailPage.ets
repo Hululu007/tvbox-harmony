@@ -23,6 +23,7 @@ import { Breakpoint, BP_XS, BP_SM, BP_MD, BP_LG, BP_XL, getBreakpoint, isWide, g
 import { DS } from '../utils/DesignSystem';
 import { Palette } from '../utils/ThemeManager';
 import { PreferencesUtil } from '../utils/PreferencesUtil';
+import { OrientationManager } from '../utils/OrientationManager';
 import { DoubanRating } from '../utils/DoubanRating';
 
 interface DetailParams {
@@ -97,11 +98,10 @@ struct DetailPage {
   }
 
   async onPageShow(): Promise<void> {
-    // 从播放器返回时强制锁定竖屏，避免先横屏再竖屏的闪烁
+    // 从播放器返回时恢复跟随系统，强制方向只作用于播放页
     try {
       const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
-      const win = await window.getLastWindow(ctx);
-      await win.setPreferredOrientation(window.Orientation.PORTRAIT);
+      await OrientationManager.resetToSystem(ctx);
     } catch (_e) {}
     // 每次回到详情页，刷新已看集数着色
     await this.loadWatched();

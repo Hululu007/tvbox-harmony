@@ -578,6 +578,9 @@ struct PlayerPage {
     if (this.hideTimerId !== -1) { clearTimeout(this.hideTimerId); this.hideTimerId = -1; }
     if (this.pendingClickTimerId !== -1) { clearTimeout(this.pendingClickTimerId); this.pendingClickTimerId = -1; }
     this.setPiPAutoStart(false);
+    try {
+      OrientationManager.resetToSystem(this.getUIContext().getHostContext() as common.UIAbilityContext).catch((): void => {});
+    } catch (_eOrient) {}
     this.releaseAVPlayer();
     if (!this.castHelper.isCasting) {
       this.castHelper.release();

@@ -443,6 +443,9 @@ struct MpvPlayerPage {
 
   aboutToDisappear(): void {
     this.setMpvPiPAutoStart(false);
+    try {
+      OrientationManager.resetToSystem(this.getUIContext().getHostContext() as common.UIAbilityContext).catch((): void => {});
+    } catch (_eOrient) {}
     try { display.off('change', this.displayListener); } catch (_e) {}
     if (this.pipStopTimer >= 0) { clearInterval(this.pipStopTimer); this.pipStopTimer = -1; }
     // 单例播放器不销毁，避免下次进入时 JVM 已加载导致 mpv_create() 失败

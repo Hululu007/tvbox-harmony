@@ -1251,9 +1251,7 @@ struct LivePlayPage {
   private async restoreAutoRotation(): Promise<void> {
     try {
       const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
-      const win = await window.getLastWindow(ctx);
-      const mode = OrientationManager.getSavedMode();
-      await win.setPreferredOrientation(OrientationManager.modeToOrientation(mode));
+      await OrientationManager.resetToSystem(ctx);
     } catch (_e) {}
   }
 
