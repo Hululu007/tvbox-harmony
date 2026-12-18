@@ -1,9 +1,20 @@
 /**
  * FloatPlayerPage - 小窗播放页面
- * 点击画面弹出播放/暂停与上下集；顶部条拖动，右下角缩放。
+ * 窗口操作直接 findWindow：子窗口页面与宿主 Ability 不在同一个 JS 实例，不能用单例服务里的 floatWindow。
+ * 顶部条用 PanGesture 累计偏移 + 起始窗口位置绝对定位，跟手拖动。
  */
 import { media } from '@kit.MediaKit';
-import { FloatPlayerService, FloatPlayParams, FloatEpisode, FloatWindowPosition, FLOAT_PARAMS_STORAGE_KEY } from '../utils/FloatPlayerService';
+import { window } from '@kit.ArkUI';
+import { hilog } from '@kit.PerformanceAnalysisKit';
+import {
+  FloatPlayerService,
+  FloatPlayParams,
+  FloatEpisode,
+  FLOAT_SIZE_PRESETS,
+  FLOAT_PARAMS_STORAGE_KEY
+} from '../utils/FloatPlayerService';
+
+const FLOAT_WINDOW_NAME: string = 'tvboxFloatPlayer';
 
 @Entry
 @Component
@@ -13,7 +24,9 @@ struct FloatPlayerPage {
   @State hasError: boolean = false;
   @State showControls: boolean = false;
   @State sizeLabel: string = '2x';
+  @State sizeIndex: number = 1;
   private params: FloatPlayParams | null = null;
+  private floatWindow: window.Window | null = null;
   private dragStartX: number = 0;
   private dragStartY: number = 0;
   private avPlayer: media.AVPlayer | null = null;
@@ -22,10 +35,9 @@ struct FloatPlayerPage {
   private headers: Map<string, string> = new Map<string, string>();
   private sourceLoaded: boolean = false;
   private epIndex: number = 0;
-  private lastX: number = 0;
-  private lastY: number = 0;
 
   aboutToAppear(): void {
+    this.resolveWindow();
     const p: FloatPlayParams | undefined = AppStorage.get<FloatPlayParams>(FLOAT_PARAMS_STORAGE_KEY);
     if (p !== undefined && p !== null) {
       this.params = p;
@@ -42,6 +54,39 @@ struct FloatPlayerPage {
     this.releasePlayer();
   }
 
+  private resolveWindow(): window.Window | null {
+    if (this.floatWindow !== null) { return this.floatWindow; }
+    try {
+      this.floatWindow = window.findWindow(FLOAT_WINDOW_NAME);
+    } catch (_e) {
+      this.floatWindow = null;
+    }
+    if (this.floatWindow !== null) {
+      try {
+        const rect = this.floatWindow.getWindowProperties().windowRect;
+        this.dragStartX = rect.left;
+        this.dragStartY = rect.top;
+        for (let i: number = 0; i < FLOAT_SIZE_PRESETS.length; i++) {
+          if (FLOAT_SIZE_PRESETS[i].width === rect.width) {
+            this.sizeIndex = i;
+            this.sizeLabel = FLOAT_SIZE_PRESETS[i].label;
+            break;
+          }
+        }
+      } catch (_e) {}
+    }
+    return this.floatWindow;
+  }
+
+  private reportError(where: string, e: Object): void {
+    let text: string = '';
+    try {
+      const s: string | undefined = JSON.stringify(e);
+      text = s !== undefined ? s : '';
+    } catch (_e) {}
+    hilog.warn(0x0001, 'FloatPlayerPage', '%{public}s error: %{public}s', where, text);
+  }
+
   private async initPlayer(): Promise<void> {
     try {
       const player: media.AVPlayer = await media.createAVPlayer();
@@ -49,27 +94,41 @@ struct FloatPlayerPage {
       player.on('stateChange', (state: string): void => {
         if (state === 'initialized') {
           if (this.surfaceId.length > 0) {
-            player.surfaceId = this.surfaceId;
+            try {
+              player.surfaceId = this.surfaceId;
+              player.prepare().catch((e: Object): void => { this.reportError('prepare', e); });
+            } catch (e) {
+              this.reportError('setSurface', e as Object);
+            }
           }
-          player.prepare().catch((): void => { this.hasError = true; });
         } else if (state === 'prepared') {
+          this.hasError = false;
           const resumeMs: number = this.params !== null && this.params!.resumeMs !== undefined
             ? this.params!.resumeMs as number : 0;
           if (resumeMs > 0) {
-            try { player.seek(resumeMs); } catch (_e) {}
+            try { player.seek(resumeMs); } catch (e) { this.reportError('seek', e as Object); }
           }
-          player.play().then((): void => { this.isPlaying = true; }).catch((): void => { this.hasError = true; });
+          player.play().then((): void => {
+            this.isPlaying = true;
+            this.hasError = false;
+          }).catch((e: Object): void => { this.reportError('play', e); });
         } else if (state === 'playing') {
           this.isPlaying = true;
+          this.hasError = false;
         } else if (state === 'paused' || state === 'completed') {
           this.isPlaying = false;
         } else if (state === 'error') {
-          this.hasError = true;
+          this.reportError('state', new Object());
+          if (!this.isPlaying) { this.hasError = true; }
         }
       });
-      player.on('error', (_e: Object): void => { this.hasError = true; });
+      player.on('error', (e: Object): void => {
+        this.reportError('avplayer', e);
+        if (!this.isPlaying) { this.hasError = true; }
+      });
       this.loadSource();
-    } catch (_e) {
+    } catch (e) {
+      this.reportError('createAVPlayer', e as Object);
       this.hasError = true;
     }
   }
@@ -84,12 +143,12 @@ struct FloatPlayerPage {
         const rec: Record<string, string> = {};
         this.headers.forEach((v: string, k: string): void => { rec[k] = v; });
         const src: media.MediaSource = media.createMediaSourceWithUrl(p.url, rec);
-        player.setMediaSource(src).catch((): void => { this.hasError = true; });
+        player.setMediaSource(src).catch((e: Object): void => { this.reportError('setMediaSource', e); });
       } else {
         player.url = p.url;
       }
-    } catch (_e) {
-      this.hasError = true;
+    } catch (e) {
+      this.reportError('loadSource', e as Object);
     }
   }
 
@@ -99,7 +158,12 @@ struct FloatPlayerPage {
     } catch (_e) {}
     const player: media.AVPlayer | null = this.avPlayer;
     if (player !== null && player.state === 'initialized' && this.surfaceId.length > 0) {
-      try { player.surfaceId = this.surfaceId; } catch (_e) {}
+      try {
+        player.surfaceId = this.surfaceId;
+        player.prepare().catch((e: Object): void => { this.reportError('prepareOnSurface', e); });
+      } catch (e) {
+        this.reportError('setSurfaceOnSurface', e as Object);
+      }
     }
     this.loadSource();
   }
@@ -108,9 +172,12 @@ struct FloatPlayerPage {
     const player: media.AVPlayer | null = this.avPlayer;
     if (player === null) { return; }
     if (this.isPlaying) {
-      player.pause().catch((): void => {});
+      player.pause().catch((e: Object): void => { this.reportError('pause', e); });
     } else {
-      player.play().then((): void => { this.isPlaying = true; }).catch((): void => {});
+      player.play().then((): void => {
+        this.isPlaying = true;
+        this.hasError = false;
+      }).catch((e: Object): void => { this.reportError('play', e); });
     }
   }
 
@@ -127,9 +194,10 @@ struct FloatPlayerPage {
     this.title = ep.name;
     AppStorage.setOrCreate<FloatPlayParams>(FLOAT_PARAMS_STORAGE_KEY, p);
     this.sourceLoaded = false;
+    this.hasError = false;
     const player: media.AVPlayer | null = this.avPlayer;
     if (player !== null) {
-      try { player.reset(); } catch (_e) {}
+      try { player.reset(); } catch (e) { this.reportError('reset', e as Object); }
     }
     this.loadSource();
   }
@@ -139,23 +207,39 @@ struct FloatPlayerPage {
   }
 
   private beginWindowDrag(): void {
-    const pos: FloatWindowPosition = FloatPlayerService.getPosition();
-    this.dragStartX = pos.x;
-    this.dragStartY = pos.y;
+    const win: window.Window | null = this.resolveWindow();
+    if (win === null) { return; }
+    try {
+      const rect = win.getWindowProperties().windowRect;
+      this.dragStartX = rect.left;
+      this.dragStartY = rect.top;
+    } catch (_e) {}
   }
 
   private updateWindowDrag(event: GestureEvent): void {
-    FloatPlayerService.moveTo(this.dragStartX + event.offsetX, this.dragStartY + event.offsetY)
-      .catch((): void => {});
+    const win: window.Window | null = this.resolveWindow();
+    if (win === null) { return; }
+    const x: number = Math.max(0, Math.round(this.dragStartX + event.offsetX));
+    const y: number = Math.max(0, Math.round(this.dragStartY + event.offsetY));
+    win.moveWindowToAsync(x, y).catch((e: Object): void => { this.reportError('moveWindow', e); });
   }
 
-  /** 切换小窗尺寸档位 */
   private async cycleSize(): Promise<void> {
-    await FloatPlayerService.cycleSizePreset();
-    this.sizeLabel = FloatPlayerService.getSizeLabel();
+    const win: window.Window | null = this.resolveWindow();
+    if (win === null) { return; }
+    const next: number = (this.sizeIndex + 1) % FLOAT_SIZE_PRESETS.length;
+    const preset = FLOAT_SIZE_PRESETS[next];
+    try {
+      await win.resizeAsync(preset.width, preset.height);
+      this.sizeIndex = next;
+      this.sizeLabel = preset.label;
+    } catch (e) {
+      this.reportError('resize', e as Object);
+    }
   }
 
   private closeFloat(): void {
+    this.floatWindow = null;
     FloatPlayerService.exitFloatPlay();
   }
 
@@ -179,7 +263,7 @@ struct FloatPlayerPage {
         .height('100%')
         .onClick((): void => { this.toggleControls(); })
 
-      if (this.hasError) {
+      if (this.hasError && !this.isPlaying) {
         Text('小窗播放失败')
           .fontSize(12)
           .fontColor('#FFFFB4B4')
@@ -195,7 +279,6 @@ struct FloatPlayerPage {
               .layoutWeight(1)
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .onClick((): void => {})
             Text('⋮⋮').fontSize(14).fontColor('#FFFFFFFF').padding({ left: 6, right: 6 })
           }
           .width('100%')
@@ -223,15 +306,12 @@ struct FloatPlayerPage {
           .width('100%')
           .padding({ left: 8, right: 8, top: 4, bottom: 6 })
           .backgroundColor('#77000000')
-          .onClick((): void => {})
         }
         .width('100%')
       }
-
     }
     .width('100%')
     .height('100%')
     .backgroundColor('#FF000000')
-    .onAppear((): void => { this.sizeLabel = FloatPlayerService.getSizeLabel(); })
   }
 }

@@ -19,7 +19,7 @@ export interface FloatWindowPosition {
   y: number;
 }
 
-interface FloatSizePreset {
+export interface FloatSizePreset {
   label: string;
   width: number;
   height: number;
@@ -48,7 +48,7 @@ const FLOAT_WINDOW_NAME: string = 'tvboxFloatPlayer';
 const FLOAT_PAGE: string = 'pages/FloatPlayerPage';
 const DOMAIN: number = 0x0001;
 const TAG: string = 'FloatPlayerService';
-const FLOAT_SIZE_PRESETS: FloatSizePreset[] = [
+export const FLOAT_SIZE_PRESETS: FloatSizePreset[] = [
   { label: '1x', width: 280, height: 170 },
   { label: '2x', width: 360, height: 220 },
   { label: '3x', width: 480, height: 300 },
