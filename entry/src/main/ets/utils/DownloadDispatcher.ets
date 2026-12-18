@@ -13,6 +13,11 @@ interface DownloadAppTarget {
   label: string;
 }
 
+export interface DownloadItem {
+  url: string;
+  name: string;
+}
+
 /** 鸿蒙原生下载器候选：直接尝试拉起，不预先查包名（GET_BUNDLE_INFO 对第三方应用无权限） */
 const DOWNLOAD_APPS: DownloadAppTarget[] = [
   { bundleName: 'com.example.onedm.lite', abilityName: 'EntryAbility', label: 'OneDM' }
@@ -74,33 +79,56 @@ async function startSystemDownload(ctx: common.UIAbilityContext, url: string,
   task.on('fail', (err: number): void => {
     promptAction.showToast({ message: '下载失败（错误码 ' + String(err) + '）' });
   });
-  promptAction.showToast({ message: '已开始系统下载' });
-  hilog.info(DOMAIN, TAG, 'fallback to system download service');
-  return '系统下载';
+  return name;
 }
 
 /**
- * 优先把直链交给已安装的鸿蒙原生下载器（OneDM）；
- * 拉不起时兜底走系统下载服务（通知栏进度），不再用浏览器打开（浏览器会直接播放）。
+ * 优先把一批视频地址交给已安装的 OneDM（单条走 uri + extra_filename，
+ * 多条走 url_list + url_list_filename + auto_start）；
+ * 拉不起时兜底逐条走系统下载服务（通知栏进度）。
  */
-export async function dispatchDownload(ctx: common.UIAbilityContext, url: string,
-  headers: Record<string, string>, baseName: string): Promise<string> {
+export async function dispatchDownloads(ctx: common.UIAbilityContext, items: DownloadItem[],
+  headers: Record<string, string>): Promise<string> {
+  if (items.length === 0) { return '系统下载'; }
+  const urls: string[] = [];
+  const fileNames: string[] = [];
+  for (let i: number = 0; i < items.length; i++) {
+    urls.push(items[i].url);
+    fileNames.push(sanitizeName(items[i].name) + extensionOf(items[i].url));
+  }
+  const headersJson: string = JSON.stringify(headers);
   for (let i: number = 0; i < DOWNLOAD_APPS.length; i++) {
     const target: DownloadAppTarget = DOWNLOAD_APPS[i];
     try {
+      const params: Record<string, Object> = {};
+      params['auto_start'] = 'true';
+      if (headersJson.length > 2) { params['headers_json'] = headersJson; }
+      if (items.length === 1) {
+        params['extra_filename'] = fileNames[0];
+      } else {
+        params['url_list'] = urls;
+        params['url_list_filename'] = fileNames;
+      }
       const want: Want = {
         bundleName: target.bundleName,
         abilityName: target.abilityName,
         action: 'ohos.want.action.viewData',
         entities: ['entity.system.browsable'],
-        uri: url
+        uri: urls[0],
+        parameters: params
       };
       await ctx.startAbility(want);
-      hilog.info(DOMAIN, TAG, 'dispatched to download app %{public}s', target.bundleName);
+      hilog.info(DOMAIN, TAG, 'dispatched %{public}d item(s) to %{public}s',
+        items.length, target.bundleName);
       return target.label;
     } catch (e) {
       hilog.warn(DOMAIN, TAG, 'launch %{public}s failed: %{public}s', target.bundleName, String(e));
     }
   }
-  return await startSystemDownload(ctx, url, headers, baseName);
+  for (let i: number = 0; i < items.length; i++) {
+    await startSystemDownload(ctx, items[i].url, headers, items[i].name);
+  }
+  promptAction.showToast({ message: '已交给系统下载' });
+  hilog.info(DOMAIN, TAG, 'fallback to system download service, count=%{public}d', items.length);
+  return '系统下载';
 }

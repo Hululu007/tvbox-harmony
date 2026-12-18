@@ -9,7 +9,7 @@ import { promptAction } from '@kit.ArkUI';
 import { display } from '@kit.ArkUI';
 import { window } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
-import { dispatchDownload } from '../utils/DownloadDispatcher';
+import { dispatchDownloads, DownloadItem } from '../utils/DownloadDispatcher';
 import { SourceViewModel } from '../viewmodel/SourceViewModel';
 import { VodInfo, VodSeries, VodSeriesFlag, VodItem, AbsXml } from '../model/Movie';
 import { getApiConfig } from '../api/ApiConfig';
@@ -38,6 +38,11 @@ interface DetailParams {
 interface MpvEpisodeParam {
   name: string;
   url: string;
+}
+
+interface ResolvedDownload {
+  url: string;
+  headers: Record<string, string>;
 }
 
 @Entry
@@ -430,7 +435,81 @@ struct DetailPage {
     this.seriesDS.setData(this.getCurrentSeries());
   }
 
-  /** 有下载软件交给下载软件，没有则交给系统浏览器下载 */
+  private async resolveDownloadEpisode(flagName: string, ep: VodSeries): Promise<ResolvedDownload | null> {
+    try {
+      const playInfo = await SourceViewModel.getPlayContentWithPrefetch(this.sourceKey, flagName, ep.url);
+      let targetUrl: string = ep.url;
+      const headers: Record<string, string> = {};
+      if (playInfo !== null && playInfo.url.length > 0) { targetUrl = playInfo.url; }
+      if (playInfo !== null) {
+        playInfo.header.forEach((v: string, k: string): void => { headers[k] = v; });
+      }
+      if (!targetUrl.startsWith('http://') && !targetUrl.startsWith('https://')) { return null; }
+      return { url: targetUrl, headers: headers };
+    } catch (_e) {
+      return null;
+    }
+  }
+
+  private async downloadEpisodes(flag: VodSeriesFlag, series: VodSeries[], all: boolean,
+    targetIndex: number): Promise<void> {
+    const info = this.vodInfo;
+    if (!info) { return; }
+    if (all && series.length > 3) {
+      promptAction.showToast({ message: '正在解析 ' + String(series.length) + ' 集播放地址...' });
+    } else {
+      promptAction.showToast({ message: '准备下载，解析视频中' });
+    }
+    const resolvedList: (ResolvedDownload | null)[] = [];
+    for (let i: number = 0; i < series.length; i++) { resolvedList.push(null); }
+    if (!all) {
+      resolvedList[targetIndex] = await this.resolveDownloadEpisode(flag.name, series[targetIndex]);
+    } else {
+      const concurrency: number = 4;
+      for (let start: number = 0; start < series.length; start += concurrency) {
+        const end: number = Math.min(start + concurrency, series.length);
+        const promises: Promise<ResolvedDownload | null>[] = [];
+        for (let i: number = start; i < end; i++) {
+          promises.push(this.resolveDownloadEpisode(flag.name, series[i]));
+        }
+        const results: (ResolvedDownload | null)[] = await Promise.all(promises);
+        for (let i: number = 0; i < results.length; i++) {
+          resolvedList[start + i] = results[i];
+        }
+      }
+    }
+    const items: DownloadItem[] = [];
+    let headers: Record<string, string> = {};
+    let failed: number = 0;
+    for (let i: number = 0; i < series.length; i++) {
+      if (!all && i !== targetIndex) { continue; }
+      const res: ResolvedDownload | null = resolvedList[i];
+      if (res === null) { failed++; continue; }
+      const epLabel: string = series[i].name.length > 0 ? series[i].name : ('第' + (i + 1) + '集');
+      items.push({ url: res.url, name: info.name + '_' + epLabel });
+      if (Object.keys(headers).length === 0) { headers = res.headers; }
+    }
+    if (items.length === 0) {
+      promptAction.showToast({ message: '解析播放地址失败，未找到可下载的视频' });
+      return;
+    }
+    const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+    const handledBy: string = await dispatchDownloads(ctx, items, headers);
+    if (handledBy === 'OneDM') {
+      if (items.length > 1) {
+        promptAction.showToast({ message: '已交给 OneDM 添加 ' + String(items.length) + ' 集下载' });
+      } else {
+        promptAction.showToast({ message: '已交给 OneDM 下载' });
+      }
+      if (failed > 0) {
+        promptAction.showToast({ message: '有 ' + String(failed) + ' 集地址解析失败，已跳过' });
+      }
+    } else {
+      promptAction.showToast({ message: '已交给' + handledBy });
+    }
+  }
+
+  /** 点击下载：多集时选择当前集 / 全部集数；OneDM 可用时批量入队 */
   async downloadCurrentVideo(): Promise<void> {
     if (this.downloading) { return; }
     const info = this.vodInfo;
@@ -449,24 +528,27 @@ struct DetailPage {
     if (this.watchedCurrentEpIndex >= 0 && this.watchedCurrentEpIndex < series.length) {
       targetIndex = this.watchedCurrentEpIndex;
     }
-    const target: VodSeries = series[targetIndex];
     this.downloading = true;
     try {
-      const playInfo = await SourceViewModel.getPlayContentWithPrefetch(this.sourceKey, flag.name, target.url);
-      let targetUrl: string = target.url;
-      const headers: Record<string, string> = {};
-      if (playInfo !== null && playInfo.url.length > 0) { targetUrl = playInfo.url; }
-      if (playInfo !== null) {
-        playInfo.header.forEach((v: string, k: string): void => { headers[k] = v; });
+      if (series.length > 1) {
+        const choice = await promptAction.showDialog({
+          title: '下载视频',
+          message: '当前线路共 ' + String(series.length) + ' 集，选择下载范围',
+          buttons: [
+            { text: '当前集', color: $r('app.color.font_on_brand') },
+            { text: '全部 ' + String(series.length) + ' 集', color: $r('app.color.font_on_brand') },
+            { text: '取消', color: $r('app.color.font_secondary') }
+          ]
+        });
+        if (choice.index < 0 || choice.index === 2) { return; }
+        if (choice.index === 1) {
+          await this.downloadEpisodes(flag, series, true, targetIndex);
+        } else {
+          await this.downloadEpisodes(flag, series, false, targetIndex);
+        }
+      } else {
+        await this.downloadEpisodes(flag, series, false, targetIndex);
       }
-      if (!targetUrl.startsWith('http://') && !targetUrl.startsWith('https://')) {
-        promptAction.showToast({ message: '该视频地址暂不支持下载' });
-        return;
-      }
-      const epLabel: string = target.name.length > 0 ? target.name : ('第' + (targetIndex + 1) + '集');
-      const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
-      const handledBy: string = await dispatchDownload(ctx, targetUrl, headers, info.name + '_' + epLabel);
-      promptAction.showToast({ message: '已交给' + handledBy });
     } catch (e) {
       promptAction.showToast({ message: '调用下载失败：' + formatError(e as Object) });
     } finally {
@@ -861,7 +943,7 @@ struct DetailPage {
       .onClick(() => this.toggleCollect())
 
       Row() {
-        Text(this.downloading ? '获取中' : '下载')
+        Text(this.downloading ? '解析中' : '下载')
           .fontSize(this.breakpoint === BP_SM ? 16 : 20)
           .fontColor(Palette.textPrimary(this.isDark))
       }
