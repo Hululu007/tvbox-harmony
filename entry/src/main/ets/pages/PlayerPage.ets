@@ -790,6 +790,9 @@ struct PlayerPage {
           this.isPlaying = true;
           this.hasActuallyPlayed = true;
           this.loading = false;
+          // 起播成功：清掉加载/重试阶段留下的错误态，否则平板等慢启动场景会一直挂着“播放失败”。
+          this.hasError = false;
+          this.errorMsg = '';
           this.ensurePiP();
           this.syncPiPControlStatus();
           this.clearLoadingWatchdog();

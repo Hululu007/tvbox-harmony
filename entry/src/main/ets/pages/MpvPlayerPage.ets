@@ -171,7 +171,10 @@ struct MpvPlayerPage {
     }).catch((): void => {});
     if (!this.listenersBound) {
       this.listenersBound = true;
-      this.player.stream.playing.listen((value: boolean): void => { this.playing = value; });
+      this.player.stream.playing.listen((value: boolean): void => {
+        this.playing = value;
+        if (value) { this.error = ''; }
+      });
       this.player.stream.position.listen((value: number): void => {
         this.playbackPosition = value;
         this.danmakuPosition = value;
