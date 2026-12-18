@@ -140,7 +140,11 @@ struct PlayerPage {
   @State danmakuItems: DanmakuItem[] = [];
   @State danmakuPosition: number = 0;
   @State danmakuPlaying: boolean = true;
-  private danmakuEnabled: boolean = false;
+  @State danmakuEnabled: boolean = false;
+  @State danmakuOpacity: number = 1;
+  @State danmakuFontScale: number = 1;
+  @State danmakuSpeed: number = 1;
+  @State danmakuArea: number = 0.75;
   @State duration: number = 0;
   @State sliderValue: number = 0;
   @State isSeeking: boolean = false;
@@ -268,6 +272,10 @@ struct PlayerPage {
     this.initSystemVolume();
     this.initAVPlayer();
     PreferencesUtil.getBool('danmaku_enabled', false).then((v: boolean): void => { this.danmakuEnabled = v; }).catch((): void => {});
+    PreferencesUtil.get('danmaku_opacity', '1').then((v: string): void => { this.danmakuOpacity = Number(v) || 1; }).catch((): void => {});
+    PreferencesUtil.get('danmaku_font_scale', '1').then((v: string): void => { this.danmakuFontScale = Number(v) || 1; }).catch((): void => {});
+    PreferencesUtil.get('danmaku_speed', '1').then((v: string): void => { this.danmakuSpeed = Number(v) || 1; }).catch((): void => {});
+    PreferencesUtil.get('danmaku_area', '0.75').then((v: string): void => { this.danmakuArea = Number(v) || 0.75; }).catch((): void => {});
     PreferencesUtil.get('default_play_speed', '1').then((v: string): void => {
       const speed: number = Number(v) || 1;
       this.playbackSpeed = speed;
@@ -1281,6 +1289,14 @@ struct PlayerPage {
 
   dismissResume() {
     this.showResumeDialog = false;
+  }
+
+  private toggleDanmaku(): void {
+    this.danmakuEnabled = !this.danmakuEnabled;
+    PreferencesUtil.putBool('danmaku_enabled', this.danmakuEnabled).catch((): void => {});
+    if (this.danmakuEnabled && this.danmakuItems.length === 0) {
+      this.loadDanmaku().catch((): void => {});
+    }
   }
 
   private async loadDanmaku(): Promise<void> {
@@ -2366,7 +2382,11 @@ struct PlayerPage {
             items: this.danmakuItems,
             mediaPosition: this.danmakuPosition,
             playing: this.danmakuPlaying,
-            visible: true
+            visible: true,
+            danmakuOpacity: this.danmakuOpacity,
+            fontScale: this.danmakuFontScale,
+            speed: this.danmakuSpeed,
+            area: this.danmakuArea
           })
             .width('100%')
             .height('100%')
@@ -2520,6 +2540,18 @@ struct PlayerPage {
                 .fontColor($r('app.color.media_text_secondary'))
                 .margin({ right: 12 })
             }
+            Text('弹幕')
+              .fontSize(12)
+              .fontColor(this.danmakuEnabled ? Palette.accent() : $r('app.color.media_text'))
+              .height(32)
+              .padding({ left: 8, right: 8 })
+              .textAlign(TextAlign.Center)
+              .borderRadius(16)
+              .backgroundColor($r('app.color.media_overlay'))
+              .border({ width: 1, color: this.danmakuEnabled ? Palette.accent() : $r('app.color.media_text_tertiary') })
+              .margin({ right: 8 })
+              .onClick(() => this.toggleDanmaku())
+
             // 横竖屏切换：与投屏按钮放在一起
             Stack() {
               SymbolGlyph(this.orientationMode === 'portrait'
@@ -2632,6 +2664,7 @@ struct PlayerPage {
                     })
                     .onClick(() => this.toggleSpeedMenu())
 
+                  if (this.isLand) {
                   Text(this.getScaleModeText())
                     .fontSize(14)
                     .fontColor($r('app.color.media_text'))
@@ -2677,6 +2710,7 @@ struct PlayerPage {
                       disabled: { opacity: 0.4 }
                     })
                     .onClick(() => this.toggleSkipSettings())
+                  }
                 }
               }
               .scrollable(ScrollDirection.Horizontal)

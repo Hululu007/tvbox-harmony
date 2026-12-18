@@ -2,7 +2,7 @@
  * MpvPlayerPage - mpv-arkts 可选播放内核（可与系统 AVPlayer 互切）
  * 控件布局对齐 AVPlayer：播放/暂停、从头/恢复、选集、上一集/下一集、倍速、比例、进度。
  */
-import { router, promptAction, PiPWindow } from '@kit.ArkUI';
+import { router, promptAction, PiPWindow, display } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
 import { Media, Player, PlayerSurface } from '@mpv-ohos/mpv-arkts';
 import { MpvPlayerHolder } from '../utils/MpvPlayerHolder';
@@ -18,6 +18,7 @@ import { image } from '@kit.ImageKit';
 import { SubtitleService, SubtitleCandidate } from '../utils/SubtitleService';
 import { DanmakuService, DanmakuItem } from '../utils/DanmakuService';
 import { DanmakuView } from '../components/DanmakuView';
+import { isLandscape } from '../utils/ScreenAdapter';
 
 interface MpvXComponentContext {
   getXComponentSurfaceId(): string;
@@ -60,7 +61,12 @@ struct MpvPlayerPage {
   @Local danmakuItems: DanmakuItem[] = [];
   @Local danmakuPosition: number = 0;
   @Local danmakuPlaying: boolean = true;
-  private danmakuEnabled: boolean = false;
+  @Local danmakuEnabled: boolean = false;
+  @Local danmakuOpacity: number = 1;
+  @Local danmakuFontScale: number = 1;
+  @Local danmakuSpeed: number = 1;
+  @Local danmakuArea: number = 0.75;
+  private displayListener: (id: number) => void = (_id: number): void => { this.isLand = isLandscape(); };
   @Local duration: number = 0;
   @Local speed: number = 1.0;
   @Local error: string = '';
@@ -128,6 +134,10 @@ struct MpvPlayerPage {
     AppStorage.setOrCreate<number>('pipStopRequest', this.lastPipStopRequest);
     this.startPipStopWatcher();
     PreferencesUtil.getBool('danmaku_enabled', false).then((v: boolean): void => { this.danmakuEnabled = v; }).catch((): void => {});
+    PreferencesUtil.get('danmaku_opacity', '1').then((v: string): void => { this.danmakuOpacity = Number(v) || 1; }).catch((): void => {});
+    PreferencesUtil.get('danmaku_font_scale', '1').then((v: string): void => { this.danmakuFontScale = Number(v) || 1; }).catch((): void => {});
+    PreferencesUtil.get('danmaku_speed', '1').then((v: string): void => { this.danmakuSpeed = Number(v) || 1; }).catch((): void => {});
+    PreferencesUtil.get('danmaku_area', '0.75').then((v: string): void => { this.danmakuArea = Number(v) || 0.75; }).catch((): void => {});
     try {
       this.player.stream.videoParams.listen((vp: VideoParamsInfo): void => {
         if (vp.dw > 0 && vp.dh > 0) {
@@ -146,7 +156,8 @@ struct MpvPlayerPage {
       });
     } catch (_e) {}
     const mode: 'system' | 'landscape' | 'portrait' = OrientationManager.getSavedMode();
-    this.isLand = mode === 'landscape';
+    this.isLand = isLandscape();
+    try { display.on('change', this.displayListener); } catch (_e) {}
     this.orientationMode = mode;
     this.applyOrientation(mode).catch((): void => {});
     PreferencesUtil.get('default_play_speed', '1').then((v: string): void => {
@@ -252,6 +263,14 @@ struct MpvPlayerPage {
       if (this.url.length > 0) {
         this.openMedia(this.url, this.headers);
       }
+    }
+  }
+
+  private toggleDanmaku(): void {
+    this.danmakuEnabled = !this.danmakuEnabled;
+    PreferencesUtil.putBool('danmaku_enabled', this.danmakuEnabled).catch((): void => {});
+    if (this.danmakuEnabled && this.danmakuItems.length === 0) {
+      this.loadDanmaku().catch((): void => {});
     }
   }
 
@@ -393,6 +412,7 @@ struct MpvPlayerPage {
   }
 
   aboutToDisappear(): void {
+    try { display.off('change', this.displayListener); } catch (_e) {}
     if (this.pipStopTimer >= 0) { clearInterval(this.pipStopTimer); this.pipStopTimer = -1; }
     // 单例播放器不销毁，避免下次进入时 JVM 已加载导致 mpv_create() 失败
     this.saveHistory();
@@ -859,7 +879,11 @@ struct MpvPlayerPage {
             items: this.danmakuItems,
             mediaPosition: this.danmakuPosition,
             playing: this.danmakuPlaying,
-            visible: true
+            visible: true,
+            danmakuOpacity: this.danmakuOpacity,
+            fontScale: this.danmakuFontScale,
+            speed: this.danmakuSpeed,
+            area: this.danmakuArea
           })
             .width('100%')
             .height('100%')
@@ -926,6 +950,17 @@ struct MpvPlayerPage {
               .padding({ left: 8, right: 8, top: 4, bottom: 4 })
               .borderRadius(10)
               .backgroundColor('#33000000')
+            Text('弹幕')
+              .fontSize(12)
+              .fontColor(this.danmakuEnabled ? '#FF8AB4F8' : '#FFFFFFFF')
+              .height(32)
+              .padding({ left: 8, right: 8 })
+              .textAlign(TextAlign.Center)
+              .borderRadius(16)
+              .backgroundColor('#33000000')
+              .border({ width: 1, color: this.danmakuEnabled ? '#FF8AB4F8' : '#66FFFFFF' })
+              .margin({ left: 8 })
+              .onClick(() => this.toggleDanmaku())
             Stack() {
               SymbolGlyph(this.orientationMode === 'portrait'
                 ? $r('sys.symbol.rectangle_portrait')
@@ -1019,6 +1054,7 @@ struct MpvPlayerPage {
                     .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
                     .onClick(() => this.cycleSpeed())
 
+                  if (this.isLand) {
                   Text(this.scaleNames[this.scaleMode])
                     .fontSize(14)
                     .fontColor($r('app.color.media_text'))
@@ -1054,6 +1090,7 @@ struct MpvPlayerPage {
                     .margin({ left: 8 })
                     .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
                     .onClick(() => { this.showSkipSettings = !this.showSkipSettings; })
+                  }
                 }
               }
               .scrollable(ScrollDirection.Horizontal)

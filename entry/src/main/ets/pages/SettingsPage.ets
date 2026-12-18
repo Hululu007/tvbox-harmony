@@ -178,6 +178,10 @@ struct SettingsPage {
   @State danmakuAuto: boolean = true;
   @State danmakuApiUrl: string = '';
   @State danmakuLocalPath: string = '';
+  @State danmakuFontScale: number = 1;
+  @State danmakuOpacity: number = 1;
+  @State danmakuSpeed: number = 1;
+  @State danmakuArea: number = 0.75;
   @State backupScheduleEnabled: boolean = false;
   @State backupIntervalHours: number = 24;
   @State backupExitEnabled: boolean = false;
@@ -286,6 +290,10 @@ struct SettingsPage {
     PreferencesUtil.getBool('danmaku_auto', true).then((v: boolean): void => { this.danmakuAuto = v; }).catch((): void => {});
     PreferencesUtil.get('danmaku_api_url', '').then((v: string): void => { this.danmakuApiUrl = v; }).catch((): void => {});
     PreferencesUtil.get('danmaku_local_path', '').then((v: string): void => { this.danmakuLocalPath = v; }).catch((): void => {});
+    PreferencesUtil.get('danmaku_font_scale', '1').then((v: string): void => { this.danmakuFontScale = Number(v) || 1; }).catch((): void => {});
+    PreferencesUtil.get('danmaku_opacity', '1').then((v: string): void => { this.danmakuOpacity = Number(v) || 1; }).catch((): void => {});
+    PreferencesUtil.get('danmaku_speed', '1').then((v: string): void => { this.danmakuSpeed = Number(v) || 1; }).catch((): void => {});
+    PreferencesUtil.get('danmaku_area', '0.75').then((v: string): void => { this.danmakuArea = Number(v) || 0.75; }).catch((): void => {});
     BackupService.getBackupStatus().then((s: BackupStatus): void => {
       this.backupScheduleEnabled = s.scheduleEnabled;
       this.backupIntervalHours = s.intervalHours;
@@ -1216,6 +1224,36 @@ struct SettingsPage {
     this.orientMode = next;
     const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
     await OrientationManager.applyMode(ctx, next);
+  }
+
+  private danmakuFontLabel(): string {
+    const labels: string[] = ['小', '标准', '大', '超大'];
+    const vals: number[] = [0.8, 1, 1.25, 1.5];
+    let best: number = 0;
+    for (let i: number = 1; i < vals.length; i++) {
+      if (Math.abs(vals[i] - this.danmakuFontScale) < Math.abs(vals[best] - this.danmakuFontScale)) best = i;
+    }
+    return labels[best];
+  }
+
+  private danmakuOpacityLabel(): string {
+    return Math.round(this.danmakuOpacity * 100) + '%';
+  }
+
+  private danmakuSpeedLabel(): string {
+    if (this.danmakuSpeed < 0.9) return '慢';
+    if (this.danmakuSpeed > 1.1) return '快';
+    return '标准';
+  }
+
+  private danmakuAreaLabel(): string {
+    const labels: string[] = ['1/4', '1/3', '1/2', '3/4', '全部'];
+    const vals: number[] = [0.25, 0.33, 0.5, 0.75, 1];
+    let best: number = 0;
+    for (let i: number = 1; i < vals.length; i++) {
+      if (Math.abs(vals[i] - this.danmakuArea) < Math.abs(vals[best] - this.danmakuArea)) best = i;
+    }
+    return labels[best];
   }
 
   private materialShiftLabel(): string {
@@ -3085,6 +3123,20 @@ struct SettingsPage {
               }
               .width('100%')
               .margin({ top: 8, bottom: 8 })
+              this.RowDivider()
+              this.SettingSelectRow({ label: '弹幕字号', subtitle: '调整弹幕文字大小', value: this.danmakuFontLabel(), options: ['小', '标准', '大', '超大'], onSelect: (index: number): void => { const vals: number[] = [0.8, 1, 1.25, 1.5]; this.danmakuFontScale = vals[index]; PreferencesUtil.put('danmaku_font_scale', vals[index].toString()).catch((): void => {}); } })
+              this.RowDivider()
+              this.SettingSelectRow({ label: '弹幕透明度', subtitle: '弹幕整体透明度', value: this.danmakuOpacityLabel(), options: ['100%', '80%', '60%', '40%'], onSelect: (index: number): void => { const vals: number[] = [1, 0.8, 0.6, 0.4]; this.danmakuOpacity = vals[index]; PreferencesUtil.put('danmaku_opacity', vals[index].toString()).catch((): void => {}); } })
+              this.RowDivider()
+              this.SettingSelectRow({ label: '弹幕速度', subtitle: '滚动弹幕移动速度', value: this.danmakuSpeedLabel(), options: ['慢', '标准', '快'], onSelect: (index: number): void => { const vals: number[] = [0.7, 1, 1.4]; this.danmakuSpeed = vals[index]; PreferencesUtil.put('danmaku_speed', vals[index].toString()).catch((): void => {}); } })
+              this.RowDivider()
+              this.SettingSelectRow({ label: '弹幕显示区域', subtitle: '控制弹幕占用画面高度', value: this.danmakuAreaLabel(), options: ['1/4', '1/3', '1/2', '3/4', '全部'], onSelect: (index: number): void => { const vals: number[] = [0.25, 0.33, 0.5, 0.75, 1]; this.danmakuArea = vals[index]; PreferencesUtil.put('danmaku_area', vals[index].toString()).catch((): void => {}); } })
+              this.RowDivider()
+              Text('支持弹幕类型：B站 XML、通用 JSON（含弹弹play comments/p 格式）、本地 .xml / .json / .txt；接口支持 danmu_api 的 /danmaku 或 dandanplay 兼容 API。')
+                .fontSize(12)
+                .fontColor(Palette.textSecondary(this.isDark))
+                .width('100%')
+                .padding({ left: 16, right: 16, top: 10, bottom: 12 })
             }
             .backgroundColor(Palette.surface(this.isDark))
             .borderRadius(16)
