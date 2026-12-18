@@ -20,6 +20,7 @@ import { DanmakuService, DanmakuItem, DEFAULT_DANMAKU_API } from '../utils/Danma
 import { DanmakuView } from '../components/DanmakuView';
 import { VerticalBreakpoint, Breakpoint, BP_SM, getBreakpoint, isLandscape, isWide } from '../utils/ScreenAdapter';
 import { ResponsiveWindowObserver } from '../utils/ResponsiveWindowObserver';
+import { SafeAreaBinding } from '../utils/SafeAreaHelper';
 
 interface MpvXComponentContext {
   getXComponentSurfaceId(): string;
@@ -74,6 +75,11 @@ struct MpvPlayerPage {
   @Local error: string = '';
   @Local inputUrl: string = '';
   @Local showControls: boolean = true;
+  @Local topInset: number = 0;
+  @Local bottomInset: number = 0;
+  @Local leftInset: number = 0;
+  @Local rightInset: number = 0;
+  private safeArea: SafeAreaBinding = new SafeAreaBinding();
   @Local screenLocked: boolean = false;
   @Local bp: Breakpoint = BP_SM;
   private responsiveObserver = new ResponsiveWindowObserver((bp: Breakpoint, isLand: boolean, _vbp: VerticalBreakpoint): void => {
@@ -146,6 +152,12 @@ struct MpvPlayerPage {
 
   aboutToAppear(): void {
     try { this.responsiveObserver.attach(this.getUIContext().getHostContext() as common.UIAbilityContext); } catch (_eResp) {}
+    this.safeArea.init(this.getUIContext().getHostContext() as common.UIAbilityContext, {
+      setTop: (v: number): void => { if (v > 0) this.topInset = v; },
+      setBottom: (v: number): void => { this.bottomInset = v; },
+      setLeft: (v: number): void => { this.leftInset = v; },
+      setRight: (v: number): void => { this.rightInset = v; }
+    });
     this.lastPipStopRequest = Date.now();
     AppStorage.setOrCreate<number>('pipStopRequest', this.lastPipStopRequest);
     this.startPipStopWatcher();
@@ -449,6 +461,7 @@ struct MpvPlayerPage {
 
   aboutToDisappear(): void {
     this.responsiveObserver.detach();
+    this.safeArea.close();
     this.setMpvPiPAutoStart(false);
     try {
       OrientationManager.resetToSystem(this.getUIContext().getHostContext() as common.UIAbilityContext).catch((): void => {});
@@ -1257,6 +1270,7 @@ struct MpvPlayerPage {
         }
         .width('100%')
         .height('100%')
+        .padding({ left: this.leftInset, right: this.rightInset, top: this.topInset, bottom: this.bottomInset })
         .justifyContent(FlexAlign.SpaceBetween)
       }
 
