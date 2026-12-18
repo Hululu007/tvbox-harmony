@@ -11,7 +11,7 @@ import { pasteboard, BusinessError } from '@kit.BasicServicesKit';
 import { window } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
 import { OrientationManager } from '../utils/OrientationManager';
-import { getTopSafeAreaVp, getTopSafeAreaSync, getBottomSafeAreaVp, getLeftSafeAreaVp, getRightSafeAreaVp, Breakpoint, BP_XS, BP_SM, BP_MD, BP_LG, BP_XL, getBreakpoint, isLandscape, isWide } from '../utils/ScreenAdapter';
+import { VerticalBreakpoint, getTopSafeAreaVp, getTopSafeAreaSync, getBottomSafeAreaVp, getLeftSafeAreaVp, getRightSafeAreaVp, Breakpoint, BP_XS, BP_SM, BP_MD, BP_LG, BP_XL, getBreakpoint, isLandscape, isWide } from '../utils/ScreenAdapter';
 import { ResponsiveWindowObserver } from '../utils/ResponsiveWindowObserver';
 import { DS, Motion } from '../utils/DesignSystem';
 import { display } from '@kit.ArkUI';
@@ -203,7 +203,7 @@ struct PlayerPage {
   @StorageProp('isDarkMode') isDark: boolean = true;
   @State castPickerOpen: boolean = false;
   @State bp: Breakpoint = BP_SM;
-  private responsiveObserver = new ResponsiveWindowObserver((bp: Breakpoint, isLand: boolean): void => {
+  private responsiveObserver = new ResponsiveWindowObserver((bp: Breakpoint, isLand: boolean, _vbp: VerticalBreakpoint): void => {
     this.bp = bp;
     this.isLand = isLand;
   });

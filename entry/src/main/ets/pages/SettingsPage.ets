@@ -21,7 +21,7 @@ import { BackupRestorePanel } from '../components/BackupRestorePanel';
 import { SourceViewModel } from '../viewmodel/SourceViewModel';
 import { SortData, applyCustomOrder } from '../model/MovieSort';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { getTopSafeAreaVp, getTopSafeAreaSync, getBottomSafeAreaVp, getLeftSafeAreaVp, getRightSafeAreaVp, getTopCutoutVp, getBreakpoint, Breakpoint, BP_SM, isWide } from '../utils/ScreenAdapter';
+import { VerticalBreakpoint, getTopSafeAreaVp, getTopSafeAreaSync, getBottomSafeAreaVp, getLeftSafeAreaVp, getRightSafeAreaVp, getTopCutoutVp, getBreakpoint, Breakpoint, BP_SM, isWide } from '../utils/ScreenAdapter';
 import { ResponsiveWindowObserver } from '../utils/ResponsiveWindowObserver';
 import { DS, Motion } from '../utils/DesignSystem';
 import { ThemeManager, ThemeMode, Palette } from '../utils/ThemeManager';
@@ -146,7 +146,7 @@ struct SettingsPage {
   @State leftSafe: number = 0;
   @State rightSafe: number = 0;
   @State bp: Breakpoint = BP_SM;
-  private responsiveObserver = new ResponsiveWindowObserver((bp: Breakpoint, _isLand: boolean): void => {
+  private responsiveObserver = new ResponsiveWindowObserver((bp: Breakpoint, _isLand: boolean, _vbp: VerticalBreakpoint): void => {
     this.bp = bp;
 });
 

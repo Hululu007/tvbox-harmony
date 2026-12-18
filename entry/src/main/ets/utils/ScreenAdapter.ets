@@ -6,6 +6,7 @@ import { display, window } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
 
 export type Breakpoint = 'xs' | 'sm' | 'md' | 'lg' | 'xl';
+export type VerticalBreakpoint = 'sm' | 'md' | 'lg';
 
 export const BP_XS: Breakpoint = 'xs'; // <320vp 窄分屏
 export const BP_SM: Breakpoint = 'sm'; // 320-600vp 手机竖屏
@@ -19,6 +20,20 @@ export const BP_HEIGHT: string = 'BP_HEIGHT';
 /** 断点字符串与横竖屏状态写入 AppStorage，页面用 @StorageProp 订阅，分屏/自由窗口也能实时刷新 */
 export const BP_KEY: string = 'BP_KEY';
 export const BP_IS_LAND: string = 'BP_IS_LAND';
+/** 纵向断点（高宽比），与横向断点组合决定方屏/横屏/竖屏布局 */
+export const BP_ASPECT: string = 'BP_ASPECT';
+export const VB_SM: VerticalBreakpoint = 'sm'; // 高宽比 <0.8，横向/超宽
+export const VB_MD: VerticalBreakpoint = 'md'; // 0.8~1.2，方屏
+export const VB_LG: VerticalBreakpoint = 'lg'; // >1.2，纵向
+
+/** 依据窗口高宽比返回纵向断点（高/宽） */
+export function getVerticalBreakpointByVp(widthVp: number, heightVp: number): VerticalBreakpoint {
+  if (widthVp <= 0 || heightVp <= 0) return VB_LG;
+  const ratio: number = heightVp / widthVp;
+  if (ratio < 0.8) return VB_SM;
+  if (ratio < 1.2) return VB_MD;
+  return VB_LG;
+}
 
 /** 依据 vp 宽度返回五档断点 */
 export function getBreakpointByVp(widthVp: number): Breakpoint {

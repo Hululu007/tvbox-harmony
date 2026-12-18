@@ -19,7 +19,7 @@ import { EmptyState } from '../components/EmptyState';
 import { SeriesDataSource } from '../components/SeriesDataSource';
 import { CollectRepository, HistoryRepository, HistoryRecord } from '../data/Database';
 import { formatError } from '../utils/HttpUtil';
-import { Breakpoint, BP_XS, BP_SM, BP_MD, BP_LG, BP_XL, getBreakpoint, isWide, getBottomSafeAreaVp, getTopSafeAreaVp, getTopSafeAreaSync, getLeftSafeAreaVp, getRightSafeAreaVp } from '../utils/ScreenAdapter';
+import { VB_SM, VB_MD, VB_LG, VerticalBreakpoint, Breakpoint, BP_XS, BP_SM, BP_MD, BP_LG, BP_XL, getBreakpoint, isWide, getBottomSafeAreaVp, getTopSafeAreaVp, getTopSafeAreaSync, getLeftSafeAreaVp, getRightSafeAreaVp } from '../utils/ScreenAdapter';
 import { ResponsiveWindowObserver } from '../utils/ResponsiveWindowObserver';
 import { DS } from '../utils/DesignSystem';
 import { Palette } from '../utils/ThemeManager';
@@ -62,8 +62,10 @@ struct DetailPage {
   @State searchDoneCount: number = 0;
   @State searchTotalCount: number = 0;
   @State breakpoint: Breakpoint = BP_SM;
-  private responsiveObserver = new ResponsiveWindowObserver((bp: Breakpoint, _isLand: boolean): void => {
+  @State vbp: VerticalBreakpoint = VB_LG;
+  private responsiveObserver = new ResponsiveWindowObserver((bp: Breakpoint, _isLand: boolean, vbp: VerticalBreakpoint): void => {
     this.breakpoint = bp;
+    this.vbp = vbp;
 });
 
   @StorageProp('isDarkMode') isDark: boolean = true;
@@ -518,9 +520,10 @@ struct DetailPage {
   private getGridColumns(): number {
     if (this.breakpoint === BP_XS) return 2;
     if (this.breakpoint === BP_SM) return 3;
-    if (this.breakpoint === BP_MD) return 4;
+    // 方屏（高宽比 0.8~1.2）与同宽度的横向窗口展示密度不同，按官方纵向断点差异化
+    if (this.breakpoint === BP_MD) return this.vbp === VB_MD ? 3 : 4;
     if (this.breakpoint === BP_XL) return 6;
-    return 5;
+    return this.vbp === VB_SM ? 6 : 5;
   }
 
   private gridColumnsTemplate(): string {

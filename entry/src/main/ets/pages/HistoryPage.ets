@@ -6,7 +6,7 @@ import { router, promptAction } from '@kit.ArkUI';
 import { HistoryRecord, HistoryRepository } from '../data/Database';
 import { CoverRepairService } from '../services/CoverRepairService';
 import { NetworkImage } from '../components/NetworkImage';
-import { getTopSafeAreaVp, getTopSafeAreaSync, getBottomSafeAreaVp, getLeftSafeAreaVp, getRightSafeAreaVp, getBreakpoint, Breakpoint, BP_SM, isWide } from '../utils/ScreenAdapter';
+import { VerticalBreakpoint, getTopSafeAreaVp, getTopSafeAreaSync, getBottomSafeAreaVp, getLeftSafeAreaVp, getRightSafeAreaVp, getBreakpoint, Breakpoint, BP_SM, isWide } from '../utils/ScreenAdapter';
 import { ResponsiveWindowObserver } from '../utils/ResponsiveWindowObserver';
 import { DS } from '../utils/DesignSystem';
 import { Palette } from '../utils/ThemeManager';
@@ -36,7 +36,7 @@ struct HistoryPage {
   @State leftSafe: number = 0;
   @State rightSafe: number = 0;
   @State bp: Breakpoint = BP_SM;
-  private responsiveObserver = new ResponsiveWindowObserver((bp: Breakpoint, _isLand: boolean): void => {
+  private responsiveObserver = new ResponsiveWindowObserver((bp: Breakpoint, _isLand: boolean, _vbp: VerticalBreakpoint): void => {
     this.bp = bp;
 });
 

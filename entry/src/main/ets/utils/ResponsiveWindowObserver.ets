@@ -1,6 +1,6 @@
 import { window } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
-import { Breakpoint, getBreakpointByVp, getBreakpoint } from './ScreenAdapter';
+import { Breakpoint, VerticalBreakpoint, VB_LG, getBreakpointByVp, getVerticalBreakpointByVp, getBreakpoint } from './ScreenAdapter';
 
 /**
  * 页面级窗口尺寸监听。
@@ -9,16 +9,16 @@ import { Breakpoint, getBreakpointByVp, getBreakpoint } from './ScreenAdapter';
  */
 export class ResponsiveWindowObserver {
   private win: window.Window | null = null;
-  private readonly onChange: (bp: Breakpoint, isLand: boolean) => void;
+  private readonly onChange: (bp: Breakpoint, isLand: boolean, vbp: VerticalBreakpoint) => void;
   private readonly cb: (size: window.Size) => void;
 
-  constructor(onChange: (bp: Breakpoint, isLand: boolean) => void) {
+  constructor(onChange: (bp: Breakpoint, isLand: boolean, vbp: VerticalBreakpoint) => void) {
     this.onChange = onChange;
     this.cb = (size: window.Size): void => {
       const wVp: number = px2vp(size.width);
       const hVp: number = px2vp(size.height);
       if (wVp <= 0 || hVp <= 0) return;
-      this.onChange(getBreakpointByVp(wVp), wVp > hVp);
+      this.onChange(getBreakpointByVp(wVp), wVp > hVp, getVerticalBreakpointByVp(wVp, hVp));
     };
   }
 
@@ -31,11 +31,11 @@ export class ResponsiveWindowObserver {
         win.on('windowSizeChange', this.cb);
       }).catch((): void => {
         const bp: Breakpoint = getBreakpoint();
-        this.onChange(bp, false);
+        this.onChange(bp, false, VB_LG);
       });
     } catch (_e) {
       const bp: Breakpoint = getBreakpoint();
-      this.onChange(bp, false);
+      this.onChange(bp, false, VB_LG);
     }
   }
 

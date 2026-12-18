@@ -18,7 +18,7 @@ import { image } from '@kit.ImageKit';
 import { SubtitleService, SubtitleCandidate } from '../utils/SubtitleService';
 import { DanmakuService, DanmakuItem, DEFAULT_DANMAKU_API } from '../utils/DanmakuService';
 import { DanmakuView } from '../components/DanmakuView';
-import { Breakpoint, BP_SM, getBreakpoint, isLandscape, isWide } from '../utils/ScreenAdapter';
+import { VerticalBreakpoint, Breakpoint, BP_SM, getBreakpoint, isLandscape, isWide } from '../utils/ScreenAdapter';
 import { ResponsiveWindowObserver } from '../utils/ResponsiveWindowObserver';
 
 interface MpvXComponentContext {
@@ -76,7 +76,7 @@ struct MpvPlayerPage {
   @Local showControls: boolean = true;
   @Local screenLocked: boolean = false;
   @Local bp: Breakpoint = BP_SM;
-  private responsiveObserver = new ResponsiveWindowObserver((bp: Breakpoint, isLand: boolean): void => {
+  private responsiveObserver = new ResponsiveWindowObserver((bp: Breakpoint, isLand: boolean, _vbp: VerticalBreakpoint): void => {
     this.bp = bp;
     this.isLand = isLand;
   });

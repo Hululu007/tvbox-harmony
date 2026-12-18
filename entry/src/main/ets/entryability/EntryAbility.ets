@@ -14,7 +14,7 @@ import { MpvPlayerHolder } from '../utils/MpvPlayerHolder';
 import { PanConfig } from '../utils/PanConfig';
 import { BackupService } from '../utils/BackupService';
 import { fileIo } from '@kit.CoreFileKit';
-import { BP_WIDTH, BP_HEIGHT, BP_KEY, BP_IS_LAND, getBreakpointByVp } from '../utils/ScreenAdapter';
+import { BP_WIDTH, BP_HEIGHT, BP_KEY, BP_IS_LAND, BP_ASPECT, getBreakpointByVp, getVerticalBreakpointByVp } from '../utils/ScreenAdapter';
 import qjs from 'libqjs_napi.so';
 
 interface PipFullParams {
@@ -142,6 +142,7 @@ export default class EntryAbility extends UIAbility {
     if (wVp > 0) {
       AppStorage.setOrCreate<string>(BP_KEY, getBreakpointByVp(wVp));
       AppStorage.setOrCreate<boolean>(BP_IS_LAND, hVp > 0 && wVp > hVp);
+      AppStorage.setOrCreate<string>(BP_ASPECT, getVerticalBreakpointByVp(wVp, hVp));
     }
   };
   /** 后台延时取消 suspendDelay 的定时器 id（onDestroy 要能清） */
@@ -160,6 +161,7 @@ export default class EntryAbility extends UIAbility {
         AppStorage.setOrCreate<number>(BP_HEIGHT, hVp);
         AppStorage.setOrCreate<string>(BP_KEY, getBreakpointByVp(wVp));
         AppStorage.setOrCreate<boolean>(BP_IS_LAND, wVp > hVp);
+        AppStorage.setOrCreate<string>(BP_ASPECT, getVerticalBreakpointByVp(wVp, hVp));
         this.mainWindow.on('windowSizeChange', this.windowSizeCallback);
       } catch (_eSize) {}
       // 开启全屏沉浸式布局：内容延伸到状态栏/导航条区域
