@@ -947,6 +947,24 @@ struct PlayerPage {
     }
   }
 
+  private setVideoIntroSec(sec: number): void {
+    this.videoSkipIntroSec = sec;
+    this.videoSkipIntroMin = Math.floor(sec / 60);
+    this.videoSkipIntroSecPart = sec % 60;
+    this.skipIntroMs = sec > 0 ? sec * 1000 : 0;
+    if (this.videoSkipEnabled) { this.resetSkipFlags(); }
+    this.saveVideoSkipConfig().catch((): void => {});
+  }
+
+  private setVideoOutroSec(sec: number): void {
+    this.videoSkipOutroSec = sec;
+    this.videoSkipOutroMin = Math.floor(sec / 60);
+    this.videoSkipOutroSecPart = sec % 60;
+    this.skipOutroMs = sec > 0 ? sec * 1000 : 0;
+    if (this.videoSkipEnabled) { this.resetSkipFlags(); }
+    this.saveVideoSkipConfig().catch((): void => {});
+  }
+
   private adjustIntroMin(delta: number): void {
     this.videoSkipIntroMin = Math.max(0, Math.min(99, this.videoSkipIntroMin + delta));
     this.commitIntroTime();
@@ -3184,6 +3202,20 @@ struct PlayerPage {
               .onClick(() => this.toggleVideoSkip())
 
             Text('片头时间（分 / 秒）').fontSize(13).fontColor($r('app.color.media_text_secondary')).margin({ top: 12, bottom: 6 })
+            Text('预设').fontSize(12).fontColor($r('app.color.media_text_secondary')).margin({ bottom: 4 })
+            Row({ space: 6 }) {
+              ForEach([0, 10, 30, 60, 90, 120], (sec: number): void => {
+                Text(sec === 0 ? '关闭' : sec + '秒')
+                  .fontSize(12)
+                  .fontColor(sec === this.videoSkipIntroSec ? Palette.accent() : $r('app.color.media_text'))
+                  .padding({ left: 8, right: 8, top: 5, bottom: 5 })
+                  .borderRadius(12)
+                  .backgroundColor($r('app.color.media_overlay'))
+                  .border({ width: 1, color: sec === this.videoSkipIntroSec ? Palette.accent() : $r('app.color.media_text_tertiary') })
+                  .onClick(() => this.setVideoIntroSec(sec))
+              }, (sec: number): string => 'intro' + sec)
+            }
+            .width('100%')
             Row({ space: 6 }) {
               Text('−').fontSize(16).fontColor($r('app.color.media_text')).width(26).height(28)
                 .textAlign(TextAlign.Center).borderRadius(10).backgroundColor($r('app.color.media_overlay'))
@@ -3236,6 +3268,20 @@ struct PlayerPage {
             .margin({ top: 8 })
 
             Text('片尾时间（分 / 秒）').fontSize(13).fontColor($r('app.color.media_text_secondary')).margin({ top: 12, bottom: 6 })
+            Text('预设').fontSize(12).fontColor($r('app.color.media_text_secondary')).margin({ bottom: 4 })
+            Row({ space: 6 }) {
+              ForEach([0, 10, 30, 60, 90, 120], (sec: number): void => {
+                Text(sec === 0 ? '关闭' : sec + '秒')
+                  .fontSize(12)
+                  .fontColor(sec === this.videoSkipOutroSec ? Palette.accent() : $r('app.color.media_text'))
+                  .padding({ left: 8, right: 8, top: 5, bottom: 5 })
+                  .borderRadius(12)
+                  .backgroundColor($r('app.color.media_overlay'))
+                  .border({ width: 1, color: sec === this.videoSkipOutroSec ? Palette.accent() : $r('app.color.media_text_tertiary') })
+                  .onClick(() => this.setVideoOutroSec(sec))
+              }, (sec: number): string => 'outro' + sec)
+            }
+            .width('100%')
             Row({ space: 6 }) {
               Text('−').fontSize(16).fontColor($r('app.color.media_text')).width(26).height(28)
                 .textAlign(TextAlign.Center).borderRadius(10).backgroundColor($r('app.color.media_overlay'))
