@@ -274,6 +274,15 @@ export class ImmersiveMaterialConfig {
     }
     return `材质生效：${sc.displayName}`;
   }
+
+  /** 设置页诊断文案：顶部栏和底部导航栏都要体现 */
+  static diagnoseSummary(): string {
+    const base: string = ImmersiveMaterialConfig.diagnose(GlassScene.APP_TOP_BAR);
+    if (!base.startsWith('材质生效：')) { return base; }
+    const top: string = ImmersiveMaterialConfig.forScene(GlassScene.APP_TOP_BAR).displayName;
+    const bottom: string = ImmersiveMaterialConfig.forScene(GlassScene.BOTTOM_TAB_BAR).displayName;
+    return `材质生效：${top}、${bottom}等`;
+  }
 }
 
 /** 手工玻璃（backgroundBlurStyle）档位 */

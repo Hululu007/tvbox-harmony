@@ -281,7 +281,7 @@ struct SettingsPage {
     this.materialShift = mc.intensityShift;
     this.materialDarkGlass = mc.darkGlassEnabled;
     this.materialLowPower = mc.allowOnLowPower;
-    this.materialDiag = ImmersiveMaterialConfig.diagnose(GlassScene.APP_TOP_BAR);
+    this.materialDiag = ImmersiveMaterialConfig.diagnoseSummary();
     try { display.on('change', this.displayListener); display.on('foldStatusChange', this.foldListener); } catch (e) {}
     this.loadData();
     this.refreshGuardRuleInfo();
@@ -1222,7 +1222,7 @@ struct SettingsPage {
     const cfg: MaterialGlobalConfig = new MaterialGlobalConfig(
       this.materialEnabled, this.materialShift, this.materialDarkGlass, this.materialLowPower);
     await MaterialPrefs.save(ctx, cfg);
-    this.materialDiag = ImmersiveMaterialConfig.diagnose(GlassScene.APP_TOP_BAR);
+    this.materialDiag = ImmersiveMaterialConfig.diagnoseSummary();
   }
 
   // ---------------------------------------------------------------- 备份还原
