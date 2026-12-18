@@ -98,6 +98,7 @@ struct MpvPlayerPage {
   private paramsCb: (() => void) | null = null;
   /** 小窗进入只触发一次，避免 UI 返回键与硬件返回键重复调用 */
   private floatEnterTriggered: boolean = false;
+  private pipXcController: XComponentController = new XComponentController();
   private pipController: PiPWindow.PiPController | null = null;
   private pipInited: boolean = false;
   private pipActive: boolean = false;
@@ -400,7 +401,7 @@ struct MpvPlayerPage {
         this.pipVideoWidth, this.pipVideoHeight);
       const config: PiPWindow.PiPConfiguration = {
         context: this.getUIContext().getHostContext() as common.UIAbilityContext,
-        componentController: this.player as XComponentController,
+        componentController: this.pipXcController,
         templateType: PiPWindow.PiPTemplateType.VIDEO_PLAY,
         contentWidth: this.pipVideoWidth > 0 ? this.pipVideoWidth : 1920,
         contentHeight: this.pipVideoHeight > 0 ? this.pipVideoHeight : 1080
@@ -805,12 +806,11 @@ struct MpvPlayerPage {
         XComponent({
           id: 'mpv_pip_surface',
           type: XComponentType.SURFACE,
-          controller: this.player
+          controller: this.pipXcController
         })
-          .onLoad((ctx: object): void => {
+          .onLoad((): void => {
             try {
-              const xc: MpvXComponentContext = ctx as MpvXComponentContext;
-              this.player.native.attachSurface(xc.getXComponentSurfaceId());
+              this.player.native.attachSurface(this.pipXcController.getXComponentSurfaceId());
             } catch (_e) {}
           })
           .width('100%')
