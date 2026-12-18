@@ -189,7 +189,13 @@ struct MpvPlayerPage {
           }
           const c: PiPWindow.PiPController | null = this.pipController;
           if (c !== null) {
-            try { c.updateContentSize(srcW, srcH); } catch (_e) {}
+            try {
+              const aspect: number = srcW / srcH;
+              let baseW: number = 640;
+              let baseH: number = Math.round(baseW / aspect);
+              if (baseH > baseW) { baseH = 640; baseW = Math.round(baseH * aspect); }
+              c.updateContentSize(baseW, baseH);
+            } catch (_e) {}
           }
         }
       });
@@ -551,12 +557,17 @@ struct MpvPlayerPage {
       }
       hilog.info(0x0001, 'MpvPlayerPage', 'pip content size %{public}d x %{public}d',
         this.pipVideoWidth, this.pipVideoHeight);
+      const aspect: number = this.pipVideoWidth > 0 && this.pipVideoHeight > 0
+        ? this.pipVideoWidth / this.pipVideoHeight : 16 / 9;
+      let baseW: number = 640;
+      let baseH: number = Math.round(baseW / aspect);
+      if (baseH > baseW) { baseH = 640; baseW = Math.round(baseH * aspect); }
       const config: PiPWindow.PiPConfiguration = {
         context: this.getUIContext().getHostContext() as common.UIAbilityContext,
         componentController: this.pipXcController,
         templateType: PiPWindow.PiPTemplateType.VIDEO_PLAY,
-        contentWidth: this.pipVideoWidth > 0 ? this.pipVideoWidth : 1280,
-        contentHeight: this.pipVideoHeight > 0 ? this.pipVideoHeight : 720
+        contentWidth: baseW,
+        contentHeight: baseH
       };
       const c: PiPWindow.PiPController = await PiPWindow.create(config);
       this.pipController = c;
@@ -598,7 +609,13 @@ struct MpvPlayerPage {
           AppStorage.setOrCreate<string>('pipName', this.videoName.length > 0 ? this.videoName : this.title);
           AppStorage.setOrCreate<string>('pipPic', this.pic);
           if (this.pipVideoWidth > 0 && this.pipVideoHeight > 0) {
-            try { c.updateContentSize(this.pipVideoWidth, this.pipVideoHeight); } catch (_e) {}
+            try {
+              const aspect: number = this.pipVideoWidth / this.pipVideoHeight;
+              let baseW: number = 640;
+              let baseH: number = Math.round(baseW / aspect);
+              if (baseH > baseW) { baseH = 640; baseW = Math.round(baseH * aspect); }
+              c.updateContentSize(baseW, baseH);
+            } catch (_e) {}
           }
           c.getPiPWindowInfo().then((info: PiPWindow.PiPWindowInfo): void => {
             hilog.info(0x0001, 'MpvPlayerPage', 'pip window info %{public}d x %{public}d px',
@@ -649,6 +666,7 @@ struct MpvPlayerPage {
         surfaceHeight: Math.round(heightPx)
       };
       hilog.info(0x0001, 'MpvPlayerPage', 'push mpv surface %{public}d x %{public}d px', rect.surfaceWidth, rect.surfaceHeight);
+      this.player.native.setProperty('ohos-surface-size', `${rect.surfaceWidth}x${rect.surfaceHeight}`);
       this.player.onSurfaceChanged(this.pipSurfaceId, rect);
     } catch (_e) {}
   }
