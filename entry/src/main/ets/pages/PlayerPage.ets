@@ -1286,6 +1286,14 @@ struct PlayerPage {
   private async loadDanmaku(): Promise<void> {
     try {
       if (!this.danmakuEnabled) return;
+      const local: string = await PreferencesUtil.get('danmaku_local_path', '');
+      if (local.length > 0) {
+        const localItems: DanmakuItem[] = DanmakuService.loadLocal(local);
+        if (localItems.length > 0) {
+          this.danmakuItems = localItems;
+          return;
+        }
+      }
       const auto: boolean = PreferencesUtil.getBoolSync('danmaku_auto', true);
       const api: string = await PreferencesUtil.get('danmaku_api_url', '');
       if (!auto || api.trim().length === 0) return;

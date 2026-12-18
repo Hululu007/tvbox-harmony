@@ -8,6 +8,10 @@
  * - 参考公开协议格式，不复制任何 AGPL/GPL 项目源码。
  */
 import { httpGet, httpPost } from './HttpUtil';
+import fs from '@ohos.file.fs';
+import util from '@ohos.util';
+import { picker } from '@kit.CoreFileKit';
+import { common } from '@kit.AbilityKit';
 
 export interface DanmakuItem {
   id: string;
@@ -202,6 +206,55 @@ export class DanmakuService {
       return DanmakuService.parse(body.substring(0, MAX_DANMAKU_BYTES));
     }
     return DanmakuService.parse(body);
+  }
+
+  /** 本地模式：系统文件选择器 → 复制进沙箱 → 返回路径 */
+  static async pickLocal(ctx: common.UIAbilityContext, filesDir: string): Promise<string> {
+    const dp = new picker.DocumentViewPicker(ctx);
+    const opt = new picker.DocumentSelectOptions();
+    opt.maxSelectNumber = 1;
+    opt.fileSuffixFilters = ['.xml', '.json', '.txt'];
+    const uris: string[] = await dp.select(opt);
+    if (!uris || uris.length === 0) return '';
+    const uri: string = uris[0];
+    const st = fs.statSync(uri);
+    if (!st || st.size <= 0) throw new Error('弹幕文件为空');
+    const buf: ArrayBuffer = new ArrayBuffer(st.size);
+    const src = fs.openSync(uri, fs.OpenMode.READ_ONLY);
+    try {
+      fs.readSync(src.fd, buf);
+    } finally {
+      fs.closeSync(src);
+    }
+    const text: string = new util.TextDecoder('utf-8').decodeToString(new Uint8Array(buf));
+    if (text.trim().length === 0) throw new Error('弹幕文件内容为空');
+    const dir: string = filesDir + '/danmaku';
+    if (!fs.accessSync(dir)) fs.mkdirSync(dir, true);
+    const dest: string = dir + '/local_' + Date.now() + '.xml';
+    const out = fs.openSync(dest, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
+    try {
+      fs.writeSync(out.fd, text);
+    } finally {
+      fs.closeSync(out);
+    }
+    return dest;
+  }
+
+  static loadLocal(path: string): DanmakuItem[] {
+    try {
+      const st = fs.statSync(path);
+      if (!st || st.size <= 0) return [];
+      const buf: ArrayBuffer = new ArrayBuffer(st.size);
+      const src = fs.openSync(path, fs.OpenMode.READ_ONLY);
+      try {
+        fs.readSync(src.fd, buf);
+      } finally {
+        fs.closeSync(src);
+      }
+      return DanmakuService.parse(new util.TextDecoder('utf-8').decodeToString(new Uint8Array(buf)));
+    } catch (_e) {
+      return [];
+    }
   }
 
   /** 搜索候选：优先 /danmaku 短接口，兼容 dandanplay 两跳协议 */

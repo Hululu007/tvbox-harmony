@@ -15,6 +15,7 @@ import { HomeResult } from '../model/Movie';
 import { ParseBean } from '../model/ParseBean';
 import { formatError } from '../utils/HttpUtil';
 import { PreferencesUtil } from '../utils/PreferencesUtil';
+import { DanmakuService } from '../utils/DanmakuService';
 import { BackupService, BackupStatus, BackupTarget } from '../utils/BackupService';
 import { BackupRestorePanel } from '../components/BackupRestorePanel';
 import { SourceViewModel } from '../viewmodel/SourceViewModel';
@@ -176,6 +177,7 @@ struct SettingsPage {
   @State danmakuEnabled: boolean = false;
   @State danmakuAuto: boolean = true;
   @State danmakuApiUrl: string = '';
+  @State danmakuLocalPath: string = '';
   @State backupScheduleEnabled: boolean = false;
   @State backupIntervalHours: number = 24;
   @State backupExitEnabled: boolean = false;
@@ -283,6 +285,7 @@ struct SettingsPage {
     PreferencesUtil.getBool('danmaku_enabled', false).then((v: boolean): void => { this.danmakuEnabled = v; }).catch((): void => {});
     PreferencesUtil.getBool('danmaku_auto', true).then((v: boolean): void => { this.danmakuAuto = v; }).catch((): void => {});
     PreferencesUtil.get('danmaku_api_url', '').then((v: string): void => { this.danmakuApiUrl = v; }).catch((): void => {});
+    PreferencesUtil.get('danmaku_local_path', '').then((v: string): void => { this.danmakuLocalPath = v; }).catch((): void => {});
     BackupService.getBackupStatus().then((s: BackupStatus): void => {
       this.backupScheduleEnabled = s.scheduleEnabled;
       this.backupIntervalHours = s.intervalHours;
@@ -3025,6 +3028,22 @@ struct SettingsPage {
                   .onChange((v: string): void => {
                     this.danmakuApiUrl = v;
                     PreferencesUtil.put('danmaku_api_url', v).catch((): void => {});
+                  })
+                Button(this.danmakuLocalPath.length > 0 ? '已选本地弹幕（点击更换）' : '选择本地弹幕文件')
+                  .fontSize(12)
+                  .width('100%')
+                  .backgroundColor($r('app.color.comp_background_chip'))
+                  .fontColor(Palette.textPrimary(this.isDark))
+                  .onClick((): void => {
+                    const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+                    DanmakuService.pickLocal(ctx, ctx.filesDir).then((p: string): void => {
+                      if (p.length === 0) return;
+                      this.danmakuLocalPath = p;
+                      PreferencesUtil.put('danmaku_local_path', p).catch((): void => {});
+                      promptAction.showToast({ message: '本地弹幕已导入' });
+                    }).catch((e: Error): void => {
+                      promptAction.showToast({ message: '导入失败: ' + formatError(e) });
+                    });
                   })
               }
               .width('100%')
