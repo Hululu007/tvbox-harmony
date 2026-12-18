@@ -608,6 +608,16 @@ struct MpvPlayerPage {
           AppStorage.setOrCreate<string>('pipFlag', this.flag);
           AppStorage.setOrCreate<string>('pipName', this.videoName.length > 0 ? this.videoName : this.title);
           AppStorage.setOrCreate<string>('pipPic', this.pic);
+          try {
+            const nowSid: string = this.pipXcController.getXComponentSurfaceId();
+            hilog.info(0x0001, 'MpvPlayerPage', 'pip started surface old=%{public}s now=%{public}s',
+              this.pipSurfaceId, nowSid);
+            if (nowSid.length > 0 && nowSid !== this.pipSurfaceId) {
+              this.pipSurfaceId = nowSid;
+              this.player.native.attachSurface(nowSid);
+              this.pushMpvSurfaceSize();
+            }
+          } catch (_e) {}
           if (this.pipVideoWidth > 0 && this.pipVideoHeight > 0) {
             try {
               const aspect: number = this.pipVideoWidth / this.pipVideoHeight;
