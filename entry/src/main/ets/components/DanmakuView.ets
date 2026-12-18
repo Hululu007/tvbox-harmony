@@ -1,0 +1,159 @@
+/**
+ * DanmakuView - ArkUI Canvas 弹幕渲染层
+ * 参考 danmaku-lite (MIT) 的数据模型与轨道思路，独立实现 ArkTS 版本。
+ */
+import { DanmakuItem } from '../utils/DanmakuService';
+
+const DANMAKU_DURATION: number = 8.0;
+const FRAME_MS: number = 33;
+
+interface DanmakuActive {
+  item: DanmakuItem;
+  x: number;
+  y: number;
+  width: number;
+  lane: number;
+}
+
+function colorCss(value: number): string {
+  const r: number = (value >> 16) & 0xFF;
+  const g: number = (value >> 8) & 0xFF;
+  const b: number = value & 0xFF;
+  return 'rgb(' + r + ',' + g + ',' + b + ')';
+}
+
+function hashOf(text: string): number {
+  let h: number = 0;
+  for (let i: number = 0; i < text.length; i++) {
+    h = (h * 31 + text.charCodeAt(i)) | 0;
+  }
+  return h < 0 ? -h : h;
+}
+
+@ComponentV2
+export struct DanmakuView {
+  @Param items: DanmakuItem[] = [];
+  @Param position: number = 0;
+  @Param playing: boolean = true;
+  @Param visible: boolean = true;
+  @Param opacity: number = 1;
+  @Param fontScale: number = 1;
+  @Param speed: number = 1;
+  @Param area: number = 0.75;
+
+  private settings: RenderingContextSettings = new RenderingContextSettings(true);
+  private ctx: CanvasRenderingContext2D = new CanvasRenderingContext2D(this.settings);
+  private timerId: number = -1;
+  private width: number = 0;
+  private height: number = 0;
+  private active: DanmakuActive[] = [];
+  private lastMediaPos: number = -1;
+  private lastWallMs: number = 0;
+  private currentMedia: number = 0;
+
+  aboutToAppear(): void {
+    this.timerId = setInterval((): void => { this.tick(); }, FRAME_MS);
+  }
+
+  aboutToDisappear(): void {
+    if (this.timerId >= 0) {
+      clearInterval(this.timerId);
+      this.timerId = -1;
+    }
+  }
+
+  private tick(): void {
+    if (!this.visible || this.width <= 0 || this.height <= 0) return;
+    const now: number = Date.now();
+    const incoming: number = this.position;
+    if (incoming !== this.lastMediaPos) {
+      const jump: boolean = this.lastMediaPos < 0 ||
+        Math.abs(incoming - this.currentMedia) > 1.5;
+      this.lastMediaPos = incoming;
+      this.currentMedia = incoming;
+      this.lastWallMs = now;
+      if (jump) {
+        this.active = [];
+      }
+    } else if (this.playing) {
+      this.currentMedia += (now - this.lastWallMs) / 1000;
+      this.lastWallMs = now;
+    } else {
+      this.lastWallMs = now;
+    }
+    this.rebuildActive();
+    this.draw();
+  }
+
+  private rebuildActive(): void {
+    const laneCount: number = Math.max(3, Math.floor((this.height * this.area) / (26 * this.fontScale)));
+    const topLaneCount: number = Math.max(1, Math.floor(laneCount / 3));
+    const duration: number = DANMAKU_DURATION / Math.max(0.25, this.speed);
+    const next: DanmakuActive[] = [];
+    for (let i: number = 0; i < this.items.length; i++) {
+      const item: DanmakuItem = this.items[i];
+      const elapsed: number = this.currentMedia - item.time;
+      if (elapsed < 0 || elapsed > duration) continue;
+      const size: number = Math.max(12, item.fontSize * this.fontScale);
+      this.ctx.font = Math.round(size) + 'px sans-serif';
+      const textWidth: number = this.ctx.measureText(item.text).width;
+      const lane: number = hashOf(item.id + item.text) % laneCount;
+      let x: number = 0;
+      let y: number = 0;
+      if (item.mode === 5) {
+        x = (this.width - textWidth) / 2;
+        y = 12 + (lane % topLaneCount) * (size + 10);
+      } else if (item.mode === 4) {
+        x = (this.width - textWidth) / 2;
+        y = this.height * this.area - (size + 10) - (lane % topLaneCount) * (size + 10);
+      } else {
+        const travel: number = this.width + textWidth;
+        x = this.width - elapsed * travel / duration;
+        y = 12 + lane * (size + 10);
+        if (y > this.height * this.area - size) y = 12 + (lane % laneCount) * (size + 10);
+      }
+      if (x + textWidth >= -10 && x <= this.width + 10) {
+        const active: DanmakuActive = { item: item, x: x, y: y, width: textWidth, lane: lane };
+        next.push(active);
+      }
+    }
+    this.active = next;
+  }
+
+  private draw(): void {
+    const ctx: CanvasRenderingContext2D = this.ctx;
+    try {
+      ctx.clearRect(0, 0, this.width, this.height);
+      ctx.globalAlpha = Math.max(0, Math.min(1, this.opacity));
+      ctx.textBaseline = 'top';
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = '#000000';
+      for (let i: number = 0; i < this.active.length; i++) {
+        const a: DanmakuActive = this.active[i];
+        const size: number = Math.max(12, a.item.fontSize * this.fontScale);
+        ctx.font = Math.round(size) + 'px sans-serif';
+        ctx.fillStyle = colorCss(a.item.color);
+        ctx.strokeText(a.item.text, a.x, a.y);
+        ctx.fillText(a.item.text, a.x, a.y);
+      }
+      ctx.globalAlpha = 1;
+    } catch (_e) {
+      // 绘制失败不影响播放
+    }
+  }
+
+  build() {
+    Canvas(this.ctx)
+      .width('100%')
+      .height('100%')
+      .hitTestBehavior(HitTestMode.Transparent)
+      .onReady((): void => {
+        this.width = this.ctx.width;
+        this.height = this.ctx.height;
+      })
+      .onAreaChange((_old: Area, area: Area): void => {
+        this.width = Number(area.width);
+        this.height = Number(area.height);
+      })
+  }
+}
