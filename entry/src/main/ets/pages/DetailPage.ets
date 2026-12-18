@@ -19,7 +19,7 @@ import { EmptyState } from '../components/EmptyState';
 import { SeriesDataSource } from '../components/SeriesDataSource';
 import { CollectRepository, HistoryRepository, HistoryRecord } from '../data/Database';
 import { formatError } from '../utils/HttpUtil';
-import { Breakpoint, BP_SM, BP_MD, BP_LG, getBreakpoint, isWide, getBottomSafeAreaVp, getTopSafeAreaVp, getTopSafeAreaSync, getLeftSafeAreaVp, getRightSafeAreaVp } from '../utils/ScreenAdapter';
+import { Breakpoint, BP_XS, BP_SM, BP_MD, BP_LG, BP_XL, getBreakpoint, isWide, getBottomSafeAreaVp, getTopSafeAreaVp, getTopSafeAreaSync, getLeftSafeAreaVp, getRightSafeAreaVp } from '../utils/ScreenAdapter';
 import { DS } from '../utils/DesignSystem';
 import { Palette } from '../utils/ThemeManager';
 import { PreferencesUtil } from '../utils/PreferencesUtil';
@@ -511,9 +511,17 @@ struct DetailPage {
   }
 
   private getGridColumns(): number {
-    if (this.breakpoint === BP_LG) return 6;
-    if (this.breakpoint === BP_SM) return 4;
+    if (this.breakpoint === BP_XS) return 2;
+    if (this.breakpoint === BP_SM) return 3;
+    if (this.breakpoint === BP_MD) return 4;
+    if (this.breakpoint === BP_XL) return 6;
     return 5;
+  }
+
+  private gridColumnsTemplate(): string {
+    let t: string = '1fr';
+    for (let i: number = 1; i < this.getGridColumns(); i++) { t += ' 1fr'; }
+    return t;
   }
 
   private getGridHeight(): number {
@@ -761,8 +769,8 @@ struct DetailPage {
         .fontColor($r('app.color.font_on_brand'))
         .backgroundColor(Palette.accent())
         .borderRadius(8)
-        .layoutWeight(this.breakpoint === BP_LG ? 0 : 1)
-        .width(this.breakpoint === BP_LG ? 260 : undefined)
+        .layoutWeight(1)
+        .constraintSize({ minWidth: this.breakpoint === BP_XS ? 120 : 180 })
         .height(40)
         .textAlign(TextAlign.Center)
         .responseRegion({ x: 0, y: -2, width: '100%', height: 44 })
@@ -786,8 +794,8 @@ struct DetailPage {
           .fontSize(this.breakpoint === BP_SM ? 16 : 20)
           .fontColor(this.isCollected ? Palette.accent() : Palette.textPrimary(this.isDark))
       }
-      .layoutWeight(this.breakpoint === BP_LG ? 0 : 1)
-      .width(this.breakpoint === BP_LG ? 260 : undefined)
+      .layoutWeight(1)
+      .constraintSize({ minWidth: this.breakpoint === BP_XS ? 120 : 180 })
       .height(40)
       .borderRadius(8)
       .backgroundColor($r('app.color.comp_background_chip'))
@@ -978,7 +986,7 @@ struct DetailPage {
               })
             }, (series: VodSeries, index: number): string => series.name + index)
           }
-          .columnsTemplate(this.breakpoint === BP_LG ? '1fr 1fr 1fr 1fr 1fr 1fr' : (this.breakpoint === BP_SM ? '1fr 1fr 1fr 1fr' : '1fr 1fr 1fr 1fr 1fr'))
+          .columnsTemplate(this.gridColumnsTemplate())
           .rowsGap(10)
           .columnsGap(10)
           .padding({ left: DS.hPadding(this.breakpoint), right: DS.hPadding(this.breakpoint), top: 8, bottom: 10 + this.bottomInset })

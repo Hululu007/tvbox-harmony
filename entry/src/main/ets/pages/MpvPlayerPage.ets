@@ -18,7 +18,7 @@ import { image } from '@kit.ImageKit';
 import { SubtitleService, SubtitleCandidate } from '../utils/SubtitleService';
 import { DanmakuService, DanmakuItem, DEFAULT_DANMAKU_API } from '../utils/DanmakuService';
 import { DanmakuView } from '../components/DanmakuView';
-import { isLandscape } from '../utils/ScreenAdapter';
+import { Breakpoint, BP_SM, getBreakpoint, isLandscape, isWide } from '../utils/ScreenAdapter';
 
 interface MpvXComponentContext {
   getXComponentSurfaceId(): string;
@@ -67,13 +67,14 @@ struct MpvPlayerPage {
   @Local danmakuSpeed: number = 1;
   @Local danmakuArea: number = 0.75;
   @Local danmakuRandomColor: boolean = false;
-  private displayListener: (id: number) => void = (_id: number): void => { this.isLand = isLandscape(); };
+  private displayListener: (id: number) => void = (_id: number): void => { this.bp = getBreakpoint(); this.isLand = isLandscape(); };
   @Local duration: number = 0;
   @Local speed: number = 1.0;
   @Local error: string = '';
   @Local inputUrl: string = '';
   @Local showControls: boolean = true;
   @Local screenLocked: boolean = false;
+  @Local bp: Breakpoint = BP_SM;
   @Local isLand: boolean = false;
   @Local orientationMode: 'system' | 'landscape' | 'portrait' = 'system';
   @Local buffering: boolean = false;
@@ -162,6 +163,7 @@ struct MpvPlayerPage {
       });
     } catch (_e) {}
     const mode: 'system' | 'landscape' | 'portrait' = OrientationManager.getSavedMode();
+    this.bp = getBreakpoint();
     this.isLand = isLandscape();
     try { display.on('change', this.displayListener); } catch (_e) {}
     this.orientationMode = mode;
@@ -811,6 +813,7 @@ struct MpvPlayerPage {
     const next: 'system' | 'portrait' | 'landscape' = modes[(modes.indexOf(this.orientationMode) + 1) % modes.length];
     this.orientationMode = next;
     this.isLand = next === 'landscape';
+    this.bp = getBreakpoint();
     this.applyOrientation(next).catch((): void => {});
   }
 
@@ -1118,7 +1121,7 @@ struct MpvPlayerPage {
                     .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
                     .onClick(() => this.cycleSpeed())
 
-                  if (this.isLand) {
+                  if (isWide(this.bp)) {
                   Text(this.scaleNames[this.scaleMode])
                     .fontSize(14)
                     .fontColor($r('app.color.media_text'))

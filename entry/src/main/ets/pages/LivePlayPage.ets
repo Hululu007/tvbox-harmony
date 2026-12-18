@@ -13,7 +13,7 @@ import { PreferencesUtil } from '../utils/PreferencesUtil';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { common } from '@kit.AbilityKit';
 import { OrientationManager } from '../utils/OrientationManager';
-import { getTopSafeAreaVp, getTopSafeAreaSync, getBottomSafeAreaVp } from '../utils/ScreenAdapter';
+import { getTopSafeAreaVp, getTopSafeAreaSync, getBottomSafeAreaVp, getLeftSafeAreaVp, getRightSafeAreaVp } from '../utils/ScreenAdapter';
 import { Palette } from '../utils/ThemeManager';
 import { GlassScene, blurStyleFor, blurOptions, tintFor, materialFor } from '../utils/MaterialSpec';
 import { statistics } from '@kit.NetworkKit';
@@ -83,6 +83,8 @@ struct LivePlayPage {
   @State errorSourceCount: number = 0;
   @State topSafe: number = 0;
   @State bottomSafe: number = 0;
+  @State leftSafe: number = 0;
+  @State rightSafe: number = 0;
   @State scaleModeIndex: number = 0;
   @State netSpeed: string = '0KB/s';
   @State videoWidth: number = 0;
@@ -201,6 +203,8 @@ struct LivePlayPage {
       this.manualLandscape = (mode === 'landscape');
       // 横屏后状态栏应被系统隐藏，刷新 topSafe 为 0，避免顶栏残留竖屏留白
       this.topSafe = 0;
+      this.leftSafe = 0;
+      this.rightSafe = 0;
     } catch (e) {
       hilog.error(0x0001, 'YSC', 'applyPlayOrientation failed: %{public}s', JSON.stringify(e));
     }
@@ -212,6 +216,8 @@ struct LivePlayPage {
       const win = await window.getLastWindow(ctx);
       await win.setWindowSystemBarEnable(['navigation']);
       this.topSafe = 0;
+      this.leftSafe = 0;
+      this.rightSafe = 0;
     } catch (_e) {}
   }
 
@@ -237,13 +243,18 @@ struct LivePlayPage {
     const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
     this.topSafe = await getTopSafeAreaVp(ctx);
     this.bottomSafe = await getBottomSafeAreaVp(ctx);
+    this.leftSafe = await getLeftSafeAreaVp(ctx);
+    this.rightSafe = await getRightSafeAreaVp(ctx);
     // 动态监听状态栏安全区：就绪/横竖屏切换时更新，避免控制栏顶栏压住状态栏
     try {
       const win = await window.getLastWindow(ctx);
       this.avoidWin = win;
       this.avoidCb = (data): void => {
         if (data.type === window.AvoidAreaType.TYPE_SYSTEM || data.type === window.AvoidAreaType.TYPE_CUTOUT) {
-          this.topSafe = getTopSafeAreaSync(win);
+          const th: number = getTopSafeAreaSync(win);
+          if (th > 0) { this.topSafe = th; }
+          this.leftSafe = px2vp(data.area.leftRect.width);
+          this.rightSafe = px2vp(data.area.rightRect.width);
         } else if (data.type === window.AvoidAreaType.TYPE_NAVIGATION_INDICATOR) {
           const bh: number = data.area.bottomRect.height;
           if (bh > 0) { this.bottomSafe = px2vp(bh); }
@@ -1550,7 +1561,7 @@ struct LivePlayPage {
           .backgroundColor(tintFor(GlassScene.PANEL))
           .backgroundBlurStyle(blurStyleFor(GlassScene.PANEL), blurOptions(this.isDark))
           .border({ width: 1, color: Palette.glassBorder(this.isDark) })
-          .padding({ left: 8, right: 8, top: 56 + this.topSafe, bottom: 12 + this.bottomSafe })
+          .padding({ left: 8 + this.leftSafe, right: 8 + this.rightSafe, top: 56 + this.topSafe, bottom: 12 + this.bottomSafe })
 
           // Channel list within selected group - width ~300vp
           Column() {
@@ -1623,7 +1634,7 @@ struct LivePlayPage {
           .backgroundBlurStyle(blurStyleFor(GlassScene.PANEL), blurOptions(this.isDark))
           .border({ width: 1, color: Palette.glassBorder(this.isDark) })
           .borderRadius({ topRight: 20, bottomRight: 20 })
-          .padding({ left: 8, right: 8, top: 56 + this.topSafe, bottom: 12 + this.bottomSafe })
+          .padding({ left: 8 + this.leftSafe, right: 8 + this.rightSafe, top: 56 + this.topSafe, bottom: 12 + this.bottomSafe })
 
           // 点击右侧空白区域收起频道列表
           Column()
@@ -1708,7 +1719,7 @@ struct LivePlayPage {
           }
           .width('100%')
           .height(56 + this.topSafe)
-          .padding({ left: 12, right: 16, top: this.topSafe })
+          .padding({ left: 12 + this.leftSafe, right: 16 + this.rightSafe, top: this.topSafe })
           .alignItems(VerticalAlign.Center)
           .linearGradient({
             direction: GradientDirection.Bottom,
@@ -1882,7 +1893,7 @@ struct LivePlayPage {
             .margin({ top: 10 })
           }
           .width('100%')
-          .padding({ left: 16, right: 16, top: 12, bottom: 8 + this.bottomSafe })
+          .padding({ left: 16 + this.leftSafe, right: 16 + this.rightSafe, top: 12, bottom: 8 + this.bottomSafe })
           .linearGradient({
             direction: GradientDirection.Top,
             colors: [[$r('app.color.media_gradient_start'), 0.0], [$r('app.color.transparent'), 1.0]]
@@ -1954,7 +1965,7 @@ struct LivePlayPage {
           .shadow({ radius: 16, color: $r('app.color.shadow_medium'), offsetX: 0, offsetY: 4 })
           .padding({ top: 4, bottom: 6 })
           // 锚在底部控制栏正上方
-          .margin({ bottom: 60 + this.bottomSafe, right: 100 })
+          .margin({ bottom: 60 + this.bottomSafe, right: 16 + this.rightSafe })
           .onClick(() => {})
         }
         .width('100%')
@@ -2016,7 +2027,7 @@ struct LivePlayPage {
           .borderRadius(16)
           .shadow({ radius: 16, color: $r('app.color.shadow_medium'), offsetX: 0, offsetY: 4 })
           // 锚在底部控制栏正上方（超时按钮附近）
-          .margin({ bottom: 60 + this.bottomSafe, right: 20 })
+          .margin({ bottom: 60 + this.bottomSafe, right: 20 + this.rightSafe })
           .onClick(() => {})
         }
         .width('100%')
@@ -2074,7 +2085,7 @@ struct LivePlayPage {
           .shadow({ radius: 16, color: $r('app.color.shadow_medium'), offsetX: 0, offsetY: 4 })
           .padding({ top: 4, bottom: 6 })
           // 锚在底部控制栏"直播源"按钮正上方
-          .margin({ bottom: 60 + this.bottomSafe, right: 160 })
+          .margin({ bottom: 60 + this.bottomSafe, right: 32 + this.rightSafe })
           .onClick(() => {})
         }
         .width('100%')

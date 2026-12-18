@@ -23,7 +23,7 @@ import { formatError } from '../utils/HttpUtil';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { common, Want } from '@kit.AbilityKit';
 import { window } from '@kit.ArkUI';
-import { getBottomSafeAreaVp, getTopSafeAreaVp, getTopSafeAreaSync, getLeftSafeAreaVp, getRightSafeAreaVp, getBreakpoint, getBreakpointByWidth, Breakpoint, BP_SM, isWide, isLandscape } from '../utils/ScreenAdapter';
+import { getBottomSafeAreaVp, getTopSafeAreaVp, getTopSafeAreaSync, getLeftSafeAreaVp, getRightSafeAreaVp, getBreakpoint, getBreakpointByWidth, Breakpoint, BP_SM, isWide } from '../utils/ScreenAdapter';
 import { DS, Motion } from '../utils/DesignSystem';
 import { Palette } from '../utils/ThemeManager';
 import { GlassScene, blurStyleFor, blurOptions, tintFor, materialFor } from '../utils/MaterialSpec';
@@ -114,11 +114,11 @@ struct HomePage {
 
   private applyWindowSize(widthPx: number, heightPx: number): void {
     const den: number = this.densityVp();
-    const newIsLand: boolean = widthPx > heightPx;
-    const orientationChanged: boolean = newIsLand !== this.isLand;
     this.winW = widthPx / den;
     this.winH = heightPx / den;
     this.bp = getBreakpointByWidth(widthPx);
+    const newIsLand: boolean = isWide(this.bp);
+    const orientationChanged: boolean = newIsLand !== this.isLand;
     this.isLand = newIsLand;
     if (orientationChanged) {
       setTimeout((): void => {
@@ -158,7 +158,7 @@ struct HomePage {
       this.applyWindowSize(d.width, d.height);
     } catch (e) {
       this.bp = getBreakpoint();
-      this.isLand = isLandscape();
+      this.isLand = isWide(this.bp);
     }
   }
 
@@ -297,8 +297,8 @@ struct HomePage {
     this.topInset = await getTopSafeAreaVp(ctx);
     this.leftInset = await getLeftSafeAreaVp(ctx) + DS.cornerInset(this.bp);
     this.rightInset = await getRightSafeAreaVp(ctx) + DS.cornerInset(this.bp);
-    this.isLand = isLandscape();
     this.bp = getBreakpoint();
+    this.isLand = isWide(this.bp);
     // 监听安全区变化：横竖屏/导航条模式切换时动态更新，避免 Tab 栏压住小白条
     try {
       const win: window.Window = await window.getLastWindow(ctx);

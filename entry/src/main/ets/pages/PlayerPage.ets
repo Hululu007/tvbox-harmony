@@ -11,7 +11,7 @@ import { pasteboard, BusinessError } from '@kit.BasicServicesKit';
 import { window } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
 import { OrientationManager } from '../utils/OrientationManager';
-import { getTopSafeAreaVp, getTopSafeAreaSync, getBottomSafeAreaVp, Breakpoint, BP_SM, BP_MD, BP_LG, getBreakpoint, isLandscape } from '../utils/ScreenAdapter';
+import { getTopSafeAreaVp, getTopSafeAreaSync, getBottomSafeAreaVp, getLeftSafeAreaVp, getRightSafeAreaVp, Breakpoint, BP_XS, BP_SM, BP_MD, BP_LG, BP_XL, getBreakpoint, isLandscape, isWide } from '../utils/ScreenAdapter';
 import { DS, Motion } from '../utils/DesignSystem';
 import { display } from '@kit.ArkUI';
 import { audio } from '@kit.AudioKit';
@@ -160,6 +160,8 @@ struct PlayerPage {
   @State containerH: number = 0;
   @State topSafe: number = 0;
   @State bottomSafe: number = 0;
+  @State leftSafe: number = 0;
+  @State rightSafe: number = 0;
   @State screenBrightness: number = 0.5;
   @State sysVolume: number = 0;
   @State sysMaxVolume: number = 15;
@@ -370,6 +372,14 @@ struct PlayerPage {
   }
 
   // 播放页不再强制横屏：按用户在「横竖屏设置」里的选择应用，默认「跟随系统」随屏幕旋转变化
+  private episodeColumnsTemplate(): string {
+    if (this.bp === BP_XS) return '1fr 1fr';
+    if (this.bp === BP_SM) return '1fr 1fr 1fr';
+    if (this.bp === BP_MD) return '1fr 1fr 1fr 1fr';
+    if (this.bp === BP_XL) return '1fr 1fr 1fr 1fr 1fr 1fr';
+    return '1fr 1fr 1fr 1fr 1fr';
+  }
+
   private async applyPlayOrientation(): Promise<void> {
     try {
       const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
@@ -379,6 +389,8 @@ struct PlayerPage {
       this.orientationMode = mode;
       this.manualLandscape = (mode === 'landscape');
       this.topSafe = 0;
+      this.leftSafe = 0;
+      this.rightSafe = 0;
     } catch (e) {
       hilog.error(0x0001, 'YSC', 'applyPlayOrientation failed: %{public}s', JSON.stringify(e));
     }
@@ -390,6 +402,8 @@ struct PlayerPage {
       const win = await window.getLastWindow(ctx);
       await win.setWindowSystemBarEnable(['navigation']);
       this.topSafe = 0;
+      this.leftSafe = 0;
+      this.rightSafe = 0;
     } catch (_e) {}
   }
 
@@ -415,6 +429,8 @@ struct PlayerPage {
     const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
     this.topSafe = await getTopSafeAreaVp(ctx);
     this.bottomSafe = await getBottomSafeAreaVp(ctx);
+    this.leftSafe = await getLeftSafeAreaVp(ctx);
+    this.rightSafe = await getRightSafeAreaVp(ctx);
     // 动态监听安全区：就�?横竖屏切换时更新，避免控制栏压住状态栏或小白条
     try {
       const win = await window.getLastWindow(ctx);
@@ -431,6 +447,8 @@ struct PlayerPage {
         if (data.type === window.AvoidAreaType.TYPE_SYSTEM || data.type === window.AvoidAreaType.TYPE_CUTOUT) {
           const th: number = getTopSafeAreaSync(win);
           if (th > 0) { this.topSafe = th; }
+          this.leftSafe = px2vp(data.area.leftRect.width);
+          this.rightSafe = px2vp(data.area.rightRect.width);
         } else if (data.type === window.AvoidAreaType.TYPE_NAVIGATION_INDICATOR) {
           const bh: number = data.area.bottomRect.height;
           if (bh > 0) { this.bottomSafe = px2vp(bh); }
@@ -2677,7 +2695,7 @@ struct PlayerPage {
           }
           .width('100%')
           .height(56 + this.topSafe)
-          .padding({ left: 12, right: 16, top: this.topSafe })
+          .padding({ left: 12 + this.leftSafe, right: 16 + this.rightSafe, top: this.topSafe })
           .alignItems(VerticalAlign.Center)
           .linearGradient({
             direction: GradientDirection.Bottom,
@@ -2739,7 +2757,7 @@ struct PlayerPage {
                     })
                     .onClick(() => this.toggleSpeedMenu())
 
-                  if (this.isLand) {
+                  if (isWide(this.bp)) {
                   Text(this.getScaleModeText())
                     .fontSize(14)
                     .fontColor($r('app.color.media_text'))
@@ -2829,7 +2847,7 @@ struct PlayerPage {
             .width('100%')
           }
           .width('100%')
-          .padding({ left: 16, right: 16, top: 16, bottom: 4 + this.bottomSafe })
+          .padding({ left: 16 + this.leftSafe, right: 16 + this.rightSafe, top: 16, bottom: 4 + this.bottomSafe })
           .linearGradient({
             direction: GradientDirection.Top,
             colors: [[$r('app.color.media_scrim'), 0.0], [$r('app.color.media_overlay'), 0.55], [$r('app.color.transparent'), 1.0]]
@@ -2991,7 +3009,7 @@ struct PlayerPage {
                     .onClick(() => this.playEpisode(index))
                   }, (series: VodSeries, index: number): string => series.name + index)
                 }
-                .columnsTemplate('1fr 1fr 1fr 1fr 1fr')
+                .columnsTemplate(this.episodeColumnsTemplate())
                 .rowsGap(6)
                 .columnsGap(6)
                 .width('100%')
