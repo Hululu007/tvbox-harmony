@@ -145,6 +145,7 @@ struct PlayerPage {
   @State isPlaying: boolean = true;
   @State currentTime: number = 0;
   @State danmakuItems: DanmakuItem[] = [];
+  private danmakuLoading: boolean = false;
   @State danmakuPosition: number = 0;
   @State danmakuPlaying: boolean = true;
   @State danmakuEnabled: boolean = false;
@@ -1562,8 +1563,12 @@ struct PlayerPage {
   }
 
   private async loadDanmaku(): Promise<void> {
+    if (this.danmakuLoading) { return; }
+    this.danmakuLoading = true;
     try {
-      if (!this.danmakuEnabled) return;
+      const enabled: boolean = await PreferencesUtil.getBool('danmaku_enabled', false);
+      this.danmakuEnabled = enabled;
+      if (!enabled) { return; }
       const local: string = await PreferencesUtil.get('danmaku_local_path', '');
       if (local.length > 0) {
         const localItems: DanmakuItem[] = DanmakuService.loadLocal(local);
@@ -1572,21 +1577,28 @@ struct PlayerPage {
           return;
         }
       }
-      const auto: boolean = PreferencesUtil.getBoolSync('danmaku_auto', true);
+      const auto: boolean = await PreferencesUtil.getBool('danmaku_auto', true);
+      if (!auto) { return; }
       let api: string = await PreferencesUtil.get('danmaku_api_url', DEFAULT_DANMAKU_API);
-      if (api.trim().length === 0) api = DEFAULT_DANMAKU_API;
-      if (!auto) return;
+      if (api.trim().length === 0) { api = DEFAULT_DANMAKU_API; }
       const titleRaw: string = this.name.length > 0 ? this.name : (this.vodInfo ? this.vodInfo.name : '');
       const title: string = DanmakuService.cleanTitle(titleRaw);
-      if (title.length === 0) return;
+      if (title.length === 0) { return; }
       const episode: string = this.epName.length > 0 ? this.epName : ('第' + (this.epIndex + 1) + '集');
       const candidates = await DanmakuService.searchCandidates(api, title, episode);
       if (candidates.length > 0) {
-        const items = await DanmakuService.load(candidates[0].url);
-        this.danmakuItems = items;
+        const items: DanmakuItem[] = await DanmakuService.load(candidates[0].url);
+        if (!this.disposed) {
+          this.danmakuItems = items;
+          hilog.info(0x0001, 'YSC', 'danmaku loaded %{public}d for %{public}s', items.length, title);
+        }
+      } else {
+        hilog.warn(0x0001, 'YSC', 'danmaku no candidate for %{public}s %{public}s', title, episode);
       }
-    } catch (_e) {
-      // 弹幕失败静默，不影响播放
+    } catch (e) {
+      hilog.warn(0x0001, 'YSC', 'danmaku load failed: %{public}s', String(e));
+    } finally {
+      this.danmakuLoading = false;
     }
   }
 

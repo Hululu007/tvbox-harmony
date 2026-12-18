@@ -124,6 +124,7 @@ struct MpvPlayerPage {
   @Local playing: boolean = true;
   @Local playbackPosition: number = 0;
   @Local danmakuItems: DanmakuItem[] = [];
+  private danmakuLoading: boolean = false;
   @Local danmakuPosition: number = 0;
   @Local danmakuPlaying: boolean = true;
   @Local danmakuEnabled: boolean = false;
@@ -282,6 +283,7 @@ struct MpvPlayerPage {
     sink.onPlaying = (value: boolean): void => {
       if (this.disposed) { return; }
       this.playing = value;
+      this.danmakuPlaying = value;
       this.setMpvPiPAutoStart(value);
       if (value) {
         this.error = '';
@@ -447,8 +449,12 @@ struct MpvPlayerPage {
   }
 
   private async loadDanmaku(): Promise<void> {
+    if (this.danmakuLoading) { return; }
+    this.danmakuLoading = true;
     try {
-      if (!this.danmakuEnabled) return;
+      const enabled: boolean = await PreferencesUtil.getBool('danmaku_enabled', false);
+      this.danmakuEnabled = enabled;
+      if (!enabled) { return; }
       const local: string = await PreferencesUtil.get('danmaku_local_path', '');
       if (local.length > 0) {
         const localItems: DanmakuItem[] = DanmakuService.loadLocal(local);
@@ -457,23 +463,30 @@ struct MpvPlayerPage {
           return;
         }
       }
-      const auto: boolean = PreferencesUtil.getBoolSync('danmaku_auto', true);
+      const auto: boolean = await PreferencesUtil.getBool('danmaku_auto', true);
+      if (!auto) { return; }
       let api: string = await PreferencesUtil.get('danmaku_api_url', DEFAULT_DANMAKU_API);
-      if (api.trim().length === 0) api = DEFAULT_DANMAKU_API;
-      if (!auto) return;
+      if (api.trim().length === 0) { api = DEFAULT_DANMAKU_API; }
       const title: string = DanmakuService.cleanTitle(this.videoName.length > 0 ? this.videoName : this.baseTitle);
-      if (title.length === 0) return;
+      if (title.length === 0) { return; }
       const episode: string =
         this.episodes.length > this.epIndex && this.episodes[this.epIndex].name.length > 0
           ? this.episodes[this.epIndex].name
           : ('第' + (this.epIndex + 1) + '集');
       const candidates = await DanmakuService.searchCandidates(api, title, episode);
       if (candidates.length > 0) {
-        const items = await DanmakuService.load(candidates[0].url);
-        this.danmakuItems = items;
+        const items: DanmakuItem[] = await DanmakuService.load(candidates[0].url);
+        if (!this.disposed) {
+          this.danmakuItems = items;
+          hilog.info(0x0001, 'MpvPlayerPage', 'danmaku loaded %{public}d for %{public}s', items.length, title);
+        }
+      } else {
+        hilog.warn(0x0001, 'MpvPlayerPage', 'danmaku no candidate for %{public}s %{public}s', title, episode);
       }
-    } catch (_e) {
-      // 弹幕失败静默
+    } catch (e) {
+      hilog.warn(0x0001, 'MpvPlayerPage', 'danmaku load failed: %{public}s', String(e));
+    } finally {
+      this.danmakuLoading = false;
     }
   }
 
@@ -539,6 +552,10 @@ struct MpvPlayerPage {
     let pmRef: image.PixelMap | null = null;
     try {
       src = image.createImageSource(path);
+      if (src === undefined || src === null) {
+        this.cleanupCropFile(path, null, null);
+        return;
+      }
       src.createPixelMap({ desiredPixelFormat: image.PixelMapFormat.RGBA_8888 })
         .then((pm: image.PixelMap): void => {
           pmRef = pm;

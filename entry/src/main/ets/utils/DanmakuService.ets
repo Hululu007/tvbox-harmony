@@ -29,8 +29,9 @@ export interface DanmakuCandidate {
 
 export const DEFAULT_DANMAKU_API: string = 'https://xiaosutang-danmu-api.hf.space/87654321';
 const MAX_DANMAKU_BYTES: number = 10 * 1024 * 1024;
-const DEFAULT_TIMEOUT_MS: number = 60000;
-const COMMENT_TIMEOUT_MS: number = 120000;
+const DEFAULT_TIMEOUT_MS: number = 15000;
+const COMMENT_TIMEOUT_MS: number = 30000;
+const DANMAKU_RETRIES: number = 1;
 
 function unescapeXml(raw: string): string {
   let s: string = raw;
@@ -221,7 +222,7 @@ export class DanmakuService {
   /** 下载并解析弹幕文件 */
   static async load(url: string): Promise<DanmakuItem[]> {
     if (url.length === 0) return [];
-    const body: string = await httpGet(url, undefined, COMMENT_TIMEOUT_MS);
+    const body: string = await httpGet(url, undefined, COMMENT_TIMEOUT_MS, DANMAKU_RETRIES);
     if (body.length > MAX_DANMAKU_BYTES) {
       return DanmakuService.parse(body.substring(0, MAX_DANMAKU_BYTES));
     }
@@ -324,7 +325,7 @@ export class DanmakuService {
     headers.set('Content-Type', 'application/x-www-form-urlencoded');
     const form: string = 'name=' + encodeURIComponent(name) + '&episode=' + encodeURIComponent(episode);
     try {
-      const body: string = await httpPost(base + '/danmaku', form, headers);
+      const body: string = await httpPost(base + '/danmaku', form, headers, DEFAULT_TIMEOUT_MS, DANMAKU_RETRIES);
       const trimmed: string = body.trim();
       if (trimmed.length === 0) return [];
       const parsed: ESObject = JSON.parse(trimmed) as ESObject;
@@ -349,7 +350,7 @@ export class DanmakuService {
     try {
       const url: string = base + '/api/v2/search/episodes?anime=' + encodeURIComponent(name) +
         '&episode=' + encodeURIComponent(ep);
-      const body: string = await httpGet(url, undefined, DEFAULT_TIMEOUT_MS);
+      const body: string = await httpGet(url, undefined, DEFAULT_TIMEOUT_MS, DANMAKU_RETRIES);
       const out: DanmakuCandidate[] = DanmakuService.parseDandanplay(body, base);
       if (out.length > 0) return out;
     } catch (_e) {
@@ -362,7 +363,7 @@ export class DanmakuService {
     const out: DanmakuCandidate[] = [];
     try {
       const searchUrl: string = base + '/api/v2/search/anime?keyword=' + encodeURIComponent(name);
-      const searchBody: string = await httpGet(searchUrl, undefined, DEFAULT_TIMEOUT_MS);
+      const searchBody: string = await httpGet(searchUrl, undefined, DEFAULT_TIMEOUT_MS, DANMAKU_RETRIES);
       const parsed: ESObject = JSON.parse(searchBody) as ESObject;
       if (parsed === null || typeof parsed !== 'object') return out;
       const rec: Record<string, Object> = parsed as Record<string, Object>;
@@ -374,7 +375,7 @@ export class DanmakuService {
         const bid: string = strFrom(anime['bangumiId'] !== undefined ? anime['bangumiId'] : anime['animeId'], '');
         if (bid.length === 0) continue;
         try {
-          const bangumiBody: string = await httpGet(base + '/api/v2/bangumi/' + bid, undefined, DEFAULT_TIMEOUT_MS);
+          const bangumiBody: string = await httpGet(base + '/api/v2/bangumi/' + bid, undefined, DEFAULT_TIMEOUT_MS, DANMAKU_RETRIES);
           const bp: ESObject = JSON.parse(bangumiBody) as ESObject;
           if (bp === null || typeof bp !== 'object') continue;
           const brec: Record<string, Object> = bp as Record<string, Object>;

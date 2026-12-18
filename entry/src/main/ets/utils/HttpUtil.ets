@@ -256,8 +256,9 @@ export async function httpGet(url: string, headers?: Map<string, string>,
 /**
  * POST 请求
  */
-export async function httpPost(url: string, body?: string, headers?: Map<string, string>): Promise<string> {
-  return await httpRequest(encodeUrl(url), http.RequestMethod.POST, body ?? '', headers);
+export async function httpPost(url: string, body?: string, headers?: Map<string, string>,
+  timeoutMs: number = DEFAULT_TIMEOUT, retries: number = DEFAULT_RETRY): Promise<string> {
+  return await httpRequest(encodeUrl(url), http.RequestMethod.POST, body ?? '', headers, timeoutMs, retries);
 }
 
 /**
