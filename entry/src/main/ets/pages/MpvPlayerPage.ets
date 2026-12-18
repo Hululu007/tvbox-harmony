@@ -678,6 +678,9 @@ struct MpvPlayerPage {
       hilog.info(0x0001, 'MpvPlayerPage', 'push mpv surface %{public}d x %{public}d px', rect.surfaceWidth, rect.surfaceHeight);
       this.player.native.setProperty('ohos-surface-size', `${rect.surfaceWidth}x${rect.surfaceHeight}`);
       this.player.onSurfaceChanged(this.pipSurfaceId, rect);
+      // mpv 修改 surface 尺寸后不会自动重排，强制重建视频输出一次
+      this.player.native.setProperty('video', 'no');
+      this.player.native.setProperty('video', 'auto');
     } catch (_e) {}
   }
 
