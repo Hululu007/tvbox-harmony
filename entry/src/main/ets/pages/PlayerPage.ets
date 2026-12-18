@@ -2228,6 +2228,15 @@ struct PlayerPage {
 
 
 
+      if (this.loading && !this.hasError && this.vodInfo !== null && this.vodInfo.pic.length > 0) {
+        Image(this.vodInfo.pic)
+          .width('100%')
+          .height('100%')
+          .objectFit(ImageFit.Cover)
+          .opacity(0.45)
+          .hitTestBehavior(HitTestMode.Transparent)
+      }
+
       if (this.loading && !this.hasError) {
         LoadingProgress()
           .width(50)

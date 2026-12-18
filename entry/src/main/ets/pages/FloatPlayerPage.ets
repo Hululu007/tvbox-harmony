@@ -160,6 +160,29 @@ struct FloatPlayerPage {
     return this.floatWindow;
   }
 
+  private syncPiPControlStatus(): void {
+    const c: PiPWindow.PiPController | null = this.pipController;
+    if (c === null) return;
+    try {
+      c.updatePiPControlStatus(PiPWindow.PiPControlType.VIDEO_PLAY_PAUSE,
+        this.isPlaying ? PiPWindow.PiPControlStatus.PLAY : PiPWindow.PiPControlStatus.PAUSE);
+    } catch (_e) {}
+  }
+
+  private revealFloatWindow(): void {
+    if (AppStorage.get<boolean>('floatReady') === true) return;
+    try {
+      const win: window.Window = window.findWindow(FLOAT_WINDOW_NAME);
+      const tx: number = AppStorage.get<number>('floatTargetX') ?? 40;
+      const ty: number = AppStorage.get<number>('floatTargetY') ?? 120;
+      win.moveWindowToAsync(tx, ty).catch((_e: Object): void => {});
+      AppStorage.setOrCreate<boolean>('floatReady', true);
+      hilog.info(0x0001, 'FloatPlayerPage', 'revealed at %{public}d,%{public}d', tx, ty);
+    } catch (e) {
+      hilog.error(0x0001, 'FloatPlayerPage', 'reveal failed: %{public}s', String(e));
+    }
+  }
+
   private reportError(where: string, e: Object): void {
     let text: string = '';
     try {
@@ -198,8 +221,11 @@ struct FloatPlayerPage {
         } else if (state === 'playing') {
           this.isPlaying = true;
           this.hasError = false;
+          this.revealFloatWindow();
+          this.syncPiPControlStatus();
         } else if (state === 'paused' || state === 'completed') {
           this.isPlaying = false;
+          this.syncPiPControlStatus();
         } else if (state === 'error') {
           this.reportError('state', new Object());
           if (!this.isPlaying) { this.hasError = true; }
@@ -277,6 +303,13 @@ struct FloatPlayerPage {
       const controller: PiPWindow.PiPController = await PiPWindow.create(config);
       this.pipController = controller;
       controller.setAutoStartEnabled(true);
+      controller.on('controlEvent', (event: PiPWindow.ControlEventParam): void => {
+        hilog.info(0x0001, 'FloatPlayerPage', 'pip control=%{public}d status=%{public}d',
+          event.controlType, event.status !== undefined ? event.status : -1);
+        if (event.controlType === PiPWindow.PiPControlType.VIDEO_PLAY_PAUSE) {
+          this.togglePlay();
+        }
+      });
       controller.on('stateChange', (state: PiPWindow.PiPState, reason: string): void => {
         hilog.info(0x0001, 'FloatPlayerPage', 'pip state=%{public}d reason=%{public}s', state, reason);
         this.pipState = state;
@@ -587,6 +620,15 @@ struct FloatPlayerPage {
           .fontSize(12)
           .fontColor('#FFFFB4B4')
           .onClick((): void => { this.toggleControls(); })
+      }
+
+      if (!this.isPlaying && !this.hasError && this.params !== null && this.params!.pic.length > 0) {
+        Image(this.params!.pic)
+          .width('100%')
+          .height('100%')
+          .objectFit(ImageFit.Cover)
+          .opacity(0.45)
+          .hitTestBehavior(HitTestMode.Transparent)
       }
 
       if (this.showControls) {

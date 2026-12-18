@@ -81,6 +81,9 @@ class FloatPlayerServiceImpl {
         return false;
       }
       AppStorage.setOrCreate<FloatPlayParams>(FLOAT_PARAMS_STORAGE_KEY, params);
+      AppStorage.setOrCreate<number>('floatTargetX', this.x);
+      AppStorage.setOrCreate<number>('floatTargetY', this.y);
+      AppStorage.setOrCreate<boolean>('floatReady', false);
 
       let win: window.Window | null = null;
       try {
@@ -102,7 +105,9 @@ class FloatPlayerServiceImpl {
       await win.moveWindowToAsync(this.x, this.y);
       await win.setUIContent(FLOAT_PAGE);
       await win.showWindow();
-      hilog.info(DOMAIN, TAG, 'enterFloatPlay: sub-window shown');
+      // 先移出屏幕，等目标播放器 prepared/playing 后再移回，消除切换黑屏
+      try { await win.moveWindowToAsync(-10000, -10000); } catch (_e) {}
+      hilog.info(DOMAIN, TAG, 'enterFloatPlay: sub-window prepared offscreen');
       return true;
     } catch (e) {
       hilog.error(DOMAIN, TAG, 'enterFloatPlay failed: %{public}s', JSON.stringify(e) ?? '');
