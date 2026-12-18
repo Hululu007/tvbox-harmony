@@ -99,7 +99,7 @@ const TAG: string = 'SettingsPage';
 @Component
 struct SettingsPage {
   @State settingsTab: number = 0;
-  @State swipeDx: number = 0;  // 0通用 1数据 2备份还原 3赞助 4关于
+  @State swipeDx: number = 0;  // 0通用 1播放 2数据 3备份还原 4赞助 5关于
   @State quietStartAppId: string = '774';
   private updates: QuietStartUpdate = new QuietStartUpdate();
   @State sponsorTab: number = 0;   // 0支付宝 1微信
@@ -269,7 +269,7 @@ struct SettingsPage {
       const params: Record<string, Object> = router.getParams() as Record<string, Object>;
       if (params !== null && params !== undefined) {
         const tab = params['tab'] as number;
-        if (tab >= 0 && tab <= 4) this.settingsTab = tab;
+        if (tab >= 0 && tab <= 5) this.settingsTab = tab;
       }
     } catch (_e) {}
     this.quietStartAppId = PreferencesUtil.getSync('quietstart_app_id', '774');
@@ -1460,14 +1460,14 @@ struct SettingsPage {
     else if (dx >= 60) { next = this.settingsTab - 1; }
     animateTo({ duration: 220, curve: Curve.EaseOut }, (): void => {
       this.swipeDx = 0;
-      if (next >= 0 && next <= 4) { this.settingsTab = next; }
+      if (next >= 0 && next <= 5) { this.settingsTab = next; }
     });
   }
 
   @Builder
   SettingsTabBar() {
     Row() {
-      ForEach(['通用', '数据', '备份还原', '赞助', '关于'], (label: string, index: number) => {
+      ForEach(['通用', '播放', '数据', '备份还原', '赞助', '关于'], (label: string, index: number) => {
         Column() {
           Text(label)
             .fontSize(DS.categoryFont(this.bp))
@@ -3007,13 +3007,50 @@ struct SettingsPage {
               this.SettingSelectRow({ label: '显示设置', subtitle: '深色 / 浅色 / 跟随系统', value: ThemeManager.modeLabel(this.themeMode), options: ['跟随系统', '浅色', '深色'], onSelect: (index: number): void => { this.setThemeByIndex(index); } })
               this.RowDivider()
               this.SettingSelectRow({ label: '横竖屏设置', subtitle: '控制应用默认显示方向', value: OrientationManager.modeLabel(this.orientMode), options: ['跟随系统', '横屏', '竖屏'], onSelect: (index: number): void => { this.setOrientByIndex(index); } })
+            }
+            .backgroundColor(Palette.surface(this.isDark))
+            .borderRadius(16)
+            .margin({ left: 20, right: 20, bottom: 18 })
+
+              this.GroupTitle('界面材质')
+            Column() {
+              this.SettingToggleRow({ label: '液态玻璃', subtitle: '启用 HarmonyOS 7 沉浸光感（设备支持时生效）', isOn: this.materialEnabled, onChange: (v: boolean): void => { this.materialEnabled = v; this.saveMaterialConfig().catch((): void => {}); } })
               this.RowDivider()
+              this.SettingSelectRow({ label: '材质强度', subtitle: '整体加厚或减薄一档', value: this.materialShiftLabel(), options: ['更薄', '标准', '更厚'], onSelect: (index: number): void => { this.setMaterialShiftByIndex(index).catch((): void => {}); } })
+              this.RowDivider()
+              this.SettingToggleRow({ label: '深色烟熏玻璃', subtitle: '深色主题叠加烟熏底色，文字更清晰', isOn: this.materialDarkGlass, onChange: (v: boolean): void => { this.materialDarkGlass = v; this.saveMaterialConfig().catch((): void => {}); } })
+              this.RowDivider()
+              this.SettingToggleRow({ label: '低算力设备启用', subtitle: '关闭后低算力设备走纯色/模糊兜底', isOn: this.materialLowPower, onChange: (v: boolean): void => { this.materialLowPower = v; this.saveMaterialConfig().catch((): void => {}); } })
+              this.RowDivider()
+              Text(this.materialDiag)
+                .fontSize(DS.smallFont(this.bp))
+                .fontColor(Palette.textSecondary(this.isDark))
+                .width('100%')
+                .padding({ left: 16, right: 16, top: 10, bottom: 12 })
+            }
+            .backgroundColor(Palette.surface(this.isDark))
+            .borderRadius(16)
+            .margin({ left: 20, right: 20, bottom: 18 })
+
+            } else if (this.settingsTab === 1) {
+              this.GroupTitle('播放器')
+            Column() {
               this.SettingSelectRow({ label: '默认播放器', subtitle: '系统内核稳定；mpv 内核格式与轨道能力更强', value: this.playerEngine, options: ['系统内核', 'mpv 内核'], onSelect: (index: number): void => { const v: string = index === 0 ? '系统内核' : 'mpv 内核'; this.playerEngine = v; PreferencesUtil.put('player_engine', v).catch((): void => {}); } })
               this.RowDivider()
               this.SettingSelectRow({ label: '默认播放速度', subtitle: '两个播放器打开视频时自动应用', value: 'x' + this.defaultSpeed.toFixed(1), options: ['x0.5', 'x0.75', 'x1.0', 'x1.25', 'x1.5', 'x2.0', 'x3.0'], onSelect: (index: number): void => { const speeds: number[] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0]; this.defaultSpeed = speeds[index]; PreferencesUtil.put('default_play_speed', this.defaultSpeed.toString()).catch((): void => {}); } })
               this.RowDivider()
               this.SettingToggleRow({ label: '音效', subtitle: '开启系统音效；HiFi / 影院 / 重低音等具体效果由系统音效设置决定', isOn: this.audioEffectEnabled, onChange: (v: boolean): void => { this.audioEffectEnabled = v; PreferencesUtil.putBool('audio_effect_enabled', v).catch((): void => {}); } })
               this.RowDivider()
+              this.SettingToggleRow({ label: 'mpv 兜底播放', subtitle: '系统内核播放失败时自动用 mpv 重试', isOn: this.mpvFallback, onChange: (v: boolean): void => { this.mpvFallback = v; PreferencesUtil.putBool('player_mpv_fallback', v).catch((): void => {}); } })
+              this.RowDivider()
+              this.SettingRow({ label: 'mpv 播放器', subtitle: '手动输入地址或使用 mpv 内核播放', value: '打开', isPill: false, action: (): void => { const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext; ctx.startAbility({ bundleName: 'com.wyf.tvbox', abilityName: 'MpvPlayerAbility', parameters: { url: '', title: 'mpv 播放器' } }).catch((): void => {}); } })
+            }
+            .backgroundColor(Palette.surface(this.isDark))
+            .borderRadius(16)
+            .margin({ left: 20, right: 20, bottom: 18 })
+
+              this.GroupTitle('弹幕')
+            Column() {
               this.SettingToggleRow({ label: '弹幕', subtitle: '在播放器上层显示弹幕，默认关闭', isOn: this.danmakuEnabled, onChange: (v: boolean): void => { this.danmakuEnabled = v; PreferencesUtil.putBool('danmaku_enabled', v).catch((): void => {}); } })
               this.RowDivider()
               this.SettingToggleRow({ label: '弹幕自动匹配', subtitle: '按剧名和集数向自填弹幕接口查询；不内置公共弹幕源', isOn: this.danmakuAuto, onChange: (v: boolean): void => { this.danmakuAuto = v; PreferencesUtil.putBool('danmaku_auto', v).catch((): void => {}); } })
@@ -3048,40 +3085,22 @@ struct SettingsPage {
               }
               .width('100%')
               .margin({ top: 8, bottom: 8 })
-              this.RowDivider()
+            }
+            .backgroundColor(Palette.surface(this.isDark))
+            .borderRadius(16)
+            .margin({ left: 20, right: 20, bottom: 18 })
+
+              this.GroupTitle('画中画与代理')
+            Column() {
               this.SettingToggleRow({ label: '画中画播放', subtitle: '系统播放器退出播放页或回桌面时自动转为 PiP 继续播放', isOn: this.floatPlayEnabled, onChange: (v: boolean): void => { this.floatPlayEnabled = v; PreferencesUtil.putBool('float_play_enabled', v).catch((): void => {}); } })
               this.RowDivider()
-              this.SettingToggleRow({ label: 'mpv 兜底播放', subtitle: '系统内核播放失败时自动用 mpv 重试', isOn: this.mpvFallback, onChange: (v: boolean): void => { this.mpvFallback = v; PreferencesUtil.putBool('player_mpv_fallback', v).catch((): void => {}); } })
-              this.RowDivider()
               this.SettingToggleRow({ label: '网盘本地代理', subtitle: '本机 127.0.0.1 注入 Cookie/Referer/UA 并透传 Range，兼容不支持 header 的播放器', isOn: this.panLocalProxy, onChange: (v: boolean): void => { this.panLocalProxy = v; PreferencesUtil.putBool('pan_local_proxy', v).catch((): void => {}); } })
-              this.RowDivider()
-              this.SettingRow({ label: 'mpv 播放器', subtitle: '手动输入地址或使用 mpv 内核播放', value: '打开', isPill: false, action: (): void => { const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext; ctx.startAbility({ bundleName: 'com.wyf.tvbox', abilityName: 'MpvPlayerAbility', parameters: { url: '', title: 'mpv 播放器' } }).catch((): void => {}); } })
             }
             .backgroundColor(Palette.surface(this.isDark))
             .borderRadius(16)
             .margin({ left: 20, right: 20, bottom: 18 })
 
-              this.GroupTitle('界面材质')
-            Column() {
-              this.SettingToggleRow({ label: '液态玻璃', subtitle: '启用 HarmonyOS 7 沉浸光感（设备支持时生效）', isOn: this.materialEnabled, onChange: (v: boolean): void => { this.materialEnabled = v; this.saveMaterialConfig().catch((): void => {}); } })
-              this.RowDivider()
-              this.SettingSelectRow({ label: '材质强度', subtitle: '整体加厚或减薄一档', value: this.materialShiftLabel(), options: ['更薄', '标准', '更厚'], onSelect: (index: number): void => { this.setMaterialShiftByIndex(index).catch((): void => {}); } })
-              this.RowDivider()
-              this.SettingToggleRow({ label: '深色烟熏玻璃', subtitle: '深色主题叠加烟熏底色，文字更清晰', isOn: this.materialDarkGlass, onChange: (v: boolean): void => { this.materialDarkGlass = v; this.saveMaterialConfig().catch((): void => {}); } })
-              this.RowDivider()
-              this.SettingToggleRow({ label: '低算力设备启用', subtitle: '关闭后低算力设备走纯色/模糊兜底', isOn: this.materialLowPower, onChange: (v: boolean): void => { this.materialLowPower = v; this.saveMaterialConfig().catch((): void => {}); } })
-              this.RowDivider()
-              Text(this.materialDiag)
-                .fontSize(DS.smallFont(this.bp))
-                .fontColor(Palette.textSecondary(this.isDark))
-                .width('100%')
-                .padding({ left: 16, right: 16, top: 10, bottom: 12 })
-            }
-            .backgroundColor(Palette.surface(this.isDark))
-            .borderRadius(16)
-            .margin({ left: 20, right: 20, bottom: 18 })
-
-            } else if (this.settingsTab === 1) {
+            } else if (this.settingsTab === 2) {
               this.GroupTitle('数据')
               this.GroupTitle('数据源')
             Column() {
@@ -3111,9 +3130,9 @@ struct SettingsPage {
             .borderRadius(16)
             .margin({ left: 20, right: 20, bottom: 18 })
 
-            } else if (this.settingsTab === 2) {
-              BackupRestorePanel({ onRestored: () => { this.afterBackupRestore().catch((): void => {}); } })
             } else if (this.settingsTab === 3) {
+              BackupRestorePanel({ onRestored: () => { this.afterBackupRestore().catch((): void => {}); } })
+            } else if (this.settingsTab === 4) {
               this.SponsorPanel()
             } else {
               this.AboutPanel()

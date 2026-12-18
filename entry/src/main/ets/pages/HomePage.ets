@@ -1526,7 +1526,7 @@ struct HomePage {
               .animation({ duration: 180, curve: Curve.EaseOut })
               .clickEffect({ level: ClickEffectLevel.MIDDLE, scale: 0.96 })
               .onClick(() => {
-                this.getUIContext()?.animateTo({ duration: 200, curve: Curve.EaseOut }, () => { this.goSettings(1); });
+                this.getUIContext()?.animateTo({ duration: 200, curve: Curve.EaseOut }, () => { this.goSettings(2); });
               })
           }
           .width('100%')
