@@ -16,6 +16,11 @@ import { HistoryRepository } from '../data/Database';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { SubtitleService, SubtitleCandidate } from '../utils/SubtitleService';
 
+interface VideoParamsInfo {
+  dw: number;
+  dh: number;
+}
+
 interface MpvEpisode {
   name: string;
   url: string;
@@ -91,6 +96,8 @@ struct MpvPlayerPage {
   private pipController: PiPWindow.PiPController | null = null;
   private pipInited: boolean = false;
   private pipActive: boolean = false;
+  private pipVideoWidth: number = 0;
+  private pipVideoHeight: number = 0;
   private pipStopTimer: number = -1;
   private lastPipStopRequest: number = 0;
   private lastPipGlobalActive: boolean = false;
@@ -107,6 +114,18 @@ struct MpvPlayerPage {
     this.lastPipStopRequest = Date.now();
     AppStorage.setOrCreate<number>('pipStopRequest', this.lastPipStopRequest);
     this.startPipStopWatcher();
+    try {
+      this.player.stream.videoParams.listen((vp: VideoParamsInfo): void => {
+        if (vp.dw > 0 && vp.dh > 0) {
+          this.pipVideoWidth = vp.dw;
+          this.pipVideoHeight = vp.dh;
+          const c: PiPWindow.PiPController | null = this.pipController;
+          if (c !== null) {
+            try { c.updateContentSize(vp.dw, vp.dh); } catch (_e) {}
+          }
+        }
+      });
+    } catch (_e) {}
     const mode: 'system' | 'landscape' | 'portrait' = OrientationManager.getSavedMode();
     this.isLand = mode === 'landscape';
     this.orientationMode = mode;
@@ -290,10 +309,15 @@ struct MpvPlayerPage {
       const config: PiPWindow.PiPConfiguration = {
         context: this.getUIContext().getHostContext() as common.UIAbilityContext,
         componentController: this.player as XComponentController,
-        templateType: PiPWindow.PiPTemplateType.VIDEO_PLAY
+        templateType: PiPWindow.PiPTemplateType.VIDEO_PLAY,
+        contentWidth: this.pipVideoWidth > 0 ? this.pipVideoWidth : 1920,
+        contentHeight: this.pipVideoHeight > 0 ? this.pipVideoHeight : 1080
       };
       const c: PiPWindow.PiPController = await PiPWindow.create(config);
       this.pipController = c;
+      if (this.pipVideoWidth > 0 && this.pipVideoHeight > 0) {
+        try { c.updateContentSize(this.pipVideoWidth, this.pipVideoHeight); } catch (_e) {}
+      }
       c.setAutoStartEnabled(true);
       c.on('controlEvent', (event: PiPWindow.ControlEventParam): void => {
         if (event.controlType === PiPWindow.PiPControlType.VIDEO_PLAY_PAUSE) {
