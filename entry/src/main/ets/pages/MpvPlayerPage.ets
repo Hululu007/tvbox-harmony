@@ -30,6 +30,8 @@ interface MpvXComponentContext {
 interface VideoParamsInfo {
   dw: number;
   dh: number;
+  w?: number;
+  h?: number;
 }
 
 interface MpvEpisode {
@@ -171,17 +173,20 @@ struct MpvPlayerPage {
     PreferencesUtil.get('danmaku_area', '0.75').then((v: string): void => { this.danmakuArea = Number(v) || 0.75; }).catch((): void => {});
     try {
       this.player.stream.videoParams.listen((vp: VideoParamsInfo): void => {
-        if (vp.dw > 0 && vp.dh > 0) {
-          this.pipVideoWidth = vp.dw;
-          this.pipVideoHeight = vp.dh;
-          hilog.info(0x0001, 'MpvPlayerPage', 'videoParams dw=%{public}d dh=%{public}d', vp.dw, vp.dh);
+        const srcW: number = vp.w !== undefined && vp.w > 0 ? vp.w : vp.dw;
+        const srcH: number = vp.h !== undefined && vp.h > 0 ? vp.h : vp.dh;
+        if (srcW > 0 && srcH > 0) {
+          this.pipVideoWidth = srcW;
+          this.pipVideoHeight = srcH;
+          hilog.info(0x0001, 'MpvPlayerPage', 'videoParams w=%{public}d h=%{public}d dw=%{public}d dh=%{public}d',
+            srcW, srcH, vp.dw, vp.dh);
           if (!this.pipCropDetected) {
             this.pipCropDetected = true;
             setTimeout((): void => { this.captureAndDetectCrop(); }, 800);
           }
           const c: PiPWindow.PiPController | null = this.pipController;
           if (c !== null) {
-            try { c.updateContentSize(vp.dw, vp.dh); } catch (_e) {}
+            try { c.updateContentSize(srcW, srcH); } catch (_e) {}
           }
         }
       });
@@ -297,7 +302,7 @@ struct MpvPlayerPage {
       this.loadVideoSkipConfig().catch((): void => {});
       this.loadDanmaku().catch((): void => {});
       if (this.url.length > 0) {
-        this.openMedia(this.url, this.headers);
+        this.openMedia(this.url, this.headers).catch((e: Error): void => { this.error = e.message; });
       }
     }
   }
@@ -366,7 +371,13 @@ struct MpvPlayerPage {
     }
   }
 
-  private openMedia(url: string, headers: Map<string, string>): void {
+  private async openMedia(url: string, headers: Map<string, string>): Promise<void> {
+    try {
+      await MpvPlayerHolder.waitReady();
+    } catch (_e) {
+      this.error = 'mpv 画面初始化超时';
+      return;
+    }
     try { this.player.stop(); } catch (_e) {}
     this.error = '';
     this.playbackPosition = 0;
@@ -374,7 +385,14 @@ struct MpvPlayerPage {
     this.currentPositionSec = 0;
     this.currentDurationSec = 0;
     this.playing = true;
-    this.player.open(new Media(url, { httpHeaders: headers }));
+    // VablePlayer 做法：用 http-header-fields 自己编码，避免 comma/反斜杠被当成 mpv string-list 分隔符
+    const fields: string[] = [];
+    headers.forEach((value: string, key: string): void => {
+      if (!/^[A-Za-z0-9!#$%&'*+.^_|~-]+$/.test(key) || /[\r\n]/.test(value)) { return; }
+      fields.push((key + ': ' + value).replace(/\\/g, '\\\\').replace(/,/g, '\\,'));
+    });
+    try { this.player.native.setProperty('http-header-fields', fields.join(',')); } catch (_e) {}
+    this.player.open(new Media(url));
     this.ensureMpvPiP();
     setTimeout((): void => { this.autoLoadLocalSubtitle(); }, 300);
   }
@@ -946,7 +964,7 @@ struct MpvPlayerPage {
     this.url = target;
     this.error = '';
     this.hasResume = false;
-    this.openMedia(this.url, this.headers);
+    this.openMedia(this.url, this.headers).catch((e: Error): void => { this.error = e.message; });
   }
 
   private async openEpisode(index: number): Promise<void> {
@@ -975,7 +993,7 @@ struct MpvPlayerPage {
     this.hasResume = false;
     this.resumeSec = 0;
     this.showEpisodes = false;
-    this.openMedia(this.url, this.headers);
+    await this.openMedia(this.url, this.headers);
   }
 
   private cycleSpeed(): void {
@@ -986,19 +1004,32 @@ struct MpvPlayerPage {
   }
 
   private cycleScale(): void {
-    this.scaleMode = (this.scaleMode + 1) % this.scaleNames.length;
+    const next: number = (this.scaleMode + 1) % this.scaleNames.length;
+    const prev: number = this.scaleMode;
+    const native = this.player.native;
+    const names: string[] = ['keepaspect', 'panscan', 'video-aspect-override', 'video-unscaled'];
+    const before: string[] = names.map((n: string): string => native.getPropertyString(n));
+    const keep: boolean = next !== 1;
+    const pan: number = next === 2 ? 1 : 0;
     try {
-      if (this.scaleMode === 0) {
-        this.player.native.setProperty('keepaspect-window', true);
-        this.player.native.setProperty('video-zoom', 0);
-      } else if (this.scaleMode === 1) {
-        this.player.native.setProperty('keepaspect-window', false);
-        this.player.native.setProperty('video-zoom', 0);
-      } else {
-        this.player.native.setProperty('keepaspect-window', true);
-        this.player.native.setProperty('video-zoom', 0.5);
+      native.setProperty('keepaspect', keep);
+      native.setProperty('panscan', pan);
+      native.setProperty('video-aspect-override', 'no');
+      native.setProperty('video-unscaled', 'no');
+      const actualKeep: string = native.getPropertyString('keepaspect').trim();
+      const actualPan: number = native.getProperty('panscan');
+      if (actualKeep !== (keep ? 'yes' : 'no') || Math.abs(actualPan - pan) > 0.001) {
+        throw new Error('mpv ratio readback mismatch');
       }
-    } catch (_e) {}
+      this.scaleMode = next;
+    } catch (_e) {
+      this.scaleMode = prev;
+      for (let i: number = 0; i < names.length; i++) {
+        if (before[i].length > 0) {
+          try { native.setProperty(names[i], before[i]); } catch (_e2) {}
+        }
+      }
+    }
   }
 
   @Builder
