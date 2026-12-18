@@ -177,7 +177,8 @@ struct FavoritePage {
       .alignItems(VerticalAlign.Center)
 
       if (this.records.length > 0) {
-        GridRow({
+        Scroll() {
+          GridRow({
           columns: { xs: 2, sm: 3, md: this.vbp === VB_MD ? 3 : 4, lg: this.vbp === VB_SM ? 6 : 5, xl: 6 },
           breakpoints: { value: ['320vp', '600vp', '840vp', '1440vp'], reference: BreakpointsReference.WindowSize },
           gutter: { x: 10, y: 12 }
@@ -218,10 +219,14 @@ struct FavoritePage {
               )
             }
           }, (rec: CollectRecord, index: number): string => index + '_' + rec.vodId + '_' + rec.sourceKey)
+          }
+          .padding({ left: 12, right: 12, top: 12, bottom: 12 + this.bottomSafe })
+          .width('100%')
         }
-        .padding({ left: 12, right: 12, top: 12, bottom: 12 + this.bottomSafe })
         .layoutWeight(1)
         .width('100%')
+        .scrollBar(BarState.Off)
+        .edgeEffect(EdgeEffect.Spring)
       } else {
         Column() {
           Text(this.loading ? '加载中...' : '暂无收藏')
