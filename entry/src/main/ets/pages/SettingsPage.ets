@@ -1,6 +1,7 @@
 /**
  * 设置页 * 单列可滚动设置项列表，每行：左侧标签 + 右侧 ">" 箭头，点击弹出对话框或切换设置 */
 import qjs from 'libqjs_napi.so';
+import { launchMpvPlayer } from '../utils/MpvLaunchHelper';
 import { router, promptAction } from '@kit.ArkUI';
 import { ObjectDataSource } from '../components/ListDataSource';
 import { getApiConfig } from '../api/ApiConfig';
@@ -3096,7 +3097,7 @@ struct SettingsPage {
               this.RowDivider()
               this.SettingToggleRow({ label: 'mpv 兜底播放', subtitle: '系统内核播放失败时自动用 mpv 重试', isOn: this.mpvFallback, onChange: (v: boolean): void => { this.mpvFallback = v; PreferencesUtil.putBool('player_mpv_fallback', v).catch((): void => {}); } })
               this.RowDivider()
-              this.SettingRow({ label: 'mpv 播放器', subtitle: '手动输入地址或使用 mpv 内核播放', value: '打开', isPill: false, action: (): void => { const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext; ctx.startAbility({ bundleName: 'com.wyf.tvbox', abilityName: 'MpvPlayerAbility', parameters: { url: '', title: 'mpv 播放器', returnToApp: true } }).catch((): void => {}); } })
+              this.SettingRow({ label: 'mpv 播放器', subtitle: '手动输入地址或使用 mpv 内核播放', value: '打开', isPill: false, action: (): void => { const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext; launchMpvPlayer(ctx, { bundleName: 'com.wyf.tvbox', abilityName: 'MpvPlayerAbility', parameters: { url: '', title: 'mpv 播放器', returnToApp: true } }); } })
             }
             .backgroundColor(Palette.surface(this.isDark))
             .borderRadius(16)

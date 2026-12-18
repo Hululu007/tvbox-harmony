@@ -3,6 +3,7 @@
  * 展示视频详情、播放线路、剧集列表
  */
 import { router } from '@kit.ArkUI';
+import { launchMpvPlayer } from '../utils/MpvLaunchHelper';
 import { VodItemDataSource } from '../components/ListDataSource';
 import { promptAction } from '@kit.ArkUI';
 import { display } from '@kit.ArkUI';
@@ -447,7 +448,7 @@ struct DetailPage {
       }
       try {
         const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
-        ctx.startAbility({
+        launchMpvPlayer(ctx, {
           bundleName: 'com.wyf.tvbox',
           abilityName: 'MpvPlayerAbility',
           parameters: {
@@ -464,9 +465,11 @@ struct DetailPage {
             name: info.name,
             pic: info.pic
           }
-        }).catch((e: Error): void => { promptAction.showToast({ message: '启动 mpv 失败：' + e.message }); });
+        }).then((ok: boolean): void => {
+          if (!ok) { promptAction.showToast({ message: '启动 mpv 失败，请重试' }); }
+        });
       } catch (e) {
-        promptAction.showToast({ message: '启动 mpv 失败：' + (e as Error).message });
+        promptAction.showToast({ message: '启动 mpv 失败，请重试' });
       }
       return;
     }

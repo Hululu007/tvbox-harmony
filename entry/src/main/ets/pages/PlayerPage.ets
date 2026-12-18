@@ -3,6 +3,7 @@
  * 视频播放、剧集切换、播放进度保�?
  */
 import { ColorHex } from '../utils/ColorHex';
+import { launchMpvPlayer } from '../utils/MpvLaunchHelper';
 import { PlaybackTimerBag } from '../utils/PlaybackTimerBag';
 import { Palette } from '../utils/ThemeManager';
 import { GlassScene, blurStyleFor, blurOptions, tintFor, materialFor } from '../utils/MaterialSpec';
@@ -2520,11 +2521,11 @@ struct PlayerPage {
     const episodes: MpvEpisodeParam[] = series.map((s: VodSeries): MpvEpisodeParam => ({ name: s.name, url: s.url }));
     try {
       const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
-      ctx.startAbility({
+      launchMpvPlayer(ctx, {
         bundleName: 'com.wyf.tvbox',
         abilityName: 'MpvPlayerAbility',
         parameters: {
-            returnToApp: true,
+          returnToApp: true,
           url: this.playUrl,
           title: this.name + (this.epName.length > 0 ? ' · ' + this.epName : ''),
           headers: this.headersToRecord(),
@@ -2539,8 +2540,8 @@ struct PlayerPage {
           pic: this.vodInfo !== null ? this.vodInfo.pic : '',
           speed: this.playbackSpeed
         }
-      }).catch((e: Error): void => {
-        hilog.error(0x0001, 'Player', 'start mpv ability failed: %{public}s', e.message);
+      }).then((ok: boolean): void => {
+        if (!ok) { hilog.error(0x0001, 'Player', 'start mpv ability failed after retry'); }
       });
     } catch (e) {
       hilog.error(0x0001, 'Player', 'start mpv ability failed: %{public}s', (e as Error).message);

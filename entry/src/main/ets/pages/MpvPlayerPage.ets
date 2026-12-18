@@ -219,6 +219,9 @@ struct MpvPlayerPage {
   private readonly scaleNames: string[] = ['默认', '拉伸', '平铺'];
   private disposed: boolean = false;
   private returnToApp: boolean = false;
+  private actualPlaying: boolean = false;
+  private pendingError: string = '';
+  private errorTimerId: number = -1;
   private eventSink: MpvEventSink | null = null;
   private playRequestSeq: number = 0;
   private timerBag: PlaybackTimerBag = new PlaybackTimerBag();
@@ -280,15 +283,25 @@ struct MpvPlayerPage {
     } catch (_e) {}
   }
 
+  private clearErrorTimer(): void {
+    if (this.errorTimerId !== -1) {
+      clearTimeout(this.errorTimerId);
+      this.errorTimerId = -1;
+    }
+  }
+
   private setupEventSink(): void {
     const sink: MpvEventSink = new MpvEventSink();
     sink.onPlaying = (value: boolean): void => {
       if (this.disposed) { return; }
       this.playing = value;
+      this.actualPlaying = value;
       this.danmakuPlaying = value;
       this.setMpvPiPAutoStart(value);
       if (value) {
         this.error = '';
+        this.pendingError = '';
+        this.clearErrorTimer();
       } else {
         this.saveHistory();
       }
@@ -324,7 +337,19 @@ struct MpvPlayerPage {
     };
     sink.onError = (value: string): void => {
       if (this.disposed) { return; }
-      this.error = value;
+      hilog.warn(0x0001, 'MpvPlayerPage', 'mpv stream error: %{public}s actualPlaying=%{public}s', value, String(this.actualPlaying));
+      this.pendingError = value;
+      this.clearErrorTimer();
+      if (!this.actualPlaying) {
+        // 进入播放页时的旧媒体/状态切换错误可能先于 onPlaying 到达；
+        // 延迟确认，期间真正开始播放则忽略，避免“已播放成功却闪现失败”。
+        this.errorTimerId = this.scheduleTimer((): void => {
+          this.errorTimerId = -1;
+          if (!this.disposed && !this.actualPlaying && this.pendingError.length > 0) {
+            this.error = this.pendingError;
+          }
+        }, 1200);
+      }
     };
     sink.onVideoParams = (vp: VideoParamsInfo): void => {
       if (this.disposed || vp.w <= 0 || vp.h <= 0) { return; }
@@ -379,6 +404,9 @@ struct MpvPlayerPage {
         Object.keys(record).forEach((key: string): void => { this.headers.set(key, record[key]); });
       }
       this.error = '';
+      this.actualPlaying = false;
+      this.pendingError = '';
+      this.clearErrorTimer();
       this.playbackPosition = 0;
       this.currentPositionSec = 0;
       this.resetSkipFlags();
@@ -496,6 +524,9 @@ struct MpvPlayerPage {
   private openMedia(url: string, headers: Map<string, string>): void {
     try { this.player.stop(); } catch (_e) {}
     this.error = '';
+    this.actualPlaying = false;
+    this.pendingError = '';
+    this.clearErrorTimer();
     this.playbackPosition = 0;
     this.duration = 0;
     this.currentPositionSec = 0;

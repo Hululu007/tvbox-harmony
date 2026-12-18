@@ -3,6 +3,7 @@
  * 展示观看历史，点击进入详情页，支持删除单条/清空
  */
 import { router, promptAction } from '@kit.ArkUI';
+import { launchMpvPlayer } from '../utils/MpvLaunchHelper';
 import { HistoryRecord, HistoryRepository } from '../data/Database';
 import { CoverRepairService } from '../services/CoverRepairService';
 import { NetworkImage } from '../components/NetworkImage';
@@ -149,7 +150,7 @@ struct HistoryPage {
       try { episodes = JSON.parse(rec.episodes ?? '[]') as MpHistoryEpisode[]; } catch (_e) { episodes = []; }
       try {
         const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
-        ctx.startAbility({
+        launchMpvPlayer(ctx, {
           bundleName: 'com.wyf.tvbox',
           abilityName: 'MpvPlayerAbility',
           parameters: {
@@ -166,9 +167,11 @@ struct HistoryPage {
             name: rec.name,
             pic: rec.pic
           }
-        }).catch((e: Error): void => { promptAction.showToast({ message: '续播失败：' + e.message }); });
+        }).then((ok: boolean): void => {
+          if (!ok) { promptAction.showToast({ message: '续播失败，请重试' }); }
+        });
       } catch (e) {
-        promptAction.showToast({ message: '续播失败：' + (e as Error).message });
+        promptAction.showToast({ message: '续播失败，请重试' });
       }
       return;
     }
