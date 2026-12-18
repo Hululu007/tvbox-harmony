@@ -149,6 +149,7 @@ export struct BackupRestorePanel {
     this.wdDir = cfg.remoteDir;
     this.status = await BackupService.getBackupStatus();
     await this.loadLocalFiles();
+    await this.loadWebDavFiles(true);
     hilog.info(0x0001, 'BackupRestorePanel', 'loaded local=%{public}d webdav=%{public}d', this.localFiles.length, this.webdavFiles.length);
   }
 
@@ -173,20 +174,22 @@ export struct BackupRestorePanel {
     this.toast('备份 WebDAV 设置已保存');
   }
 
-  private async loadWebDavFiles(): Promise<void> {
+  private async loadWebDavFiles(silent: boolean = false): Promise<void> {
     if (this.wdUrl.trim().length === 0) {
-      this.toast('请先填写备份 WebDAV 地址');
+      if (!silent) { this.toast('请先填写备份 WebDAV 地址'); }
       return;
     }
-    this.busy = '正在读取 WebDAV 备份列表';
-    try {
+    if (!silent) {
+      this.busy = '正在读取 WebDAV 备份列表';
       await this.saveWebDavConfig();
+    }
+    try {
       this.webdavFiles = await BackupService.listWebDavBackups(this.config());
-      this.toast('已读取 ' + this.webdavFiles.length + ' 个远端备份');
+      if (!silent) { this.toast('已读取 ' + this.webdavFiles.length + ' 个远端备份'); }
     } catch (e) {
-      this.toast('读取 WebDAV 备份失败：' + formatError(e));
+      if (!silent) { this.toast('读取 WebDAV 备份失败：' + formatError(e)); }
     } finally {
-      this.busy = '';
+      if (!silent) { this.busy = ''; }
     }
   }
 

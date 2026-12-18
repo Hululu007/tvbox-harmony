@@ -1431,6 +1431,15 @@ struct SettingsPage {
     .alignItems(VerticalAlign.Center)
   }
 
+  /** 设置页左右滑动切换 Tab */
+  private switchTabBySwipe(offsetX: number): void {
+    if (Math.abs(offsetX) < 60) { return; }
+    const next: number = this.settingsTab + (offsetX < 0 ? 1 : -1);
+    if (next >= 0 && next <= 4) {
+      this.settingsTab = next;
+    }
+  }
+
   @Builder
   SettingsTabBar() {
     Row() {
@@ -3035,6 +3044,10 @@ struct SettingsPage {
         .align(Alignment.Top)
         .scrollBar(BarState.Off)
         .edgeEffect(EdgeEffect.Spring)
+        .gesture(
+          PanGesture({ fingers: 1, direction: PanDirection.Horizontal, distance: 30 })
+            .onActionEnd((ev: GestureEvent): void => { this.switchTabBySwipe(ev.offsetX); })
+        )
       }
       .width('100%')
       .height('100%')

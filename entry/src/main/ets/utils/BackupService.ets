@@ -594,15 +594,19 @@ export class BackupService {
   }
 
   static async backupOnExitIfEnabled(): Promise<boolean> {
-    if (exitBackupDone || autoRunning) return false;
+    if (autoRunning) return false;
     const enabled: boolean = await PreferencesUtil.getBool(K_EXIT_ENABLED, false);
+    hilog.info(0x0001, 'BackupService', 'backupOnExit enabled=%{public}s', enabled ? 'true' : 'false');
     if (!enabled) return false;
-    if (await BackupService.recentlyBackedUp(Date.now())) return false;
-
-    exitBackupDone = true;
+    const now: number = Date.now();
+    if (await BackupService.recentlyBackedUp(now)) {
+      hilog.info(0x0001, 'BackupService', 'backupOnExit skipped: recently backed up');
+      return false;
+    }
     autoRunning = true;
     try {
       const ok: boolean = await BackupService.performAutoBackup();
+      hilog.info(0x0001, 'BackupService', 'backupOnExit result=%{public}s', ok ? 'true' : 'false');
       if (ok) await PreferencesUtil.putInt(K_LAST_BACKUP_AT, Date.now());
       return ok;
     } finally {

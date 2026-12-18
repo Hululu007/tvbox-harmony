@@ -165,6 +165,8 @@ export default class EntryAbility extends UIAbility {
         try { backgroundTaskManager.cancelSuspendDelay(delayInfo.requestId); } catch (_eCancel) {}
       }, 3000);
     } catch (_e) {}
+    // 退出应用通常只走 onBackground（进程保留），不能只在 onDestroy 里备份
+    BackupService.backupOnExitIfEnabled().catch((_e: Object): void => {});
     if (AppStorage.get<boolean>('isCasting') === true) {
       this.startBackgroundRunning();
     }
