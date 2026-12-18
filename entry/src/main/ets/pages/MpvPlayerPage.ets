@@ -2,7 +2,7 @@
  * MpvPlayerPage - mpv-arkts 可选播放内核（可与系统 AVPlayer 互切）
  * 控件布局对齐 AVPlayer：播放/暂停、从头/恢复、选集、上一集/下一集、倍速、比例、进度。
  */
-import { router, promptAction, PiPWindow, display } from '@kit.ArkUI';
+import { router, promptAction, PiPWindow, display, window } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
 import { Media, Player, PlayerSurface } from '@mpv-ohos/mpv-arkts';
 import { MpvPlayerHolder } from '../utils/MpvPlayerHolder';
@@ -21,6 +21,7 @@ import { DanmakuView } from '../components/DanmakuView';
 import { VerticalBreakpoint, Breakpoint, BP_SM, getBreakpoint, isLandscape, isWide } from '../utils/ScreenAdapter';
 import { ResponsiveWindowObserver } from '../utils/ResponsiveWindowObserver';
 import { SafeAreaBinding } from '../utils/SafeAreaHelper';
+import { ColorHex } from '../utils/ColorHex';
 
 interface MpvXComponentContext {
   getXComponentSurfaceId(): string;
@@ -155,6 +156,7 @@ struct MpvPlayerPage {
   private readonly scaleNames: string[] = ['默认', '拉伸', '平铺'];
 
   aboutToAppear(): void {
+    this.forceBlackSystemBars().catch((): void => {});
     try { this.responsiveObserver.attach(this.getUIContext().getHostContext() as common.UIAbilityContext); } catch (_eResp) {}
     this.safeArea.init(this.getUIContext().getHostContext() as common.UIAbilityContext, {
       setTop: (v: number): void => { if (v > 0) this.topInset = v; },
@@ -302,6 +304,22 @@ struct MpvPlayerPage {
         this.openMedia(this.url, this.headers);
       }
     }
+  }
+
+  /** 页面级二次兜底：部分机型 loadContent 后系统栏会被重置成白底 */
+  private async forceBlackSystemBars(): Promise<void> {
+    try {
+      const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+      const win: window.Window = await window.getLastWindow(ctx);
+      await win.setWindowLayoutFullScreen(true);
+      const barProps: window.SystemBarProperties = {
+        statusBarColor: ColorHex.black,
+        navigationBarColor: ColorHex.black,
+        statusBarContentColor: ColorHex.white,
+        navigationBarContentColor: ColorHex.white
+      };
+      await win.setWindowSystemBarProperties(barProps);
+    } catch (_e) {}
   }
 
   private toggleDanmaku(): void {
@@ -460,6 +478,7 @@ struct MpvPlayerPage {
   }
 
   onPageShow(): void {
+    this.forceBlackSystemBars().catch((): void => {});
     this.reloadDanmakuStyle();
   }
 
@@ -1294,7 +1313,7 @@ struct MpvPlayerPage {
         }
         .width('100%')
         .height('100%')
-        .padding({ left: this.leftInset, right: this.rightInset, top: this.topInset, bottom: this.bottomInset })
+        .padding({ left: this.leftInset, right: this.rightInset, top: this.isLand ? 0 : this.topInset, bottom: this.isLand ? 0 : this.bottomInset })
         .justifyContent(FlexAlign.SpaceBetween)
       }
 
@@ -1601,6 +1620,7 @@ struct MpvPlayerPage {
     .width('100%')
     .height('100%')
     .backgroundColor('#FF000000')
+    .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM, SafeAreaEdge.START, SafeAreaEdge.END])
     .onAreaChange((_o: Area, n: Area): void => {
       const w: number = n.width as number;
       const h: number = n.height as number;
