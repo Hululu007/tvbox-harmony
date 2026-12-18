@@ -1,22 +1,38 @@
 import { MpvLogLevel, Player, PlayerConfig } from '@mpv-ohos/mpv-arkts';
 
+/** 记录主画面 surface，PiP 退出后要把 mpv 重新贴回主 surface */
+export class MpvPlayer extends Player {
+  mainSurfaceId: string = '';
+  mainRect: SurfaceRect | null = null;
+
+  onSurfaceCreated(surfaceId: string): void {
+    this.mainSurfaceId = surfaceId;
+    super.onSurfaceCreated(surfaceId);
+  }
+
+  onSurfaceChanged(surfaceId: string, rect: SurfaceRect): void {
+    if (surfaceId === this.mainSurfaceId) { this.mainRect = rect; }
+    super.onSurfaceChanged(surfaceId, rect);
+  }
+}
+
 /**
  * mpv 播放器单例：必须在 JVM native 库加载前创建。
  * HarmonyOS 同进程内先加载 JVM 再调用 mpv_create() 会返回 null。
  */
 export class MpvPlayerHolder {
-  private static instance: Player | null = null;
+  private static instance: MpvPlayer | null = null;
   private static ready: boolean = false;
   private static readyPromise: Promise<void> | null = null;
   private static readyResolve: (() => void) | null = null;
 
-  static ensure(): Player {
+  static ensure(): MpvPlayer {
     if (MpvPlayerHolder.instance === null) {
       MpvPlayerHolder.ready = false;
       MpvPlayerHolder.readyPromise = new Promise<void>((resolve: () => void): void => {
         MpvPlayerHolder.readyResolve = resolve;
       });
-      MpvPlayerHolder.instance = new Player(new PlayerConfig({
+      MpvPlayerHolder.instance = new MpvPlayer(new PlayerConfig({
         hwdec: true,
         osc: false,
         osd: false,
@@ -59,7 +75,7 @@ export class MpvPlayerHolder {
   }
 
   /** 借鉴 VablePlayer：下载缓冲设上限，避免长视频/直播无限吃内存 */
-  private static applyCacheBudget(player: Player): void {
+  private static applyCacheBudget(player: MpvPlayer): void {
     try {
       const native = player.native;
       native.setProperty('demuxer-max-bytes', '32MiB');

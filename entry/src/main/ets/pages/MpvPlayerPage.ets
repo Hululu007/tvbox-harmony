@@ -4,8 +4,9 @@
  */
 import { router, promptAction, PiPWindow, display, window } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
-import { Media, Player, PlayerSurface } from '@mpv-ohos/mpv-arkts';
-import { MpvPlayerHolder } from '../utils/MpvPlayerHolder';
+import { Media } from '@mpv-ohos/mpv-arkts';
+import { MpvPlayer, MpvPlayerHolder } from '../utils/MpvPlayerHolder';
+import { MpvPipXComponentController } from '../utils/MpvPipXComponentController';
 import { OrientationManager } from '../utils/OrientationManager';
 import { Palette } from '../utils/ThemeManager';
 import { PreferencesUtil } from '../utils/PreferencesUtil';
@@ -114,7 +115,7 @@ struct MpvPlayerPage {
   private skipSaveSeq: number = 0;
   @Local hasResume: boolean = false;
   @Local scaleMode: number = 0;
-  private player: Player = MpvPlayerHolder.ensure();
+  private player: MpvPlayer = MpvPlayerHolder.ensure();
   private headers: Map<string, string> = new Map<string, string>();
   private sourceKey: string = '';
   private flag: string = '';
@@ -132,7 +133,7 @@ struct MpvPlayerPage {
   private paramsCb: (() => void) | null = null;
   /** 小窗进入只触发一次，避免 UI 返回键与硬件返回键重复调用 */
   private floatEnterTriggered: boolean = false;
-  private pipXcController: XComponentController = new XComponentController();
+  private pipXcController: MpvPipXComponentController = new MpvPipXComponentController();
   private pipController: PiPWindow.PiPController | null = null;
   private pipInited: boolean = false;
   private pipActive: boolean = false;
@@ -154,6 +155,7 @@ struct MpvPlayerPage {
   private readonly scaleNames: string[] = ['默认', '拉伸', '平铺'];
 
   aboutToAppear(): void {
+    this.pipXcController.bindPlayer(this.player);
     this.forceBlackSystemBars().catch((): void => {});
     try { this.responsiveObserver.attach(this.getUIContext().getHostContext() as common.UIAbilityContext); } catch (_eResp) {}
     this.safeArea.init(this.getUIContext().getHostContext() as common.UIAbilityContext, {
@@ -570,6 +572,7 @@ struct MpvPlayerPage {
       c.on('stateChange', (state: PiPWindow.PiPState, reason: string): void => {
         if (state === PiPWindow.PiPState.STOPPED) {
           this.pipActive = false;
+          this.pipXcController.restoreMain();
           const oldController: PiPWindow.PiPController | null = this.pipController;
           this.pipController = null;
           this.pipInited = false;
@@ -1049,12 +1052,12 @@ struct MpvPlayerPage {
   build() {
     Stack({ alignContent: Alignment.Center }) {
       if (this.url.length > 0 && this.error.length === 0) {
-        // 用库自带的 PlayerSurface：它会把 Player 作为 XComponentController，
-        // 正确回调 onSurfaceChanged 给 mpv，画面才会随窗口全屏铺开。
-        // 之前直接 attachSurface 到独立 XComponent，mpv 拿不到尺寸变化，画面缩在左上角。
-        PlayerSurface({ player: this.player, ignoreSafeArea: true })
+        // VablePlayer 同款：Player 自身作为 XComponentController，surface 尺寸稳定；
+        // PiP 控制器复用同一个 Player，小窗才有画面
+        XComponent({ id: 'mpv_main_surface', type: XComponentType.SURFACE, controller: this.player })
           .width('100%')
           .height('100%')
+          .backgroundColor('#FF000000')
         if (this.danmakuEnabled && this.danmakuItems.length > 0) {
           DanmakuView({
             items: this.danmakuItems,
@@ -1164,7 +1167,7 @@ struct MpvPlayerPage {
             .margin({ left: 8 })
           }
           .width('100%')
-          .padding({ left: 8, right: 12, top: 10, bottom: 8 })
+          .padding({ left: 8, right: 12, top: this.isLand ? 0 : 10, bottom: this.isLand ? 0 : 8 })
 
           Blank()
 
@@ -1309,7 +1312,7 @@ struct MpvPlayerPage {
             .width('100%')
           }
           .width('100%')
-          .padding({ left: 16, right: 16, top: 16, bottom: 18 })
+          .padding({ left: 16, right: 16, top: this.isLand ? 0 : 16, bottom: this.isLand ? 0 : 18 })
           .backgroundColor('#99000000')
         }
         .width('100%')
