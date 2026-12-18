@@ -147,7 +147,7 @@ export class DanmakuService {
         arr = parsed as ESObject[];
       } else if (parsed !== null && typeof parsed === 'object') {
         const p: Record<string, Object> = parsed as Record<string, Object>;
-        const keys: string[] = ['data', 'list', 'result', 'results', 'items', 'danmakus', 'danmaku'];
+        const keys: string[] = ['data', 'list', 'result', 'results', 'items', 'danmakus', 'danmaku', 'comments'];
         for (let i: number = 0; i < keys.length; i++) {
           const v: Object | undefined = p[keys[i]];
           if (Array.isArray(v)) { arr = v as ESObject[]; break; }
@@ -157,16 +157,29 @@ export class DanmakuService {
         const obj: ESObject = arr[i];
         if (obj === null || typeof obj !== 'object') continue;
         const rec: Record<string, Object> = obj as Record<string, Object>;
-        const t: number = normalizeTime(numFrom(rec['time'] !== undefined ? rec['time'] : rec['t'], 0));
-        const content: string = strFrom(rec['text'] !== undefined ? rec['text'] : rec['content'], '').trim();
+        let t: number = normalizeTime(numFrom(rec['time'] !== undefined ? rec['time'] : rec['t'], 0));
+        let content: string = strFrom(rec['text'] !== undefined ? rec['text'] : rec['content'], '').trim();
+        let mode: number = normalizeMode(numFrom(rec['mode'], 1));
+        let color: number = colorFrom(rec['color']);
+        let size: number = numFrom(rec['font_size'] !== undefined ? rec['font_size'] : rec['fontSize'], 25);
+        if (rec['p'] !== undefined && rec['m'] !== undefined) {
+          const parts: string[] = String(rec['p']).split(',');
+          if (parts.length >= 4) {
+            t = Number.parseFloat(parts[0]);
+            mode = normalizeMode(Number.parseInt(parts[1], 10));
+            size = Number.parseFloat(parts[2]);
+            color = colorFrom(parts[3]);
+          }
+          content = String(rec['m']).trim();
+        }
         if (t >= 0 && content.length > 0) {
           const item: DanmakuItem = {
-            id: strFrom(rec['id'], String(i)),
+            id: strFrom(rec['id'] !== undefined ? rec['id'] : rec['cid'], String(i)),
             text: content,
             time: t,
-            mode: normalizeMode(numFrom(rec['mode'], 1)),
-            color: colorFrom(rec['color']),
-            fontSize: numFrom(rec['font_size'] !== undefined ? rec['font_size'] : rec['fontSize'], 25)
+            mode: mode,
+            color: color,
+            fontSize: size
           };
           out.push(item);
         }
@@ -257,6 +270,45 @@ export class DanmakuService {
     }
   }
 
+  static normalizeEpisode(raw: string): string {
+    const s: string = raw.trim();
+    const m: RegExpMatchArray | null = s.match(/(?:第|EP?|episode)?\s*0*(\d+)\s*集?/i);
+    if (m !== null) return m[1];
+    return s;
+  }
+
+  private static parseDandanplay(body: string, base: string): DanmakuCandidate[] {
+    const out: DanmakuCandidate[] = [];
+    try {
+      const parsed: ESObject = JSON.parse(body) as ESObject;
+      if (parsed === null || typeof parsed !== 'object') return out;
+      const rec: Record<string, Object> = parsed as Record<string, Object>;
+      const animesObj: Object | undefined = rec['animes'];
+      if (!Array.isArray(animesObj)) return out;
+      const animes: ESObject[] = animesObj as ESObject[];
+      for (let i: number = 0; i < animes.length && out.length < 12; i++) {
+        const anime: Record<string, Object> = animes[i] as Record<string, Object>;
+        const animeTitle: string = strFrom(anime['animeTitle'], '动漫 ' + (i + 1));
+        const epsObj: Object | undefined = anime['episodes'];
+        if (!Array.isArray(epsObj)) continue;
+        const eps: ESObject[] = epsObj as ESObject[];
+        for (let j: number = 0; j < eps.length && out.length < 12; j++) {
+          const ep: Record<string, Object> = eps[j] as Record<string, Object>;
+          const eid: string = strFrom(ep['episodeId'], '');
+          if (eid.length === 0) continue;
+          const epTitle: string = strFrom(ep['episodeTitle'], '');
+          const c: DanmakuCandidate = {
+            name: animeTitle + (epTitle.length > 0 ? ' ' + epTitle : ''),
+            url: base + '/api/v2/comment/' + eid + '?format=xml'
+          };
+          out.push(c);
+        }
+      }
+    } catch (_e) {
+    }
+    return out;
+  }
+
   /** 搜索候选：优先 /danmaku 短接口，兼容 dandanplay 两跳协议 */
   static async searchCandidates(api: string, name: string, episode: string): Promise<DanmakuCandidate[]> {
     const base: string = DanmakuService.normalizeApiUrl(api);
@@ -282,7 +334,16 @@ export class DanmakuService {
           out.push(c);
         }
       }
-      return out;
+      if (out.length > 0) return out;
+    } catch (_e) {
+      // 继续尝试 dandanplay 协议
+    }
+    try {
+      const ep: string = DanmakuService.normalizeEpisode(episode);
+      const url: string = base + '/api/v2/search/episodes?anime=' + encodeURIComponent(name) +
+        '&episode=' + encodeURIComponent(ep);
+      const body: string = await httpGet(url, undefined, DEFAULT_TIMEOUT_MS);
+      return DanmakuService.parseDandanplay(body, base);
     } catch (_e) {
       return [];
     }

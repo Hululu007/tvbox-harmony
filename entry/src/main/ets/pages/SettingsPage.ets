@@ -3059,7 +3059,7 @@ struct SettingsPage {
                 Text('弹幕接口地址')
                   .fontSize(12)
                   .fontColor(Palette.textSecondary(this.isDark))
-                TextInput({ placeholder: 'http://127.0.0.1:9321/xxxx，留空则不联网', text: this.danmakuApiUrl })
+                TextInput({ placeholder: 'https://dm.aobreeze.com/<TOKEN> 或自建 danmu_api 根地址，留空不联网', text: this.danmakuApiUrl })
                   .fontSize(12)
                   .width('100%')
                   .onChange((v: string): void => {
