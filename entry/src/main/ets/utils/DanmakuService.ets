@@ -28,7 +28,7 @@ export interface DanmakuCandidate {
 }
 
 const MAX_DANMAKU_BYTES: number = 10 * 1024 * 1024;
-const DEFAULT_TIMEOUT_MS: number = 25000;
+const DEFAULT_TIMEOUT_MS: number = 60000;
 
 function unescapeXml(raw: string): string {
   let s: string = raw;

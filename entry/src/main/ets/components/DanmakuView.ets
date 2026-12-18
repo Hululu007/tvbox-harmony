@@ -90,8 +90,17 @@ export struct DanmakuView {
     const topLaneCount: number = Math.max(1, Math.floor(laneCount / 3));
     const duration: number = DANMAKU_DURATION / Math.max(0.25, this.speed);
     const next: DanmakuActive[] = [];
-    for (let i: number = 0; i < this.items.length; i++) {
+    let lo: number = 0;
+    let hi: number = this.items.length;
+    const fromTime: number = this.currentMedia - duration;
+    while (lo < hi) {
+      const mid: number = (lo + hi) >> 1;
+      if (this.items[mid].time < fromTime) lo = mid + 1;
+      else hi = mid;
+    }
+    for (let i: number = lo; i < this.items.length; i++) {
       const item: DanmakuItem = this.items[i];
+      if (item.time > this.currentMedia) break;
       const elapsed: number = this.currentMedia - item.time;
       if (elapsed < 0 || elapsed > duration) continue;
       const size: number = Math.max(12, item.fontSize * this.fontScale);
