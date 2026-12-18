@@ -1300,22 +1300,26 @@ struct HomePage {
             Column().height(this.rowWindowStart * this.rowHeightVp()).width('100%')
           }
           ForEach(this.cachedRows.slice(this.rowWindowStart, this.rowWindowEnd), (rowData: RowData) => {
-            Row() {
+            GridRow({
+              columns: { xs: 2, sm: 3, md: 4, lg: 5, xl: 6 },
+              breakpoints: { value: ['320vp', '600vp', '840vp', '1440vp'], reference: BreakpointsReference.WindowSize },
+              gutter: { x: DS.gridGap(this.bp), y: DS.gridGap(this.bp) }
+            }) {
               ForEach(rowData.items, (item: VodItem) => {
-                Column() {
-                  VodCard({
-                    item: item,
-                    pic: item.pic, note: item.note, title: item.name,
-                    bp: this.bp,
-                    onItemClick: (vod: VodItem): void => { this.openItem(vod) }
-                  })
+                GridCol({ span: 1 }) {
+                  Column() {
+                    VodCard({
+                      item: item,
+                      pic: item.pic, note: item.note, title: item.name,
+                      bp: this.bp,
+                      onItemClick: (vod: VodItem): void => { this.openItem(vod) }
+                    })
+                  }
+                  .width('100%')
                 }
-                .layoutWeight(1)
-                .padding({ left: DS.gridGap(this.bp) / 2, right: DS.gridGap(this.bp) / 2 })
               }, (item: VodItem): string => item.id + '_' + item.sourceKey)
             }
             .width('100%')
-            .margin({ left: -(DS.gridGap(this.bp) / 2), right: -(DS.gridGap(this.bp) / 2) })
             .onAreaChange((_: Area, area: Area): void => {
               if (rowData.rowIndex === 0 && this.rowMeasuredHeight <= 0 && area.height > 0) {
                 this.rowMeasuredHeight = area.height as number;
