@@ -98,7 +98,7 @@ class FloatPlayerServiceImpl {
       }
       this.floatWindow = win;
       try { await win.setWindowLayoutFullScreen(false); } catch (_e) {}
-      await win.resize(this.width, this.height);
+      await win.resize(vp2px(this.width), vp2px(this.height));
       await win.moveWindowToAsync(this.x, this.y);
       await win.setUIContent(FLOAT_PAGE);
       await win.showWindow();

@@ -71,7 +71,7 @@ struct FloatPlayerPage {
         this.dragStartX = rect.left;
         this.dragStartY = rect.top;
         for (let i: number = 0; i < FLOAT_SIZE_PRESETS.length; i++) {
-          if (FLOAT_SIZE_PRESETS[i].width === rect.width) {
+          if (vp2px(FLOAT_SIZE_PRESETS[i].width) === rect.width) {
             this.sizeIndex = i;
             this.sizeLabel = FLOAT_SIZE_PRESETS[i].label;
             break;
@@ -252,7 +252,7 @@ struct FloatPlayerPage {
     hilog.info(0x0001, 'FloatPlayerPage', 'cycleSize -> %{public}s %{public}d x %{public}d before=%{public}s',
       preset.label, preset.width, preset.height, before);
     try {
-      await win.resize(preset.width, preset.height);
+      await win.resize(vp2px(preset.width), vp2px(preset.height));
       this.sizeIndex = next;
       this.sizeLabel = preset.label;
       let after: string = 'unknown';
