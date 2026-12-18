@@ -23,7 +23,7 @@ import { formatError } from '../utils/HttpUtil';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { common, Want } from '@kit.AbilityKit';
 import { window } from '@kit.ArkUI';
-import { getVerticalBreakpointByVp, VerticalBreakpoint, VB_LG, VB_MD, VB_SM, getBottomSafeAreaVp, getTopSafeAreaVp, getTopSafeAreaSync, getLeftSafeAreaVp, getRightSafeAreaVp, getBreakpoint, getBreakpointByWidth, Breakpoint, BP_SM, isWide } from '../utils/ScreenAdapter';
+import { getVerticalBreakpointByVp, VerticalBreakpoint, VB_LG, VB_MD, VB_SM, getBottomSafeAreaVp, getTopSafeAreaVp, getTopSafeAreaSync, getLeftSafeAreaVp, getRightSafeAreaVp, getBreakpoint, getBreakpointByWidth, Breakpoint, BP_SM, BP_XS, BP_MD, BP_LG, BP_XL, isWide } from '../utils/ScreenAdapter';
 import { DS, Motion } from '../utils/DesignSystem';
 import { Palette } from '../utils/ThemeManager';
 import { GlassScene, blurStyleFor, blurOptions, tintFor, materialFor } from '../utils/MaterialSpec';
@@ -562,8 +562,17 @@ struct HomePage {
     this.vodDataSource.updateItems(this.videoList);
   }
 
+  /** 显示列数：与恢复前的 GridRow 断点列数完全一致，保证样式不变 */
+  private gridDisplayCols(): number {
+    if (this.bp === BP_XS) { return 2; }
+    if (this.bp === BP_SM) { return 3; }
+    if (this.bp === BP_MD) { return this.vbp === VB_MD ? 3 : 4; }
+    if (this.bp === BP_LG) { return this.vbp === VB_SM ? 6 : 5; }
+    return 6;
+  }
+
   private gridColumnsTemplate(): string {
-    const cols: number = this.gridCols();
+    const cols: number = this.gridDisplayCols();
     let tpl: string = '';
     for (let i: number = 0; i < cols; i++) {
       if (i > 0) { tpl += ' '; }
@@ -1295,7 +1304,7 @@ struct HomePage {
           this.HomeBanner()
         }
         .columnStart(1)
-        .columnEnd(this.gridCols())
+        .columnEnd(this.gridDisplayCols())
       }
       if (this.isRecommendTab && this.doubanCategories.length > 0) {
         // 推荐页按豆瓣类别分组展示，每类 10 条；与用户选择的源无关
@@ -1308,7 +1317,7 @@ struct HomePage {
             .width('100%')
           }
           .columnStart(1)
-          .columnEnd(this.gridCols())
+          .columnEnd(this.gridDisplayCols())
         }, (cat: DoubanCategory): string => cat.name)
       } else {
         GridItem() {
@@ -1319,7 +1328,7 @@ struct HomePage {
           }
         }
         .columnStart(1)
-        .columnEnd(this.gridCols())
+        .columnEnd(this.gridDisplayCols())
 
         LazyForEach(this.vodDataSource, (item: VodItem) => {
           GridItem() {
