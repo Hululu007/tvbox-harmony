@@ -565,7 +565,7 @@ struct DetailPage {
 
       if (this.searchResults.length > 0) {
         GridRow({
-          columns: { xs: 2, sm: 3, md: 4, lg: 5, xl: 6 },
+          columns: { xs: 2, sm: 3, md: this.vbp === VB_MD ? 3 : 4, lg: this.vbp === VB_SM ? 6 : 5, xl: 6 },
           breakpoints: { value: ['320vp', '600vp', '840vp', '1440vp'], reference: BreakpointsReference.WindowSize },
           gutter: { x: DS.gridGap(this.breakpoint), y: 12 }
         }) {
@@ -943,7 +943,7 @@ struct DetailPage {
 
           // 剧集网格：5列
           GridRow({
-            columns: { xs: 2, sm: 3, md: 4, lg: 5, xl: 6 },
+            columns: { xs: 2, sm: 3, md: this.vbp === VB_MD ? 3 : 4, lg: this.vbp === VB_SM ? 6 : 5, xl: 6 },
             breakpoints: { value: ['320vp', '600vp', '840vp', '1440vp'], reference: BreakpointsReference.WindowSize },
             gutter: { x: 10, y: 10 }
           }) {

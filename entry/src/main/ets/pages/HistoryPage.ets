@@ -6,7 +6,7 @@ import { router, promptAction } from '@kit.ArkUI';
 import { HistoryRecord, HistoryRepository } from '../data/Database';
 import { CoverRepairService } from '../services/CoverRepairService';
 import { NetworkImage } from '../components/NetworkImage';
-import { getGridColumns, VerticalBreakpoint, getTopSafeAreaVp, getTopSafeAreaSync, getBottomSafeAreaVp, getLeftSafeAreaVp, getRightSafeAreaVp, getBreakpoint, Breakpoint, BP_SM, isWide } from '../utils/ScreenAdapter';
+import { VB_LG, VB_MD, VB_SM, getGridColumns, VerticalBreakpoint, getTopSafeAreaVp, getTopSafeAreaSync, getBottomSafeAreaVp, getLeftSafeAreaVp, getRightSafeAreaVp, getBreakpoint, Breakpoint, BP_SM, isWide } from '../utils/ScreenAdapter';
 import { ResponsiveWindowObserver } from '../utils/ResponsiveWindowObserver';
 import { DS } from '../utils/DesignSystem';
 import { Palette } from '../utils/ThemeManager';
@@ -36,8 +36,10 @@ struct HistoryPage {
   @State leftSafe: number = 0;
   @State rightSafe: number = 0;
   @State bp: Breakpoint = BP_SM;
-  private responsiveObserver = new ResponsiveWindowObserver((bp: Breakpoint, _isLand: boolean, _vbp: VerticalBreakpoint): void => {
+  @State vbp: VerticalBreakpoint = VB_LG;
+  private responsiveObserver = new ResponsiveWindowObserver((bp: Breakpoint, _isLand: boolean, vbp: VerticalBreakpoint): void => {
     this.bp = bp;
+    this.vbp = vbp;
 });
 
   @StorageProp('isDarkMode') isDark: boolean = true;
@@ -224,7 +226,7 @@ struct HistoryPage {
 
       if (this.records.length > 0) {
         GridRow({
-          columns: { xs: 2, sm: 3, md: 4, lg: 5, xl: 6 },
+          columns: { xs: 2, sm: 3, md: this.vbp === VB_MD ? 3 : 4, lg: this.vbp === VB_SM ? 6 : 5, xl: 6 },
           breakpoints: { value: ['320vp', '600vp', '840vp', '1440vp'], reference: BreakpointsReference.WindowSize },
           gutter: { x: 10, y: 12 }
         }) {

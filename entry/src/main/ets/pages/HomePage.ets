@@ -23,7 +23,7 @@ import { formatError } from '../utils/HttpUtil';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { common, Want } from '@kit.AbilityKit';
 import { window } from '@kit.ArkUI';
-import { getBottomSafeAreaVp, getTopSafeAreaVp, getTopSafeAreaSync, getLeftSafeAreaVp, getRightSafeAreaVp, getBreakpoint, getBreakpointByWidth, Breakpoint, BP_SM, isWide } from '../utils/ScreenAdapter';
+import { getVerticalBreakpointByVp, VerticalBreakpoint, VB_LG, VB_MD, VB_SM, getBottomSafeAreaVp, getTopSafeAreaVp, getTopSafeAreaSync, getLeftSafeAreaVp, getRightSafeAreaVp, getBreakpoint, getBreakpointByWidth, Breakpoint, BP_SM, isWide } from '../utils/ScreenAdapter';
 import { DS, Motion } from '../utils/DesignSystem';
 import { Palette } from '../utils/ThemeManager';
 import { GlassScene, blurStyleFor, blurOptions, tintFor, materialFor } from '../utils/MaterialSpec';
@@ -83,6 +83,7 @@ struct HomePage {
   private lastBackTime: number = 0;
   @State exitBackingUp: boolean = false;
   @State bp: Breakpoint = BP_SM;
+  @State vbp: VerticalBreakpoint = VB_LG;
   @State isLand: boolean = false;
   @State scrollContentHeight: number = 0;
   @State scrollViewportHeight: number = 0;
@@ -117,6 +118,7 @@ struct HomePage {
     this.winW = widthPx / den;
     this.winH = heightPx / den;
     const curBp: Breakpoint = getBreakpointByWidth(widthPx);
+    this.vbp = getVerticalBreakpointByVp(this.winW, this.winH);
     const newIsLand: boolean = isWide(curBp);
     const orientationChanged: boolean = newIsLand !== this.isLand;
     this.isLand = newIsLand;
@@ -1301,7 +1303,7 @@ struct HomePage {
           }
           ForEach(this.cachedRows.slice(this.rowWindowStart, this.rowWindowEnd), (rowData: RowData) => {
             GridRow({
-              columns: { xs: 2, sm: 3, md: 4, lg: 5, xl: 6 },
+              columns: { xs: 2, sm: 3, md: this.vbp === VB_MD ? 3 : 4, lg: this.vbp === VB_SM ? 6 : 5, xl: 6 },
               breakpoints: { value: ['320vp', '600vp', '840vp', '1440vp'], reference: BreakpointsReference.WindowSize },
               gutter: { x: DS.gridGap(this.bp), y: DS.gridGap(this.bp) }
             }) {

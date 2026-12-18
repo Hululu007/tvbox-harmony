@@ -11,7 +11,7 @@ import { pasteboard, BusinessError } from '@kit.BasicServicesKit';
 import { window } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
 import { OrientationManager } from '../utils/OrientationManager';
-import { VerticalBreakpoint, getTopSafeAreaVp, getTopSafeAreaSync, getBottomSafeAreaVp, getLeftSafeAreaVp, getRightSafeAreaVp, Breakpoint, BP_XS, BP_SM, BP_MD, BP_LG, BP_XL, getBreakpoint, isLandscape, isWide } from '../utils/ScreenAdapter';
+import { VB_LG, VB_MD, VB_SM, VerticalBreakpoint, getTopSafeAreaVp, getTopSafeAreaSync, getBottomSafeAreaVp, getLeftSafeAreaVp, getRightSafeAreaVp, Breakpoint, BP_XS, BP_SM, BP_MD, BP_LG, BP_XL, getBreakpoint, isLandscape, isWide } from '../utils/ScreenAdapter';
 import { ResponsiveWindowObserver } from '../utils/ResponsiveWindowObserver';
 import { DS, Motion } from '../utils/DesignSystem';
 import { display } from '@kit.ArkUI';
@@ -203,9 +203,11 @@ struct PlayerPage {
   @StorageProp('isDarkMode') isDark: boolean = true;
   @State castPickerOpen: boolean = false;
   @State bp: Breakpoint = BP_SM;
-  private responsiveObserver = new ResponsiveWindowObserver((bp: Breakpoint, isLand: boolean, _vbp: VerticalBreakpoint): void => {
+  @State vbp: VerticalBreakpoint = VB_LG;
+  private responsiveObserver = new ResponsiveWindowObserver((bp: Breakpoint, isLand: boolean, vbp: VerticalBreakpoint): void => {
     this.bp = bp;
     this.isLand = isLand;
+    this.vbp = vbp;
   });
 
   @State isLand: boolean = false;
@@ -3043,7 +3045,7 @@ struct PlayerPage {
             if (this.getCurrentSeries().length > 0) {
               Scroll() {
                 GridRow({
-                  columns: { xs: 2, sm: 3, md: 4, lg: 5, xl: 6 },
+                  columns: { xs: 2, sm: 3, md: this.vbp === VB_MD ? 3 : 4, lg: this.vbp === VB_SM ? 6 : 5, xl: 6 },
                   breakpoints: { value: ['320vp', '600vp', '840vp', '1440vp'], reference: BreakpointsReference.WindowSize },
                   gutter: { x: 6, y: 6 }
                 }) {
