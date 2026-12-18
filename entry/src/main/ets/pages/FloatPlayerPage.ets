@@ -4,7 +4,7 @@
  * 顶部条用 PanGesture 累计偏移 + 起始窗口位置绝对定位，跟手拖动。
  */
 import { media } from '@kit.MediaKit';
-import { window, display } from '@kit.ArkUI';
+import { window, display, PiPWindow } from '@kit.ArkUI';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import {
   FloatPlayerService,
@@ -45,9 +45,17 @@ struct FloatPlayerPage {
   private headers: Map<string, string> = new Map<string, string>();
   private sourceLoaded: boolean = false;
   private epIndex: number = 0;
+  private pipController: PiPWindow.PiPController | null = null;
+  private pipInited: boolean = false;
+  private pipWatchTimer: number = -1;
+  private pipLastActive: boolean = false;
+  private pipHidden: boolean = false;
+  private savedX: number = 40;
+  private savedY: number = 120;
 
   aboutToAppear(): void {
     this.resolveWindow();
+    this.startPipWatcher();
     const p: FloatPlayParams | undefined = AppStorage.get<FloatPlayParams>(FLOAT_PARAMS_STORAGE_KEY);
     if (p !== undefined && p !== null) {
       this.params = p;
@@ -228,6 +236,81 @@ struct FloatPlayerPage {
       }
     }
     this.loadSource();
+    this.ensurePiP();
+  }
+
+  private startPipWatcher(): void {
+    if (this.pipWatchTimer >= 0) { return; }
+    this.pipWatchTimer = setInterval((): void => {
+      const active: boolean = AppStorage.get<boolean>('floatPipActive') === true;
+      if (active !== this.pipLastActive) {
+        this.pipLastActive = active;
+        if (!active) { this.stopPiPAndRestore(); }
+      }
+    }, 500);
+  }
+
+  private async ensurePiP(): Promise<void> {
+    if (this.pipInited || !PiPWindow.isPiPEnabled()) return;
+    this.pipInited = true;
+    try {
+      const config: PiPWindow.PiPConfiguration = {
+        context: getContext(this),
+        componentController: this.xComponentController,
+        templateType: PiPWindow.PiPTemplateType.VIDEO_PLAY,
+        contentWidth: 1920,
+        contentHeight: 1080
+      };
+      const controller: PiPWindow.PiPController = await PiPWindow.create(config);
+      this.pipController = controller;
+      controller.setAutoStartEnabled(true);
+      controller.on('stateChange', (state: PiPWindow.PiPState, reason: string): void => {
+        hilog.info(0x0001, 'FloatPlayerPage', 'pip state=%{public}d reason=%{public}s', state, reason);
+        if (state === PiPWindow.PiPState.STARTED) {
+          this.hideWindowForPiP();
+        } else if (state === PiPWindow.PiPState.STOPPED || state === PiPWindow.PiPState.ABOUT_TO_RESTORE) {
+          this.restoreWindowAfterPiP();
+        }
+      });
+      hilog.info(0x0001, 'FloatPlayerPage', 'pip controller ready, autoStart=true');
+    } catch (e) {
+      hilog.error(0x0001, 'FloatPlayerPage', 'pip init failed: %{public}s', String(e));
+    }
+  }
+
+  private stopPiPAndRestore(): void {
+    const c: PiPWindow.PiPController | null = this.pipController;
+    if (c !== null) {
+      c.stopPiP().catch((_e: Object): void => {});
+    }
+    this.restoreWindowAfterPiP();
+  }
+
+  private hideWindowForPiP(): void {
+    if (this.pipHidden) return;
+    try {
+      const win: window.Window = window.findWindow(FLOAT_WINDOW_NAME);
+      const rect: window.Rect = win.getWindowProperties().windowRect;
+      this.savedX = rect.left;
+      this.savedY = rect.top;
+      win.moveWindowToAsync(-10000, -10000).catch((_e: Object): void => {});
+      this.pipHidden = true;
+      hilog.info(0x0001, 'FloatPlayerPage', 'pip started, sub-window moved offscreen');
+    } catch (e) {
+      hilog.error(0x0001, 'FloatPlayerPage', 'hide for pip failed: %{public}s', String(e));
+    }
+  }
+
+  private restoreWindowAfterPiP(): void {
+    if (!this.pipHidden) return;
+    try {
+      const win: window.Window = window.findWindow(FLOAT_WINDOW_NAME);
+      win.moveWindowToAsync(this.savedX, this.savedY).catch((_e: Object): void => {});
+      this.pipHidden = false;
+      hilog.info(0x0001, 'FloatPlayerPage', 'pip stopped, sub-window restored');
+    } catch (e) {
+      hilog.error(0x0001, 'FloatPlayerPage', 'restore after pip failed: %{public}s', String(e));
+    }
   }
 
   private togglePlay(): void {

@@ -145,6 +145,7 @@ export default class EntryAbility extends UIAbility {
     // MpvPlayerAbility 会覆盖注入 context，回到主 Ability 时纠正回来
     setPreferencesContext(this.context);
     BackupService.resetExitBackupHandled();
+    AppStorage.setOrCreate<boolean>('floatPipActive', false);
     PlaybackManager.resumeFromBackground();
     this.context.eventHub.emit('app-foreground');
     this.stopBackgroundRunning();
@@ -155,6 +156,7 @@ export default class EntryAbility extends UIAbility {
     hilog.info(DOMAIN, 'EntryAbility', 'onBackground');
     // 退出备份必须用主 Ability 的 context；mpv Ability 的 context 此时已失效
     setPreferencesContext(this.context);
+    AppStorage.setOrCreate<boolean>('floatPipActive', true);
     // 请求短时任务延迟挂起，确保 setVolume(0)/pause() 有时间生效
     try {
       const delayInfo: backgroundTaskManager.DelaySuspendInfo = backgroundTaskManager.requestSuspendDelay('PausePlayback', () => {
