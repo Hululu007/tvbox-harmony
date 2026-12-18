@@ -4,9 +4,10 @@
  */
 import { router, promptAction, PiPWindow, display, window } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
+import { media } from '@kit.MediaKit';
 import { Media, PlayerSurface } from '@mpv-ohos/mpv-arkts';
 import { MpvPlayer, MpvPlayerHolder } from '../utils/MpvPlayerHolder';
-import { MpvPipXComponentController } from '../utils/MpvPipXComponentController';
+import { AvPipXComponentController } from '../utils/MpvPipXComponentController';
 import { OrientationManager } from '../utils/OrientationManager';
 import { Palette } from '../utils/ThemeManager';
 import { PreferencesUtil } from '../utils/PreferencesUtil';
@@ -133,7 +134,9 @@ struct MpvPlayerPage {
   private paramsCb: (() => void) | null = null;
   /** 小窗进入只触发一次，避免 UI 返回键与硬件返回键重复调用 */
   private floatEnterTriggered: boolean = false;
-  private pipXcController: MpvPipXComponentController = new MpvPipXComponentController();
+  private pipXcController: AvPipXComponentController = new AvPipXComponentController();
+  private pipAvPlayer: media.AVPlayer | null = null;
+  private pipResumeSec: number = 0;
   private pipController: PiPWindow.PiPController | null = null;
   private pipInited: boolean = false;
   private pipActive: boolean = false;
@@ -155,7 +158,6 @@ struct MpvPlayerPage {
   private readonly scaleNames: string[] = ['默认', '拉伸', '平铺'];
 
   aboutToAppear(): void {
-    this.pipXcController.bindPlayer(this.player);
     this.forceBlackSystemBars().catch((): void => {});
     try { this.responsiveObserver.attach(this.getUIContext().getHostContext() as common.UIAbilityContext); } catch (_eResp) {}
     this.safeArea.init(this.getUIContext().getHostContext() as common.UIAbilityContext, {
@@ -541,13 +543,26 @@ struct MpvPlayerPage {
     const enabled: boolean = PreferencesUtil.getBoolSync('float_play_enabled', true);
     if (!enabled) return;
     this.pipInited = true;
+    this.pipResumeSec = this.currentPositionSec;
     try {
-      if (this.pipVideoWidth <= 0 || this.pipVideoHeight <= 0) {
-        try {
-          const dw: number = Math.round(this.player.native.getProperty('video-params/dw'));
-          const dh: number = Math.round(this.player.native.getProperty('video-params/dh'));
-          if (dw > 0 && dh > 0) { this.pipVideoWidth = dw; this.pipVideoHeight = dh; }
-        } catch (_e) {}
+      if (this.pipAvPlayer === null) {
+        const p: media.AVPlayer = await media.createAVPlayer();
+        this.pipAvPlayer = p;
+        p.url = this.url;
+        this.pipXcController.setReadyCallback((surfaceId: string): void => {
+          try {
+            p.surfaceId = surfaceId;
+            p.prepare().then((): void => {
+              try {
+                p.videoScaleType = media.VideoScaleType.VIDEO_SCALE_TYPE_FIT;
+                p.seek(Math.round(this.pipResumeSec * 1000));
+              } catch (_e) {}
+              try { p.play(); } catch (_e) {}
+            }).catch((_e: Error): void => {});
+          } catch (_e) {}
+        });
+      } else {
+        try { this.pipAvPlayer.url = this.url; } catch (_e) {}
       }
       hilog.info(0x0001, 'MpvPlayerPage', 'pip content size %{public}d x %{public}d',
         this.pipVideoWidth, this.pipVideoHeight);
@@ -563,27 +578,21 @@ struct MpvPlayerPage {
       c.setAutoStartEnabled(true);
       c.on('controlEvent', (event: PiPWindow.ControlEventParam): void => {
         if (event.controlType === PiPWindow.PiPControlType.VIDEO_PLAY_PAUSE) {
-          if (this.playing) { this.player.pause(); this.playing = false; }
-          else { this.player.play(); this.playing = true; }
+          const p: media.AVPlayer | null = this.pipAvPlayer;
+          if (p === null) { return; }
+          try {
+            if (this.playing) { p.pause(); this.playing = false; }
+            else { p.play(); this.playing = true; }
+          } catch (_e) {}
           this.setMpvPiPAutoStart(this.playing);
           this.syncMpvPiPStatus();
         }
       });
       c.on('stateChange', (state: PiPWindow.PiPState, reason: string): void => {
-        if (state === PiPWindow.PiPState.STOPPED) {
-          this.pipActive = false;
-          this.pipXcController.restoreMain();
-          const oldController: PiPWindow.PiPController | null = this.pipController;
-          this.pipController = null;
-          this.pipInited = false;
-          if (oldController !== null) {
-            try { oldController.off('stateChange'); oldController.off('controlEvent'); } catch (_e) {}
-          }
-          if (this.playing) {
-            setTimeout((): void => { this.ensureMpvPiP(); }, 300);
-          }
-        } else if (state === PiPWindow.PiPState.STARTED) {
+        if (state === PiPWindow.PiPState.STARTED) {
           this.pipActive = true;
+          this.pipResumeSec = this.currentPositionSec;
+          if (this.playing) { try { this.player.pause(); } catch (_e) {} this.playing = false; }
           AppStorage.setOrCreate<boolean>('pipActiveGlobal', true);
           AppStorage.setOrCreate<string>('pipRestorePage', 'pages/MpvPlayerPage');
           AppStorage.setOrCreate<string>('pipUrl', this.url);
@@ -593,12 +602,41 @@ struct MpvPlayerPage {
           AppStorage.setOrCreate<string>('pipFlag', this.flag);
           AppStorage.setOrCreate<string>('pipName', this.videoName.length > 0 ? this.videoName : this.title);
           AppStorage.setOrCreate<string>('pipPic', this.pic);
+        } else if (state === PiPWindow.PiPState.ABOUT_TO_RESTORE || state === PiPWindow.PiPState.STOPPED) {
+          this.pipActive = false;
+          this.restoreMpvAfterPip();
+          if (state === PiPWindow.PiPState.STOPPED) {
+            const oldController: PiPWindow.PiPController | null = this.pipController;
+            this.pipController = null;
+            this.pipInited = false;
+            this.pipXcController.setReadyCallback(null);
+            if (oldController !== null) {
+              try { oldController.off('stateChange'); oldController.off('controlEvent'); } catch (_e) {}
+            }
+            if (this.playing) {
+              setTimeout((): void => { this.ensureMpvPiP(); }, 300);
+            }
+          }
         }
       });
       this.syncMpvPiPStatus();
     } catch (e) {
       hilog.error(0x0001, 'MpvPlayerPage', 'pip init failed: %{public}s', String(e));
     }
+  }
+
+  private restoreMpvAfterPip(): void {
+    const p: media.AVPlayer | null = this.pipAvPlayer;
+    if (p !== null) {
+      try { p.stop(); } catch (_e) {}
+      try { p.release(); } catch (_e) {}
+      this.pipAvPlayer = null;
+    }
+    if (this.pipResumeSec > 0) {
+      try { this.player.seek(this.pipResumeSec); } catch (_e) {}
+    }
+    try { this.player.play(); } catch (_e) {}
+    this.playing = true;
   }
 
   private setMpvPiPAutoStart(enabled: boolean): void {
