@@ -187,6 +187,9 @@ struct PlayerPage {
   private skipOutroMs: number = 0;
   private skipIntroDone: boolean = false;
   private skipOutroDone: boolean = false;
+  private skipConfigSeq: number = 0;
+  private lastSkipSeekAt: number = 0;
+  private skipCheckTimerId: number = -1;
   private horizSeeking: boolean = false;
   private gestureStartSeekTime: number = 0;
   private gestureSeekTarget: number = 0;
@@ -274,6 +277,11 @@ struct PlayerPage {
     try { display.on('change', this.displayListener); display.on('foldStatusChange', this.foldListener); } catch (_e) {}
     this.initSystemVolume();
     this.initAVPlayer();
+    if (this.skipCheckTimerId === -1) {
+      this.skipCheckTimerId = setInterval((): void => {
+        if (this.isPlaying) { this.applySkipIntroOutro(this.currentTime); }
+      }, 500);
+    }
     PreferencesUtil.getBool('danmaku_enabled', false).then((v: boolean): void => { this.danmakuEnabled = v; }).catch((): void => {});
     PreferencesUtil.get('danmaku_opacity', '1').then((v: string): void => { this.danmakuOpacity = Number(v) || 1; }).catch((): void => {});
     PreferencesUtil.get('danmaku_font_size', '25').then((v: string): void => { const n: number = Number(v); this.danmakuFontSize = n >= 12 && n <= 72 ? n : 25; }).catch((): void => {});
@@ -535,6 +543,7 @@ struct PlayerPage {
     this.keepScreenOn(false);
     this.restoreSystemBars();
     if (this.surfaceTimerId !== -1) { clearInterval(this.surfaceTimerId); this.surfaceTimerId = -1; }
+    if (this.skipCheckTimerId !== -1) { clearInterval(this.skipCheckTimerId); this.skipCheckTimerId = -1; }
     if (this.gestureHudTimer !== -1) { clearTimeout(this.gestureHudTimer); this.gestureHudTimer = -1; }
     this.stopNetSpeedTimer();
     this.stopProgressSaveTimer();
@@ -843,6 +852,7 @@ struct PlayerPage {
 
     player.on('durationUpdate', (duration: number) => {
       this.duration = duration;
+      this.applySkipIntroOutro(this.currentTime);
     });
 
     player.on('videoSizeChange', (width: number, height: number) => {
@@ -867,7 +877,9 @@ struct PlayerPage {
   }
 
   private async loadVideoSkipConfig(): Promise<void> {
+    const seq: number = ++this.skipConfigSeq;
     const cfg: VideoSkipConfig = await loadSkipCfg(this.sourceKey, this.vodId, this.playUrl, this.name);
+    if (seq !== this.skipConfigSeq) return;
     this.applyVideoSkipConfig(cfg);
   }
 
@@ -899,21 +911,43 @@ struct PlayerPage {
   }
 
   private resetSkipFlags(): void {
+    this.skipConfigSeq++;
     this.skipIntroDone = false;
     this.skipOutroDone = false;
+    this.lastSkipSeekAt = 0;
+  }
+
+  private canSeekForSkip(): boolean {
+    if (!this.avPlayer || this.isSeeking) return false;
+    const st: string = this.avPlayer.state;
+    return st === 'prepared' || st === 'playing' || st === 'paused' || st === 'completed';
   }
 
   private applySkipIntroOutro(timeMs: number): void {
-    if (!this.skipIntroOutro || !this.avPlayer || this.isSeeking || this.duration <= 0) { return; }
-    if (!this.skipIntroDone && this.skipIntroMs > 0 && timeMs < this.skipIntroMs) {
+    if (!this.skipIntroOutro || this.duration <= 0) { return; }
+    if (Date.now() - this.lastSkipSeekAt < 800) return;
+    if (!this.canSeekForSkip()) return;
+    if (!this.skipIntroDone) {
+      if (this.skipIntroMs > 0 && this.skipIntroMs < this.duration - 1000 && timeMs < this.skipIntroMs) {
+        try {
+          this.avPlayer!.seek(this.skipIntroMs);
+          this.skipIntroDone = true;
+          this.lastSkipSeekAt = Date.now();
+        } catch (_e) {}
+        return;
+      }
       this.skipIntroDone = true;
-      try { this.avPlayer.seek(this.skipIntroMs); } catch (_e) {}
-      return;
     }
-    this.skipIntroDone = true;
-    if (!this.skipOutroDone && this.skipOutroMs > 0 && timeMs >= this.duration - this.skipOutroMs) {
-      this.skipOutroDone = true;
-      try { this.avPlayer.seek(Math.max(0, this.duration - 500)); } catch (_e) {}
+    if (!this.skipOutroDone && this.skipOutroMs > 0 && this.duration > this.skipOutroMs + 1000) {
+      const start: number = this.duration - this.skipOutroMs;
+      if (timeMs >= start) {
+        const target: number = Math.max(0, this.duration - 500);
+        try {
+          this.avPlayer!.seek(target);
+          this.skipOutroDone = true;
+          this.lastSkipSeekAt = Date.now();
+        } catch (_e) {}
+      }
     }
   }
 

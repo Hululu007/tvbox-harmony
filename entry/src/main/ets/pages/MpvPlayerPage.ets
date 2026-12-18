@@ -130,6 +130,8 @@ struct MpvPlayerPage {
   private skipOutroSec: number = 0;
   private skipIntroDone: boolean = false;
   private skipOutroDone: boolean = false;
+  private skipConfigSeq: number = 0;
+  private lastSkipSeekAt: number = 0;
   private readonly scaleNames: string[] = ['默认', '拉伸', '平铺'];
 
   aboutToAppear(): void {
@@ -183,6 +185,7 @@ struct MpvPlayerPage {
       this.player.stream.duration.listen((value: number): void => {
         this.duration = value;
         this.currentDurationSec = value;
+        this.applySkipIntroOutro(this.currentPositionSec);
       });
       this.player.stream.buffering.listen((value: boolean): void => { this.buffering = value; });
       this.player.stream.speed.listen((value: number): void => { this.speed = value; });
@@ -683,7 +686,9 @@ struct MpvPlayerPage {
   }
 
   private async loadVideoSkipConfig(): Promise<void> {
+    const seq: number = ++this.skipConfigSeq;
     const cfg: VideoSkipConfig = await loadSkipCfg(this.sourceKey, this.vodId, this.url, this.baseTitle);
+    if (seq !== this.skipConfigSeq) return;
     this.applyVideoSkipConfig(cfg);
   }
 
@@ -750,21 +755,36 @@ struct MpvPlayerPage {
   }
 
   private resetSkipFlags(): void {
+    this.skipConfigSeq++;
     this.skipIntroDone = false;
     this.skipOutroDone = false;
+    this.lastSkipSeekAt = 0;
   }
 
   private applySkipIntroOutro(seconds: number): void {
     if (!this.skipIntroOutro || this.currentDurationSec <= 0) { return; }
-    if (!this.skipIntroDone && this.skipIntroSec > 0 && seconds < this.skipIntroSec) {
+    if (Date.now() - this.lastSkipSeekAt < 800) return;
+    if (!this.skipIntroDone) {
+      if (this.skipIntroSec > 0 && this.skipIntroSec < this.currentDurationSec - 1 && seconds < this.skipIntroSec) {
+        try {
+          this.player.seek(this.skipIntroSec);
+          this.skipIntroDone = true;
+          this.lastSkipSeekAt = Date.now();
+        } catch (_e) {}
+        return;
+      }
       this.skipIntroDone = true;
-      try { this.player.seek(this.skipIntroSec); } catch (_e) {}
-      return;
     }
-    this.skipIntroDone = true;
-    if (!this.skipOutroDone && this.skipOutroSec > 0 && seconds >= this.currentDurationSec - this.skipOutroSec) {
-      this.skipOutroDone = true;
-      try { this.player.seek(Math.max(0, this.currentDurationSec - 0.5)); } catch (_e) {}
+    if (!this.skipOutroDone && this.skipOutroSec > 0 && this.currentDurationSec > this.skipOutroSec + 1) {
+      const start: number = this.currentDurationSec - this.skipOutroSec;
+      if (seconds >= start) {
+        const target: number = Math.max(0, this.currentDurationSec - 0.5);
+        try {
+          this.player.seek(target);
+          this.skipOutroDone = true;
+          this.lastSkipSeekAt = Date.now();
+        } catch (_e) {}
+      }
     }
   }
 
