@@ -2,7 +2,7 @@
  * 屏幕适配工具 - 断点(vp) + 底部安全区(小白条)高度
  * 参考 HarmonyOS 多设备/折叠屏适配：断点基于 vp 宽度而非物理像素。
  */
-import { display, window } from '@kit.ArkUI';
+import { display, window, UIContext } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
 
 export type Breakpoint = 'xs' | 'sm' | 'md' | 'lg' | 'xl';
@@ -25,6 +25,36 @@ export const BP_ASPECT: string = 'BP_ASPECT';
 export const VB_SM: VerticalBreakpoint = 'sm'; // 高宽比 <0.8，横向/超宽
 export const VB_MD: VerticalBreakpoint = 'md'; // 0.8~1.2，方屏
 export const VB_LG: VerticalBreakpoint = 'lg'; // >1.2，纵向
+
+/** 使用系统 UIContext 断点 API 获取横向断点（HarmonyOS 官方推荐） */
+export function getBreakpointByUIContext(uiContext: UIContext): Breakpoint {
+  try {
+    switch (uiContext.getWindowWidthBreakpoint()) {
+      case WidthBreakpoint.WIDTH_XS: return BP_XS;
+      case WidthBreakpoint.WIDTH_SM: return BP_SM;
+      case WidthBreakpoint.WIDTH_MD: return BP_MD;
+      case WidthBreakpoint.WIDTH_LG: return BP_LG;
+      case WidthBreakpoint.WIDTH_XL: return BP_XL;
+      default: return getBreakpoint();
+    }
+  } catch (_e) {
+    return getBreakpoint();
+  }
+}
+
+/** 使用系统 UIContext 断点 API 获取纵向断点（HarmonyOS 官方推荐） */
+export function getVerticalBreakpointByUIContext(uiContext: UIContext): VerticalBreakpoint {
+  try {
+    switch (uiContext.getWindowHeightBreakpoint()) {
+      case HeightBreakpoint.HEIGHT_SM: return VB_SM;
+      case HeightBreakpoint.HEIGHT_MD: return VB_MD;
+      case HeightBreakpoint.HEIGHT_LG: return VB_LG;
+      default: return VB_LG;
+    }
+  } catch (_e) {
+    return VB_LG;
+  }
+}
 
 /** 依据窗口高宽比返回纵向断点（高/宽） */
 export function getVerticalBreakpointByVp(widthVp: number, heightVp: number): VerticalBreakpoint {

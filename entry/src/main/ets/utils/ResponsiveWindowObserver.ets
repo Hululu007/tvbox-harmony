@@ -1,6 +1,6 @@
-import { window } from '@kit.ArkUI';
+import { window, UIContext } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
-import { Breakpoint, VerticalBreakpoint, VB_LG, getBreakpointByVp, getVerticalBreakpointByVp, getBreakpoint } from './ScreenAdapter';
+import { Breakpoint, VerticalBreakpoint, VB_LG, getBreakpointByUIContext, getVerticalBreakpointByUIContext, getBreakpointByVp, getVerticalBreakpointByVp, getBreakpoint } from './ScreenAdapter';
 
 /**
  * 页面级窗口尺寸监听。
@@ -9,6 +9,7 @@ import { Breakpoint, VerticalBreakpoint, VB_LG, getBreakpointByVp, getVerticalBr
  */
 export class ResponsiveWindowObserver {
   private win: window.Window | null = null;
+  private uiContext: UIContext | null = null;
   private readonly onChange: (bp: Breakpoint, isLand: boolean, vbp: VerticalBreakpoint) => void;
   private readonly cb: (size: window.Size) => void;
   private readonly densityCb: (density: number) => void;
@@ -19,7 +20,11 @@ export class ResponsiveWindowObserver {
       const wVp: number = px2vp(size.width);
       const hVp: number = px2vp(size.height);
       if (wVp <= 0 || hVp <= 0) return;
-      this.onChange(getBreakpointByVp(wVp), wVp > hVp, getVerticalBreakpointByVp(wVp, hVp));
+      if (this.uiContext) {
+        this.onChange(getBreakpointByUIContext(this.uiContext), wVp > hVp, getVerticalBreakpointByUIContext(this.uiContext));
+      } else {
+        this.onChange(getBreakpointByVp(wVp), wVp > hVp, getVerticalBreakpointByVp(wVp, hVp));
+      }
     };
     this.densityCb = (_density: number): void => {
       try {
@@ -35,6 +40,7 @@ export class ResponsiveWindowObserver {
     try {
       window.getLastWindow(ctx).then((win: window.Window): void => {
         this.win = win;
+        this.uiContext = win.getUIContext();
         const rect: window.Rect = win.getWindowProperties().windowRect;
         this.cb({ width: rect.width, height: rect.height });
         win.on('windowSizeChange', this.cb);
@@ -57,5 +63,6 @@ export class ResponsiveWindowObserver {
       }
     } catch (_e) {}
     this.win = null;
+    this.uiContext = null;
   }
 }
