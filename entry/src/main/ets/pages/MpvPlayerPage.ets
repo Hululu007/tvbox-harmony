@@ -999,16 +999,10 @@ struct MpvPlayerPage {
   build() {
     Stack({ alignContent: Alignment.Center }) {
       if (this.url.length > 0 && this.error.length === 0) {
-        XComponent({
-          id: 'mpv_pip_surface',
-          type: XComponentType.SURFACE,
-          controller: this.pipXcController
-        })
-          .onLoad((): void => {
-            try {
-              this.player.native.attachSurface(this.pipXcController.getXComponentSurfaceId());
-            } catch (_e) {}
-          })
+        // 用库自带的 PlayerSurface：它会把 Player 作为 XComponentController，
+        // 正确回调 onSurfaceChanged 给 mpv，画面才会随窗口全屏铺开。
+        // 之前直接 attachSurface 到独立 XComponent，mpv 拿不到尺寸变化，画面缩在左上角。
+        PlayerSurface({ player: this.player, ignoreSafeArea: true })
           .width('100%')
           .height('100%')
         if (this.danmakuEnabled && this.danmakuItems.length > 0) {

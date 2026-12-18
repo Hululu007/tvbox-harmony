@@ -1,6 +1,7 @@
 import { AbilityConstant, UIAbility, Want } from '@kit.AbilityKit';
 import { window, KeyboardAvoidMode } from '@kit.ArkUI';
 import { setPreferencesContext } from '../utils/PreferencesUtil';
+import { ColorHex } from '../utils/ColorHex';
 
 /**
  * mpv 独立进程 Ability：避免与 EntryAbility 中的 JVM/QuickJS native 库混用，
@@ -23,7 +24,18 @@ export default class MpvPlayerAbility extends UIAbility {
   onWindowStageCreate(windowStage: window.WindowStage): void {
     windowStage.loadContent('pages/MpvPlayerPage', (err: Error): void => {
       if (err) { return; }
-      try { windowStage.getMainWindowSync().getUIContext().setKeyboardAvoidMode(KeyboardAvoidMode.RESIZE); } catch (_e) {}
+      const win: window.Window = windowStage.getMainWindowSync();
+      try { win.getUIContext().setKeyboardAvoidMode(KeyboardAvoidMode.RESIZE); } catch (_e) {}
+      try {
+        win.setWindowLayoutFullScreen(true).catch((): void => {});
+        const barProps: window.SystemBarProperties = {
+          statusBarColor: ColorHex.transparent,
+          navigationBarColor: ColorHex.transparent,
+          statusBarContentColor: ColorHex.white,
+          navigationBarContentColor: ColorHex.white
+        };
+        win.setWindowSystemBarProperties(barProps).catch((): void => {});
+      } catch (_e) {}
     });
   }
 
