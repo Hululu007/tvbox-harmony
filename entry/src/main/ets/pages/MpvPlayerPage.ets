@@ -266,32 +266,11 @@ struct MpvPlayerPage {
 
   /** 返回/退出前的小窗接入：仅当开关打开且正在播放时进入应用内小窗 */
   private maybeEnterFloatPlay(): void {
-    if (this.floatEnterTriggered || this.url.length === 0 || this.error.length > 0) { return; }
-    const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
-    PreferencesUtil.getBool('float_play_enabled', false).then((enabled: boolean): void => {
-      if (!enabled) { return; }
-      this.floatEnterTriggered = true;
-      const rec: Record<string, string> = {};
-      this.headers.forEach((v: string, k: string): void => { rec[k] = v; });
-      const eps: FloatEpisode[] = this.episodes.map((e: MpvEpisode): FloatEpisode => ({ name: e.name, url: e.url }));
-      const params: FloatPlayParams = {
-        url: this.url,
-        title: this.title,
-        headers: rec,
-        playerEngine: 'mpv 内核',
-        sourceKey: this.sourceKey,
-        flag: this.flag,
-        vodId: this.vodId,
-        pic: this.pic,
-        episodes: eps,
-        epIndex: this.epIndex,
-        resumeMs: Math.round(this.currentPositionSec * 1000)
-      };
-      FloatPlayerService.enterFloatPlay(params, ctx).catch((): void => {});
-    }).catch((): void => {});
+    // 已统一改为系统画中画；mpv 自定义 surface 暂不支持 PiP，直接返回。
+    this.floatEnterTriggered = true;
   }
 
-  /** 退出播放页：先尝试进入小窗，再关闭本页 */
+  /** 退出播放页：PiP 由系统播放器负责，mpv 直接关闭 */
   private exitWithFloat(): void {
     this.maybeEnterFloatPlay();
     this.closePage();

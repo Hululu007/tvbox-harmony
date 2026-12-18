@@ -274,7 +274,7 @@ struct SettingsPage {
     PreferencesUtil.getBool('pan_local_proxy', false).then((v: boolean): void => { this.panLocalProxy = v; }).catch((): void => {});
     PreferencesUtil.get('player_engine', '系统内核').then((v: string): void => { this.playerEngine = v; }).catch((): void => {});
     PreferencesUtil.get('default_play_speed', '1').then((v: string): void => { this.defaultSpeed = Number(v) || 1; }).catch((): void => {});
-    PreferencesUtil.getBool('float_play_enabled', false).then((v: boolean): void => { this.floatPlayEnabled = v; }).catch((): void => {});
+    PreferencesUtil.getBool('float_play_enabled', true).then((v: boolean): void => { this.floatPlayEnabled = v; }).catch((): void => {});
     BackupService.getBackupStatus().then((s: BackupStatus): void => {
       this.backupScheduleEnabled = s.scheduleEnabled;
       this.backupIntervalHours = s.intervalHours;
@@ -3001,7 +3001,7 @@ struct SettingsPage {
               this.RowDivider()
               this.SettingSelectRow({ label: '默认播放速度', subtitle: '两个播放器打开视频时自动应用', value: 'x' + this.defaultSpeed.toFixed(1), options: ['x0.5', 'x0.75', 'x1.0', 'x1.25', 'x1.5', 'x2.0', 'x3.0'], onSelect: (index: number): void => { const speeds: number[] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0]; this.defaultSpeed = speeds[index]; PreferencesUtil.put('default_play_speed', this.defaultSpeed.toString()).catch((): void => {}); } })
               this.RowDivider()
-              this.SettingToggleRow({ label: '小窗播放', subtitle: '打开后退出播放页自动转为浮动小窗继续播放', isOn: this.floatPlayEnabled, onChange: (v: boolean): void => { this.floatPlayEnabled = v; PreferencesUtil.putBool('float_play_enabled', v).catch((): void => {}); } })
+              this.SettingToggleRow({ label: '画中画播放', subtitle: '系统播放器退出播放页或回桌面时自动转为 PiP 继续播放', isOn: this.floatPlayEnabled, onChange: (v: boolean): void => { this.floatPlayEnabled = v; PreferencesUtil.putBool('float_play_enabled', v).catch((): void => {}); } })
               this.RowDivider()
               this.SettingToggleRow({ label: 'mpv 兜底播放', subtitle: '系统内核播放失败时自动用 mpv 重试', isOn: this.mpvFallback, onChange: (v: boolean): void => { this.mpvFallback = v; PreferencesUtil.putBool('player_mpv_fallback', v).catch((): void => {}); } })
               this.RowDivider()
