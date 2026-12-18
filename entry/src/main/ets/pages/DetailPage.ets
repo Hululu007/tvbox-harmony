@@ -59,6 +59,12 @@ struct DetailPage {
   @State currentFlagIndex: number = 0;
   @State isCollected: boolean = false;
   @State downloading: boolean = false;
+  @State showDownloadChoice: boolean = false;
+  @State parsingDone: number = 0;
+  @State parsingTotal: number = 0;
+  private pendingDownloadFlag: VodSeriesFlag | null = null;
+  private pendingDownloadSeries: VodSeries[] = [];
+  private pendingDownloadTargetIndex: number = 0;
   @State watchedEps: Set<string> = new Set<string>();
   @State watchedCurrentEpIndex: number = -1;
   @State epProgress: Map<string, string> = new Map<string, string>();
@@ -455,15 +461,11 @@ struct DetailPage {
     targetIndex: number): Promise<void> {
     const info = this.vodInfo;
     if (!info) { return; }
-    if (all && series.length > 3) {
-      promptAction.showToast({ message: '正在解析 ' + String(series.length) + ' 集播放地址...' });
-    } else {
-      promptAction.showToast({ message: '准备下载，解析视频中' });
-    }
     const resolvedList: (ResolvedDownload | null)[] = [];
     for (let i: number = 0; i < series.length; i++) { resolvedList.push(null); }
     if (!all) {
       resolvedList[targetIndex] = await this.resolveDownloadEpisode(flag.name, series[targetIndex]);
+      this.parsingDone = 1;
     } else {
       const concurrency: number = 4;
       for (let start: number = 0; start < series.length; start += concurrency) {
@@ -476,6 +478,7 @@ struct DetailPage {
         for (let i: number = 0; i < results.length; i++) {
           resolvedList[start + i] = results[i];
         }
+        this.parsingDone = end;
       }
     }
     const items: DownloadItem[] = [];
@@ -497,7 +500,7 @@ struct DetailPage {
     const handledBy: string = await dispatchDownloads(ctx, items, headers);
     if (handledBy === 'OneDM') {
       if (items.length > 1) {
-        promptAction.showToast({ message: '已交给 OneDM 添加 ' + String(items.length) + ' 集下载' });
+        promptAction.showToast({ message: '已交给 OneDM：' + String(items.length) + ' 集' });
       } else {
         promptAction.showToast({ message: '已交给 OneDM 下载' });
       }
@@ -509,7 +512,51 @@ struct DetailPage {
     }
   }
 
-  /** 点击下载：多集时选择当前集 / 全部集数；OneDM 可用时批量入队 */
+  private async startDownloadChoice(flag: VodSeriesFlag, series: VodSeries[], all: boolean,
+    targetIndex: number): Promise<void> {
+    if (this.downloading) { return; }
+    this.showDownloadChoice = false;
+    this.downloading = true;
+    this.parsingDone = 0;
+    this.parsingTotal = all ? series.length : 1;
+    try {
+      await this.downloadEpisodes(flag, series, all, targetIndex);
+    } catch (e) {
+      promptAction.showToast({ message: '调用下载失败：' + formatError(e as Object) });
+    } finally {
+      this.downloading = false;
+      this.parsingDone = 0;
+      this.parsingTotal = 0;
+    }
+  }
+
+  private cancelDownloadChoice(): void {
+    this.showDownloadChoice = false;
+    this.pendingDownloadFlag = null;
+    this.pendingDownloadSeries = [];
+  }
+
+  private chooseCurrentEpisode(): void {
+    const flag = this.pendingDownloadFlag;
+    if (!flag || this.pendingDownloadSeries.length === 0) { return; }
+    const series = this.pendingDownloadSeries;
+    const idx = this.pendingDownloadTargetIndex;
+    this.pendingDownloadFlag = null;
+    this.pendingDownloadSeries = [];
+    this.startDownloadChoice(flag, series, false, idx);
+  }
+
+  private chooseAllEpisodes(): void {
+    const flag = this.pendingDownloadFlag;
+    if (!flag || this.pendingDownloadSeries.length === 0) { return; }
+    const series = this.pendingDownloadSeries;
+    const idx = this.pendingDownloadTargetIndex;
+    this.pendingDownloadFlag = null;
+    this.pendingDownloadSeries = [];
+    this.startDownloadChoice(flag, series, true, idx);
+  }
+
+  /** 点击下载：多集时显示主题化选择框；解析期间显示不可退出的进度遮罩 */
   async downloadCurrentVideo(): Promise<void> {
     if (this.downloading) { return; }
     const info = this.vodInfo;
@@ -528,32 +575,14 @@ struct DetailPage {
     if (this.watchedCurrentEpIndex >= 0 && this.watchedCurrentEpIndex < series.length) {
       targetIndex = this.watchedCurrentEpIndex;
     }
-    this.downloading = true;
-    try {
-      if (series.length > 1) {
-        const choice = await promptAction.showDialog({
-          title: '下载视频',
-          message: '当前线路共 ' + String(series.length) + ' 集，选择下载范围',
-          buttons: [
-            { text: '当前集', color: $r('app.color.font_on_brand') },
-            { text: '全部 ' + String(series.length) + ' 集', color: $r('app.color.font_on_brand') },
-            { text: '取消', color: $r('app.color.font_secondary') }
-          ]
-        });
-        if (choice.index < 0 || choice.index === 2) { return; }
-        if (choice.index === 1) {
-          await this.downloadEpisodes(flag, series, true, targetIndex);
-        } else {
-          await this.downloadEpisodes(flag, series, false, targetIndex);
-        }
-      } else {
-        await this.downloadEpisodes(flag, series, false, targetIndex);
-      }
-    } catch (e) {
-      promptAction.showToast({ message: '调用下载失败：' + formatError(e as Object) });
-    } finally {
-      this.downloading = false;
+    if (series.length > 1) {
+      this.pendingDownloadFlag = flag;
+      this.pendingDownloadSeries = series.slice();
+      this.pendingDownloadTargetIndex = targetIndex;
+      this.showDownloadChoice = true;
+      return;
     }
+    await this.startDownloadChoice(flag, series, false, targetIndex);
   }
 
   async goPlayer(epIndex: number) {
@@ -964,7 +993,113 @@ struct DetailPage {
     .margin({ top: this.breakpoint === BP_SM ? 14 : 10 })
   }
 
+  onBackPress(): boolean {
+    if (this.downloading) {
+      promptAction.showToast({ message: '正在解析播放地址，请稍候' });
+      return true;
+    }
+    if (this.showDownloadChoice) {
+      this.cancelDownloadChoice();
+      return true;
+    }
+    return false;
+  }
+
+  @Builder
+  private DownloadChoiceOverlay() {
+    Stack({ alignContent: Alignment.Center }) {
+      Column() {}
+        .width('100%')
+        .height('100%')
+        .backgroundColor('#80000000')
+        .onClick(() => {
+          if (!this.downloading) { this.cancelDownloadChoice(); }
+        })
+      Column({ space: 14 }) {
+        Text('下载视频')
+          .fontSize(20)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(Palette.textPrimary(this.isDark))
+        Text('当前线路共 ' + String(this.pendingDownloadSeries.length) + ' 集，选择下载范围')
+          .fontSize(14)
+          .fontColor(Palette.textSecondary(this.isDark))
+          .textAlign(TextAlign.Center)
+        Button('当前集')
+          .width('100%')
+          .height(44)
+          .fontSize(16)
+          .fontColor($r('app.color.font_on_brand'))
+          .backgroundColor(Palette.accent())
+          .borderRadius(10)
+          .onClick(() => { this.chooseCurrentEpisode(); })
+        Button('全部 ' + String(this.pendingDownloadSeries.length) + ' 集')
+          .width('100%')
+          .height(44)
+          .fontSize(16)
+          .fontColor(Palette.textPrimary(this.isDark))
+          .backgroundColor($r('app.color.comp_background_chip'))
+          .borderRadius(10)
+          .onClick(() => { this.chooseAllEpisodes(); })
+        Button('取消')
+          .width('100%')
+          .height(40)
+          .fontSize(15)
+          .fontColor(Palette.textSecondary(this.isDark))
+          .backgroundColor(Color.Transparent)
+          .borderRadius(10)
+          .onClick(() => { this.cancelDownloadChoice(); })
+      }
+      .width('82%')
+      .constraintSize({ maxWidth: 420 })
+      .padding(20)
+      .backgroundColor(Palette.surface(this.isDark))
+      .borderRadius(18)
+      .border({ width: 1, color: Palette.border(this.isDark) })
+      .shadow({ radius: 24, color: '#66000000', offsetX: 0, offsetY: 8 })
+    }
+    .width('100%')
+    .height('100%')
+    .zIndex(100)
+  }
+
+  @Builder
+  private DownloadParsingOverlay() {
+    Stack({ alignContent: Alignment.Center }) {
+      Column() {}
+        .width('100%')
+        .height('100%')
+        .backgroundColor('#80000000')
+      Column({ space: 14 }) {
+        LoadingProgress()
+          .width(42)
+          .height(42)
+          .color(Palette.accent())
+        Text('正在解析播放地址')
+          .fontSize(18)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(Palette.textPrimary(this.isDark))
+        Text(this.parsingTotal > 1
+          ? ('已解析 ' + String(this.parsingDone) + ' / ' + String(this.parsingTotal) + ' 集，请稍候…')
+          : '请稍候，正在获取真实下载地址…')
+          .fontSize(14)
+          .fontColor(Palette.textSecondary(this.isDark))
+          .textAlign(TextAlign.Center)
+      }
+      .width('78%')
+      .constraintSize({ maxWidth: 360 })
+      .padding({ left: 20, right: 20, top: 24, bottom: 24 })
+      .backgroundColor(Palette.surface(this.isDark))
+      .borderRadius(18)
+      .border({ width: 1, color: Palette.border(this.isDark) })
+      .shadow({ radius: 24, color: '#66000000', offsetX: 0, offsetY: 8 })
+    }
+    .width('100%')
+    .height('100%')
+    .zIndex(110)
+  }
+
   build() {
+    Stack() {
     Column() {
       // 顶部栏：返回箭头 + 标题，透明背景
       Row() {
@@ -1179,5 +1314,14 @@ struct DetailPage {
     .height('100%')
     .padding({ left: this.leftInset, right: this.rightInset })
     .backgroundColor(Palette.bg(this.isDark))
+    if (this.showDownloadChoice) {
+      this.DownloadChoiceOverlay()
+    }
+    if (this.downloading) {
+      this.DownloadParsingOverlay()
+    }
+    }
+    .width('100%')
+    .height('100%')
   }
 }
