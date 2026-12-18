@@ -119,6 +119,7 @@ struct MpvPlayerPage {
         if (vp.dw > 0 && vp.dh > 0) {
           this.pipVideoWidth = vp.dw;
           this.pipVideoHeight = vp.dh;
+          hilog.info(0x0001, 'MpvPlayerPage', 'videoParams dw=%{public}d dh=%{public}d', vp.dw, vp.dh);
           const c: PiPWindow.PiPController | null = this.pipController;
           if (c !== null) {
             try { c.updateContentSize(vp.dw, vp.dh); } catch (_e) {}
@@ -306,6 +307,15 @@ struct MpvPlayerPage {
     if (!enabled) return;
     this.pipInited = true;
     try {
+      if (this.pipVideoWidth <= 0 || this.pipVideoHeight <= 0) {
+        try {
+          const dw: number = Math.round(this.player.native.getProperty('video-params/dw'));
+          const dh: number = Math.round(this.player.native.getProperty('video-params/dh'));
+          if (dw > 0 && dh > 0) { this.pipVideoWidth = dw; this.pipVideoHeight = dh; }
+        } catch (_e) {}
+      }
+      hilog.info(0x0001, 'MpvPlayerPage', 'pip content size %{public}d x %{public}d',
+        this.pipVideoWidth, this.pipVideoHeight);
       const config: PiPWindow.PiPConfiguration = {
         context: this.getUIContext().getHostContext() as common.UIAbilityContext,
         componentController: this.player as XComponentController,
