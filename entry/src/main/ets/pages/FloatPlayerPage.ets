@@ -52,6 +52,7 @@ struct FloatPlayerPage {
   private pipHidden: boolean = false;
   private savedX: number = 40;
   private savedY: number = 120;
+  private foregroundStoppingPiP: boolean = false;
 
   aboutToAppear(): void {
     this.resolveWindow();
@@ -269,7 +270,13 @@ struct FloatPlayerPage {
         if (state === PiPWindow.PiPState.STARTED) {
           this.hideWindowForPiP();
         } else if (state === PiPWindow.PiPState.STOPPED || state === PiPWindow.PiPState.ABOUT_TO_RESTORE) {
-          this.restoreWindowAfterPiP();
+          const restore: boolean = reason === 'panelActionRestore' || this.foregroundStoppingPiP;
+          this.foregroundStoppingPiP = false;
+          if (restore) {
+            this.restoreWindowAfterPiP();
+          } else {
+            this.closeWindowForPiP();
+          }
         }
       });
       hilog.info(0x0001, 'FloatPlayerPage', 'pip controller ready, autoStart=true');
@@ -281,9 +288,22 @@ struct FloatPlayerPage {
   private stopPiPAndRestore(): void {
     const c: PiPWindow.PiPController | null = this.pipController;
     if (c !== null) {
-      c.stopPiP().catch((_e: Object): void => {});
+      this.foregroundStoppingPiP = true;
+      c.stopPiP().catch((_e: Object): void => {
+        this.foregroundStoppingPiP = false;
+        this.restoreWindowAfterPiP();
+      });
     }
     this.restoreWindowAfterPiP();
+  }
+
+  private closeWindowForPiP(): void {
+    try {
+      const win: window.Window = window.findWindow(FLOAT_WINDOW_NAME);
+      win.destroyWindow().catch((_e: Object): void => {});
+    } catch (_e) {}
+    this.pipHidden = false;
+    hilog.info(0x0001, 'FloatPlayerPage', 'pip closed, sub-window closed too');
   }
 
   private hideWindowForPiP(): void {
