@@ -14,6 +14,17 @@ export interface FloatEpisode {
   url: string;
 }
 
+export interface FloatWindowPosition {
+  x: number;
+  y: number;
+}
+
+interface FloatSizePreset {
+  label: string;
+  width: number;
+  height: number;
+}
+
 /** 小窗播放参数（播放器页面退出时传入） */
 export interface FloatPlayParams {
   url: string;
@@ -37,6 +48,12 @@ const FLOAT_WINDOW_NAME: string = 'tvboxFloatPlayer';
 const FLOAT_PAGE: string = 'pages/FloatPlayerPage';
 const DOMAIN: number = 0x0001;
 const TAG: string = 'FloatPlayerService';
+const FLOAT_SIZE_PRESETS: FloatSizePreset[] = [
+  { label: '1x', width: 280, height: 170 },
+  { label: '2x', width: 360, height: 220 },
+  { label: '3x', width: 480, height: 300 },
+  { label: '4x', width: 640, height: 400 }
+];
 
 class FloatPlayerServiceImpl {
   private floatWindow: window.Window | null = null;
@@ -45,6 +62,7 @@ class FloatPlayerServiceImpl {
   private y: number = 120;
   private width: number = 360;
   private height: number = 220;
+  private sizePresetIndex: number = 1;
 
   isFloatPlaying(): boolean {
     return this.floatWindow !== null;
@@ -110,6 +128,36 @@ class FloatPlayerServiceImpl {
     if (win === null) { return; }
     this.width = Math.max(240, Math.min(1200, this.width + Math.round(dw)));
     this.height = Math.max(150, Math.min(800, this.height + Math.round(dh)));
+    try { await win.resize(this.width, this.height); } catch (_e) {}
+  }
+
+  /** 当前窗口位置：拖动用“起始位置 + PanGesture 累计偏移”，避免增量坐标漂移 */
+  getPosition(): FloatWindowPosition {
+    return { x: this.x, y: this.y };
+  }
+
+  /** 绝对移动窗口 */
+  async moveTo(x: number, y: number): Promise<void> {
+    const win: window.Window | null = this.floatWindow;
+    if (win === null) { return; }
+    this.x = Math.max(0, Math.round(x));
+    this.y = Math.max(0, Math.round(y));
+    try { await win.moveWindowToAsync(this.x, this.y); } catch (_e) {}
+  }
+
+  /** 尺寸档位文案，如 1x / 2x */
+  getSizeLabel(): string {
+    return FLOAT_SIZE_PRESETS[this.sizePresetIndex].label;
+  }
+
+  /** 循环切换 4 档尺寸 */
+  async cycleSizePreset(): Promise<void> {
+    const win: window.Window | null = this.floatWindow;
+    if (win === null) { return; }
+    this.sizePresetIndex = (this.sizePresetIndex + 1) % FLOAT_SIZE_PRESETS.length;
+    const preset: FloatSizePreset = FLOAT_SIZE_PRESETS[this.sizePresetIndex];
+    this.width = preset.width;
+    this.height = preset.height;
     try { await win.resize(this.width, this.height); } catch (_e) {}
   }
 

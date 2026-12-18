@@ -3,7 +3,7 @@
  * 点击画面弹出播放/暂停与上下集；顶部条拖动，右下角缩放。
  */
 import { media } from '@kit.MediaKit';
-import { FloatPlayerService, FloatPlayParams, FloatEpisode, FLOAT_PARAMS_STORAGE_KEY } from '../utils/FloatPlayerService';
+import { FloatPlayerService, FloatPlayParams, FloatEpisode, FloatWindowPosition, FLOAT_PARAMS_STORAGE_KEY } from '../utils/FloatPlayerService';
 
 @Entry
 @Component
@@ -12,7 +12,10 @@ struct FloatPlayerPage {
   @State isPlaying: boolean = false;
   @State hasError: boolean = false;
   @State showControls: boolean = false;
+  @State sizeLabel: string = '2x';
   private params: FloatPlayParams | null = null;
+  private dragStartX: number = 0;
+  private dragStartY: number = 0;
   private avPlayer: media.AVPlayer | null = null;
   private xComponentController: XComponentController = new XComponentController();
   private surfaceId: string = '';
@@ -135,30 +138,21 @@ struct FloatPlayerPage {
     this.showControls = !this.showControls;
   }
 
-  private onDragTouch(event: TouchEvent): void {
-    if (event.touches.length === 0) { return; }
-    const t = event.touches[0];
-    if (event.type === TouchType.Down) {
-      this.lastX = t.x;
-      this.lastY = t.y;
-    } else if (event.type === TouchType.Move) {
-      FloatPlayerService.moveBy(t.x - this.lastX, t.y - this.lastY).catch((): void => {});
-      this.lastX = t.x;
-      this.lastY = t.y;
-    }
+  private beginWindowDrag(): void {
+    const pos: FloatWindowPosition = FloatPlayerService.getPosition();
+    this.dragStartX = pos.x;
+    this.dragStartY = pos.y;
   }
 
-  private onResizeTouch(event: TouchEvent): void {
-    if (event.touches.length === 0) { return; }
-    const t = event.touches[0];
-    if (event.type === TouchType.Down) {
-      this.lastX = t.x;
-      this.lastY = t.y;
-    } else if (event.type === TouchType.Move) {
-      FloatPlayerService.resizeBy(t.x - this.lastX, t.y - this.lastY).catch((): void => {});
-      this.lastX = t.x;
-      this.lastY = t.y;
-    }
+  private updateWindowDrag(event: GestureEvent): void {
+    FloatPlayerService.moveTo(this.dragStartX + event.offsetX, this.dragStartY + event.offsetY)
+      .catch((): void => {});
+  }
+
+  /** 切换小窗尺寸档位 */
+  private async cycleSize(): Promise<void> {
+    await FloatPlayerService.cycleSizePreset();
+    this.sizeLabel = FloatPlayerService.getSizeLabel();
   }
 
   private closeFloat(): void {
@@ -207,7 +201,11 @@ struct FloatPlayerPage {
           .width('100%')
           .padding({ left: 8, right: 8, top: 6, bottom: 6 })
           .backgroundColor('#99000000')
-          .onTouch((event: TouchEvent): void => { this.onDragTouch(event); })
+          .gesture(
+            PanGesture({ fingers: 1 })
+              .onActionStart((): void => { this.beginWindowDrag(); })
+              .onActionUpdate((event: GestureEvent): void => { this.updateWindowDrag(event); })
+          )
 
           Row() {
             Button('上一集').fontSize(11).height(26).padding({ left: 8, right: 8 })
@@ -216,6 +214,9 @@ struct FloatPlayerPage {
               .backgroundColor('#44FFFFFF').margin({ left: 6 }).onClick((): void => { this.togglePlay(); })
             Button('下一集').fontSize(11).height(26).padding({ left: 8, right: 8 })
               .backgroundColor('#44FFFFFF').margin({ left: 6 }).onClick((): void => { this.switchEpisode(1); })
+            Button(this.sizeLabel).fontSize(11).height(26).padding({ left: 8, right: 8 })
+              .backgroundColor('#44FFFFFF').margin({ left: 6 })
+              .onClick((): void => { this.cycleSize().catch((): void => {}); })
             Button('×').fontSize(16).width(26).height(26).padding(0)
               .backgroundColor('#44FF5252').margin({ left: 6 }).onClick((): void => { this.closeFloat(); })
           }
@@ -227,22 +228,10 @@ struct FloatPlayerPage {
         .width('100%')
       }
 
-      Row() {
-        Blank().layoutWeight(1)
-        Column()
-          .width(22)
-          .height(22)
-          .backgroundColor('#66FFFFFF')
-          .onClick((): void => {})
-          .onTouch((event: TouchEvent): void => { this.onResizeTouch(event); })
-      }
-      .width('100%')
-      .height('100%')
-      .alignItems(VerticalAlign.Bottom)
-      .hitTestBehavior(HitTestMode.Transparent)
     }
     .width('100%')
     .height('100%')
     .backgroundColor('#FF000000')
+    .onAppear((): void => { this.sizeLabel = FloatPlayerService.getSizeLabel(); })
   }
 }
