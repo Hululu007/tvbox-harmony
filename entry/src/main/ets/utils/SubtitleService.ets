@@ -247,6 +247,7 @@ export class SubtitleService {
     const dir: string = filesDir + '/subtitles';
     if (!fs.accessSync(dir)) fs.mkdirSync(dir, true);
     const dest: string = dir + '/' + (candidate.source === 'os' ? 'os_' : 'sdb_') + candidate.id + '.' + candidate.format;
+    hilog.info(0x0001, 'SubtitleService', 'download source=%{public}s url=%{public}s', candidate.source, candidate.downloadUrl);
     if (candidate.source === 'os') {
       await this.downloadOpenSubtitle(candidate.downloadUrl, dest, dir);
       return dest;
@@ -261,6 +262,7 @@ export class SubtitleService {
         usingCache: false,
         header: { 'User-Agent': UA }
       });
+      hilog.info(0x0001, 'SubtitleService', 'sdb download http=%{public}d', response.responseCode);
       if (response.responseCode !== 200) throw new Error('字幕下载失败：HTTP ' + response.responseCode);
       const text: string = new util.TextDecoder('utf-8').decodeToString(new Uint8Array(response.result as ArrayBuffer));
       if (text.length === 0) throw new Error('字幕内容为空');
@@ -283,6 +285,7 @@ export class SubtitleService {
         usingCache: false,
         header: { 'User-Agent': UA }
       });
+      hilog.info(0x0001, 'SubtitleService', 'os download http=%{public}d', response.responseCode);
       if (response.responseCode !== 200) throw new Error('字幕下载失败：HTTP ' + response.responseCode);
       const gzFile = fs.openSync(gzPath, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC);
       try {
@@ -312,6 +315,7 @@ export class SubtitleService {
         all.set(part, off);
         off += part.length;
       }
+      hilog.info(0x0001, 'SubtitleService', 'os decompressed bytes=%{public}d', total);
       const text: string = new util.TextDecoder('utf-8').decodeToString(all);
       if (text.length === 0) throw new Error('字幕内容为空');
       writeTextFile(dest, text);

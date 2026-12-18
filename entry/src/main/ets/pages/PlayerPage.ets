@@ -1485,7 +1485,7 @@ struct PlayerPage {
       this.showSubtitleMenu = false;
       promptAction.showToast({ message: '字幕已加载：' + item.language });
     } catch (e) {
-      promptAction.showToast({ message: '字幕下载失败' });
+      promptAction.showToast({ message: '字幕下载失败：' + String((e as Error).message || e) });
     } finally {
       this.subtitleBusy = false;
     }
