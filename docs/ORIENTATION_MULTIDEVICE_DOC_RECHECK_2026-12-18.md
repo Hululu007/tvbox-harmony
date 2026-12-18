@@ -57,6 +57,17 @@
 - 现状：搜索/收藏/历史/详情等用 `Grid.columnsTemplate(DS.gridTemplate(bp))`，已经按五档断点动态列数，但属于手工响应式。
 - 建议：不阻塞当前功能；后续若做 2in1/自由窗口深度适配，可把主内容网格迁到 `GridRow/GridCol` + `BreakpointsReference.WindowSize`。
 
+## 实施记录（2026-12-18）
+
+| 缺口 | 提交 | 修法 |
+| --- | --- | --- |
+| P1-2 首帧断点初始化晚于 loadContent | `8497d7e` | `enableImmersive()` 前移到 `loadContent()` 之前，窗口尺寸/断点先写入 AppStorage |
+| P0-1 非首页页面不随窗口尺寸刷新 | `8af8e26` | 新增 `ResponsiveWindowObserver`，所有页面 `aboutToAppear` 注册 `windowSizeChange`、`aboutToDisappear` 注销；断点/横竖屏实时更新 |
+| P1-1 缺少纵向断点 | `d892cc3` | 新增 `VerticalBreakpoint` + `getVerticalBreakpointByVp()`，`BP_ASPECT` 写入 AppStorage；详情页剧集网格按方屏/横屏差异化列数 |
+| P2-1 未使用 GridRow/GridCol | `890ef30` | 搜索/收藏/历史/详情搜索/详情剧集/播放器选集网格改为官方 `GridRow/GridCol`，列数由断点驱动 |
+
+编译验证：每次提交前均执行 `hvigorw assembleHap --no-daemon`，均 `BUILD SUCCESSFUL`。
+
 ## 结论
 
-当前实现已经覆盖了官方要求的核心机制：**窗口宽度断点、五档阈值、windowSizeChange、页面级方向进入/退出策略、module.json5 初始方向**。剩余工作中，P0-1 是真实功能缺口，会直接影响分屏/自由窗口；P1-1/P1-2 是完整度与首帧稳定性问题；P2-1 是官方推荐组件层面的差距。
+四项缺口已全部关闭。当前实现符合官方要求：**窗口宽度断点、五档阈值、纵向断点、page-level `windowSizeChange`、GridRow/GridCol、页面级方向进入/退出策略、module.json5 初始方向、首帧前初始化**。
