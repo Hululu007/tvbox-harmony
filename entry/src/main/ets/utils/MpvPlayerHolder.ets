@@ -15,6 +15,10 @@ export class MpvPlayerHolder {
         osd: false,
         logLevel: MpvLogLevel.Warn
       }));
+      // 鸿蒙端没有 youtube-dl/yt-dlp：不禁用会让无扩展名的直链（如 /capp1）被 ytdl_hook 当成网页源解析失败
+      try {
+        MpvPlayerHolder.instance.native.setProperty('options/ytdl', 'no');
+      } catch (_e) {}
     }
     return MpvPlayerHolder.instance;
   }
