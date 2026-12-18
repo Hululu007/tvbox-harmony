@@ -31,6 +31,10 @@ struct FloatPlayerPage {
   private dragStartY: number = 0;
   private grabOffsetX: number = 0;
   private grabOffsetY: number = 0;
+  private rootDragArmed: boolean = false;
+  private rootDragTimer: number = 0;
+  private rootDownX: number = 0;
+  private rootDownY: number = 0;
   private avPlayer: media.AVPlayer | null = null;
   private xComponentController: XComponentController = new XComponentController();
   private surfaceId: string = '';
@@ -53,6 +57,10 @@ struct FloatPlayerPage {
   }
 
   aboutToDisappear(): void {
+    if (this.rootDragTimer !== 0) {
+      clearTimeout(this.rootDragTimer);
+      this.rootDragTimer = 0;
+    }
     this.releasePlayer();
   }
 
@@ -210,6 +218,61 @@ struct FloatPlayerPage {
     this.showControls = !this.showControls;
   }
 
+  /** 长按小窗任意地方拖动：按下 350ms 后进入拖动；移动超过阈值则取消长按 */
+  private onRootTouch(event: TouchEvent): void {
+    if (event.touches.length === 0) { return; }
+    const t = event.touches[0];
+    const fingerX: number = Math.round(vp2px(t.displayX));
+    const fingerY: number = Math.round(vp2px(t.displayY));
+    if (event.type === TouchType.Down) {
+      if (this.rootDragTimer !== 0) {
+        clearTimeout(this.rootDragTimer);
+        this.rootDragTimer = 0;
+      }
+      this.rootDragArmed = false;
+      this.rootDownX = fingerX;
+      this.rootDownY = fingerY;
+      const win: window.Window | null = this.resolveWindow();
+      if (win === null) { return; }
+      try {
+        const rect = win.getWindowProperties().windowRect;
+        this.grabOffsetX = fingerX - rect.left;
+        this.grabOffsetY = fingerY - rect.top;
+      } catch (e) {
+        this.reportError('rootDragDown', e as Object);
+        return;
+      }
+      this.rootDragTimer = setTimeout((): void => {
+        this.rootDragTimer = 0;
+        this.rootDragArmed = true;
+        hilog.info(0x0001, 'FloatPlayerPage', 'root drag armed');
+      }, 350);
+    } else if (event.type === TouchType.Move) {
+      if (!this.rootDragArmed) {
+        const dx: number = fingerX - this.rootDownX;
+        const dy: number = fingerY - this.rootDownY;
+        if (dx * dx + dy * dy > 100) {
+          if (this.rootDragTimer !== 0) {
+            clearTimeout(this.rootDragTimer);
+            this.rootDragTimer = 0;
+          }
+        }
+        return;
+      }
+      const win: window.Window | null = this.resolveWindow();
+      if (win === null) { return; }
+      const x: number = Math.max(0, fingerX - this.grabOffsetX);
+      const y: number = Math.max(0, fingerY - this.grabOffsetY);
+      win.moveWindowToAsync(x, y).catch((e: Object): void => { this.reportError('rootMoveWindow', e); });
+    } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+      if (this.rootDragTimer !== 0) {
+        clearTimeout(this.rootDragTimer);
+        this.rootDragTimer = 0;
+      }
+      this.rootDragArmed = false;
+    }
+  }
+
   /** 拖动：用 displayX/displayY 屏幕坐标 + 按下时抓取偏移绝对定位，避免子窗口内相对坐标错乱 */
   private onDragTouch(event: TouchEvent): void {
     if (event.touches.length === 0) { return; }
@@ -337,5 +400,6 @@ struct FloatPlayerPage {
     .width('100%')
     .height('100%')
     .backgroundColor('#FF000000')
+    .onTouch((event: TouchEvent): void => { this.onRootTouch(event); })
   }
 }
