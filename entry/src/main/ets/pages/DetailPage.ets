@@ -8,7 +8,9 @@ import { VodItemDataSource } from '../components/ListDataSource';
 import { promptAction } from '@kit.ArkUI';
 import { display } from '@kit.ArkUI';
 import { window } from '@kit.ArkUI';
-import { common, Want } from '@kit.AbilityKit';
+import { common } from '@kit.AbilityKit';
+import { request } from '@kit.BasicServicesKit';
+import fs from '@ohos.file.fs';
 import { SourceViewModel } from '../viewmodel/SourceViewModel';
 import { VodInfo, VodSeries, VodSeriesFlag, VodItem, AbsXml } from '../model/Movie';
 import { getApiConfig } from '../api/ApiConfig';
@@ -429,7 +431,31 @@ struct DetailPage {
     this.seriesDS.setData(this.getCurrentSeries());
   }
 
-  /** 调用系统浏览器/下载器下载当前视频 */
+  private sanitizeDownloadName(name: string): string {
+    let out: string = '';
+    for (let i: number = 0; i < name.length; i++) {
+      const ch: string = name.charAt(i);
+      if ('\\/:*?"<>|'.indexOf(ch) >= 0 || ch === '\n' || ch === '\r' || ch === '\t') {
+        out += '_';
+      } else {
+        out += ch;
+      }
+    }
+    out = out.trim();
+    if (out.length === 0) { out = 'video'; }
+    return out.length > 80 ? out.substring(0, 80) : out;
+  }
+
+  private downloadExtension(url: string): string {
+    const lower: string = url.split('?')[0].split('#')[0].toLowerCase();
+    const exts: string[] = ['.mp4', '.mkv', '.avi', '.mov', '.flv', '.webm', '.ts', '.m3u8'];
+    for (let i: number = 0; i < exts.length; i++) {
+      if (lower.endsWith(exts[i])) { return exts[i]; }
+    }
+    return lower.includes('.m3u8') ? '.m3u8' : '.mp4';
+  }
+
+  /** 提交到系统下载服务（通知栏显示下载进度） */
   async downloadCurrentVideo(): Promise<void> {
     if (this.downloading) { return; }
     const info = this.vodInfo;
@@ -453,21 +479,51 @@ struct DetailPage {
     try {
       const playInfo = await SourceViewModel.getPlayContentWithPrefetch(this.sourceKey, flag.name, target.url);
       let targetUrl: string = target.url;
-      if (playInfo !== null && playInfo.url.length > 0) { targetUrl = playInfo.url; }
+      const headers: Record<string, string> = {};
+      if (playInfo !== null && playInfo.url.length > 0) {
+        targetUrl = playInfo.url;
+        playInfo.header.forEach((v: string, k: string): void => { headers[k] = v; });
+      }
       if (!targetUrl.startsWith('http://') && !targetUrl.startsWith('https://')) {
         promptAction.showToast({ message: '该视频地址暂不支持下载' });
         return;
       }
-      const want: Want = {
-        action: 'ohos.want.action.viewData',
-        entities: ['entity.system.browsable'],
-        uri: targetUrl
-      };
       const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
-      await ctx.startAbility(want);
-      promptAction.showToast({ message: '已调用系统下载：' + (target.name.length > 0 ? target.name : info.name) });
+      const dir: string = ctx.filesDir + '/downloads';
+      try {
+        if (!fs.accessSync(dir)) { fs.mkdirSync(dir, true); }
+      } catch (_eDir) {
+        try { fs.mkdirSync(dir, true); } catch (_eMk) {}
+      }
+      const epLabel: string = target.name.length > 0 ? target.name : ('第' + (targetIndex + 1) + '集');
+      const baseName: string = this.sanitizeDownloadName(info.name + '_' + epLabel);
+      const ext: string = this.downloadExtension(targetUrl);
+      let destPath: string = dir + '/' + baseName + ext;
+      try {
+        if (fs.accessSync(destPath)) {
+          destPath = dir + '/' + baseName + '_' + Date.now() + ext;
+        }
+      } catch (_eExist) {}
+      const config: request.DownloadConfig = {
+        url: targetUrl,
+        header: headers,
+        filePath: destPath,
+        title: info.name + (target.name.length > 0 ? ' - ' + target.name : ''),
+        description: '视频下载',
+        enableMetered: true,
+        enableRoaming: true,
+        background: true
+      };
+      const task: request.DownloadTask = await request.downloadFile(ctx, config);
+      task.on('complete', (): void => {
+        promptAction.showToast({ message: '下载完成：' + baseName + ext });
+      });
+      task.on('fail', (err: number): void => {
+        promptAction.showToast({ message: '下载失败（错误码 ' + String(err) + '）' });
+      });
+      promptAction.showToast({ message: '已开始下载：' + baseName + ext });
     } catch (e) {
-      promptAction.showToast({ message: '调用系统下载失败：' + formatError(e as Object) });
+      promptAction.showToast({ message: '下载失败：' + formatError(e as Object) });
     } finally {
       this.downloading = false;
     }
