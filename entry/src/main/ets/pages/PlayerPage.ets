@@ -7,7 +7,7 @@ import { Palette } from '../utils/ThemeManager';
 import { GlassScene, blurStyleFor, blurOptions, tintFor, materialFor } from '../utils/MaterialSpec';
 import { router } from '@kit.ArkUI';
 import { promptAction } from '@kit.ArkUI';
-import { pasteboard } from '@kit.BasicServicesKit';
+import { pasteboard, BusinessError } from '@kit.BasicServicesKit';
 import { window } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
 import { OrientationManager } from '../utils/OrientationManager';
@@ -1428,6 +1428,34 @@ struct PlayerPage {
     return this.name;
   }
 
+  private selectSubtitleTrack(): void {
+    const player = this.avPlayer;
+    if (!player) return;
+    setTimeout((): void => {
+      try {
+        player.getTrackDescription((err: BusinessError, tracks: media.MediaDescription[]): void => {
+          if (err) {
+            hilog.error(0x0001, 'PlayerPage', 'getTrackDescription failed %{public}s', err.message);
+            return;
+          }
+          for (const track of tracks) {
+            const type: number = Number(track[media.MediaDescriptionKey.MD_KEY_TRACK_TYPE]);
+            if (type !== media.MediaType.MEDIA_TYPE_SUBTITLE) continue;
+            const index: number = Number(track[media.MediaDescriptionKey.MD_KEY_TRACK_INDEX]);
+            try {
+              player.selectTrack(index);
+              hilog.info(0x0001, 'PlayerPage', 'subtitle track selected index=%{public}d', index);
+            } catch (e) {
+              hilog.error(0x0001, 'PlayerPage', 'selectTrack failed %{public}s', String(e));
+            }
+          }
+        });
+      } catch (e) {
+        hilog.error(0x0001, 'PlayerPage', 'selectSubtitleTrack failed %{public}s', String(e));
+      }
+    }, 300);
+  }
+
   private attachSubtitleByFd(): void {
     if (this.subtitlePath.length === 0 || !this.avPlayer) return;
     try {
@@ -1437,6 +1465,7 @@ struct PlayerPage {
       hilog.info(0x0001, 'PlayerPage', 'subtitle fd opened=%{public}d', this.subtitleFd);
       this.avPlayer.addSubtitleFromFd(this.subtitleFd);
       hilog.info(0x0001, 'PlayerPage', 'subtitle attached by fd');
+      this.selectSubtitleTrack();
     } catch (e) {
       hilog.error(0x0001, 'PlayerPage', 'open subtitle fd failed: %{public}s', String(e));
     }
@@ -1465,6 +1494,7 @@ struct PlayerPage {
     try {
       this.avPlayer.addSubtitleFromUrl('file://' + this.subtitlePath);
       hilog.info(0x0001, 'PlayerPage', 'subtitle attached by url');
+      this.selectSubtitleTrack();
     } catch (e) {
       hilog.error(0x0001, 'PlayerPage', 'addSubtitleByUrl throw: %{public}s; try fd', String(e));
       this.attachSubtitleByFd();

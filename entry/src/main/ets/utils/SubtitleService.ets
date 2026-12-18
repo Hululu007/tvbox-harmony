@@ -48,10 +48,16 @@ interface SubtitleApiError {
   message: string;
 }
 
+interface SubtitleMatch {
+  name?: string;
+  score?: number;
+}
+
 interface SubtitleApiResponse {
   ok?: boolean;
   data?: SubtitleApiData;
   error?: SubtitleApiError;
+  match?: SubtitleMatch;
 }
 
 interface SubtitleIndexEntry {
@@ -145,7 +151,7 @@ export class SubtitleService {
     } catch (e) {
       hilog.error(0x0001, 'SubtitleService', 'primary failed %{public}s', String((e as Error).message || e));
     }
-    if (out.length === 0) {
+    if (out.length === 0 && !/[\u4e00-\u9fa5]/.test(cleanTitle)) {
       hilog.info(0x0001, 'SubtitleService', 'fallback OpenSubtitles');
       try {
         out = await this.searchOpenSubtitles(cleanTitle, pos);
@@ -157,7 +163,28 @@ export class SubtitleService {
     return out;
   }
 
+  private searchVariants(title: string): string[] {
+    const out: string[] = [title];
+    const part: string = title.split(/[·:：\-—|]/)[0].trim();
+    if (part.length > 0 && out.indexOf(part) < 0) out.push(part);
+    const de: string = title.split('的')[0].trim();
+    if (de.length >= 3 && out.indexOf(de) < 0) out.push(de);
+    if (title.length > 6) {
+      const head: string = title.slice(0, 6);
+      if (out.indexOf(head) < 0) out.push(head);
+    }
+    return out.slice(0, 4);
+  }
+
   private async searchTheSubtitleDb(title: string, pos: SeasonEpisodePos, epName: string): Promise<SubtitleCandidate[]> {
+    for (const q of this.searchVariants(title)) {
+      const out: SubtitleCandidate[] = await this.queryTheSubtitleDb(q, pos, epName);
+      if (out.length > 0) return out;
+    }
+    return [];
+  }
+
+  private async queryTheSubtitleDb(title: string, pos: SeasonEpisodePos, epName: string): Promise<SubtitleCandidate[]> {
     let path: string = '/v1/by-title';
     if (pos.season > 0) {
       path += '/season/' + pos.season;
@@ -171,7 +198,7 @@ export class SubtitleService {
         method: http.RequestMethod.GET,
         expectDataType: http.HttpDataType.STRING,
         connectTimeout: 8000,
-        readTimeout: 25000,
+        readTimeout: 18000,
         usingCache: false,
         header: { 'User-Agent': UA }
       });
@@ -179,7 +206,8 @@ export class SubtitleService {
         throw new Error('TheSubtitleDB HTTP ' + response.responseCode);
       }
       const body = JSON.parse(response.result as string) as SubtitleApiResponse;
-      if (body.ok === false || !body.data) throw new Error('TheSubtitleDB 无数据');
+      if (!body.data) throw new Error('TheSubtitleDB 无数据');
+      const matched: string = body.match?.name || body.data.subtitles?.items?.[0]?.release_name || title;
       const out: SubtitleCandidate[] = [];
       const pushItems = (items: SubtitleApiItem[] | undefined, label: string): void => {
         if (!items) return;
@@ -189,8 +217,8 @@ export class SubtitleService {
             id: item.id,
             language: item.language,
             format: item.format,
-            label: (label.length > 0 ? label + ' · ' : '') +
-              (item.release_name || ('#' + item.id)) + ' [' + item.language + '/' + item.format + ']',
+            label: matched + (label.length > 0 ? ' · ' + label : '') +
+              ' · ' + (item.release_name || ('#' + item.id)) + ' [' + item.language + '/' + item.format + ']',
             downloadUrl: item.download_url,
             source: 'sdb'
           });
@@ -239,6 +267,9 @@ export class SubtitleService {
         const items: OpenSubtitleItem[] = JSON.parse(response.result as string) as OpenSubtitleItem[];
         for (const item of items) {
           if (!item.SubDownloadLink || item.IDSubtitleFile.length === 0) continue;
+          const movie: string = normalizeKey(item.MovieName || item.SubFileName);
+          const wanted: string = normalizeKey(title);
+          if (movie.length > 0 && wanted.length > 0 && movie.indexOf(wanted) < 0) continue;
           out.push({
             id: Number(item.IDSubtitleFile),
             language: lang === 'chi' ? 'zh' : 'en',
