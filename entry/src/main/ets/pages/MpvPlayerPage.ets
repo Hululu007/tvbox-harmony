@@ -613,7 +613,8 @@ struct MpvPlayerPage {
       const sid: string = this.pipXcController.getXComponentSurfaceId();
       if (sid.length === 0) return;
       this.pipSurfaceId = sid;
-      this.player.onSurfaceCreated(sid);
+      hilog.info(0x0001, 'MpvPlayerPage', 'attach mpv surface id=%{public}s', sid);
+      this.player.native.attachSurface(sid);
       this.pushMpvSurfaceSize();
     } catch (e) {
       hilog.error(0x0001, 'MpvPlayerPage', 'attach mpv surface failed: %{public}s', String(e));
@@ -624,6 +625,7 @@ struct MpvPlayerPage {
     if (widthVp <= 0 || heightVp <= 0) return;
     this.surfaceWidthVp = widthVp;
     this.surfaceHeightVp = heightVp;
+    hilog.info(0x0001, 'MpvPlayerPage', 'surface area %{public}d x %{public}d vp', widthVp, heightVp);
     this.pushMpvSurfaceSize();
   }
 
