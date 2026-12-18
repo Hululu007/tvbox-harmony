@@ -49,6 +49,14 @@ export class MpvPlayerHolder {
     return MpvPlayerHolder.instance;
   }
 
+  /** 主 surface attach 完成即视为可打开：XComponent 用普通 controller 时库的 onReady 不会回调 */
+  static markReady(): void {
+    MpvPlayerHolder.ready = true;
+    const resolve: (() => void) | null = MpvPlayerHolder.readyResolve;
+    MpvPlayerHolder.readyResolve = null;
+    if (resolve !== null) { resolve(); }
+  }
+
   /** VablePlayer 做法：surface 未 ready 前不要 open，否则尺寸/黑屏不可控 */
   static waitReady(): Promise<void> {
     if (MpvPlayerHolder.ready) { return Promise.resolve(); }

@@ -383,7 +383,12 @@ struct MpvPlayerPage {
   }
 
   private async openMedia(url: string, headers: Map<string, string>): Promise<void> {
-    // 0.5.0 原逻辑：XComponent 自建路径不走 onReady 门控，直接 open；attachSurface 后再补尺寸
+    try {
+      await MpvPlayerHolder.waitReady();
+    } catch (_e) {
+      this.error = 'mpv 画面初始化超时';
+      return;
+    }
     try { this.player.stop(); } catch (_e) {}
     this.error = '';
     this.playbackPosition = 0;
@@ -654,6 +659,7 @@ struct MpvPlayerPage {
       this.pipSurfaceId = sid;
       hilog.info(0x0001, 'MpvPlayerPage', 'attach mpv surface id=%{public}s', sid);
       this.player.native.attachSurface(sid);
+      MpvPlayerHolder.markReady();
       this.pushMpvSurfaceSize();
     } catch (e) {
       hilog.error(0x0001, 'MpvPlayerPage', 'attach mpv surface failed: %{public}s', String(e));
