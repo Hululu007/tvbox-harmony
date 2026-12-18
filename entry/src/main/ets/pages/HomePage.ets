@@ -35,6 +35,42 @@ interface RowData {
   items: VodItem[];
 }
 
+/** 官方 LazyForEach 数据源：Grid 内按需创建卡片，避免一次性生成全部 VodCard */
+class VodDataSource implements IDataSource {
+  private items: VodItem[] = [];
+  private listeners: DataChangeListener[] = [];
+
+  constructor(items: VodItem[]) {
+    this.items = items;
+  }
+
+  totalCount(): number {
+    return this.items.length;
+  }
+
+  getData(index: number): VodItem {
+    return this.items[index];
+  }
+
+  registerDataChangeListener(listener: DataChangeListener): void {
+    if (this.listeners.indexOf(listener) < 0) {
+      this.listeners.push(listener);
+    }
+  }
+
+  unregisterDataChangeListener(listener: DataChangeListener): void {
+    const idx: number = this.listeners.indexOf(listener);
+    if (idx >= 0) {
+      this.listeners.splice(idx, 1);
+    }
+  }
+
+  updateItems(items: VodItem[]): void {
+    this.items = items;
+    this.listeners.forEach((listener: DataChangeListener): void => { listener.onDataChange(0); });
+  }
+}
+
 @Entry
 @Component
 struct HomePage {
@@ -241,7 +277,6 @@ struct HomePage {
 
   // 滚动方向控制底部 Tab 栏显隐：向下滚动累计超阈值隐藏，向上则显示
   private onContentScroll(dy: number): void {
-    this.updateRowWindow(dy);
     // 接近顶部时始终显示 Tab 栏，避免隐藏后找不回来
     // dy 就是 onDidScroll 给的 yOffset，不用再同步查一次 scroller（那是同步查询，每帧两次很浪费）
     const curY: number = this.scroller.currentOffset().yOffset;
@@ -519,46 +554,22 @@ struct HomePage {
     return '全部';
   }
 
-  /** 行数据缓存：原来 build 每次 state 变化都调 getRows() 重新 slice 全部数组，
-   *  几百条时每次都重建整棵卡片树。现在只在 videoList 真正变化时才重算。 */
-  private cachedRows: RowData[] = [];
-  // 可视窗口：Scroll 容器只渲染窗口内行，前后用等高占位保持滚动高度
-  @State private rowWindowStart: number = 0;
-  @State private rowWindowEnd: number = 40;
-  @State private rowMeasuredHeight: number = 0;
+  /** 官方 LazyForEach 数据源：videoList 变化后通过 DataChangeListener 通知 Grid 增量刷新 */
+  private vodDataSource: VodDataSource = new VodDataSource([]);
 
-  /** videoList 变化后必须调这个刷新行缓存 */
+  /** videoList 变化后必须调这个刷新数据源 */
   private refreshRows(): void {
-    this.cachedRows = this.getRows();
-    this.rowWindowStart = 0;
-    this.rowWindowEnd = Math.min(40, this.cachedRows.length);
+    this.vodDataSource.updateItems(this.videoList);
   }
 
-  private rowHeightVp(): number {
-    return this.rowMeasuredHeight > 0 ? this.rowMeasuredHeight + DS.gridGap(this.bp) : 220;
-  }
-
-  /** 滚动时只更新窗口区间，避免长列表每帧重建全部卡片 */
-  private updateRowWindow(yOffset: number): void {
-    const total: number = this.cachedRows.length;
-    if (total === 0) return;
-    const h: number = this.rowHeightVp();
-    const start: number = Math.max(0, Math.floor(Math.max(0, yOffset) / h) - 6);
-    const end: number = Math.min(total, start + 24);
-    if (start !== this.rowWindowStart || end !== this.rowWindowEnd) {
-      this.rowWindowStart = start;
-      this.rowWindowEnd = end;
-    }
-  }
-
-  private getRows(): RowData[] {
+  private gridColumnsTemplate(): string {
     const cols: number = this.gridCols();
-    const rows: RowData[] = [];
-    const list: VodItem[] = this.videoList;
-    for (let i = 0; i < list.length; i += cols) {
-      rows.push({ rowIndex: i / cols, items: list.slice(i, i + cols) });
+    let tpl: string = '';
+    for (let i: number = 0; i < cols; i++) {
+      if (i > 0) { tpl += ' '; }
+      tpl += '1fr';
     }
-    return rows;
+    return tpl;
   }
 
   private checkReachEnd(yOffset?: number): void {
@@ -1278,73 +1289,60 @@ struct HomePage {
 
   @Builder
   GridContent() {
-    Scroll(this.scroller) {
-      Column({ space: DS.gridGap(this.bp) }) {
-        if (this.isRecommendTab) {
+    Grid(this.scroller) {
+      if (this.isRecommendTab) {
+        GridItem() {
           this.HomeBanner()
         }
-        if (this.isRecommendTab && this.doubanCategories.length > 0) {
-          // 推荐页按豆瓣类别分组展示，每类 10 条；与用户选择的源无关
-          ForEach(this.doubanCategories, (cat: DoubanCategory) => {
+        .columnStart(1)
+        .columnEnd(this.gridCols())
+      }
+      if (this.isRecommendTab && this.doubanCategories.length > 0) {
+        // 推荐页按豆瓣类别分组展示，每类 10 条；与用户选择的源无关
+        ForEach(this.doubanCategories, (cat: DoubanCategory) => {
+          GridItem() {
             Column({ space: DS.gridGap(this.bp) }) {
               this.SectionTitle(cat.name, cat.items.length + ' 部')
               this.ItemRows(cat.items)
             }
             .width('100%')
-          }, (cat: DoubanCategory): string => cat.name)
-        } else {
+          }
+          .columnStart(1)
+          .columnEnd(this.gridCols())
+        }, (cat: DoubanCategory): string => cat.name)
+      } else {
+        GridItem() {
           if (this.isRecommendTab) {
             this.SectionTitle('为你推荐', this.videoList.length + ' 部')
           } else {
             this.SectionTitle(this.currentTidName(), this.videoList.length + ' 部')
           }
-          if (this.rowWindowStart > 0) {
-            Column().height(this.rowWindowStart * this.rowHeightVp()).width('100%')
-          }
-          ForEach(this.cachedRows.slice(this.rowWindowStart, this.rowWindowEnd), (rowData: RowData) => {
-            GridRow({
-              columns: { xs: 2, sm: 3, md: this.vbp === VB_MD ? 3 : 4, lg: this.vbp === VB_SM ? 6 : 5, xl: 6 },
-              breakpoints: { value: ['320vp', '600vp', '840vp', '1440vp'], reference: BreakpointsReference.WindowSize },
-              gutter: { x: DS.gridGap(this.bp), y: DS.gridGap(this.bp) }
-            }) {
-              ForEach(rowData.items, (item: VodItem) => {
-                GridCol({ span: 1 }) {
-                  Column() {
-                    VodCard({
-                      item: item,
-                      pic: item.pic, note: item.note, title: item.name,
-                      bp: this.bp,
-                      onItemClick: (vod: VodItem): void => { this.openItem(vod) }
-                    })
-                  }
-                  .width('100%')
-                }
-              }, (item: VodItem): string => item.id + '_' + item.sourceKey)
-            }
-            .width('100%')
-            .onAreaChange((_: Area, area: Area): void => {
-              if (rowData.rowIndex === 0 && this.rowMeasuredHeight <= 0 && area.height > 0) {
-                this.rowMeasuredHeight = area.height as number;
-              }
-            })
-          }, (rowData: RowData): string => 'row_' + rowData.rowIndex + '_c' + rowData.items.length)
-          if (this.rowWindowEnd < this.cachedRows.length) {
-            Column().height((this.cachedRows.length - this.rowWindowEnd) * this.rowHeightVp()).width('100%')
-          }
         }
+        .columnStart(1)
+        .columnEnd(this.gridCols())
+
+        LazyForEach(this.vodDataSource, (item: VodItem) => {
+          GridItem() {
+            VodCard({
+              item: item,
+              pic: item.pic, note: item.note, title: item.name,
+              bp: this.bp,
+              onItemClick: (vod: VodItem): void => { this.openItem(vod) }
+            })
+          }
+        }, (item: VodItem): string => item.id + '_' + item.sourceKey)
       }
-      .width('100%')
-      .padding({ left: DS.hPadding(this.bp) + this.leftInset, right: (this.isLand ? 88 : DS.hPadding(this.bp)) + this.rightInset, top: 12 + this.headerHeight(), bottom: 80 + this.bottomInset })
-      .onAreaChange((_: Area, newArea: Area): void => {
-        this.scrollContentHeight = newArea.height as number;
-        this.checkReachEnd();
-      })
     }
+    .columnsTemplate(this.gridColumnsTemplate())
+    .columnsGap(DS.gridGap(this.bp))
+    .rowsGap(DS.gridGap(this.bp))
+    .cachedCount(2)
     .width('100%')
     .layoutWeight(1)
+    .padding({ left: DS.hPadding(this.bp) + this.leftInset, right: (this.isLand ? 88 : DS.hPadding(this.bp)) + this.rightInset, top: 12 + this.headerHeight(), bottom: 80 + this.bottomInset })
     .scrollBar(BarState.Off)
     .edgeEffect(EdgeEffect.Spring)
-    .key('homeScroll_' + this.isLand + '_' + this.bp)
+    .key('homeGrid_' + this.isLand + '_' + this.bp)
     .onAreaChange((_: Area, newArea: Area): void => {
       this.scrollViewportHeight = newArea.height as number;
       this.checkReachEnd();
@@ -1354,6 +1352,7 @@ struct HomePage {
       this.onHeaderScroll(yOffset);
       this.checkReachEnd(yOffset);
     })
+    .onReachEnd((): void => { this.loadMore(); })
   }
 
   @Builder
