@@ -101,11 +101,16 @@ export class HistoryRepository {
   static async save(record: HistoryRecord): Promise<void> {
     const store = await getStore();
     const now = Date.now();
+    let pic: string = record.pic;
+    if (pic.length === 0) {
+      const existing: HistoryRecord | null = await HistoryRepository.get(record.vodId, record.sourceKey);
+      pic = existing !== null ? existing.pic : '';
+    }
     const values: relationalStore.ValuesBucket = {
       vodId: record.vodId,
       sourceKey: record.sourceKey,
       name: record.name,
-      pic: record.pic,
+      pic: pic,
       epName: record.epName,
       epIndex: record.epIndex,
       flag: record.flag,
@@ -215,6 +220,16 @@ export class HistoryRepository {
     return record;
   }
 
+  static async updatePic(vodId: string, sourceKey: string, pic: string): Promise<void> {
+    if (pic.length === 0) return;
+    const store = await getStore();
+    const values: relationalStore.ValuesBucket = { pic: pic };
+    const predicates = new relationalStore.RdbPredicates('history');
+    predicates.equalTo('vodId', vodId);
+    predicates.equalTo('sourceKey', sourceKey);
+    await store.update(values, predicates);
+  }
+
   static async delete(vodId: string, sourceKey: string): Promise<void> {
     const store = await getStore();
     const predicates = new relationalStore.RdbPredicates('history');
@@ -245,11 +260,16 @@ export class HistoryRepository {
 export class CollectRepository {
   static async add(record: CollectRecord): Promise<void> {
     const store = await getStore();
+    let pic: string = record.pic;
+    if (pic.length === 0) {
+      const existing: CollectRecord | null = await CollectRepository.get(record.vodId, record.sourceKey);
+      pic = existing !== null ? existing.pic : '';
+    }
     const values: relationalStore.ValuesBucket = {
       vodId: record.vodId,
       sourceKey: record.sourceKey,
       name: record.name,
-      pic: record.pic,
+      pic: pic,
       updateTime: record.updateTime || Date.now()
     };
     const predicates = new relationalStore.RdbPredicates('collect');
@@ -300,6 +320,37 @@ export class CollectRepository {
     for (const record of records) {
       await CollectRepository.add(record);
     }
+  }
+
+  static async get(vodId: string, sourceKey: string): Promise<CollectRecord | null> {
+    const store = await getStore();
+    const predicates = new relationalStore.RdbPredicates('collect');
+    predicates.equalTo('vodId', vodId);
+    predicates.equalTo('sourceKey', sourceKey);
+    const resultSet = await store.query(predicates, ['id', 'vodId', 'sourceKey', 'name', 'pic', 'updateTime']);
+    let record: CollectRecord | null = null;
+    if (resultSet.goToNextRow()) {
+      record = {
+        id: resultSet.getLong(resultSet.getColumnIndex('id')),
+        vodId: resultSet.getString(resultSet.getColumnIndex('vodId')),
+        sourceKey: resultSet.getString(resultSet.getColumnIndex('sourceKey')),
+        name: resultSet.getString(resultSet.getColumnIndex('name')),
+        pic: resultSet.getString(resultSet.getColumnIndex('pic')),
+        updateTime: resultSet.getLong(resultSet.getColumnIndex('updateTime'))
+      };
+    }
+    resultSet.close();
+    return record;
+  }
+
+  static async updatePic(vodId: string, sourceKey: string, pic: string): Promise<void> {
+    if (pic.length === 0) return;
+    const store = await getStore();
+    const values: relationalStore.ValuesBucket = { pic: pic };
+    const predicates = new relationalStore.RdbPredicates('collect');
+    predicates.equalTo('vodId', vodId);
+    predicates.equalTo('sourceKey', sourceKey);
+    await store.update(values, predicates);
   }
 
   static async has(vodId: string, sourceKey: string): Promise<boolean> {

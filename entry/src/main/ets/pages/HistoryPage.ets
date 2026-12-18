@@ -4,6 +4,7 @@
  */
 import { router, promptAction } from '@kit.ArkUI';
 import { HistoryRecord, HistoryRepository } from '../data/Database';
+import { CoverRepairService } from '../services/CoverRepairService';
 import { NetworkImage } from '../components/NetworkImage';
 import { getTopSafeAreaVp, getTopSafeAreaSync, getBottomSafeAreaVp, getLeftSafeAreaVp, getRightSafeAreaVp, getBreakpoint, Breakpoint, BP_SM, isWide } from '../utils/ScreenAdapter';
 import { DS } from '../utils/DesignSystem';
@@ -96,11 +97,24 @@ struct HistoryPage {
     this.loading = true;
     try {
       this.records = await HistoryRepository.getAll(100);
+      this.repairCovers().catch((): void => {});
     } catch (e) {
       this.records = [];
     } finally {
       this.loading = false;
     }
+  }
+
+  private async repairCovers(): Promise<void> {
+    const targets: HistoryRecord[] = this.records.filter((r: HistoryRecord): boolean => r.pic.length === 0).slice(0, 12);
+    if (targets.length === 0) return;
+    await CoverRepairService.repairHistory(targets, (rec: HistoryRecord): void => {
+      const idx: number = this.records.findIndex((r: HistoryRecord): boolean => r.vodId === rec.vodId && r.sourceKey === rec.sourceKey);
+      if (idx >= 0) {
+        this.records[idx].pic = rec.pic;
+        this.records = [...this.records];
+      }
+    });
   }
 
   private async clearAll(): Promise<void> {
