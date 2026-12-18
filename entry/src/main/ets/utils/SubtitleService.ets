@@ -13,6 +13,10 @@ export interface SubtitleCandidate {
   label: string;
   downloadUrl: string;
   source: string;
+  repoPath?: string;
+  subName?: string;
+  shareSource?: string;
+  shareExt?: string;
 }
 
 interface SubtitleApiItem {
@@ -76,6 +80,27 @@ interface OpenSubtitleItem {
   MovieName?: string;
 }
 
+interface SubShareItem {
+  id: number;
+  chs?: string;
+  cht?: string;
+  jp?: string;
+  en?: string;
+  rome?: string;
+  type?: string;
+  source?: string;
+  sub_name?: string;
+  extension?: string;
+  path?: string;
+}
+
+interface GitHubContent {
+  name: string;
+  path: string;
+  type: string;
+  download_url?: string;
+}
+
 interface SeasonEpisodePos {
   season: number;
   episode: number;
@@ -95,6 +120,8 @@ const OS_BASE: string = 'https://rest.opensubtitles.org';
 const LANG_PREFERENCE: string[] = ['zh', 'zt', 'en'];
 const FORMAT_PREFERENCE: string[] = ['srt', 'ass', 'vtt', 'ssa'];
 const UA: string = 'TemporaryUserAgent';
+const SUB_SHARE_INDEX: string = 'https://foxofice.github.io/sub_share/subtitles.json';
+const GH_PROXY: string = 'https://gh-proxy.com/';
 
 function rankLanguage(lang: string): number {
   const i: number = LANG_PREFERENCE.indexOf(lang);
@@ -140,7 +167,9 @@ function episodeKey(pos: SeasonEpisodePos): string {
 }
 
 export class SubtitleService {
-  /** TheSubtitleDB 优先，OpenSubtitles.org 兜底；两者都无需 key */
+  private subShareCache: SubShareItem[] = [];
+
+  /** TheSubtitleDB 优先，字幕共享计划补充；两者都无需 key */
   async searchOnline(title: string, epName: string): Promise<SubtitleCandidate[]> {
     const cleanTitle: string = title.trim();
     if (cleanTitle.length === 0) return [];
@@ -150,6 +179,15 @@ export class SubtitleService {
       out = await this.searchTheSubtitleDb(cleanTitle, pos, epName);
     } catch (e) {
       hilog.error(0x0001, 'SubtitleService', 'primary failed %{public}s', String((e as Error).message || e));
+    }
+    try {
+      const shared: SubtitleCandidate[] = await this.searchSubShare(cleanTitle);
+      for (const c of shared) {
+        if (out.length >= 12) break;
+        out.push(c);
+      }
+    } catch (e) {
+      hilog.error(0x0001, 'SubtitleService', 'subshare failed %{public}s', String((e as Error).message || e));
     }
     if (out.length === 0 && !/[\u4e00-\u9fa5]/.test(cleanTitle)) {
       hilog.info(0x0001, 'SubtitleService', 'fallback OpenSubtitles');
@@ -161,6 +199,111 @@ export class SubtitleService {
     }
     hilog.info(0x0001, 'SubtitleService', 'search done candidates=%{public}d', out.length);
     return out;
+  }
+
+  private async loadSubShareIndex(): Promise<SubShareItem[]> {
+    if (this.subShareCache.length > 0) return this.subShareCache;
+    const request = http.createHttp();
+    try {
+      const response = await request.request(SUB_SHARE_INDEX, {
+        method: http.RequestMethod.GET,
+        expectDataType: http.HttpDataType.STRING,
+        connectTimeout: 8000,
+        readTimeout: 25000,
+        usingCache: true,
+        header: { 'User-Agent': UA }
+      });
+      if (response.responseCode !== 200 || typeof response.result !== 'string') {
+        throw new Error('subshare index HTTP ' + response.responseCode);
+      }
+      this.subShareCache = JSON.parse(response.result as string) as SubShareItem[];
+      hilog.info(0x0001, 'SubtitleService', 'subshare index loaded=%{public}d', this.subShareCache.length);
+      return this.subShareCache;
+    } finally {
+      request.destroy();
+    }
+  }
+
+  private async searchSubShare(title: string): Promise<SubtitleCandidate[]> {
+    const key: string = normalizeKey(title);
+    if (key.length === 0) return [];
+    const items: SubShareItem[] = await this.loadSubShareIndex();
+    const seen: Set<string> = new Set<string>();
+    const out: SubtitleCandidate[] = [];
+    for (const item of items) {
+      const fields: string[] = [item.chs || '', item.cht || '', item.jp || '', item.en || '', item.rome || ''];
+      let hit: boolean = false;
+      for (const f of fields) {
+        const nk: string = normalizeKey(f);
+        if (nk.length > 0 && (nk.includes(key) || key.includes(nk))) { hit = true; break; }
+      }
+      if (!hit || !item.path) continue;
+      const group: string = item.path + '|' + (item.source || '') + '|' + (item.sub_name || '') + '|' + (item.extension || '');
+      if (seen.has(group)) continue;
+      seen.add(group);
+      const ext: string = (item.extension || '.ass').replace('.', '').toLowerCase();
+      out.push({
+        id: item.id,
+        language: 'zh',
+        format: ext,
+        label: '字幕共享计划 · ' + (item.chs || item.jp || title) + ' · ' + (item.sub_name || '') + ' · ' + ext.toUpperCase(),
+        downloadUrl: '',
+        source: 'share',
+        repoPath: item.path.replace(/\\/g, '/'),
+        subName: item.sub_name || '',
+        shareSource: item.source || 'BD',
+        shareExt: item.extension || '.ass'
+      });
+      if (out.length >= 6) break;
+    }
+    return out;
+  }
+
+  private encodePath(path: string): string {
+    return path.split('/').map((part: string): string => encodeURIComponent(part)).join('/');
+  }
+
+  private async resolveSubShare(candidate: SubtitleCandidate, epName: string): Promise<string> {
+    const folder: string = 'subs_list/' + (candidate.repoPath || '') + '/' +
+      (candidate.shareSource || 'BD') + '/' + (candidate.subName || '');
+    const api: string = GH_PROXY + 'https://api.github.com/repos/foxofice/sub_share/contents/' + this.encodePath(folder);
+    const request = http.createHttp();
+    let files: GitHubContent[] = [];
+    try {
+      const response = await request.request(api, {
+        method: http.RequestMethod.GET,
+        expectDataType: http.HttpDataType.STRING,
+        connectTimeout: 8000,
+        readTimeout: 20000,
+        usingCache: false,
+        header: { 'User-Agent': UA }
+      });
+      if (response.responseCode !== 200 || typeof response.result !== 'string') {
+        throw new Error('GitHub目录 HTTP ' + response.responseCode);
+      }
+      files = JSON.parse(response.result as string) as GitHubContent[];
+    } finally {
+      request.destroy();
+    }
+    const pos: SeasonEpisodePos = parseSeasonEpisode(epName);
+    const ext: string = candidate.shareExt || '.ass';
+    const candidates: string[] = files.filter((f: GitHubContent): boolean => {
+      if (f.type !== 'file') return false;
+      const n: string = f.name.toLowerCase();
+      return n.endsWith('.chs' + ext.toLowerCase()) || n.endsWith('.sc_' + ext.toLowerCase());
+    }).map((f: GitHubContent): string => f.name);
+    let chosen: string = '';
+    for (const name of candidates) {
+      if (pos.episode <= 0) { chosen = name; break; }
+      const m: RegExpMatchArray | null = name.match(/#(\d{1,3})|EP(?:ISODE)?\s*(\d{1,3})|第\s*(\d{1,3})\s*[话集]/i);
+      if (m === null) continue;
+      const n: number = Number(m[1] || m[2] || m[3]);
+      if (n === pos.episode) { chosen = name; break; }
+    }
+    if (chosen.length === 0) throw new Error('未找到匹配集数字幕');
+    const raw: string = 'https://raw.githubusercontent.com/foxofice/sub_share/master/' +
+      this.encodePath(folder + '/' + chosen);
+    return GH_PROXY + raw;
   }
 
   private searchVariants(title: string): string[] {
@@ -356,18 +499,22 @@ export class SubtitleService {
   }
 
   /** 下载候选字幕到应用沙箱 */
-  async download(candidate: SubtitleCandidate, filesDir: string): Promise<string> {
+  async download(candidate: SubtitleCandidate, filesDir: string, epName: string = ''): Promise<string> {
     const dir: string = filesDir + '/subtitles';
     if (!fs.accessSync(dir)) fs.mkdirSync(dir, true);
-    const dest: string = dir + '/' + (candidate.source === 'os' ? 'os_' : 'sdb_') + candidate.id + '.' + candidate.format;
-    hilog.info(0x0001, 'SubtitleService', 'download source=%{public}s url=%{public}s', candidate.source, candidate.downloadUrl);
+    const dest: string = dir + '/' + candidate.source + '_' + candidate.id + '.' + candidate.format;
+    let url: string = candidate.downloadUrl;
+    if (candidate.source === 'share') {
+      url = await this.resolveSubShare(candidate, epName);
+    }
+    hilog.info(0x0001, 'SubtitleService', 'download source=%{public}s url=%{public}s', candidate.source, url);
     if (candidate.source === 'os') {
-      await this.downloadOpenSubtitle(candidate.downloadUrl, dest, dir);
+      await this.downloadOpenSubtitle(url, dest, dir);
       return dest;
     }
     const request = http.createHttp();
     try {
-      const response = await request.request(candidate.downloadUrl, {
+      const response = await request.request(url, {
         method: http.RequestMethod.GET,
         expectDataType: http.HttpDataType.ARRAY_BUFFER,
         connectTimeout: 8000,

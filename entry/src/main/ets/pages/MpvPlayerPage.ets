@@ -375,7 +375,7 @@ struct MpvPlayerPage {
     this.subtitleBusy = true;
     try {
       const ctx = getContext(this) as common.UIAbilityContext;
-      const path: string = await this.subtitleService.download(item, ctx.filesDir);
+      const path: string = await this.subtitleService.download(item, ctx.filesDir, this.subtitleEpName());
       this.subtitleService.remember(ctx.filesDir, this.subtitleTitle(), this.subtitleEpName(), path);
       this.subtitleUserDisabled = false;
       await this.applySubtitlePath(path);

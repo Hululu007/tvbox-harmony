@@ -1542,7 +1542,7 @@ struct PlayerPage {
     this.subtitleBusy = true;
     try {
       const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
-      const path: string = await this.subtitleService.download(item, ctx.filesDir);
+      const path: string = await this.subtitleService.download(item, ctx.filesDir, this.epName);
       this.subtitleService.remember(ctx.filesDir, this.subtitleTitle(), this.epName, path);
       this.subtitleUserDisabled = false;
       await this.applySubtitlePath(path);
