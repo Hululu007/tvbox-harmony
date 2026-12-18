@@ -889,8 +889,19 @@ struct MpvPlayerPage {
 
       if (this.showSubtitleMenu) {
         Stack({ alignContent: Alignment.Center }) {
+          Column()
+            .width('100%')
+            .height('100%')
+            .backgroundColor($r('app.color.media_overlay_strong'))
+            .onClick(() => { this.showSubtitleMenu = false; })
           Column({ space: 10 }) {
-            Text('字幕').fontSize(18).fontColor($r('app.color.media_text')).fontWeight(FontWeight.Medium)
+            Row() {
+              Text('字幕').fontSize(18).fontColor($r('app.color.media_text')).fontWeight(FontWeight.Medium).layoutWeight(1)
+              Text('✕').fontSize(18).fontColor($r('app.color.media_text'))
+                .width(36).height(36).textAlign(TextAlign.Center).borderRadius(18)
+                .backgroundColor($r('app.color.media_overlay'))
+                .onClick(() => { this.showSubtitleMenu = false; })
+            }.width('100%')
             Row({ space: 8 }) {
               Text('在线自动匹配').fontSize(14).fontColor(Palette.accent())
                 .padding({ left: 12, right: 12, top: 8, bottom: 8 })
@@ -940,7 +951,6 @@ struct MpvPlayerPage {
           .onClick(() => {})
         }
         .width('100%').height('100%')
-        .backgroundColor($r('app.color.media_overlay_strong'))
         .zIndex(40)
         .hitTestBehavior(HitTestMode.Transparent)
       }
