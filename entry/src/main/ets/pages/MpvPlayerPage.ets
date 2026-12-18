@@ -4,7 +4,7 @@
  */
 import { router, promptAction, PiPWindow, display, window } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
-import { Media } from '@mpv-ohos/mpv-arkts';
+import { Media, PlayerSurface } from '@mpv-ohos/mpv-arkts';
 import { MpvPlayer, MpvPlayerHolder } from '../utils/MpvPlayerHolder';
 import { MpvPipXComponentController } from '../utils/MpvPipXComponentController';
 import { OrientationManager } from '../utils/OrientationManager';
@@ -1052,12 +1052,11 @@ struct MpvPlayerPage {
   build() {
     Stack({ alignContent: Alignment.Center }) {
       if (this.url.length > 0 && this.error.length === 0) {
-        // VablePlayer 同款：Player 自身作为 XComponentController，surface 尺寸稳定；
+        // 主画面继续用库自带 PlayerSurface（已实测稳定）；
         // PiP 控制器复用同一个 Player，小窗才有画面
-        XComponent({ id: 'mpv_main_surface', type: XComponentType.SURFACE, controller: this.player })
+        PlayerSurface({ player: this.player, ignoreSafeArea: true })
           .width('100%')
           .height('100%')
-          .backgroundColor('#FF000000')
         if (this.danmakuEnabled && this.danmakuItems.length > 0) {
           DanmakuView({
             items: this.danmakuItems,
