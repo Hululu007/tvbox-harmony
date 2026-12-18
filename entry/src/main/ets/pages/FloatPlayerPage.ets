@@ -29,6 +29,8 @@ struct FloatPlayerPage {
   private floatWindow: window.Window | null = null;
   private dragStartX: number = 0;
   private dragStartY: number = 0;
+  private grabOffsetX: number = 0;
+  private grabOffsetY: number = 0;
   private avPlayer: media.AVPlayer | null = null;
   private xComponentController: XComponentController = new XComponentController();
   private surfaceId: string = '';
@@ -61,6 +63,8 @@ struct FloatPlayerPage {
     } catch (_e) {
       this.floatWindow = null;
     }
+    hilog.info(0x0001, 'FloatPlayerPage', 'resolveWindow result=%{public}s',
+      this.floatWindow !== null ? 'found' : 'null');
     if (this.floatWindow !== null) {
       try {
         const rect = this.floatWindow.getWindowProperties().windowRect;
@@ -206,22 +210,33 @@ struct FloatPlayerPage {
     this.showControls = !this.showControls;
   }
 
-  private beginWindowDrag(): void {
+  /** 拖动：用 displayX/displayY 屏幕坐标 + 按下时抓取偏移绝对定位，避免子窗口内相对坐标错乱 */
+  private onDragTouch(event: TouchEvent): void {
+    if (event.touches.length === 0) { return; }
     const win: window.Window | null = this.resolveWindow();
-    if (win === null) { return; }
-    try {
-      const rect = win.getWindowProperties().windowRect;
-      this.dragStartX = rect.left;
-      this.dragStartY = rect.top;
-    } catch (_e) {}
-  }
-
-  private updateWindowDrag(event: GestureEvent): void {
-    const win: window.Window | null = this.resolveWindow();
-    if (win === null) { return; }
-    const x: number = Math.max(0, Math.round(this.dragStartX + event.offsetX));
-    const y: number = Math.max(0, Math.round(this.dragStartY + event.offsetY));
-    win.moveWindowToAsync(x, y).catch((e: Object): void => { this.reportError('moveWindow', e); });
+    if (win === null) {
+      hilog.warn(0x0001, 'FloatPlayerPage', 'drag ignored: window not found');
+      return;
+    }
+    const t = event.touches[0];
+    const fingerX: number = Math.round(vp2px(t.displayX));
+    const fingerY: number = Math.round(vp2px(t.displayY));
+    if (event.type === TouchType.Down) {
+      try {
+        const rect = win.getWindowProperties().windowRect;
+        this.grabOffsetX = fingerX - rect.left;
+        this.grabOffsetY = fingerY - rect.top;
+        hilog.info(0x0001, 'FloatPlayerPage',
+          'drag down rect=%{public}d,%{public}d finger=%{public}d,%{public}d',
+          rect.left, rect.top, fingerX, fingerY);
+      } catch (e) {
+        this.reportError('dragDown', e as Object);
+      }
+    } else if (event.type === TouchType.Move) {
+      const x: number = Math.max(0, fingerX - this.grabOffsetX);
+      const y: number = Math.max(0, fingerY - this.grabOffsetY);
+      win.moveWindowToAsync(x, y).catch((e: Object): void => { this.reportError('moveWindow', e); });
+    }
   }
 
   private async cycleSize(): Promise<void> {
@@ -229,10 +244,13 @@ struct FloatPlayerPage {
     if (win === null) { return; }
     const next: number = (this.sizeIndex + 1) % FLOAT_SIZE_PRESETS.length;
     const preset = FLOAT_SIZE_PRESETS[next];
+    hilog.info(0x0001, 'FloatPlayerPage', 'cycleSize -> %{public}s %{public}d x %{public}d',
+      preset.label, preset.width, preset.height);
     try {
-      await win.resizeAsync(preset.width, preset.height);
+      await win.resize(preset.width, preset.height);
       this.sizeIndex = next;
       this.sizeLabel = preset.label;
+      hilog.info(0x0001, 'FloatPlayerPage', 'cycleSize done %{public}s', preset.label);
     } catch (e) {
       this.reportError('resize', e as Object);
     }
@@ -284,11 +302,7 @@ struct FloatPlayerPage {
           .width('100%')
           .padding({ left: 8, right: 8, top: 6, bottom: 6 })
           .backgroundColor('#99000000')
-          .gesture(
-            PanGesture({ fingers: 1 })
-              .onActionStart((): void => { this.beginWindowDrag(); })
-              .onActionUpdate((event: GestureEvent): void => { this.updateWindowDrag(event); })
-          )
+          .onTouch((event: TouchEvent): void => { this.onDragTouch(event); })
 
           Row() {
             Button('上一集').fontSize(11).height(26).padding({ left: 8, right: 8 })
