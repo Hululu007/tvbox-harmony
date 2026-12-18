@@ -58,7 +58,7 @@
 | 差距 | 提交 | 修法 |
 | --- | --- | --- |
 | P0 GridRow 内置断点未用 | `94be4e8` | 所有 GridRow 改为 `columns` 对象 + `breakpoints: { value: [...], reference: BreakpointsReference.WindowSize }` |
-| P1 首页虚拟化网格未迁移 | `d8af9af` | 首页内容行改为 GridRow/GridCol，保留虚拟化缓存 |
+| P1 首页虚拟化网格未迁移 | `d8af9af` → `7d614bd` | 先改 GridRow/GridCol；进一步改为官方 `Grid + LazyForEach` 按需加载，移除手工窗口缓存 |
 | P1 纵向断点覆盖不足 | `89b1c56` | 首页/搜索/收藏/历史/播放器网格按 `VB_SM/VB_MD` 差异化列数 |
 | P1 Mpv 安全区缺失 | `5fb8abb` | 接入 `SafeAreaBinding`，播控栏按上下左右 inset 避让 |
 | P2 systemDensityChange 未监听 | `3923ee6` | EntryAbility 与页面监听器均监听 `systemDensityChange` 并重算断点 |
