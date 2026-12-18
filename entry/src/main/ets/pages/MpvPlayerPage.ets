@@ -4,8 +4,7 @@
  */
 import { router, promptAction, PiPWindow, display, window } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
-import { media } from '@kit.MediaKit';
-import { Media, PlayerSurface } from '@mpv-ohos/mpv-arkts';
+import { Media } from '@mpv-ohos/mpv-arkts';
 import { MpvPlayer, MpvPlayerHolder } from '../utils/MpvPlayerHolder';
 import { OrientationManager } from '../utils/OrientationManager';
 import { Palette } from '../utils/ThemeManager';
@@ -134,10 +133,9 @@ struct MpvPlayerPage {
   /** 小窗进入只触发一次，避免 UI 返回键与硬件返回键重复调用 */
   private floatEnterTriggered: boolean = false;
   private pipXcController: XComponentController = new XComponentController();
-  private pipAvPlayer: media.AVPlayer | null = null;
   private pipSurfaceId: string = '';
-  private pipAvStarting: boolean = false;
-  private pipResumeSec: number = 0;
+  private surfaceWidthVp: number = 0;
+  private surfaceHeightVp: number = 0;
   private pipController: PiPWindow.PiPController | null = null;
   private pipInited: boolean = false;
   private pipActive: boolean = false;
@@ -483,11 +481,9 @@ struct MpvPlayerPage {
             const actual: number = cw / ch;
             const ratioOk: boolean = expected > 0 && actual > 0 && actual > expected * 0.75 && actual < expected * 1.33;
             const coverageOk: boolean = cw > w * 0.5 && ch > h * 0.5;
-            if (ratioOk && coverageOk && cw <= w && ch <= h && (h - ch > h * 0.05 || w - cw > w * 0.05)) {
-              this.pipVideoWidth = cw;
-              this.pipVideoHeight = ch;
-              const c: PiPWindow.PiPController | null = this.pipController;
-              if (c !== null) { try { c.updateContentSize(cw, ch); } catch (_e) {} }
+            // 裁剪尺寸只作为画面诊断，不用于 PiP 窗口比例；PiP 必须保持原始视频比例
+            if (!ratioOk || !coverageOk) {
+              hilog.info(0x0001, 'MpvPlayerPage', 'crop skipped ratioOk=%{public}s coverageOk=%{public}s', String(ratioOk), String(coverageOk));
             }
           }).catch((): void => {});
         }).catch((): void => {});
@@ -544,14 +540,19 @@ struct MpvPlayerPage {
     const enabled: boolean = PreferencesUtil.getBoolSync('float_play_enabled', true);
     if (!enabled) return;
     this.pipInited = true;
-    this.pipResumeSec = this.currentPositionSec;
     try {
-      if (this.pipAvPlayer === null) {
-        const p: media.AVPlayer = await media.createAVPlayer();
-        this.pipAvPlayer = p;
-        p.url = this.url;
-      } else {
-        try { this.pipAvPlayer.url = this.url; } catch (_e) {}
+      // 0.5.0 验证过的路径：主画面 XComponent 就是 PiP 的 componentController，
+      // 退桌面时系统把同一个 surface 换到小窗，绝不切换/重挂 mpv surface。
+      if (this.pipVideoWidth <= 0 || this.pipVideoHeight <= 0) {
+        try {
+          let w: number = Math.round(this.player.native.getProperty('video-params/w'));
+          let h: number = Math.round(this.player.native.getProperty('video-params/h'));
+          if (w <= 0 || h <= 0) {
+            w = Math.round(this.player.native.getProperty('video-params/dw'));
+            h = Math.round(this.player.native.getProperty('video-params/dh'));
+          }
+          if (w > 0 && h > 0) { this.pipVideoWidth = w; this.pipVideoHeight = h; }
+        } catch (_e) {}
       }
       hilog.info(0x0001, 'MpvPlayerPage', 'pip content size %{public}d x %{public}d',
         this.pipVideoWidth, this.pipVideoHeight);
@@ -559,29 +560,34 @@ struct MpvPlayerPage {
         context: this.getUIContext().getHostContext() as common.UIAbilityContext,
         componentController: this.pipXcController,
         templateType: PiPWindow.PiPTemplateType.VIDEO_PLAY,
-        contentWidth: this.pipVideoWidth > 0 ? this.pipVideoWidth : 1920,
-        contentHeight: this.pipVideoHeight > 0 ? this.pipVideoHeight : 1080
+        contentWidth: this.pipVideoWidth > 0 ? this.pipVideoWidth : 1280,
+        contentHeight: this.pipVideoHeight > 0 ? this.pipVideoHeight : 720
       };
       const c: PiPWindow.PiPController = await PiPWindow.create(config);
       this.pipController = c;
       c.setAutoStartEnabled(true);
       c.on('controlEvent', (event: PiPWindow.ControlEventParam): void => {
         if (event.controlType === PiPWindow.PiPControlType.VIDEO_PLAY_PAUSE) {
-          const p: media.AVPlayer | null = this.pipAvPlayer;
-          if (p === null) { return; }
-          try {
-            if (this.playing) { p.pause(); this.playing = false; }
-            else { p.play(); this.playing = true; }
-          } catch (_e) {}
+          if (this.playing) { this.player.pause(); this.playing = false; }
+          else { this.player.play(); this.playing = true; }
           this.setMpvPiPAutoStart(this.playing);
           this.syncMpvPiPStatus();
         }
       });
       c.on('stateChange', (state: PiPWindow.PiPState, reason: string): void => {
-        if (state === PiPWindow.PiPState.STARTED) {
+        if (state === PiPWindow.PiPState.STOPPED) {
+          this.pipActive = false;
+          const oldController: PiPWindow.PiPController | null = this.pipController;
+          this.pipController = null;
+          this.pipInited = false;
+          if (oldController !== null) {
+            try { oldController.off('stateChange'); oldController.off('controlEvent'); } catch (_e) {}
+          }
+          if (this.playing) {
+            setTimeout((): void => { this.ensureMpvPiP(); }, 300);
+          }
+        } else if (state === PiPWindow.PiPState.STARTED) {
           this.pipActive = true;
-          this.pipResumeSec = this.currentPositionSec;
-          if (this.playing) { try { this.player.pause(); } catch (_e) { } this.playing = false; }
           AppStorage.setOrCreate<boolean>('pipActiveGlobal', true);
           AppStorage.setOrCreate<string>('pipRestorePage', 'pages/MpvPlayerPage');
           AppStorage.setOrCreate<string>('pipUrl', this.url);
@@ -591,21 +597,8 @@ struct MpvPlayerPage {
           AppStorage.setOrCreate<string>('pipFlag', this.flag);
           AppStorage.setOrCreate<string>('pipName', this.videoName.length > 0 ? this.videoName : this.title);
           AppStorage.setOrCreate<string>('pipPic', this.pic);
-          this.preparePipPlayerAndPlay();
-          setTimeout((): void => { this.preparePipPlayerAndPlay(); }, 300);
-        } else if (state === PiPWindow.PiPState.ABOUT_TO_RESTORE || state === PiPWindow.PiPState.STOPPED) {
-          this.pipActive = false;
-          this.restoreMpvAfterPip();
-          if (state === PiPWindow.PiPState.STOPPED) {
-            const oldController: PiPWindow.PiPController | null = this.pipController;
-            this.pipController = null;
-            this.pipInited = false;
-            if (oldController !== null) {
-              try { oldController.off('stateChange'); oldController.off('controlEvent'); } catch (_e) {}
-            }
-            if (this.playing) {
-              setTimeout((): void => { this.ensureMpvPiP(); }, 300);
-            }
+          if (this.pipVideoWidth > 0 && this.pipVideoHeight > 0) {
+            try { c.updateContentSize(this.pipVideoWidth, this.pipVideoHeight); } catch (_e) {}
           }
         }
       });
@@ -615,40 +608,36 @@ struct MpvPlayerPage {
     }
   }
 
-  private preparePipPlayerAndPlay(): void {
-    const p: media.AVPlayer | null = this.pipAvPlayer;
-    if (p === null || this.pipSurfaceId.length === 0 || this.pipAvStarting) { return; }
+  private attachMpvSurface(): void {
     try {
-      if (p.state !== 'initialized') { return; }
-      this.pipAvStarting = true;
-      p.surfaceId = this.pipSurfaceId;
-      p.prepare().then((): void => {
-        try { p.videoScaleType = media.VideoScaleType.VIDEO_SCALE_TYPE_FIT; } catch (_e) {}
-        try { p.seek(Math.round(this.pipResumeSec * 1000)); } catch (_e) {}
-        try { p.play(); } catch (_e) {}
-        this.pipAvStarting = false;
-      }).catch((e: Error): void => {
-        this.pipAvStarting = false;
-        hilog.error(0x0001, 'MpvPlayerPage', 'pip av prepare failed: %{public}s', e.message);
-      });
-    } catch (_e) {
-      this.pipAvStarting = false;
+      const sid: string = this.pipXcController.getXComponentSurfaceId();
+      if (sid.length === 0) return;
+      this.pipSurfaceId = sid;
+      this.player.onSurfaceCreated(sid);
+      this.pushMpvSurfaceSize();
+    } catch (e) {
+      hilog.error(0x0001, 'MpvPlayerPage', 'attach mpv surface failed: %{public}s', String(e));
     }
   }
 
-  private restoreMpvAfterPip(): void {
-    const p: media.AVPlayer | null = this.pipAvPlayer;
-    if (p !== null) {
-      try { p.stop(); } catch (_e) {}
-      try { p.release(); } catch (_e) {}
-      this.pipAvPlayer = null;
-      this.pipAvStarting = false;
-    }
-    if (this.pipResumeSec > 0) {
-      try { this.player.seek(this.pipResumeSec); } catch (_e) {}
-    }
-    try { this.player.play(); } catch (_e) {}
-    this.playing = true;
+  private updateMpvSurfaceArea(widthVp: number, heightVp: number): void {
+    if (widthVp <= 0 || heightVp <= 0) return;
+    this.surfaceWidthVp = widthVp;
+    this.surfaceHeightVp = heightVp;
+    this.pushMpvSurfaceSize();
+  }
+
+  private pushMpvSurfaceSize(): void {
+    if (this.pipSurfaceId.length === 0 || this.surfaceWidthVp <= 0 || this.surfaceHeightVp <= 0) return;
+    try {
+      const rect: SurfaceRect = {
+        offsetX: 0,
+        offsetY: 0,
+        surfaceWidth: Math.round(vp2px(this.surfaceWidthVp)),
+        surfaceHeight: Math.round(vp2px(this.surfaceHeightVp))
+      };
+      this.player.onSurfaceChanged(this.pipSurfaceId, rect);
+    } catch (_e) {}
   }
 
   private setMpvPiPAutoStart(enabled: boolean): void {
@@ -1101,21 +1090,21 @@ struct MpvPlayerPage {
 
   build() {
     Stack({ alignContent: Alignment.Center }) {
-      // PiP swap 需要一个页面内 XComponent 作为锚点，否则 WMSPiP 报 swap xComponent failed
-      XComponent({ id: 'pip_swap_anchor', type: XComponentType.SURFACE, controller: this.pipXcController })
-        .width(1)
-        .height(1)
-        .opacity(0.01)
-        .hitTestBehavior(HitTestMode.None)
-        .onLoad((): void => {
-          try { this.pipSurfaceId = this.pipXcController.getXComponentSurfaceId(); } catch (_e) {}
-        })
       if (this.url.length > 0 && this.error.length === 0) {
-        // 主画面继续用库自带 PlayerSurface（已实测稳定）；
-        // PiP 控制器复用同一个 Player，小窗才有画面
-        PlayerSurface({ player: this.player, ignoreSafeArea: true })
+        // 0.5.0 验证过：播放页 XComponent 同时是 PiP 的 componentController；
+        // 系统退桌面时把同一个 surface 换到 PiP 窗口，mpv 不需要 detach/re-attach。
+        XComponent({
+          id: 'mpv_pip_surface',
+          type: XComponentType.SURFACE,
+          controller: this.pipXcController
+        })
+          .onLoad((): void => { this.attachMpvSurface(); })
+          .onAreaChange((_oldArea: Area, newArea: Area): void => {
+            this.updateMpvSurfaceArea(Number(newArea.width), Number(newArea.height));
+          })
           .width('100%')
           .height('100%')
+          .backgroundColor('#FF000000')
         if (this.danmakuEnabled && this.danmakuItems.length > 0) {
           DanmakuView({
             items: this.danmakuItems,
