@@ -613,6 +613,10 @@ struct PlayerPage {
   async initAVPlayer(): Promise<void> {
     try {
       this.avPlayer = await media.createAVPlayer();
+      try {
+        const effectOn: boolean = PreferencesUtil.getBoolSync('audio_effect_enabled', true);
+        this.avPlayer.audioEffectMode = effectOn ? audio.AudioEffectMode.EFFECT_DEFAULT : audio.AudioEffectMode.EFFECT_NONE;
+      } catch (_e) {}
       this.setupAVPlayerEvents();
     } catch (e) {
       console.error('[Player] createAVPlayer failed');
