@@ -12,6 +12,7 @@ import { SourceViewModel } from '../viewmodel/SourceViewModel';
 import { AbsXml, VodItem, emptyAbsXml, HomeResult } from '../model/Movie';
 import { MovieSort, SortData, SortFilter, applyCustomOrder } from '../model/MovieSort';
 import { PreferencesUtil } from '../utils/PreferencesUtil';
+import { BackupService } from '../utils/BackupService';
 import { showLaunchNotices } from '../utils/LaunchNotice';
 import { SourceBean } from '../model/SourceBean';
 import { VodCard } from '../components/VodCard';
@@ -80,6 +81,7 @@ struct HomePage {
   private categoryScroller: Scroller = new Scroller();
   private clockTimer: number = -1;
   private lastBackTime: number = 0;
+  @State exitBackingUp: boolean = false;
   @State bp: Breakpoint = BP_SM;
   @State isLand: boolean = false;
   @State scrollContentHeight: number = 0;
@@ -211,9 +213,21 @@ struct HomePage {
   onBackPress(): boolean {
     const now: number = Date.now();
     if (now - this.lastBackTime < 2000) {
-      // 2 秒内再次按下：退出应用
+      // 2 秒内再次按下：退出应用。开启退出备份时先等待备份完成
+      if (this.exitBackingUp) { return true; }
       const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
-      ctx.terminateSelf();
+      this.exitBackingUp = true;
+      BackupService.isExitBackupEnabled().then((enabled: boolean): Promise<void> => {
+        if (!enabled) { return Promise.resolve(); }
+        promptAction.showToast({ message: '正在备份，完成后自动退出…', duration: 5000 });
+        return BackupService.backupBeforeExit().catch((): boolean => false).then((): void => {});
+      }).then((): void => {
+        this.exitBackingUp = false;
+        ctx.terminateSelf();
+      }).catch((): void => {
+        this.exitBackingUp = false;
+        ctx.terminateSelf();
+      });
       return true;
     }
     this.lastBackTime = now;
@@ -1673,6 +1687,22 @@ struct HomePage {
       // 底部悬浮玻璃 Tab 栏
       if (this.configLoaded) {
         this.BottomTabBar()
+      }
+
+      if (this.exitBackingUp) {
+        Column() {
+          LoadingProgress().width(48).height(48).color(Palette.textPrimary(this.isDark))
+          Text('正在备份，完成后自动退出…')
+            .fontSize(15)
+            .fontColor(Palette.textPrimary(this.isDark))
+            .margin({ top: 12 })
+        }
+        .width('100%')
+        .height('100%')
+        .backgroundColor('#99000000')
+        .justifyContent(FlexAlign.Center)
+        .alignItems(HorizontalAlign.Center)
+        .zIndex(1000)
       }
     }
     .alignContent(Alignment.BottomStart)

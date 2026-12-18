@@ -111,6 +111,7 @@ const DAV_PROPFIND_BODY: string =
 const MIN_AUTO_GAP_MS: number = 60 * 1000;
 
 let autoRunning: boolean = false;
+let exitBackupHandled: boolean = false;
 let exitBackupDone: boolean = false;
 
 function timestampName(now: number): string {
@@ -599,7 +600,22 @@ export class BackupService {
     }
   }
 
-  static async backupOnExitIfEnabled(): Promise<boolean> {
+  static resetExitBackupHandled(): void {
+    exitBackupHandled = false;
+  }
+
+  static async isExitBackupEnabled(): Promise<boolean> {
+    return await PreferencesUtil.getBool(K_EXIT_ENABLED, false);
+  }
+
+  /** 退出前同步等待的备份；与 onBackground 去重 */
+  static async backupBeforeExit(): Promise<boolean> {
+    if (exitBackupHandled) { return true; }
+    return await BackupService.backupOnExitIfEnabled(true);
+  }
+
+  static async backupOnExitIfEnabled(force: boolean = false): Promise<boolean> {
+    if (!force && exitBackupHandled) { return false; }
     if (autoRunning) {
       hilog.info(0x0001, 'BackupService', 'backupOnExit skipped: autoRunning');
       return false;
@@ -620,6 +636,7 @@ export class BackupService {
       return false;
     } finally {
       autoRunning = false;
+      exitBackupHandled = true;
     }
   }
 

@@ -144,6 +144,7 @@ export default class EntryAbility extends UIAbility {
     hilog.info(DOMAIN, 'EntryAbility', 'onForeground');
     // MpvPlayerAbility 会覆盖注入 context，回到主 Ability 时纠正回来
     setPreferencesContext(this.context);
+    BackupService.resetExitBackupHandled();
     PlaybackManager.resumeFromBackground();
     this.context.eventHub.emit('app-foreground');
     this.stopBackgroundRunning();
