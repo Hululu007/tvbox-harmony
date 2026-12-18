@@ -22,4 +22,9 @@ export class MpvPlayerHolder {
     }
     return MpvPlayerHolder.instance;
   }
+
+  static stopPlaying(): void {
+    if (MpvPlayerHolder.instance === null) { return; }
+    try { MpvPlayerHolder.instance.stop(); } catch (_e) {}
+  }
 }

@@ -247,10 +247,36 @@ struct PlayerPage {
    */
   private appBgCb: (() => void) | null = null;
   private appFgCb: (() => void) | null = null;
+  private disposed: boolean = false;
+  private pageVisible: boolean = true;
+  private playRequestSeq: number = 0;
+  private initPlayerPromise: Promise<void> | null = null;
+  private windowEventCb: ((event: window.WindowEventType) => void) | null = null;
+  private pendingTimers: Set<number> = new Set<number>();
+  private floatPauseFallbackId: number = -1;
+  private lastUiTickAt: number = 0;
+  private netReadInFlight: boolean = false;
+  private lastNetReadAt: number = 0;
+
+  private scheduleTimer(fn: () => void, delay: number): number {
+    const id: number = setTimeout((): void => {
+      this.pendingTimers.delete(id);
+      if (!this.disposed) { fn(); }
+    }, delay);
+    this.pendingTimers.add(id);
+    return id;
+  }
+
+  private clearPendingTimers(): void {
+    this.pendingTimers.forEach((id: number): void => { clearTimeout(id); });
+    this.pendingTimers.clear();
+  }
 
 
 
   async aboutToAppear() {
+    this.disposed = false;
+    this.pageVisible = true;
     try { this.responsiveObserver.attach(this.getUIContext().getHostContext() as common.UIAbilityContext); } catch (_eResp) {}
     AppStorage.setOrCreate<boolean>('pipSuppressed', false);
     this.lastPipStopRequest = Date.now();
@@ -307,9 +333,13 @@ struct PlayerPage {
       this.setPlayerSpeed(speed);
     }).catch((): void => {});
     this.castHelper.ensure(this.getUIContext().getHostContext() as common.UIAbilityContext).then((): void => { this.updateCastMetadata(); });
-    this.loadPlayUrl();
     this.loadDetail();
-    this.checkResume();
+    // 先恢复历史进度再解析/起播，避免 onPrepared 早于 checkResume 导致续播位置丢失
+    this.checkResume().then((): void => {
+      if (!this.disposed) { this.loadPlayUrl(); }
+    }).catch((): void => {
+      if (!this.disposed) { this.loadPlayUrl(); }
+    });
     const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
     this.appBgCb = (): void => { this.onPageHide(); };
     this.appFgCb = (): void => { this.onPageShow(); };
@@ -446,13 +476,15 @@ struct PlayerPage {
     try {
       const win = await window.getLastWindow(ctx);
       this.winInstance = win;
-      win.on('windowEvent', (event: window.WindowEventType): void => {
+      this.windowEventCb = (event: window.WindowEventType): void => {
+        if (this.disposed) { return; }
         if (event === window.WindowEventType.WINDOW_INACTIVE || event === window.WindowEventType.WINDOW_HIDDEN) {
           this.onPageHide();
         } else if (event === window.WindowEventType.WINDOW_ACTIVE || event === window.WindowEventType.WINDOW_SHOWN) {
           this.onPageShow();
         }
-      });
+      };
+      win.on('windowEvent', this.windowEventCb);
       this.avoidWin = win;
       this.avoidCb = (data): void => {
         if (data.type === window.AvoidAreaType.TYPE_SYSTEM || data.type === window.AvoidAreaType.TYPE_CUTOUT) {
@@ -507,16 +539,25 @@ struct PlayerPage {
   startNetSpeedTimer(): void {
     this.stopNetSpeedTimer();
     this.lastRxBytes = -1;
+    this.netReadInFlight = false;
+    this.lastNetReadAt = 0;
     this.resolveAppUid();
     this.netTimerId = setInterval((): void => {
+      if (this.disposed || this.netReadInFlight) { return; }
+      this.netReadInFlight = true;
       this.updateSysTime();
+      const now: number = Date.now();
       this.readRxBytes().then((total: number): void => {
+        const elapsed: number = this.lastNetReadAt > 0 ? Math.max(0.2, (now - this.lastNetReadAt) / 1000) : 1;
+        this.lastNetReadAt = now;
         if (this.lastRxBytes >= 0 && total >= this.lastRxBytes) {
           const diff: number = total - this.lastRxBytes;
-          this.netSpeed = this.formatSpeed(diff);
+          this.netSpeed = this.formatSpeed(diff / elapsed);
         }
         this.lastRxBytes = total;
+        this.netReadInFlight = false;
       }).catch((err: Object): void => {
+        this.netReadInFlight = false;
         hilog.warn(0x0001, 'YSC', 'readRxBytes error: %{public}s', JSON.stringify(err) ?? '');
       });
     }, 1000);
@@ -539,6 +580,10 @@ struct PlayerPage {
   }
 
   aboutToDisappear() {
+    this.disposed = true;
+    this.pageVisible = false;
+    this.clearPendingTimers();
+    this.playRequestSeq++;
     this.responsiveObserver.detach();
     if (this.subtitleFd >= 0) { try { fs.closeSync(this.subtitleFd); } catch (_e) {} this.subtitleFd = -1; }
     // 亮度必须复位：手势把窗口亮度改成了具体值，不还原的话
@@ -559,7 +604,13 @@ struct PlayerPage {
     if (this.appFgCb !== null) { ctx.eventHub.off('app-foreground', this.appFgCb); this.appFgCb = null; }
     PlaybackManager.setCallbacks(null, null);
     this.pausedForBackground = false;
-    if (this.winInstance) { try { this.winInstance.off('windowEvent'); } catch (_e) {} this.winInstance = null; }
+    if (this.winInstance) {
+      if (this.windowEventCb !== null) {
+        try { this.winInstance.off('windowEvent', this.windowEventCb); } catch (_e) {}
+        this.windowEventCb = null;
+      }
+      this.winInstance = null;
+    }
     try { display.off('change', this.displayListener); display.off('foldStatusChange', this.foldListener); } catch (_e) {}
     try {
       if (this.volumeCb) {
@@ -590,16 +641,32 @@ struct PlayerPage {
     try {
       OrientationManager.resetToSystem(this.getUIContext().getHostContext() as common.UIAbilityContext).catch((): void => {});
     } catch (_eOrient) {}
-    this.releaseAVPlayer();
+    this.releaseAVPlayer().catch((): void => {});
     if (!this.castHelper.isCasting) {
       this.castHelper.release();
     }
   }
 
   onPageHide() {
+    this.pageVisible = false;
     if (this.pausedForBackground) return;
-    if (PreferencesUtil.getBoolSync('float_play_enabled', true) && this.hasActuallyPlayed) {
+    const floatEnabled: boolean = PreferencesUtil.getBoolSync('float_play_enabled', true);
+    const pipSuppressed: boolean = AppStorage.get<boolean>('pipSuppressed') === true;
+    if (floatEnabled && !pipSuppressed && this.hasActuallyPlayed && this.pipController !== null) {
       this.bgResumeMs = this.currentTime;
+      // 若系统 PiP 没有真正启动，兜底暂停，避免无界面后台播放
+      if (this.floatPauseFallbackId !== -1) { clearTimeout(this.floatPauseFallbackId); }
+      this.floatPauseFallbackId = this.scheduleTimer((): void => {
+        this.floatPauseFallbackId = -1;
+        if (this.pageVisible || this.pipActive || this.disposed || !this.avPlayer) { return; }
+        if (this.currentTime > 3000) {
+          this.updateCurrentEpProgress(this.currentTime, this.duration);
+          this.saveHistory(this.currentTime, this.duration);
+        }
+        try { this.avPlayer.pause(); } catch (_e) {}
+        this.isPlaying = false;
+        this.pausedForBackground = true;
+      }, 2500);
       return;
     }
     if (this.avPlayer && this.hasActuallyPlayed) {
@@ -623,6 +690,8 @@ struct PlayerPage {
   }
 
   onPageShow() {
+    this.pageVisible = true;
+    if (this.floatPauseFallbackId !== -1) { clearTimeout(this.floatPauseFallbackId); this.floatPauseFallbackId = -1; }
     this.reloadDanmakuStyle();
     if (this.pausedForBackground && this.playUrl.length > 0) {
       this.pausedForBackground = false;
@@ -666,23 +735,48 @@ struct PlayerPage {
     this.isPlaying = false;
     this.playStarted = false;
     this.hasActuallyPlayed = false;
-    this.initAVPlayer().then((): void => {
-      this.startPlayback();
+    this.releaseAVPlayer().then((): Promise<void> => {
+      if (this.disposed) { return Promise.resolve(); }
+      return this.initAVPlayer();
+    }).then((): void => {
+      if (!this.disposed) { this.startPlayback(); }
+    }).catch((e: Error): void => {
+      hilog.error(0x0001, 'YSC', 'recreate player failed: %{public}s', e.message);
     });
     hilog.info(0x0001, 'YSC', 'onPageShow: recreating player, seekMs=%{public}d', this.bgResumeMs);
     this.castHelper.ensure(this.getUIContext().getHostContext() as common.UIAbilityContext).then((): void => { this.updateCastMetadata(); });
   }
 
   async initAVPlayer(): Promise<void> {
+    if (this.initPlayerPromise !== null) { return this.initPlayerPromise; }
+    const task: Promise<void> = this.createAVPlayerInternal();
+    this.initPlayerPromise = task;
     try {
-      this.avPlayer = await media.createAVPlayer();
+      await task;
+    } finally {
+      this.initPlayerPromise = null;
+    }
+  }
+
+  private async createAVPlayerInternal(): Promise<void> {
+    try {
+      await this.releaseAVPlayer();
+      const player: media.AVPlayer = await media.createAVPlayer();
+      if (this.disposed) {
+        try { await player.release(); } catch (_eRelease) {}
+        return;
+      }
+      this.avPlayer = player;
       try {
         const effectOn: boolean = PreferencesUtil.getBoolSync('audio_effect_enabled', true);
-        this.avPlayer.audioEffectMode = effectOn ? audio.AudioEffectMode.EFFECT_DEFAULT : audio.AudioEffectMode.EFFECT_NONE;
+        player.audioEffectMode = effectOn ? audio.AudioEffectMode.EFFECT_DEFAULT : audio.AudioEffectMode.EFFECT_NONE;
       } catch (_e) {}
       this.setupAVPlayerEvents();
     } catch (e) {
       console.error('[Player] createAVPlayer failed');
+      this.loading = false;
+      this.hasError = true;
+      this.errorMsg = '播放器初始化失败，请稍后重试';
     }
   }
 
@@ -692,11 +786,21 @@ struct PlayerPage {
     await this.castHelper.updateMetadata(title, pic, this.epName, this.playUrl);
   }
 
-  releaseAVPlayer(): void {
-    if (this.avPlayer) {
-      try { this.avPlayer.release(); } catch (_e) {}
-      this.avPlayer = null;
+  async releaseAVPlayer(): Promise<void> {
+    const player: media.AVPlayer | null = this.avPlayer;
+    this.avPlayer = null;
+    if (player !== null) {
+      try { await player.release(); } catch (_eRelease) {}
     }
+  }
+
+  private stopCurrentPlayer(): void {
+    const player: media.AVPlayer | null = this.avPlayer;
+    if (player === null) { return; }
+    try {
+      const ret: Promise<void> = player.stop();
+      ret.catch((): void => {});
+    } catch (_eStop) {}
   }
 
   /** 起播逻辑：seek/倍�?play，带 guard 防止 stateChange �?prepare.then 重复触发 */
@@ -734,7 +838,7 @@ struct PlayerPage {
         // 状态还没切到 prepared：短间隔重试（最多 ~12s，看门狗 15s），同时也等 stateChange('prepared')
         if (this.prepRetryCount < 15) {
           this.prepRetryCount++;
-          setTimeout(() => {
+          this.scheduleTimer((): void => {
             if (!this.playStarted && this.avPlayer) this.onPrepared(true);
           }, 800);
         }
@@ -764,7 +868,7 @@ struct PlayerPage {
       if (!this.playStarted) {
         this.onPrepared(true);
       }
-      setTimeout(() => {
+      this.scheduleTimer((): void => {
         if (!this.playStarted) {
           this.onPrepared(true);
         }
@@ -781,6 +885,9 @@ struct PlayerPage {
     const player = this.avPlayer;
 
     player.on('videoSizeChange', (width: number, height: number): void => {
+      if (this.disposed) { return; }
+      this.videoWidth = width;
+      this.videoHeight = height;
       this.pipVideoWidth = width;
       this.pipVideoHeight = height;
       const c: PiPWindow.PiPController | null = this.pipController;
@@ -789,6 +896,7 @@ struct PlayerPage {
       }
     });
     player.on('stateChange', (state: string, reason: media.StateChangeReason) => {
+      if (this.disposed) { return; }
       switch (state) {
         case 'initialized':
           // 设置音频渲染信息，确�?AVPlayer.setVolume 的软件增益在平板/HarmonyOS 6 上能作用�?AudioRenderer
@@ -868,38 +976,37 @@ struct PlayerPage {
 
     player.on('error', (err: Error) => {
       const msg: string = err.message || '';
-      console.error('[Player] AVPlayer error: ' + msg + ' hasActuallyPlayed=' + this.hasActuallyPlayed);
-      // 非致命错误（如在 initialized 状态调�?setVideoScale/getCurrentTime 之类的时序�?API�?
-      // AVPlayer 会照样抛 error 事件，这类错误不应该触发重试循环�?
-      const nonFatal: boolean = msg.indexOf('Operate Not Permit') >= 0
-        || msg.indexOf('unsupport video scale operation') >= 0
-        || msg.indexOf('current state is not') >= 0;
-      if (nonFatal) { return; }
+      const code: number = (err as BusinessError).code ?? 0;
+      console.error('[Player] AVPlayer error: ' + msg + ' code=' + String(code) + ' hasActuallyPlayed=' + this.hasActuallyPlayed);
+      if (this.isNonFatalAvError(msg, code)) { return; }
       if (!this.hasActuallyPlayed) {
-        this.handlePlaybackError(msg);
+        this.handlePlaybackError(msg, code);
       }
     });
 
     player.on('timeUpdate', (time: number) => {
+      if (this.disposed) { return; }
       if (!this.isSeeking) {
         this.currentTime = time;
-        this.danmakuPosition = time / 1000;
-        this.sliderValue = time;
         this.applySkipIntroOutro(time);
+        const now: number = Date.now();
+        if (now - this.lastUiTickAt >= 250) {
+          this.lastUiTickAt = now;
+          this.danmakuPosition = time / 1000;
+          this.sliderValue = time;
+        }
       }
     });
 
     player.on('durationUpdate', (duration: number) => {
+      if (this.disposed) { return; }
       this.duration = duration;
       this.applySkipIntroOutro(this.currentTime);
     });
 
-    player.on('videoSizeChange', (width: number, height: number) => {
-      this.videoWidth = width;
-      this.videoHeight = height;
-    });
 
     player.on('bufferingUpdate', (infoType: media.BufferingInfoType, value: number) => {
+      if (this.disposed) { return; }
       if (this.hasError) { this.loading = false; return; }
       if (infoType === media.BufferingInfoType.BUFFERING_START) {
         this.loading = true;
@@ -1096,8 +1203,7 @@ struct PlayerPage {
       this.hasActuallyPlayed = false;
       this.isRetrying = false;
       this.clearLoadingWatchdog();
-      try { if (this.avPlayer) { this.avPlayer.stop(); } } catch (_e) {}
-      try { if (this.avPlayer) { this.avPlayer.reset(); } } catch (_e) {}
+      this.stopCurrentPlayer();
       try {
         promptAction.showToast({ message: reason + '，正在尝试线路：' + nextFlag.name, duration: 3000 });
       } catch (_e) {}
@@ -1122,8 +1228,7 @@ struct PlayerPage {
         this.errorMsg = '视频资源加载超时，已尝试所有线路';
         this.playStarted = false;
         this.preparing = false;
-        try { if (this.avPlayer) { this.avPlayer.stop(); } } catch (_e) {}
-        try { if (this.avPlayer) { this.avPlayer.reset(); } } catch (_e) {}
+        this.stopCurrentPlayer();
       }
     }, 15000);
   }
@@ -1159,6 +1264,7 @@ struct PlayerPage {
   }
 
   async loadPlayUrl(selectedPanIndex: number = -1) {
+    const seq: number = ++this.playRequestSeq;
     this.loading = true;
     this.hasError = false;
     this.errorRetryCount = 0;
@@ -1166,6 +1272,7 @@ struct PlayerPage {
     this.startLoadingWatchdog();
     try {
       const playInfo = await SourceViewModel.getPlayContentWithPrefetch(this.sourceKey, this.flag, this.epUrl);
+      if (seq !== this.playRequestSeq || this.disposed) { return; }
       if (playInfo && playInfo.url.length > 0) {
         this.playUrl = playInfo.url;
         this.playHeaders = playInfo.header;
@@ -1209,6 +1316,7 @@ struct PlayerPage {
           const cred: PanCredential = await PanConfig.get(panHit.kind);
           const hasCred: boolean = PanConfig.isConfigured(cred);
           const credentialSource: PanCredentialSource = await PanConfig.getCredentialSource(panHit.kind);
+          if (seq !== this.playRequestSeq || this.disposed) { return; }
           if (!hasCred && credentialSource === 'app') {
             this.loading = false;
             const kindLabel: string = panHit.label;
@@ -1234,6 +1342,7 @@ struct PlayerPage {
       if (PanResolver.isPanUrl(this.playUrl)) {
         try {
           const panRes = await PanResolver.resolve(this.playUrl);
+          if (seq !== this.playRequestSeq || this.disposed) { return; }
           if (panRes.items.length === 0) {
             this.hasError = true;
             this.errorMsg = panRes.error;
@@ -1277,6 +1386,7 @@ struct PlayerPage {
         }
       }
       const engine: string = await PreferencesUtil.get('player_engine', '系统内核');
+      if (seq !== this.playRequestSeq || this.disposed) { return; }
       if (engine === 'mpv 内核') {
         this.loading = false;
         this.openMpvPage(true);
@@ -1287,10 +1397,13 @@ struct PlayerPage {
         while (!this.avPlayer && waitCount < 60) {
           await new Promise<void>((resolve: () => void): void => { setTimeout((): void => { resolve(); }, 50); });
           waitCount++;
+          if (seq !== this.playRequestSeq || this.disposed) { return; }
         }
       }
+      if (seq !== this.playRequestSeq || this.disposed) { return; }
       this.startPlayback();
     } catch (e) {
+      if (seq !== this.playRequestSeq || this.disposed) { return; }
       this.hasError = true;
       this.errorMsg = formatError(e);
       this.loading = false;
@@ -1663,7 +1776,7 @@ struct PlayerPage {
   private selectSubtitleTrack(): void {
     const player = this.avPlayer;
     if (!player) return;
-    setTimeout((): void => {
+    this.scheduleTimer((): void => {
       try {
         player.getTrackDescription((err: BusinessError, tracks: media.MediaDescription[]): void => {
           if (err) {
@@ -2192,7 +2305,7 @@ struct PlayerPage {
             try { oldController.off('stateChange'); oldController.off('controlEvent'); } catch (_e) {}
           }
           if (this.isPlaying) {
-            setTimeout((): void => { this.ensurePiP(); }, 300);
+            this.scheduleTimer((): void => { this.ensurePiP(); }, 300);
           }
           if (reason === 'panelActionDelete' || reason === 'dragDelete') {
             const player: media.AVPlayer | null = this.avPlayer;
@@ -2202,6 +2315,7 @@ struct PlayerPage {
       });
       console.info('[Player] pip controller ready, autoStart=true');
     } catch (e) {
+      this.pipInited = false;
       console.error('[Player] pip init failed: ' + String(e));
     }
   }
@@ -2322,16 +2436,18 @@ struct PlayerPage {
       // 本地代理地址(proxy:// 转换来的 DASH/mpd)：代理层已带 B站 header，
       // 播放器再传 createMediaSourceWithUrl 的 header 会触发 DASH CONTAINER_ERR
       const isLocalProxy: boolean = lowerUrl.includes('127.0.0.1:9979') || lowerUrl.includes('type=mpd');
-      if (this.playHeaders.size > 0 && !isHls && !isLocalProxy) {
-        // �?HLS（直链视频）：可能有防盗链，保留自定�?header
+      if (this.playHeaders.size > 0 && !isLocalProxy) {
         const headerRecord: Record<string, string> = {};
-        this.playHeaders.forEach((v: string, k: string) => {
+        this.playHeaders.forEach((v: string, k: string): void => {
           headerRecord[k] = v;
         });
-        const mediaSource: media.MediaSource = media.createMediaSourceWithUrl(this.playUrl, headerRecord);
-        await player.setMediaSource(mediaSource);
-      } else if (isHls && this.playHeaders.size > 0) {
-        player.url = this.playUrl;
+        try {
+          const mediaSource: media.MediaSource = media.createMediaSourceWithUrl(this.playUrl, headerRecord);
+          await player.setMediaSource(mediaSource);
+        } catch (headerErr) {
+          console.error('[Player] setMediaSource with headers failed, fallback url: ' + (headerErr as Error).message);
+          player.url = this.playUrl;
+        }
       } else {
         player.url = this.playUrl;
       }
@@ -2408,8 +2524,7 @@ struct PlayerPage {
     this.errorRetryCount = 0;
     this.hasActuallyPlayed = false;
     this.hasError = false;
-    try { if (this.avPlayer) { this.avPlayer.stop(); } } catch (_e) {}
-    try { if (this.avPlayer) { this.avPlayer.reset(); } } catch (_e) {}
+    this.stopCurrentPlayer();
     promptAction.showToast({ message: reason + '，切换网盘线路 ' + String(next + 1), duration: 2500 });
     this.loadPlayUrl(next).catch((e: Error): void => {
       this.hasError = true;
@@ -2419,22 +2534,45 @@ struct PlayerPage {
     return true;
   }
 
-  handlePlaybackError(errMsg?: string): void {
+  private isNonFatalAvError(msg: string, code: number): boolean {
+    if (code === 5400102) { return true; }
+    return msg.indexOf('Operate Not Permit') >= 0
+      || msg.indexOf('operation not allowed') >= 0
+      || msg.indexOf('unsupport video scale operation') >= 0
+      || msg.indexOf('current state is not') >= 0;
+  }
+
+  private isTerminalAvError(msg: string, code: number): boolean {
+    if (code === 5400106) { return true; }
+    return msg.indexOf('unsupport video decoder') >= 0
+      || msg.indexOf('DEM_FMT_ERR') >= 0
+      || msg.indexOf('Unsupported Format') >= 0
+      || msg.indexOf('demuxer or parser failed') >= 0;
+  }
+
+  private describeAvError(msg: string, code: number): string {
+    if (code === 5400101) { return '系统资源不足，请关闭其他应用后重试'; }
+    if (code === 5400103) { return '网络或文件读取失败，请检查网络后重试'; }
+    if (code === 5400104) { return '加载超时，请检查网络或切换线路'; }
+    if (code === 5400105) { return '播放器服务异常，请重试'; }
+    if (code === 5400106) { return '该格式不支持（请切换线路或清晰度）'; }
+    if (code === 5400107) { return '音频通道被占用，请重试'; }
+    return msg.length > 0 ? msg : '播放失败，请切换线路重试';
+  }
+
+  handlePlaybackError(errMsg?: string, errCode: number = 0): void {
     const nowTs: number = Date.now();
     if (this.hasError) { this.loading = false; return; }
     if (this.isRetrying) { return; }
     if (nowTs - this.lastRetryAt < 800) { return; }
     const emStr: string = errMsg ? errMsg : '';
-    const terminal: boolean = emStr.indexOf('unsupport video decoder') >= 0
-      || emStr.indexOf('DEM_FMT_ERR') >= 0
-      || emStr.indexOf('Unsupported Format') >= 0
-      || emStr.indexOf('demuxer or parser failed') >= 0;
+    const terminal: boolean = this.isTerminalAvError(emStr, errCode);
     if (terminal) {
       console.error('[Player] terminal error, no retry: ' + emStr);
       appendCrashLog('play', this.sourceKey + ' ' + this.flag + ' ' + emStr);
       if (this.switchPanLine(emStr)) { return; }
       this.hasError = true;
-      this.errorMsg = '该格式不支持（请切换线路或清晰度）';
+      this.errorMsg = this.describeAvError(emStr, errCode);
       this.errorRetryCount = 0;
       this.isRetrying = false;
       this.tryMpvFallback().catch((): void => {});
@@ -2445,8 +2583,8 @@ struct PlayerPage {
     if (this.errorRetryCount <= this.maxRetryCount) {
       this.isRetrying = true;
       this.hasActuallyPlayed = false;
-      if (this.avPlayer) { try { this.avPlayer.stop(); } catch(_e) {} }
-      setTimeout(() => {
+      this.stopCurrentPlayer();
+      this.scheduleTimer((): void => {
         if (this.avPlayer) {
           this.avPlayer.reset().then(() => { this.isRetrying = false; this.startPlayback(); }).catch(() => { this.isRetrying = false; this.startPlayback(); });
         } else {
@@ -2459,7 +2597,7 @@ struct PlayerPage {
         return;
       }
       this.hasError = true;
-      this.errorMsg = '播放失败，已重试' + this.maxRetryCount + '次';
+      this.errorMsg = this.describeAvError(emStr, errCode) + '（已重试' + this.maxRetryCount + '次）';
       this.errorRetryCount = 0;
       this.isRetrying = false;
       this.tryMpvFallback().catch((): void => {});

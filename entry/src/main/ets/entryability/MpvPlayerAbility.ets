@@ -2,6 +2,7 @@ import { AbilityConstant, UIAbility, Want } from '@kit.AbilityKit';
 import { window, KeyboardAvoidMode } from '@kit.ArkUI';
 import { setPreferencesContext } from '../utils/PreferencesUtil';
 import { ColorHex } from '../utils/ColorHex';
+import { MpvPlayerHolder } from '../utils/MpvPlayerHolder';
 
 /**
  * mpv 独立进程 Ability：避免与 EntryAbility 中的 JVM/QuickJS native 库混用，
@@ -51,5 +52,7 @@ export default class MpvPlayerAbility extends UIAbility {
     });
   }
 
-  onDestroy(): void {}
+  onDestroy(): void {
+    MpvPlayerHolder.stopPlaying();
+  }
 }

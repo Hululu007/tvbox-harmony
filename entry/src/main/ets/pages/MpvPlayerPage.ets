@@ -22,6 +22,7 @@ import { VerticalBreakpoint, Breakpoint, BP_SM, getBreakpoint, isLandscape, isWi
 import { ResponsiveWindowObserver } from '../utils/ResponsiveWindowObserver';
 import { SafeAreaBinding } from '../utils/SafeAreaHelper';
 import { ColorHex } from '../utils/ColorHex';
+import fs from '@ohos.file.fs';
 
 interface MpvXComponentContext {
   getXComponentSurfaceId(): string;
@@ -55,6 +56,63 @@ interface MpvPlayerParams {
   resolved?: boolean;
   /** 默认播放速度，由系统播放器拉起 mpv 时透传 */
   speed?: number;
+}
+
+class MpvEventSink {
+  onPlaying: (value: boolean) => void = (_value: boolean): void => {};
+  onPosition: (value: number) => void = (_value: number): void => {};
+  onDuration: (value: number) => void = (_value: number): void => {};
+  onBuffering: (value: boolean) => void = (_value: boolean): void => {};
+  onSpeed: (value: number) => void = (_value: number): void => {};
+  onError: (value: string) => void = (_value: string): void => {};
+  onVideoParams: (value: VideoParamsInfo) => void = (_value: VideoParamsInfo): void => {};
+}
+
+/** 全局只绑定一次 mpv 单例流的监听，页面通过 sink 切换，避免 listener 随页面实例累积。 */
+class MpvPlayerEventHub {
+  private static boundPlayer: Player | null = null;
+  private static sink: MpvEventSink | null = null;
+
+  static setSink(sink: MpvEventSink): void {
+    MpvPlayerEventHub.sink = sink;
+  }
+
+  static clearSink(sink: MpvEventSink): void {
+    if (MpvPlayerEventHub.sink === sink) { MpvPlayerEventHub.sink = null; }
+  }
+
+  static bind(player: Player): void {
+    if (MpvPlayerEventHub.boundPlayer === player) { return; }
+    MpvPlayerEventHub.boundPlayer = player;
+    player.stream.playing.listen((value: boolean): void => {
+      const sink: MpvEventSink | null = MpvPlayerEventHub.sink;
+      if (sink !== null) { sink.onPlaying(value); }
+    });
+    player.stream.position.listen((value: number): void => {
+      const sink: MpvEventSink | null = MpvPlayerEventHub.sink;
+      if (sink !== null) { sink.onPosition(value); }
+    });
+    player.stream.duration.listen((value: number): void => {
+      const sink: MpvEventSink | null = MpvPlayerEventHub.sink;
+      if (sink !== null) { sink.onDuration(value); }
+    });
+    player.stream.buffering.listen((value: boolean): void => {
+      const sink: MpvEventSink | null = MpvPlayerEventHub.sink;
+      if (sink !== null) { sink.onBuffering(value); }
+    });
+    player.stream.speed.listen((value: number): void => {
+      const sink: MpvEventSink | null = MpvPlayerEventHub.sink;
+      if (sink !== null) { sink.onSpeed(value); }
+    });
+    player.stream.error.listen((value: string): void => {
+      const sink: MpvEventSink | null = MpvPlayerEventHub.sink;
+      if (sink !== null) { sink.onError(value); }
+    });
+    player.stream.videoParams.listen((value: VideoParamsInfo): void => {
+      const sink: MpvEventSink | null = MpvPlayerEventHub.sink;
+      if (sink !== null) { sink.onVideoParams(value); }
+    });
+  }
 }
 
 @Entry
@@ -156,8 +214,28 @@ struct MpvPlayerPage {
   private skipConfigSeq: number = 0;
   private lastSkipSeekAt: number = 0;
   private readonly scaleNames: string[] = ['默认', '拉伸', '平铺'];
+  private disposed: boolean = false;
+  private eventSink: MpvEventSink | null = null;
+  private playRequestSeq: number = 0;
+  private pendingTimers: Set<number> = new Set<number>();
+  private lastUiTickAt: number = 0;
+
+  private scheduleTimer(fn: () => void, delay: number): number {
+    const id: number = setTimeout((): void => {
+      this.pendingTimers.delete(id);
+      if (!this.disposed) { fn(); }
+    }, delay);
+    this.pendingTimers.add(id);
+    return id;
+  }
+
+  private clearPendingTimers(): void {
+    this.pendingTimers.forEach((id: number): void => { clearTimeout(id); });
+    this.pendingTimers.clear();
+  }
 
   aboutToAppear(): void {
+    this.disposed = false;
     this.forceBlackSystemBars().catch((): void => {});
     try { this.responsiveObserver.attach(this.getUIContext().getHostContext() as common.UIAbilityContext); } catch (_eResp) {}
     this.safeArea.init(this.getUIContext().getHostContext() as common.UIAbilityContext, {
@@ -175,31 +253,6 @@ struct MpvPlayerPage {
     PreferencesUtil.getBool('danmaku_random_color', false).then((v: boolean): void => { this.danmakuRandomColor = v; }).catch((): void => {});
     PreferencesUtil.get('danmaku_speed', '1').then((v: string): void => { this.danmakuSpeed = Number(v) || 1; }).catch((): void => {});
     PreferencesUtil.get('danmaku_area', '0.75').then((v: string): void => { this.danmakuArea = Number(v) || 0.75; }).catch((): void => {});
-    try {
-      this.player.stream.videoParams.listen((vp: VideoParamsInfo): void => {
-        if (vp.w > 0 && vp.h > 0) {
-          this.pipVideoWidth = vp.w;
-          this.pipVideoHeight = vp.h;
-          let asp: number = vp.aspect !== undefined ? vp.aspect : 0;
-          if (asp <= 0) {
-            try {
-              const pa: number = this.player.native.getProperty('video-params/aspect');
-              if (pa > 0) { asp = pa; }
-            } catch (_e) {}
-          }
-          if (asp > 0) { this.videoDisplayAspect = asp; }
-          hilog.info(0x0001, 'MpvPlayerPage', 'videoParams w=%{public}d h=%{public}d dw=%{public}d dh=%{public}d aspect=%{public}s', vp.w, vp.h, vp.dw, vp.dh, `${asp}`);
-          if (!this.pipCropDetected) {
-            this.pipCropDetected = true;
-            setTimeout((): void => { this.captureAndDetectCrop(); }, 800);
-          }
-          const c: PiPWindow.PiPController | null = this.pipController;
-          if (c !== null) {
-            try { c.updateContentSize(vp.w, vp.h); } catch (_e) {}
-          }
-        }
-      });
-    } catch (_e) {}
     const mode: 'system' | 'landscape' | 'portrait' = OrientationManager.getSavedMode();
     this.isLand = isLandscape();
     try { display.on('change', this.displayListener); } catch (_e) {}
@@ -208,41 +261,10 @@ struct MpvPlayerPage {
     PreferencesUtil.get('default_play_speed', '1').then((v: string): void => {
       this.defaultSpeed = Number(v) || 1;
     }).catch((): void => {});
-    if (!this.listenersBound) {
-      this.listenersBound = true;
-      this.player.stream.playing.listen((value: boolean): void => {
-        this.playing = value;
-        this.setMpvPiPAutoStart(value);
-        if (value) { this.error = ''; }
-      });
-      this.player.stream.position.listen((value: number): void => {
-        this.playbackPosition = value;
-        this.danmakuPosition = value;
-        this.currentPositionSec = value;
-        this.applySkipIntroOutro(value);
-        if (this.currentDurationSec > 0 && Date.now() - this.lastHistorySave >= 3000) {
-          this.lastHistorySave = Date.now();
-          this.saveHistory();
-        }
-      });
-      this.player.stream.duration.listen((value: number): void => {
-        this.duration = value;
-        this.currentDurationSec = value;
-        this.applySkipIntroOutro(this.currentPositionSec);
-      });
-      this.player.stream.buffering.listen((value: boolean): void => { this.buffering = value; });
-      this.player.stream.speed.listen((value: number): void => { this.speed = value; });
-      this.player.stream.error.listen((value: string): void => { this.error = value; });
-      this.player.stream.duration.listen((value: number): void => {
-        if (!this.resumeApplied && this.hasResume && this.resumeSec > 0 && value > 0) {
-          this.resumeApplied = true;
-          this.player.seek(this.resumeSec);
-        }
-      });
-    }
+    this.setupEventSink();
 
     if (this.historyTimer === -1) {
-      this.historyTimer = setInterval((): void => { this.saveHistory(); }, 5000);
+      this.historyTimer = setInterval((): void => { this.saveHistory(); }, 10000);
     }
 
     let params = router.getParams() as MpvPlayerParams | undefined;
@@ -259,8 +281,81 @@ struct MpvPlayerPage {
     } catch (_e) {}
   }
 
+  private setupEventSink(): void {
+    const sink: MpvEventSink = new MpvEventSink();
+    sink.onPlaying = (value: boolean): void => {
+      if (this.disposed) { return; }
+      this.playing = value;
+      this.setMpvPiPAutoStart(value);
+      if (value) {
+        this.error = '';
+      } else {
+        this.saveHistory();
+      }
+    };
+    sink.onPosition = (value: number): void => {
+      if (this.disposed) { return; }
+      this.currentPositionSec = value;
+      this.applySkipIntroOutro(value);
+      const now: number = Date.now();
+      if (now - this.lastUiTickAt >= 250) {
+        this.lastUiTickAt = now;
+        this.playbackPosition = value;
+        this.danmakuPosition = value;
+      }
+    };
+    sink.onDuration = (value: number): void => {
+      if (this.disposed) { return; }
+      this.duration = value;
+      this.currentDurationSec = value;
+      this.applySkipIntroOutro(this.currentPositionSec);
+      if (!this.resumeApplied && this.hasResume && this.resumeSec > 0 && value > 0) {
+        this.resumeApplied = true;
+        try { this.player.seek(this.resumeSec); } catch (_e) {}
+      }
+    };
+    sink.onBuffering = (value: boolean): void => {
+      if (this.disposed) { return; }
+      this.buffering = value;
+    };
+    sink.onSpeed = (value: number): void => {
+      if (this.disposed) { return; }
+      this.speed = value;
+    };
+    sink.onError = (value: string): void => {
+      if (this.disposed) { return; }
+      this.error = value;
+    };
+    sink.onVideoParams = (vp: VideoParamsInfo): void => {
+      if (this.disposed || vp.w <= 0 || vp.h <= 0) { return; }
+      this.pipVideoWidth = vp.w;
+      this.pipVideoHeight = vp.h;
+      let asp: number = vp.aspect !== undefined ? vp.aspect : 0;
+      if (asp <= 0) {
+        try {
+          const pa: number = this.player.native.getProperty('video-params/aspect');
+          if (pa > 0) { asp = pa; }
+        } catch (_e) {}
+      }
+      if (asp > 0) { this.videoDisplayAspect = asp; }
+      hilog.info(0x0001, 'MpvPlayerPage', 'videoParams w=%{public}d h=%{public}d dw=%{public}d dh=%{public}d aspect=%{public}s', vp.w, vp.h, vp.dw, vp.dh, `${asp}`);
+      if (!this.pipCropDetected) {
+        this.pipCropDetected = true;
+        this.scheduleTimer((): void => { this.captureAndDetectCrop(); }, 800);
+      }
+      const c: PiPWindow.PiPController | null = this.pipController;
+      if (c !== null) {
+        try { c.updateContentSize(vp.w, vp.h); } catch (_e) {}
+      }
+    };
+    this.eventSink = sink;
+    MpvPlayerEventHub.bind(this.player);
+    MpvPlayerEventHub.setSink(sink);
+  }
+
   private async applyParams(params: MpvPlayerParams | undefined): Promise<void> {
     if (params !== undefined) {
+      const seq: number = ++this.playRequestSeq;
       const p: MpvPlayerParams = params;
       this.url = p.url;
       const fullTitle: string = p.title !== undefined ? p.title : 'mpv 播放';
@@ -297,17 +392,23 @@ struct MpvPlayerPage {
       if (p.resolved !== true && this.sourceKey.length > 0 && this.flag.length > 0 && this.url.length > 0) {
         try {
           const info = await SourceViewModel.getPlayContentWithPrefetch(this.sourceKey, this.flag, this.url);
+          if (seq !== this.playRequestSeq || this.disposed) { return; }
           if (info !== null && info.url.length > 0) {
             playUrl = info.url;
             playHeaders = new Map<string, string>();
             info.header.forEach((v: string, k: string): void => { playHeaders.set(k, v); });
           }
         } catch (e) {
+          if (seq !== this.playRequestSeq || this.disposed) { return; }
           this.error = '解析播放地址失败：' + (e as Error).message;
+          return;
         }
       }
+      if (seq !== this.playRequestSeq || this.disposed) { return; }
       this.url = playUrl;
       this.headers = playHeaders;
+      this.pipCropDetected = false;
+      this.videoDisplayAspect = 0;
       this.loadVideoSkipConfig().catch((): void => {});
       this.loadDanmaku().catch((): void => {});
       if (this.url.length > 0) {
@@ -388,9 +489,14 @@ struct MpvPlayerPage {
     this.currentPositionSec = 0;
     this.currentDurationSec = 0;
     this.playing = true;
-    this.player.open(new Media(url, { httpHeaders: headers }));
+    try {
+      this.player.open(new Media(url, { httpHeaders: headers }));
+    } catch (e) {
+      this.error = '打开播放地址失败：' + String(e);
+      return;
+    }
     this.ensureMpvPiP();
-    setTimeout((): void => { this.autoLoadLocalSubtitle(); }, 300);
+    this.scheduleTimer((): void => { this.autoLoadLocalSubtitle(); }, 300);
   }
 
   private saveHistory(): void {
@@ -420,22 +526,32 @@ struct MpvPlayerPage {
       const ctx: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
       const path: string = `${ctx.filesDir}/pip_frame.png`;
       this.player.native.command(['screenshot-to-file', path, 'video']);
-      setTimeout((): void => { this.detectCropFromFile(path); }, 500);
+      this.scheduleTimer((): void => { this.detectCropFromFile(path); }, 500);
     } catch (e) {
       hilog.error(0x0001, 'MpvPlayerPage', 'capture crop failed: %{public}s', String(e));
     }
   }
 
+  private cleanupCropFile(path: string, pm: image.PixelMap | null, src: image.ImageSource | null): void {
+    try { if (pm !== null) { pm.release(); } } catch (_ePm) {}
+    try { if (src !== null) { src.release(); } } catch (_eSrc) {}
+    try { fs.unlinkSync(path); } catch (_eFile) {}
+  }
+
   private detectCropFromFile(path: string): void {
+    let src: image.ImageSource | null = null;
+    let pmRef: image.PixelMap | null = null;
     try {
-      const src: image.ImageSource = image.createImageSource(path);
+      src = image.createImageSource(path);
       src.createPixelMap({ desiredPixelFormat: image.PixelMapFormat.RGBA_8888 })
         .then((pm: image.PixelMap): void => {
+          pmRef = pm;
           const info: image.ImageInfo = pm.getImageInfoSync();
           const w: number = info.size.width;
           const h: number = info.size.height;
           const buf: ArrayBuffer = new ArrayBuffer(w * h * 4);
           pm.readPixelsToBuffer(buf).then((): void => {
+            if (this.disposed) { this.cleanupCropFile(path, pmRef, src); return; }
             const px: Uint8Array = new Uint8Array(buf);
             const darkRow = (y: number): boolean => {
               let n: number = 0;
@@ -480,9 +596,15 @@ struct MpvPlayerPage {
               const c: PiPWindow.PiPController | null = this.pipController;
               if (c !== null) { try { c.updateContentSize(cw, ch); } catch (_e) {} }
             }
-          }).catch((): void => {});
-        }).catch((): void => {});
+            this.cleanupCropFile(path, pmRef, src);
+          }).catch((): void => {
+            this.cleanupCropFile(path, pmRef, src);
+          });
+        }).catch((): void => {
+          this.cleanupCropFile(path, null, src);
+        });
     } catch (e) {
+      this.cleanupCropFile(path, pmRef, src);
       hilog.error(0x0001, 'MpvPlayerPage', 'detect crop failed: %{public}s', String(e));
     }
   }
@@ -493,6 +615,13 @@ struct MpvPlayerPage {
   }
 
   aboutToDisappear(): void {
+    this.disposed = true;
+    this.playRequestSeq++;
+    this.clearPendingTimers();
+    if (this.eventSink !== null) {
+      MpvPlayerEventHub.clearSink(this.eventSink);
+      this.eventSink = null;
+    }
     this.responsiveObserver.detach();
     this.safeArea.close();
     this.setMpvPiPAutoStart(false);
@@ -501,8 +630,19 @@ struct MpvPlayerPage {
     } catch (_eOrient) {}
     try { display.off('change', this.displayListener); } catch (_e) {}
     if (this.pipStopTimer >= 0) { clearInterval(this.pipStopTimer); this.pipStopTimer = -1; }
-    // 单例播放器不销毁，避免下次进入时 JVM 已加载导致 mpv_create() 失败
+    const pip: PiPWindow.PiPController | null = this.pipController;
+    if (pip !== null) {
+      try { pip.stopPiP().catch((): void => {}); } catch (_e) {}
+      try { pip.off('stateChange'); pip.off('controlEvent'); } catch (_e) {}
+      this.pipController = null;
+      this.pipActive = false;
+      this.pipInited = false;
+    }
+    // 单例播放器不销毁，避免下次进入时 JVM 已加载导致 mpv_create() 失败；但退出页面必须停止播放
     this.saveHistory();
+    if (!this.pipActive) {
+      try { this.player.stop(); } catch (_e) {}
+    }
     if (this.historyTimer !== -1) {
       clearInterval(this.historyTimer);
       this.historyTimer = -1;
@@ -573,7 +713,7 @@ struct MpvPlayerPage {
             try { oldController.off('stateChange'); oldController.off('controlEvent'); } catch (_e) {}
           }
           if (this.playing) {
-            setTimeout((): void => { this.ensureMpvPiP(); }, 300);
+            this.scheduleTimer((): void => { this.ensureMpvPiP(); }, 300);
           }
         } else if (state === PiPWindow.PiPState.STARTED) {
           this.pipActive = true;
@@ -590,6 +730,7 @@ struct MpvPlayerPage {
       });
       this.syncMpvPiPStatus();
     } catch (e) {
+      this.pipInited = false;
       hilog.error(0x0001, 'MpvPlayerPage', 'pip init failed: %{public}s', String(e));
     }
   }
@@ -957,6 +1098,7 @@ struct MpvPlayerPage {
   private openInputUrl(): void {
     const target: string = this.inputUrl.trim();
     if (target.length === 0) { return; }
+    this.playRequestSeq++;
     this.url = target;
     this.error = '';
     this.hasResume = false;
@@ -965,22 +1107,26 @@ struct MpvPlayerPage {
 
   private async openEpisode(index: number): Promise<void> {
     if (index < 0 || index >= this.episodes.length) { return; }
+    const seq: number = ++this.playRequestSeq;
     const ep: MpvEpisode = this.episodes[index];
     let playUrl: string = ep.url;
     let headers: Map<string, string> = this.headers;
     if (this.sourceKey.length > 0 && this.flag.length > 0) {
       try {
         const playInfo = await SourceViewModel.getPlayContentWithPrefetch(this.sourceKey, this.flag, ep.url);
+        if (seq !== this.playRequestSeq || this.disposed) { return; }
         if (playInfo !== null && playInfo.url.length > 0) {
           playUrl = playInfo.url;
           headers = new Map<string, string>();
           playInfo.header.forEach((v: string, k: string): void => { headers.set(k, v); });
         }
       } catch (e) {
+        if (seq !== this.playRequestSeq || this.disposed) { return; }
         this.error = '解析播放地址失败：' + (e as Error).message;
         return;
       }
     }
+    if (seq !== this.playRequestSeq || this.disposed) { return; }
     this.epIndex = index;
     this.title = this.baseTitle + ' · ' + ep.name;
     this.url = playUrl;
@@ -989,6 +1135,8 @@ struct MpvPlayerPage {
     this.hasResume = false;
     this.resumeSec = 0;
     this.showEpisodes = false;
+    this.pipCropDetected = false;
+    this.videoDisplayAspect = 0;
     this.openMedia(this.url, this.headers);
   }
 
