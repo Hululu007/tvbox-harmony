@@ -116,13 +116,14 @@ export default class EntryAbility extends UIAbility {
     try { await PanConfig.loadAll(); } catch (_ePan) {}
     // 材质用户配置必须在首帧前读入 AppStorage，否则 materialFor 走默认值
     try { await MaterialPrefs.load(this.context); } catch (_eMat) {}
+    // 断点/窗口尺寸必须在 loadContent 前写入 AppStorage，避免首帧按回退值渲染
+    this.enableImmersive(windowStage);
     windowStage.loadContent('pages/HomePage', (err) => {
       if (err.code) {
         hilog.error(DOMAIN, 'EntryAbility', 'Failed to load content. %{public}s', JSON.stringify(err) ?? '');
         return;
       }
       hilog.info(DOMAIN, 'EntryAbility', 'Succeeded in loading content.');
-      this.enableImmersive(windowStage);
       // 应用可能恢复到非首页（如设置页），提示必须在 Ability 层触发，不能依赖 HomePage.aboutToAppear
       showLaunchNotices(windowStage.getMainWindowSync().getUIContext());
     });
