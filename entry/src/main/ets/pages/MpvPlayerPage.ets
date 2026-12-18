@@ -32,6 +32,7 @@ interface VideoParamsInfo {
   h: number;
   dw: number;
   dh: number;
+  aspect?: number;
 }
 
 interface MpvEpisode {
@@ -139,6 +140,7 @@ struct MpvPlayerPage {
   private pipCropDetected: boolean = false;
   @Local pipVideoWidth: number = 0;
   @Local pipVideoHeight: number = 0;
+  @Local videoDisplayAspect: number = 0;
   @Local containerW: number = 0;
   @Local containerH: number = 0;
   private pipStopTimer: number = -1;
@@ -178,7 +180,9 @@ struct MpvPlayerPage {
         if (vp.w > 0 && vp.h > 0) {
           this.pipVideoWidth = vp.w;
           this.pipVideoHeight = vp.h;
-          hilog.info(0x0001, 'MpvPlayerPage', 'videoParams w=%{public}d h=%{public}d dw=%{public}d dh=%{public}d', vp.w, vp.h, vp.dw, vp.dh);
+          const asp: number = vp.aspect !== undefined ? vp.aspect : 0;
+          if (asp > 0) { this.videoDisplayAspect = asp; }
+          hilog.info(0x0001, 'MpvPlayerPage', 'videoParams w=%{public}d h=%{public}d dw=%{public}d dh=%{public}d aspect=%{public}f', vp.w, vp.h, vp.dw, vp.dh, asp);
           if (!this.pipCropDetected) {
             this.pipCropDetected = true;
             setTimeout((): void => { this.captureAndDetectCrop(); }, 800);
@@ -1005,7 +1009,17 @@ struct MpvPlayerPage {
     } catch (_e) {}
   }
 
+  private landscapeLayout(): boolean {
+    if (this.containerW > 0 && this.containerH > 0) {
+      return this.containerW > this.containerH;
+    }
+    return this.isLand;
+  }
+
   private videoAspect(): number {
+    if (this.videoDisplayAspect > 0) {
+      return this.videoDisplayAspect;
+    }
     if (this.pipVideoWidth > 0 && this.pipVideoHeight > 0) {
       return this.pipVideoWidth / this.pipVideoHeight;
     }
@@ -1323,7 +1337,7 @@ struct MpvPlayerPage {
         }
         .width('100%')
         .height('100%')
-        .padding({ left: this.leftInset, right: this.rightInset, top: this.isLand ? 0 : this.topInset, bottom: this.isLand ? 0 : this.bottomInset })
+        .padding({ left: this.leftInset, right: this.rightInset, top: this.landscapeLayout() ? 0 : this.topInset, bottom: this.landscapeLayout() ? 0 : this.bottomInset })
         .justifyContent(FlexAlign.SpaceBetween)
       }
 
@@ -1381,7 +1395,7 @@ struct MpvPlayerPage {
       }
       .width('100%')
       .height('100%')
-      .padding({ right: this.isLand ? this.rightInset + 24 : 12 })
+      .padding({ right: this.landscapeLayout() ? this.rightInset + 24 : 12 })
       .alignContent(Alignment.End)
       .hitTestBehavior(HitTestMode.Transparent)
       .zIndex(30)
@@ -1484,7 +1498,7 @@ struct MpvPlayerPage {
               }, (sec: number): string => 'mpv-intro' + sec)
             }
             .width('100%')
-            .justifyContent(this.isLand ? FlexAlign.Center : FlexAlign.Start)
+            .justifyContent(this.landscapeLayout() ? FlexAlign.Center : FlexAlign.Start)
             Row({ space: 6 }) {
               Text('−').fontSize(16).fontColor($r('app.color.media_text')).width(26).height(28)
                 .textAlign(TextAlign.Center).borderRadius(10).backgroundColor($r('app.color.media_overlay'))
@@ -1534,7 +1548,7 @@ struct MpvPlayerPage {
               Text('秒').fontSize(12).fontColor($r('app.color.media_text_secondary'))
             }
             .width('100%')
-            .justifyContent(this.isLand ? FlexAlign.Center : FlexAlign.Start)
+            .justifyContent(this.landscapeLayout() ? FlexAlign.Center : FlexAlign.Start)
             .margin({ top: 8 })
 
             Text('片尾时间（分 / 秒）').fontSize(13).fontColor($r('app.color.media_text_secondary')).margin({ top: 12, bottom: 6 })
@@ -1552,7 +1566,7 @@ struct MpvPlayerPage {
               }, (sec: number): string => 'mpv-outro' + sec)
             }
             .width('100%')
-            .justifyContent(this.isLand ? FlexAlign.Center : FlexAlign.Start)
+            .justifyContent(this.landscapeLayout() ? FlexAlign.Center : FlexAlign.Start)
             Row({ space: 6 }) {
               Text('−').fontSize(16).fontColor($r('app.color.media_text')).width(26).height(28)
                 .textAlign(TextAlign.Center).borderRadius(10).backgroundColor($r('app.color.media_overlay'))
@@ -1602,7 +1616,7 @@ struct MpvPlayerPage {
               Text('秒').fontSize(12).fontColor($r('app.color.media_text_secondary'))
             }
             .width('100%')
-            .justifyContent(this.isLand ? FlexAlign.Center : FlexAlign.Start)
+            .justifyContent(this.landscapeLayout() ? FlexAlign.Center : FlexAlign.Start)
             .margin({ top: 8 })
 
             Text('本剧所有集共用此设置，已落盘')
@@ -1610,7 +1624,7 @@ struct MpvPlayerPage {
               .fontColor($r('app.color.media_text_secondary'))
               .margin({ top: 14 })
           }
-          .alignItems(this.isLand ? HorizontalAlign.Center : HorizontalAlign.Start)
+          .alignItems(this.landscapeLayout() ? HorizontalAlign.Center : HorizontalAlign.Start)
           .width('86%')
           .constraintSize({ maxWidth: 520 })
           .padding(20)
@@ -1637,6 +1651,11 @@ struct MpvPlayerPage {
       if (w > 0 && h > 0) {
         this.containerW = w;
         this.containerH = h;
+        const land: boolean = w > h;
+        if (this.isLand !== land) {
+          this.isLand = land;
+        }
+        hilog.info(0x0001, 'MpvPlayerPage', 'root area %{public}fx%{public}f isLand=%{public}s', w, h, `${this.isLand}`);
       }
     })
     .onClick(() => {
