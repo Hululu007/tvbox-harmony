@@ -88,6 +88,9 @@
   与 catvod 接口约定，用于兼容第三方 jar 源；协议参考公开 TVBox 项目。
 - jsoup 的对外接口语义（MIT，© Jonathan Hedley）：本项目以其同类接口用 Rust 重写实现
   （`scripts/dexvm-poc/src/jsoup_shims.rs`、`scripts/dexvm-poc/vendor/dexvm/src/vm/native/jsoup`）。
+- `danmaku-lite`（MIT，© wakanachan · https://github.com/wakanachan/danmaku-lite）：
+  弹幕数据模型与轨道分配思路参考其公开文档；本项目未复制其源码，使用 ArkTS 独立实现
+  （`entry/src/main/ets/components/DanmakuView.ets`、`utils/DanmakuService.ets`）。
 
 ## 8. 许可全文位置
 

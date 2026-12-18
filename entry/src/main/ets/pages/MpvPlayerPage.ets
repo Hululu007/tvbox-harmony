@@ -16,6 +16,8 @@ import { HistoryRepository } from '../data/Database';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { image } from '@kit.ImageKit';
 import { SubtitleService, SubtitleCandidate } from '../utils/SubtitleService';
+import { DanmakuService, DanmakuItem } from '../utils/DanmakuService';
+import { DanmakuView } from '../components/DanmakuView';
 
 interface MpvXComponentContext {
   getXComponentSurfaceId(): string;
@@ -55,6 +57,10 @@ struct MpvPlayerPage {
   @Local url: string = '';
   @Local playing: boolean = true;
   @Local playbackPosition: number = 0;
+  @Local danmakuItems: DanmakuItem[] = [];
+  @Local danmakuPosition: number = 0;
+  @Local danmakuPlaying: boolean = true;
+  private danmakuEnabled: boolean = false;
   @Local duration: number = 0;
   @Local speed: number = 1.0;
   @Local error: string = '';
@@ -121,6 +127,7 @@ struct MpvPlayerPage {
     this.lastPipStopRequest = Date.now();
     AppStorage.setOrCreate<number>('pipStopRequest', this.lastPipStopRequest);
     this.startPipStopWatcher();
+    PreferencesUtil.getBool('danmaku_enabled', false).then((v: boolean): void => { this.danmakuEnabled = v; }).catch((): void => {});
     try {
       this.player.stream.videoParams.listen((vp: VideoParamsInfo): void => {
         if (vp.dw > 0 && vp.dh > 0) {
@@ -150,6 +157,7 @@ struct MpvPlayerPage {
       this.player.stream.playing.listen((value: boolean): void => { this.playing = value; });
       this.player.stream.position.listen((value: number): void => {
         this.playbackPosition = value;
+        this.danmakuPosition = value;
         this.currentPositionSec = value;
         this.applySkipIntroOutro(value);
         if (this.currentDurationSec > 0 && Date.now() - this.lastHistorySave >= 3000) {
@@ -240,9 +248,32 @@ struct MpvPlayerPage {
       this.url = playUrl;
       this.headers = playHeaders;
       this.loadVideoSkipConfig().catch((): void => {});
+      this.loadDanmaku().catch((): void => {});
       if (this.url.length > 0) {
         this.openMedia(this.url, this.headers);
       }
+    }
+  }
+
+  private async loadDanmaku(): Promise<void> {
+    try {
+      if (!this.danmakuEnabled) return;
+      const auto: boolean = PreferencesUtil.getBoolSync('danmaku_auto', true);
+      const api: string = await PreferencesUtil.get('danmaku_api_url', '');
+      if (!auto || api.trim().length === 0) return;
+      const title: string = DanmakuService.cleanTitle(this.videoName.length > 0 ? this.videoName : this.baseTitle);
+      if (title.length === 0) return;
+      const episode: string =
+        this.episodes.length > this.epIndex && this.episodes[this.epIndex].name.length > 0
+          ? this.episodes[this.epIndex].name
+          : ('第' + (this.epIndex + 1) + '集');
+      const candidates = await DanmakuService.searchCandidates(api, title, episode);
+      if (candidates.length > 0) {
+        const items = await DanmakuService.load(candidates[0].url);
+        this.danmakuItems = items;
+      }
+    } catch (_e) {
+      // 弹幕失败静默
     }
   }
 
@@ -815,6 +846,16 @@ struct MpvPlayerPage {
           })
           .width('100%')
           .height('100%')
+        if (this.danmakuEnabled && this.danmakuItems.length > 0) {
+          DanmakuView({
+            items: this.danmakuItems,
+            mediaPosition: this.danmakuPosition,
+            playing: this.danmakuPlaying,
+            visible: true
+          })
+            .width('100%')
+            .height('100%')
+        }
       } else if (this.url.length > 0) {
         Column() {
           Text('mpv 播放失败')

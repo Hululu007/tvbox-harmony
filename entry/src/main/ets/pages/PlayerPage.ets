@@ -30,6 +30,8 @@ import { PanConfig, PanCredential, PanKind, PanCredentialSource } from '../utils
 import { AVCastPicker } from '@kit.AVSessionKit';
 import { AVCastPickerState } from '@ohos.multimedia.avCastPickerParam';
 import { CastSessionHelper } from '../utils/CastSessionHelper';
+import { DanmakuService, DanmakuItem } from '../utils/DanmakuService';
+import { DanmakuView } from '../components/DanmakuView';
 import { PlaybackManager } from '../utils/PlaybackManager';
 import { SeriesDataSource } from '../components/SeriesDataSource';
 import { appendCrashLog } from '../utils/CrashLog';
@@ -135,6 +137,10 @@ struct PlayerPage {
   @State videoSkipOutroSec: number = 0;
   @State isPlaying: boolean = true;
   @State currentTime: number = 0;
+  @State danmakuItems: DanmakuItem[] = [];
+  @State danmakuPosition: number = 0;
+  @State danmakuPlaying: boolean = true;
+  private danmakuEnabled: boolean = false;
   @State duration: number = 0;
   @State sliderValue: number = 0;
   @State isSeeking: boolean = false;
@@ -261,6 +267,7 @@ struct PlayerPage {
     try { display.on('change', this.displayListener); display.on('foldStatusChange', this.foldListener); } catch (_e) {}
     this.initSystemVolume();
     this.initAVPlayer();
+    PreferencesUtil.getBool('danmaku_enabled', false).then((v: boolean): void => { this.danmakuEnabled = v; }).catch((): void => {});
     PreferencesUtil.get('default_play_speed', '1').then((v: string): void => {
       const speed: number = Number(v) || 1;
       this.playbackSpeed = speed;
@@ -815,6 +822,7 @@ struct PlayerPage {
     player.on('timeUpdate', (time: number) => {
       if (!this.isSeeking) {
         this.currentTime = time;
+        this.danmakuPosition = time / 1000;
         this.sliderValue = time;
         this.applySkipIntroOutro(time);
       }
@@ -1275,6 +1283,26 @@ struct PlayerPage {
     this.showResumeDialog = false;
   }
 
+  private async loadDanmaku(): Promise<void> {
+    try {
+      if (!this.danmakuEnabled) return;
+      const auto: boolean = PreferencesUtil.getBoolSync('danmaku_auto', true);
+      const api: string = await PreferencesUtil.get('danmaku_api_url', '');
+      if (!auto || api.trim().length === 0) return;
+      const titleRaw: string = this.name.length > 0 ? this.name : (this.vodInfo ? this.vodInfo.name : '');
+      const title: string = DanmakuService.cleanTitle(titleRaw);
+      if (title.length === 0) return;
+      const episode: string = this.epName.length > 0 ? this.epName : ('第' + (this.epIndex + 1) + '集');
+      const candidates = await DanmakuService.searchCandidates(api, title, episode);
+      if (candidates.length > 0) {
+        const items = await DanmakuService.load(candidates[0].url);
+        this.danmakuItems = items;
+      }
+    } catch (_e) {
+      // 弹幕失败静默，不影响播放
+    }
+  }
+
   async loadDetail() {
     try {
       const info = await SourceViewModel.getDetailContent(this.sourceKey, [this.vodId]);
@@ -1292,6 +1320,7 @@ struct PlayerPage {
       }
     } catch (_e) {
     }
+    this.loadDanmaku().catch((): void => {});
   }
 
   async saveHistory(position: number = 0, duration: number = 0) {
@@ -1398,10 +1427,12 @@ struct PlayerPage {
     if (this.isPlaying) {
       if (this.avPlayer) { this.avPlayer.pause(); }
       this.isPlaying = false;
+      this.danmakuPlaying = false;
       this.castHelper.setPlaying(false);
     } else {
       if (this.avPlayer) { this.avPlayer.play(); }
       this.isPlaying = true;
+      this.danmakuPlaying = true;
       this.castHelper.setPlaying(true);
     }
     this.showControlsAutoHide();
@@ -2321,6 +2352,16 @@ struct PlayerPage {
             })
             .width(this.getVideoLayerSize().w)
             .height(this.getVideoLayerSize().h)
+        }
+        if (this.danmakuEnabled && this.danmakuItems.length > 0) {
+          DanmakuView({
+            items: this.danmakuItems,
+            mediaPosition: this.danmakuPosition,
+            playing: this.danmakuPlaying,
+            visible: true
+          })
+            .width('100%')
+            .height('100%')
         }
       }
       .width('100%')

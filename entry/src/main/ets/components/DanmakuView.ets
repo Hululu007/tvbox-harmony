@@ -33,10 +33,10 @@ function hashOf(text: string): number {
 @ComponentV2
 export struct DanmakuView {
   @Param items: DanmakuItem[] = [];
-  @Param position: number = 0;
+  @Param mediaPosition: number = 0;
   @Param playing: boolean = true;
   @Param visible: boolean = true;
-  @Param opacity: number = 1;
+  @Param danmakuOpacity: number = 1;
   @Param fontScale: number = 1;
   @Param speed: number = 1;
   @Param area: number = 0.75;
@@ -44,8 +44,8 @@ export struct DanmakuView {
   private settings: RenderingContextSettings = new RenderingContextSettings(true);
   private ctx: CanvasRenderingContext2D = new CanvasRenderingContext2D(this.settings);
   private timerId: number = -1;
-  private width: number = 0;
-  private height: number = 0;
+  private canvasW: number = 0;
+  private canvasH: number = 0;
   private active: DanmakuActive[] = [];
   private lastMediaPos: number = -1;
   private lastWallMs: number = 0;
@@ -63,9 +63,9 @@ export struct DanmakuView {
   }
 
   private tick(): void {
-    if (!this.visible || this.width <= 0 || this.height <= 0) return;
+    if (!this.visible || this.canvasW <= 0 || this.canvasH <= 0) return;
     const now: number = Date.now();
-    const incoming: number = this.position;
+    const incoming: number = this.mediaPosition;
     if (incoming !== this.lastMediaPos) {
       const jump: boolean = this.lastMediaPos < 0 ||
         Math.abs(incoming - this.currentMedia) > 1.5;
@@ -86,7 +86,7 @@ export struct DanmakuView {
   }
 
   private rebuildActive(): void {
-    const laneCount: number = Math.max(3, Math.floor((this.height * this.area) / (26 * this.fontScale)));
+    const laneCount: number = Math.max(3, Math.floor((this.canvasH * this.area) / (26 * this.fontScale)));
     const topLaneCount: number = Math.max(1, Math.floor(laneCount / 3));
     const duration: number = DANMAKU_DURATION / Math.max(0.25, this.speed);
     const next: DanmakuActive[] = [];
@@ -101,18 +101,18 @@ export struct DanmakuView {
       let x: number = 0;
       let y: number = 0;
       if (item.mode === 5) {
-        x = (this.width - textWidth) / 2;
+        x = (this.canvasW - textWidth) / 2;
         y = 12 + (lane % topLaneCount) * (size + 10);
       } else if (item.mode === 4) {
-        x = (this.width - textWidth) / 2;
-        y = this.height * this.area - (size + 10) - (lane % topLaneCount) * (size + 10);
+        x = (this.canvasW - textWidth) / 2;
+        y = this.canvasH * this.area - (size + 10) - (lane % topLaneCount) * (size + 10);
       } else {
-        const travel: number = this.width + textWidth;
-        x = this.width - elapsed * travel / duration;
+        const travel: number = this.canvasW + textWidth;
+        x = this.canvasW - elapsed * travel / duration;
         y = 12 + lane * (size + 10);
-        if (y > this.height * this.area - size) y = 12 + (lane % laneCount) * (size + 10);
+        if (y > this.canvasH * this.area - size) y = 12 + (lane % laneCount) * (size + 10);
       }
-      if (x + textWidth >= -10 && x <= this.width + 10) {
+      if (x + textWidth >= -10 && x <= this.canvasW + 10) {
         const active: DanmakuActive = { item: item, x: x, y: y, width: textWidth, lane: lane };
         next.push(active);
       }
@@ -123,8 +123,8 @@ export struct DanmakuView {
   private draw(): void {
     const ctx: CanvasRenderingContext2D = this.ctx;
     try {
-      ctx.clearRect(0, 0, this.width, this.height);
-      ctx.globalAlpha = Math.max(0, Math.min(1, this.opacity));
+      ctx.clearRect(0, 0, this.canvasW, this.canvasH);
+      ctx.globalAlpha = Math.max(0, Math.min(1, this.danmakuOpacity));
       ctx.textBaseline = 'top';
       ctx.lineWidth = 2;
       ctx.strokeStyle = '#000000';
@@ -148,12 +148,12 @@ export struct DanmakuView {
       .height('100%')
       .hitTestBehavior(HitTestMode.Transparent)
       .onReady((): void => {
-        this.width = this.ctx.width;
-        this.height = this.ctx.height;
+        this.canvasW = this.ctx.width;
+        this.canvasH = this.ctx.height;
       })
       .onAreaChange((_old: Area, area: Area): void => {
-        this.width = Number(area.width);
-        this.height = Number(area.height);
+        this.canvasW = Number(area.width);
+        this.canvasH = Number(area.height);
       })
   }
 }

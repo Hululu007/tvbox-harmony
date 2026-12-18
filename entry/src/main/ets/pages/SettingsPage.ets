@@ -173,6 +173,9 @@ struct SettingsPage {
   @State defaultSpeed: number = 1.0;
   @State floatPlayEnabled: boolean = false;
   @State audioEffectEnabled: boolean = true;
+  @State danmakuEnabled: boolean = false;
+  @State danmakuAuto: boolean = true;
+  @State danmakuApiUrl: string = '';
   @State backupScheduleEnabled: boolean = false;
   @State backupIntervalHours: number = 24;
   @State backupExitEnabled: boolean = false;
@@ -277,6 +280,9 @@ struct SettingsPage {
     PreferencesUtil.get('default_play_speed', '1').then((v: string): void => { this.defaultSpeed = Number(v) || 1; }).catch((): void => {});
     PreferencesUtil.getBool('float_play_enabled', true).then((v: boolean): void => { this.floatPlayEnabled = v; }).catch((): void => {});
     PreferencesUtil.getBool('audio_effect_enabled', true).then((v: boolean): void => { this.audioEffectEnabled = v; }).catch((): void => {});
+    PreferencesUtil.getBool('danmaku_enabled', false).then((v: boolean): void => { this.danmakuEnabled = v; }).catch((): void => {});
+    PreferencesUtil.getBool('danmaku_auto', true).then((v: boolean): void => { this.danmakuAuto = v; }).catch((): void => {});
+    PreferencesUtil.get('danmaku_api_url', '').then((v: string): void => { this.danmakuApiUrl = v; }).catch((): void => {});
     BackupService.getBackupStatus().then((s: BackupStatus): void => {
       this.backupScheduleEnabled = s.scheduleEnabled;
       this.backupIntervalHours = s.intervalHours;
@@ -3004,6 +3010,25 @@ struct SettingsPage {
               this.SettingSelectRow({ label: '默认播放速度', subtitle: '两个播放器打开视频时自动应用', value: 'x' + this.defaultSpeed.toFixed(1), options: ['x0.5', 'x0.75', 'x1.0', 'x1.25', 'x1.5', 'x2.0', 'x3.0'], onSelect: (index: number): void => { const speeds: number[] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0]; this.defaultSpeed = speeds[index]; PreferencesUtil.put('default_play_speed', this.defaultSpeed.toString()).catch((): void => {}); } })
               this.RowDivider()
               this.SettingToggleRow({ label: '音效', subtitle: '开启系统音效；HiFi / 影院 / 重低音等具体效果由系统音效设置决定', isOn: this.audioEffectEnabled, onChange: (v: boolean): void => { this.audioEffectEnabled = v; PreferencesUtil.putBool('audio_effect_enabled', v).catch((): void => {}); } })
+              this.RowDivider()
+              this.SettingToggleRow({ label: '弹幕', subtitle: '在播放器上层显示弹幕，默认关闭', isOn: this.danmakuEnabled, onChange: (v: boolean): void => { this.danmakuEnabled = v; PreferencesUtil.putBool('danmaku_enabled', v).catch((): void => {}); } })
+              this.RowDivider()
+              this.SettingToggleRow({ label: '弹幕自动匹配', subtitle: '按剧名和集数向自填弹幕接口查询；不内置公共弹幕源', isOn: this.danmakuAuto, onChange: (v: boolean): void => { this.danmakuAuto = v; PreferencesUtil.putBool('danmaku_auto', v).catch((): void => {}); } })
+              this.RowDivider()
+              Column() {
+                Text('弹幕接口地址')
+                  .fontSize(12)
+                  .fontColor(Palette.textSecondary(this.isDark))
+                TextInput({ placeholder: 'http://127.0.0.1:9321/xxxx，留空则不联网', text: this.danmakuApiUrl })
+                  .fontSize(12)
+                  .width('100%')
+                  .onChange((v: string): void => {
+                    this.danmakuApiUrl = v;
+                    PreferencesUtil.put('danmaku_api_url', v).catch((): void => {});
+                  })
+              }
+              .width('100%')
+              .margin({ top: 8, bottom: 8 })
               this.RowDivider()
               this.SettingToggleRow({ label: '画中画播放', subtitle: '系统播放器退出播放页或回桌面时自动转为 PiP 继续播放', isOn: this.floatPlayEnabled, onChange: (v: boolean): void => { this.floatPlayEnabled = v; PreferencesUtil.putBool('float_play_enabled', v).catch((): void => {}); } })
               this.RowDivider()
