@@ -625,6 +625,12 @@ export class BackupService {
       const enabled: boolean = await PreferencesUtil.getBool(K_EXIT_ENABLED, false);
       hilog.info(0x0001, 'BackupService', 'backupOnExit enabled=%{public}s', enabled ? 'true' : 'false');
       if (!enabled) return false;
+      // 1 分钟内已备份过则跳过，避免连续退出/重启重复生成备份
+      const now: number = Date.now();
+      if (await BackupService.recentlyBackedUp(now)) {
+        hilog.info(0x0001, 'BackupService', 'backupOnExit skipped: recently backed up (1min)');
+        return false;
+      }
       const target: string = await PreferencesUtil.get(K_TARGET, 'local');
       hilog.info(0x0001, 'BackupService', 'backupOnExit target=%{public}s', target);
       const ok: boolean = await BackupService.performAutoBackup(target);
