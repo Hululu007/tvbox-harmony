@@ -4,7 +4,7 @@
  * 顶部条用 PanGesture 累计偏移 + 起始窗口位置绝对定位，跟手拖动。
  */
 import { media } from '@kit.MediaKit';
-import { window } from '@kit.ArkUI';
+import { window, display } from '@kit.ArkUI';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import {
   FloatPlayerService,
@@ -38,6 +38,7 @@ struct FloatPlayerPage {
   private rootDragTimer: number = 0;
   private rootDownX: number = 0;
   private rootDownY: number = 0;
+  private rectListenerRegistered: boolean = false;
   private avPlayer: media.AVPlayer | null = null;
   private xComponentController: XComponentController = new XComponentController();
   private surfaceId: string = '';
@@ -71,6 +72,46 @@ struct FloatPlayerPage {
     this.releasePlayer();
   }
 
+  /** 横竖屏切换后窗口可能被留在屏幕外，监听矩形变化并夹回可见区域 */
+  private clampWindow(rect: window.Rect): void {
+    try {
+      const d = display.getDefaultDisplaySync();
+      const screenW: number = d.width;
+      const screenH: number = d.height;
+      if (screenW <= 0 || screenH <= 0) { return; }
+      let x: number = rect.left;
+      let y: number = rect.top;
+      const maxX: number = Math.max(0, screenW - rect.width);
+      const maxY: number = Math.max(0, screenH - rect.height);
+      x = Math.min(Math.max(0, x), maxX);
+      y = Math.min(Math.max(0, y), maxY);
+      if (x !== rect.left || y !== rect.top) {
+        hilog.info(0x0001, 'FloatPlayerPage',
+          'clampWindow %{public}d,%{public}d -> %{public}d,%{public}d (screen %{public}dx%{public}d)',
+          rect.left, rect.top, x, y, screenW, screenH);
+        this.floatWindow?.moveWindowToAsync(x, y).catch((e: Object): void => {
+          this.reportError('clampMove', e);
+        });
+      }
+    } catch (e) {
+      this.reportError('clampWindow', e as Object);
+    }
+  }
+
+  private ensureWindowListeners(win: window.Window): void {
+    if (this.rectListenerRegistered) { return; }
+    this.rectListenerRegistered = true;
+    try {
+      win.on('windowRectChange', (opts: window.RectChangeOptions): void => {
+        this.clampWindow(opts.rect);
+      });
+      const rect = win.getWindowProperties().windowRect;
+      this.clampWindow(rect);
+    } catch (e) {
+      this.reportError('registerRectListener', e as Object);
+    }
+  }
+
   private resolveWindow(): window.Window | null {
     if (this.floatWindow !== null) { return this.floatWindow; }
     try {
@@ -81,6 +122,7 @@ struct FloatPlayerPage {
     hilog.info(0x0001, 'FloatPlayerPage', 'resolveWindow result=%{public}s',
       this.floatWindow !== null ? 'found' : 'null');
     if (this.floatWindow !== null) {
+      this.ensureWindowListeners(this.floatWindow);
       try {
         const rect = this.floatWindow.getWindowProperties().windowRect;
         this.dragStartX = rect.left;
