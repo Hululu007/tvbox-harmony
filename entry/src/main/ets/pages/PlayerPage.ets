@@ -3,6 +3,7 @@
  * 视频播放、剧集切换、播放进度保�?
  */
 import { ColorHex } from '../utils/ColorHex';
+import { PlaybackTimerBag } from '../utils/PlaybackTimerBag';
 import { Palette } from '../utils/ThemeManager';
 import { GlassScene, blurStyleFor, blurOptions, tintFor, materialFor } from '../utils/MaterialSpec';
 import { router, PiPWindow } from '@kit.ArkUI';
@@ -252,30 +253,25 @@ struct PlayerPage {
   private playRequestSeq: number = 0;
   private initPlayerPromise: Promise<void> | null = null;
   private windowEventCb: ((event: window.WindowEventType) => void) | null = null;
-  private pendingTimers: Set<number> = new Set<number>();
+  private timerBag: PlaybackTimerBag = new PlaybackTimerBag();
   private floatPauseFallbackId: number = -1;
   private lastUiTickAt: number = 0;
   private netReadInFlight: boolean = false;
   private lastNetReadAt: number = 0;
 
   private scheduleTimer(fn: () => void, delay: number): number {
-    const id: number = setTimeout((): void => {
-      this.pendingTimers.delete(id);
-      if (!this.disposed) { fn(); }
-    }, delay);
-    this.pendingTimers.add(id);
-    return id;
+    return this.timerBag.schedule(fn, delay);
   }
 
   private clearPendingTimers(): void {
-    this.pendingTimers.forEach((id: number): void => { clearTimeout(id); });
-    this.pendingTimers.clear();
+    this.timerBag.clear();
   }
 
 
 
   async aboutToAppear() {
     this.disposed = false;
+    this.timerBag.reset();
     this.pageVisible = true;
     try { this.responsiveObserver.attach(this.getUIContext().getHostContext() as common.UIAbilityContext); } catch (_eResp) {}
     AppStorage.setOrCreate<boolean>('pipSuppressed', false);
@@ -582,7 +578,7 @@ struct PlayerPage {
   aboutToDisappear() {
     this.disposed = true;
     this.pageVisible = false;
-    this.clearPendingTimers();
+    this.timerBag.dispose();
     this.playRequestSeq++;
     this.responsiveObserver.detach();
     if (this.subtitleFd >= 0) { try { fs.closeSync(this.subtitleFd); } catch (_e) {} this.subtitleFd = -1; }

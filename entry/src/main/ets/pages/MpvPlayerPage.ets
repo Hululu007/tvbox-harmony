@@ -22,6 +22,7 @@ import { VerticalBreakpoint, Breakpoint, BP_SM, getBreakpoint, isLandscape, isWi
 import { ResponsiveWindowObserver } from '../utils/ResponsiveWindowObserver';
 import { SafeAreaBinding } from '../utils/SafeAreaHelper';
 import { ColorHex } from '../utils/ColorHex';
+import { PlaybackTimerBag } from '../utils/PlaybackTimerBag';
 import fs from '@ohos.file.fs';
 
 interface MpvXComponentContext {
@@ -217,25 +218,20 @@ struct MpvPlayerPage {
   private disposed: boolean = false;
   private eventSink: MpvEventSink | null = null;
   private playRequestSeq: number = 0;
-  private pendingTimers: Set<number> = new Set<number>();
+  private timerBag: PlaybackTimerBag = new PlaybackTimerBag();
   private lastUiTickAt: number = 0;
 
   private scheduleTimer(fn: () => void, delay: number): number {
-    const id: number = setTimeout((): void => {
-      this.pendingTimers.delete(id);
-      if (!this.disposed) { fn(); }
-    }, delay);
-    this.pendingTimers.add(id);
-    return id;
+    return this.timerBag.schedule(fn, delay);
   }
 
   private clearPendingTimers(): void {
-    this.pendingTimers.forEach((id: number): void => { clearTimeout(id); });
-    this.pendingTimers.clear();
+    this.timerBag.clear();
   }
 
   aboutToAppear(): void {
     this.disposed = false;
+    this.timerBag.reset();
     this.forceBlackSystemBars().catch((): void => {});
     try { this.responsiveObserver.attach(this.getUIContext().getHostContext() as common.UIAbilityContext); } catch (_eResp) {}
     this.safeArea.init(this.getUIContext().getHostContext() as common.UIAbilityContext, {
@@ -617,7 +613,7 @@ struct MpvPlayerPage {
   aboutToDisappear(): void {
     this.disposed = true;
     this.playRequestSeq++;
-    this.clearPendingTimers();
+    this.timerBag.dispose();
     if (this.eventSink !== null) {
       MpvPlayerEventHub.clearSink(this.eventSink);
       this.eventSink = null;
