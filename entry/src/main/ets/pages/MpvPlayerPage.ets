@@ -1089,6 +1089,12 @@ struct MpvPlayerPage {
 
   build() {
     Stack({ alignContent: Alignment.Center }) {
+      // PiP swap 需要一个页面内 XComponent 作为锚点，否则 WMSPiP 报 swap xComponent failed
+      XComponent({ id: 'pip_swap_anchor', type: XComponentType.SURFACE, controller: this.pipXcController })
+        .width(1)
+        .height(1)
+        .opacity(0.01)
+        .hitTestBehavior(HitTestMode.None)
       if (this.url.length > 0 && this.error.length === 0) {
         // 主画面继续用库自带 PlayerSurface（已实测稳定）；
         // PiP 控制器复用同一个 Player，小窗才有画面
