@@ -96,7 +96,8 @@ const TAG: string = 'SettingsPage';
 @Entry
 @Component
 struct SettingsPage {
-  @State settingsTab: number = 0;  // 0通用 1数据 2备份还原 3赞助 4关于
+  @State settingsTab: number = 0;
+  @State swipeDx: number = 0;  // 0通用 1数据 2备份还原 3赞助 4关于
   @State sponsorTab: number = 0;   // 0支付宝 1微信
   @State showDiagDialog: boolean = false;
   @State diagSourceKey: string = '';
@@ -1431,13 +1432,20 @@ struct SettingsPage {
     .alignItems(VerticalAlign.Center)
   }
 
-  /** 设置页左右滑动切换 Tab */
-  private switchTabBySwipe(offsetX: number): void {
-    if (Math.abs(offsetX) < 60) { return; }
-    const next: number = this.settingsTab + (offsetX < 0 ? 1 : -1);
-    if (next >= 0 && next <= 4) {
-      this.settingsTab = next;
-    }
+  /** 设置页左右滑动：跟手位移 + 松手动画切换 Tab */
+  private onSettingsSwipeUpdate(offsetX: number): void {
+    this.swipeDx = Math.max(-100, Math.min(100, offsetX * 0.35));
+  }
+
+  private onSwipeEnd(offsetX: number): void {
+    const dx: number = offsetX;
+    let next: number = this.settingsTab;
+    if (dx <= -60) { next = this.settingsTab + 1; }
+    else if (dx >= 60) { next = this.settingsTab - 1; }
+    animateTo({ duration: 220, curve: Curve.EaseOut }, (): void => {
+      this.swipeDx = 0;
+      if (next >= 0 && next <= 4) { this.settingsTab = next; }
+    });
   }
 
   @Builder
@@ -2950,6 +2958,7 @@ struct SettingsPage {
               .transition(TransitionEffect.OPACITY.combine(TransitionEffect.translate({ y: -8 })).animation({ duration: 220, curve: Curve.EaseOut }))
             }
             this.SettingsTabBar()
+            Column() {
             if (this.settingsTab === 0) {
               this.GroupTitle('通用')
             Column() {
@@ -3030,6 +3039,9 @@ struct SettingsPage {
             } else {
               this.AboutPanel()
             }
+            }
+            .width('100%')
+            .translate({ x: this.swipeDx })
             // 底部留白
             Column()
               .width('100%')
@@ -3045,8 +3057,9 @@ struct SettingsPage {
         .scrollBar(BarState.Off)
         .edgeEffect(EdgeEffect.Spring)
         .gesture(
-          PanGesture({ fingers: 1, direction: PanDirection.Horizontal, distance: 30 })
-            .onActionEnd((ev: GestureEvent): void => { this.switchTabBySwipe(ev.offsetX); })
+          PanGesture({ fingers: 1, direction: PanDirection.Horizontal, distance: 10 })
+            .onActionUpdate((ev: GestureEvent): void => { this.onSettingsSwipeUpdate(ev.offsetX); })
+            .onActionEnd((ev: GestureEvent): void => { this.onSwipeEnd(ev.offsetX); })
         )
       }
       .width('100%')
