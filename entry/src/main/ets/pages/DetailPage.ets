@@ -8,7 +8,7 @@ import { VodItemDataSource } from '../components/ListDataSource';
 import { promptAction } from '@kit.ArkUI';
 import { display } from '@kit.ArkUI';
 import { window } from '@kit.ArkUI';
-import { common } from '@kit.AbilityKit';
+import { common, Want } from '@kit.AbilityKit';
 import { SourceViewModel } from '../viewmodel/SourceViewModel';
 import { VodInfo, VodSeries, VodSeriesFlag, VodItem, AbsXml } from '../model/Movie';
 import { getApiConfig } from '../api/ApiConfig';
@@ -52,6 +52,7 @@ struct DetailPage {
   @State doubanRating: string = '';
   @State currentFlagIndex: number = 0;
   @State isCollected: boolean = false;
+  @State downloading: boolean = false;
   @State watchedEps: Set<string> = new Set<string>();
   @State watchedCurrentEpIndex: number = -1;
   @State epProgress: Map<string, string> = new Map<string, string>();
@@ -428,6 +429,50 @@ struct DetailPage {
     this.seriesDS.setData(this.getCurrentSeries());
   }
 
+  /** 调用系统浏览器/下载器下载当前视频 */
+  async downloadCurrentVideo(): Promise<void> {
+    if (this.downloading) { return; }
+    const info = this.vodInfo;
+    if (!info) { return; }
+    const flag: VodSeriesFlag | undefined = info.seriesFlags[this.currentFlagIndex];
+    if (!flag) {
+      promptAction.showToast({ message: '当前没有可下载的视频' });
+      return;
+    }
+    const series: VodSeries[] | undefined = info.seriesMap.get(flag.name);
+    if (!series || series.length === 0) {
+      promptAction.showToast({ message: '当前没有可下载的视频' });
+      return;
+    }
+    let targetIndex: number = 0;
+    if (this.watchedCurrentEpIndex >= 0 && this.watchedCurrentEpIndex < series.length) {
+      targetIndex = this.watchedCurrentEpIndex;
+    }
+    const target: VodSeries = series[targetIndex];
+    this.downloading = true;
+    try {
+      const playInfo = await SourceViewModel.getPlayContentWithPrefetch(this.sourceKey, flag.name, target.url);
+      let targetUrl: string = target.url;
+      if (playInfo !== null && playInfo.url.length > 0) { targetUrl = playInfo.url; }
+      if (!targetUrl.startsWith('http://') && !targetUrl.startsWith('https://')) {
+        promptAction.showToast({ message: '该视频地址暂不支持下载' });
+        return;
+      }
+      const want: Want = {
+        action: 'ohos.want.action.viewData',
+        entities: ['entity.system.browsable'],
+        uri: targetUrl
+      };
+      const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+      await ctx.startAbility(want);
+      promptAction.showToast({ message: '已调用系统下载：' + (target.name.length > 0 ? target.name : info.name) });
+    } catch (e) {
+      promptAction.showToast({ message: '调用系统下载失败：' + formatError(e as Object) });
+    } finally {
+      this.downloading = false;
+    }
+  }
+
   async goPlayer(epIndex: number) {
     const info = this.vodInfo;
     if (!info) return;
@@ -778,7 +823,6 @@ struct DetailPage {
         .backgroundColor(Palette.accent())
         .borderRadius(8)
         .layoutWeight(1)
-        .constraintSize({ minWidth: this.breakpoint === BP_XS ? 120 : 180 })
         .height(40)
         .textAlign(TextAlign.Center)
         .responseRegion({ x: 0, y: -2, width: '100%', height: 44 })
@@ -803,7 +847,6 @@ struct DetailPage {
           .fontColor(this.isCollected ? Palette.accent() : Palette.textPrimary(this.isDark))
       }
       .layoutWeight(1)
-      .constraintSize({ minWidth: this.breakpoint === BP_XS ? 120 : 180 })
       .height(40)
       .borderRadius(8)
       .backgroundColor($r('app.color.comp_background_chip'))
@@ -815,6 +858,24 @@ struct DetailPage {
         disabled: { opacity: 0.4 }
       })
       .onClick(() => this.toggleCollect())
+
+      Row() {
+        Text(this.downloading ? '获取中' : '下载')
+          .fontSize(this.breakpoint === BP_SM ? 16 : 20)
+          .fontColor(Palette.textPrimary(this.isDark))
+      }
+      .layoutWeight(1)
+      .height(40)
+      .borderRadius(8)
+      .backgroundColor($r('app.color.comp_background_chip'))
+      .justifyContent(FlexAlign.Center)
+      .alignItems(VerticalAlign.Center)
+      .responseRegion({ x: 0, y: -2, width: '100%', height: 44 })
+      .stateStyles({
+        pressed: { opacity: 0.6 },
+        disabled: { opacity: 0.4 }
+      })
+      .onClick(() => { this.downloadCurrentVideo(); })
     }
     .width('100%')
     .margin({ top: this.breakpoint === BP_SM ? 14 : 10 })
