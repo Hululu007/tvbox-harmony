@@ -64,6 +64,7 @@ struct FloatPlayerPage {
   private savedY: number = 120;
   private foregroundStoppingPiP: boolean = false;
   private pipState: number = 0;
+  private returnedToFullScreen: boolean = false;
 
   aboutToAppear(): void {
     this.resolveWindow();
@@ -282,11 +283,14 @@ struct FloatPlayerPage {
         if (state === PiPWindow.PiPState.STARTED) {
           this.hideWindowForPiP();
         } else if (state === PiPWindow.PiPState.ABOUT_TO_RESTORE) {
-          this.restoreWindowAfterPiP();
+          this.returnedToFullScreen = true;
+          this.returnToFullScreen();
         } else if (state === PiPWindow.PiPState.STOPPED) {
           const restore: boolean = reason === 'panelActionRestore' || this.foregroundStoppingPiP;
           this.foregroundStoppingPiP = false;
-          if (restore) {
+          if (this.returnedToFullScreen) {
+            // PiP 返回已经打开全屏播放页，不再恢复/关闭小窗
+          } else if (restore) {
             this.restoreWindowAfterPiP();
           } else {
             this.closeWindowForPiP();
@@ -319,6 +323,7 @@ struct FloatPlayerPage {
   private returnToFullScreen(): void {
     const p: FloatPlayParams | null = this.params;
     if (p === null) return;
+    this.pipLastActive = false;
     const eps: FloatEpisode[] = p.episodes !== undefined ? p.episodes as FloatEpisode[] : [];
     const ep: FloatEpisode | null = eps.length > this.epIndex ? eps[this.epIndex] : null;
     const full: FullPlayerParams = {
@@ -549,6 +554,10 @@ struct FloatPlayerPage {
   }
 
   private closeFloat(): void {
+    try {
+      const win: window.Window = window.findWindow(FLOAT_WINDOW_NAME);
+      win.destroyWindow().catch((_e: Object): void => {});
+    } catch (_e) {}
     this.floatWindow = null;
     FloatPlayerService.exitFloatPlay();
   }
