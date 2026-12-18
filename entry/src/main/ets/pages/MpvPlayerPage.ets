@@ -136,8 +136,10 @@ struct MpvPlayerPage {
   private pipInited: boolean = false;
   private pipActive: boolean = false;
   private pipCropDetected: boolean = false;
-  private pipVideoWidth: number = 0;
-  private pipVideoHeight: number = 0;
+  @Local pipVideoWidth: number = 0;
+  @Local pipVideoHeight: number = 0;
+  @Local containerW: number = 0;
+  @Local containerH: number = 0;
   private pipStopTimer: number = -1;
   private lastPipStopRequest: number = 0;
   private lastPipGlobalActive: boolean = false;
@@ -984,6 +986,26 @@ struct MpvPlayerPage {
     } catch (_e) {}
   }
 
+  private videoAspect(): number {
+    if (this.pipVideoWidth > 0 && this.pipVideoHeight > 0) {
+      return this.pipVideoWidth / this.pipVideoHeight;
+    }
+    return 16 / 9;
+  }
+
+  private videoBoxW(): number {
+    if (this.containerW <= 0 || this.containerH <= 0) {
+      return 0;
+    }
+    const ar: number = this.videoAspect();
+    return this.containerW / this.containerH > ar ? this.containerH * ar : this.containerW;
+  }
+
+  private videoBoxH(): number {
+    const w: number = this.videoBoxW();
+    return w > 0 ? w / this.videoAspect() : 0;
+  }
+
   @Builder
   ControlChip(text: string, active: boolean, action: () => void) {
     Button(text)
@@ -1011,8 +1033,8 @@ struct MpvPlayerPage {
               this.player.native.attachSurface(this.pipXcController.getXComponentSurfaceId());
             } catch (_e) {}
           })
-          .width('100%')
-          .height('100%')
+          .width(this.videoBoxW() > 0 ? this.videoBoxW() : '100%')
+          .height(this.videoBoxH() > 0 ? this.videoBoxH() : '100%')
         if (this.danmakuEnabled && this.danmakuItems.length > 0) {
           DanmakuView({
             items: this.danmakuItems,
@@ -1579,6 +1601,14 @@ struct MpvPlayerPage {
     .width('100%')
     .height('100%')
     .backgroundColor('#FF000000')
+    .onAreaChange((_o: Area, n: Area): void => {
+      const w: number = n.width as number;
+      const h: number = n.height as number;
+      if (w > 0 && h > 0) {
+        this.containerW = w;
+        this.containerH = h;
+      }
+    })
     .onClick(() => {
       if (this.showSubtitleMenu) { this.showSubtitleMenu = false; return; }
       if (this.showSkipSettings) { this.showSkipSettings = false; return; }
