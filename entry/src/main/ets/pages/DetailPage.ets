@@ -454,14 +454,19 @@ struct DetailPage {
     try {
       const playInfo = await SourceViewModel.getPlayContentWithPrefetch(this.sourceKey, flag.name, target.url);
       let targetUrl: string = target.url;
+      const headers: Record<string, string> = {};
       if (playInfo !== null && playInfo.url.length > 0) { targetUrl = playInfo.url; }
+      if (playInfo !== null) {
+        playInfo.header.forEach((v: string, k: string): void => { headers[k] = v; });
+      }
       if (!targetUrl.startsWith('http://') && !targetUrl.startsWith('https://')) {
         promptAction.showToast({ message: '该视频地址暂不支持下载' });
         return;
       }
+      const epLabel: string = target.name.length > 0 ? target.name : ('第' + (targetIndex + 1) + '集');
       const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
-      const handledBy: string = await dispatchDownload(ctx, targetUrl);
-      promptAction.showToast({ message: '已交给' + handledBy + '下载' });
+      const handledBy: string = await dispatchDownload(ctx, targetUrl, headers, info.name + '_' + epLabel);
+      promptAction.showToast({ message: '已交给' + handledBy });
     } catch (e) {
       promptAction.showToast({ message: '调用下载失败：' + formatError(e as Object) });
     } finally {

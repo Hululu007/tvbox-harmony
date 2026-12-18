@@ -62,9 +62,6 @@
     ],
     "requestPermissions": [
       {
-        "name": "ohos.permission.GET_BUNDLE_INFO"
-      },
-      {
         "name": "ohos.permission.INTERNET",
         "reason": "$string:reason_internet",
         "usedScene": {
