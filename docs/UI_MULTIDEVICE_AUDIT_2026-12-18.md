@@ -133,3 +133,23 @@
 3. P1-1 / P1-10：metadata 与键盘避让（配置量小、风险低）。
 4. P1-3 / P1-4 / P1-5 / P1-6：平板导航、详情页与播放器控制区。
 5. P2：栅格化、纵向断点、限宽居中、弹窗宽度统一。
+
+## 修复实施记录（2026-12-18）
+
+已提交并逐阶段构建、安装到真机：
+
+- `f08307a` P0：全局窗口尺寸广播 + 五档断点 + 4 个无安全区页面接入安全区 + `avoid_cutout` metadata。
+- `9774b21` P1：HomePage 侧栏按窗口断点判定；DetailPage 剧集网格 2/3/4/5/6 列且按钮改为弹性宽度；PlayerPage 选集网格按断点 2/3/4/5/6 列；两个播放器的次要控件按窗口宽度显示；PlayerPage/LivePlayPage 补横屏左右安全区。
+- `84de8ee` P1：主窗口与 mpv 独立窗口均启用 `KeyboardAvoidMode.RESIZE`。
+- `83d3fcb` P1：`deviceTypes` 增加 `2in1`。
+
+最终 HAP：`/vol2/1000/DevEco/hap/com.wyf.tvbox-0.5.0-20261218-201140.hap`  
+SHA256：`d97063029dce4850d2f9c2c4f9c4e191c3c379f397ca1dfbf2c0bd72619ec9b4`  
+4 次构建均 `BUILD SUCCESSFUL`，4 次安装均 `install bundle successfully`，每次安装后已 `aa force-stop com.wyf.tvbox`。
+
+尚未实施（本次不改，避免大范围重写引入回归）：
+
+- P2-1：全量迁到 `GridRow/GridCol`（当前仍用自定义 `columnsTemplate`，但已按五档断点动态算列）。
+- P2-3：大屏内容限宽居中（仅设置页已有）。
+- P2-5：个别弹窗硬编码宽度统一走 `DS.dialogMaxWidth`。
+- P2-6/P2-7：首帧安全区初值与 Login/网盘配置页左右安全区转屏重算。
