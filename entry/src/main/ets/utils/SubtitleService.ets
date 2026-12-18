@@ -1,5 +1,6 @@
 import fs from '@ohos.file.fs';
 import util from '@ohos.util';
+import zlib from '@ohos.zlib';
 import { http } from '@kit.NetworkKit';
 import { picker } from '@kit.CoreFileKit';
 import { common } from '@kit.AbilityKit';
@@ -11,6 +12,7 @@ export interface SubtitleCandidate {
   format: string;
   label: string;
   downloadUrl: string;
+  source: string;
 }
 
 interface SubtitleApiItem {
@@ -52,6 +54,15 @@ interface SubtitleApiResponse {
   error?: SubtitleApiError;
 }
 
+interface OpenSubtitleItem {
+  IDSubtitleFile: string;
+  SubFileName: string;
+  SubLanguageID: string;
+  LanguageName: string;
+  SubDownloadLink: string;
+  MovieName?: string;
+}
+
 interface SeasonEpisodePos {
   season: number;
   episode: number;
@@ -67,8 +78,10 @@ class SeasonEpisodeResult implements SeasonEpisodePos {
 }
 
 const API_BASE: string = 'https://api.thesubtitledb.org';
+const OS_BASE: string = 'https://rest.opensubtitles.org';
 const LANG_PREFERENCE: string[] = ['zh', 'zt', 'en'];
 const FORMAT_PREFERENCE: string[] = ['srt', 'ass', 'vtt', 'ssa'];
+const UA: string = 'TemporaryUserAgent';
 
 function rankLanguage(lang: string): number {
   const i: number = LANG_PREFERENCE.indexOf(lang);
@@ -94,38 +107,62 @@ export function parseSeasonEpisode(name: string): SeasonEpisodePos {
   return new SeasonEpisodeResult(0, 0);
 }
 
+function writeTextFile(dest: string, text: string): void {
+  const f = fs.openSync(dest, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC);
+  try {
+    fs.writeSync(f.fd, text);
+  } finally {
+    fs.closeSync(f);
+  }
+}
+
 export class SubtitleService {
-  /** 在线自动匹配：TheSubtitleDB 公开 API，无需 key */
+  /** TheSubtitleDB 优先，OpenSubtitles.org 兜底；两者都无需 key */
   async searchOnline(title: string, epName: string): Promise<SubtitleCandidate[]> {
     const cleanTitle: string = title.trim();
     if (cleanTitle.length === 0) return [];
-    const pos = parseSeasonEpisode(epName);
+    const pos: SeasonEpisodePos = parseSeasonEpisode(epName);
+    let out: SubtitleCandidate[] = [];
+    try {
+      out = await this.searchTheSubtitleDb(cleanTitle, pos, epName);
+    } catch (e) {
+      hilog.error(0x0001, 'SubtitleService', 'primary failed %{public}s', String((e as Error).message || e));
+    }
+    if (out.length === 0) {
+      hilog.info(0x0001, 'SubtitleService', 'fallback OpenSubtitles');
+      try {
+        out = await this.searchOpenSubtitles(cleanTitle, pos);
+      } catch (e) {
+        hilog.error(0x0001, 'SubtitleService', 'fallback failed %{public}s', String((e as Error).message || e));
+      }
+    }
+    hilog.info(0x0001, 'SubtitleService', 'search done candidates=%{public}d', out.length);
+    return out;
+  }
+
+  private async searchTheSubtitleDb(title: string, pos: SeasonEpisodePos, epName: string): Promise<SubtitleCandidate[]> {
     let path: string = '/v1/by-title';
     if (pos.season > 0) {
       path += '/season/' + pos.season;
       if (pos.episode > 0) path += '/episode/' + pos.episode;
     }
-    const url: string = API_BASE + path + '?q=' + encodeURIComponent(cleanTitle) +
-      '&lang=zh,zt,en&limit=30';
+    const url: string = API_BASE + path + '?q=' + encodeURIComponent(title) + '&lang=zh,zt,en&limit=30';
+    hilog.info(0x0001, 'SubtitleService', 'primary q=%{public}s ep=%{public}s', title, epName);
     const request = http.createHttp();
     try {
       const response = await request.request(url, {
         method: http.RequestMethod.GET,
         expectDataType: http.HttpDataType.STRING,
-        connectTimeout: 5000,
-        readTimeout: 10000,
-        usingCache: false
+        connectTimeout: 8000,
+        readTimeout: 25000,
+        usingCache: false,
+        header: { 'User-Agent': UA }
       });
       if (response.responseCode !== 200 || typeof response.result !== 'string') {
-        throw new Error('字幕搜索失败：HTTP ' + response.responseCode);
+        throw new Error('TheSubtitleDB HTTP ' + response.responseCode);
       }
-      hilog.info(0x0001, 'SubtitleService', 'search response http=%{public}d len=%{public}d', response.responseCode, (response.result as string).length);
       const body = JSON.parse(response.result as string) as SubtitleApiResponse;
-      if (body.ok === false || !body.data) {
-        const msg: string = body.error?.message || '未知错误';
-        hilog.error(0x0001, 'SubtitleService', 'search api error %{public}s', msg);
-        throw new Error('字幕服务：' + msg);
-      }
+      if (body.ok === false || !body.data) throw new Error('TheSubtitleDB 无数据');
       const out: SubtitleCandidate[] = [];
       const pushItems = (items: SubtitleApiItem[] | undefined, label: string): void => {
         if (!items) return;
@@ -137,7 +174,8 @@ export class SubtitleService {
             format: item.format,
             label: (label.length > 0 ? label + ' · ' : '') +
               (item.release_name || ('#' + item.id)) + ' [' + item.language + '/' + item.format + ']',
-            downloadUrl: item.download_url
+            downloadUrl: item.download_url,
+            source: 'sdb'
           });
         }
       };
@@ -155,40 +193,131 @@ export class SubtitleService {
         if (d !== 0) return d;
         return rankFormat(a.format) - rankFormat(b.format);
       });
-      hilog.info(0x0001, 'SubtitleService', 'search candidates=%{public}d', out.length);
       return out.slice(0, 12);
     } finally {
       request.destroy();
     }
   }
 
+  private async searchOpenSubtitles(title: string, pos: SeasonEpisodePos): Promise<SubtitleCandidate[]> {
+    const langs: string[] = ['chi', 'eng'];
+    const out: SubtitleCandidate[] = [];
+    for (const lang of langs) {
+      let path: string = '/search/';
+      if (pos.episode > 0) path += 'episode-' + pos.episode + '/';
+      path += 'query-' + encodeURIComponent(title.toLowerCase());
+      if (pos.season > 0) path += '/season-' + pos.season;
+      path += '/sublanguageid-' + lang;
+      const request = http.createHttp();
+      try {
+        const response = await request.request(OS_BASE + path, {
+          method: http.RequestMethod.GET,
+          expectDataType: http.HttpDataType.STRING,
+          connectTimeout: 8000,
+          readTimeout: 30000,
+          usingCache: false,
+          header: { 'User-Agent': UA }
+        });
+        if (response.responseCode !== 200 || typeof response.result !== 'string') continue;
+        const items: OpenSubtitleItem[] = JSON.parse(response.result as string) as OpenSubtitleItem[];
+        for (const item of items) {
+          if (!item.SubDownloadLink || item.IDSubtitleFile.length === 0) continue;
+          out.push({
+            id: Number(item.IDSubtitleFile),
+            language: lang === 'chi' ? 'zh' : 'en',
+            format: 'srt',
+            label: (item.MovieName || item.SubFileName) + ' [' + (item.LanguageName || lang) + ']',
+            downloadUrl: item.SubDownloadLink,
+            source: 'os'
+          });
+          if (out.length >= 12) break;
+        }
+      } catch (e) {
+        hilog.error(0x0001, 'SubtitleService', 'os %{public}s failed', lang);
+      } finally {
+        request.destroy();
+      }
+      if (out.length >= 12) break;
+    }
+    return out;
+  }
+
   /** 下载候选字幕到应用沙箱 */
   async download(candidate: SubtitleCandidate, filesDir: string): Promise<string> {
     const dir: string = filesDir + '/subtitles';
     if (!fs.accessSync(dir)) fs.mkdirSync(dir, true);
-    const safeName: string = 'online_' + candidate.id + '.' + candidate.format;
-    const dest: string = dir + '/' + safeName;
+    const dest: string = dir + '/' + (candidate.source === 'os' ? 'os_' : 'sdb_') + candidate.id + '.' + candidate.format;
+    if (candidate.source === 'os') {
+      await this.downloadOpenSubtitle(candidate.downloadUrl, dest, dir);
+      return dest;
+    }
     const request = http.createHttp();
     try {
       const response = await request.request(candidate.downloadUrl, {
         method: http.RequestMethod.GET,
         expectDataType: http.HttpDataType.ARRAY_BUFFER,
-        connectTimeout: 5000,
-        readTimeout: 12000,
-        usingCache: false
+        connectTimeout: 8000,
+        readTimeout: 20000,
+        usingCache: false,
+        header: { 'User-Agent': UA }
       });
       if (response.responseCode !== 200) throw new Error('字幕下载失败：HTTP ' + response.responseCode);
       const text: string = new util.TextDecoder('utf-8').decodeToString(new Uint8Array(response.result as ArrayBuffer));
       if (text.length === 0) throw new Error('字幕内容为空');
-      const f = fs.openSync(dest, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC);
-      try {
-        fs.writeSync(f.fd, text);
-      } finally {
-        fs.closeSync(f);
-      }
+      writeTextFile(dest, text);
       return dest;
     } finally {
       request.destroy();
+    }
+  }
+
+  private async downloadOpenSubtitle(url: string, dest: string, dir: string): Promise<void> {
+    const gzPath: string = dir + '/_tmp_' + Date.now() + '.gz';
+    const request = http.createHttp();
+    try {
+      const response = await request.request(url, {
+        method: http.RequestMethod.GET,
+        expectDataType: http.HttpDataType.ARRAY_BUFFER,
+        connectTimeout: 8000,
+        readTimeout: 20000,
+        usingCache: false,
+        header: { 'User-Agent': UA }
+      });
+      if (response.responseCode !== 200) throw new Error('字幕下载失败：HTTP ' + response.responseCode);
+      const gzFile = fs.openSync(gzPath, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC);
+      try {
+        fs.writeSync(gzFile.fd, response.result as ArrayBuffer);
+      } finally {
+        fs.closeSync(gzFile);
+      }
+      const gz = await zlib.createGZip();
+      const chunks: Uint8Array[] = [];
+      let total: number = 0;
+      try {
+        await gz.gzopen(gzPath, 'r');
+        while (true) {
+          const buf = new ArrayBuffer(64 * 1024);
+          const n: number = await gz.gzread(buf);
+          if (n <= 0) break;
+          const part: Uint8Array = new Uint8Array(buf).slice(0, n);
+          chunks.push(part);
+          total += n;
+        }
+      } finally {
+        try { await gz.gzclose(); } catch (_e) {}
+      }
+      const all = new Uint8Array(total);
+      let off: number = 0;
+      for (const part of chunks) {
+        all.set(part, off);
+        off += part.length;
+      }
+      const text: string = new util.TextDecoder('utf-8').decodeToString(all);
+      if (text.length === 0) throw new Error('字幕内容为空');
+      writeTextFile(dest, text);
+    } finally {
+      request.destroy();
+      try { fs.unlinkSync(gzPath); } catch (_e) {}
     }
   }
 
@@ -217,12 +346,7 @@ export class SubtitleService {
     const extMatch: RegExpMatchArray | null = uri.toLowerCase().match(/\.(srt|ass|ssa|vtt)$/);
     const ext: string = extMatch === null ? 'srt' : extMatch[1];
     const dest: string = dir + '/local_' + Date.now() + '.' + ext;
-    const dst = fs.openSync(dest, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC);
-    try {
-      fs.writeSync(dst.fd, text);
-    } finally {
-      fs.closeSync(dst);
-    }
+    writeTextFile(dest, text);
     hilog.info(0x0001, 'SubtitleService', 'local saved %{public}s', dest);
     return dest;
   }
