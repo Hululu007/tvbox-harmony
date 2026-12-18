@@ -57,8 +57,7 @@
         "startWindowBackground": "$color:start_window_background",
         "exported": true,
         "process": ":mpv",
-        "orientation": "auto_rotation_restricted",
-        "backgroundModes": ["audioPlayback"]
+        "orientation": "auto_rotation_restricted"
       }
     ],
     "requestPermissions": [
