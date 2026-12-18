@@ -54,6 +54,13 @@ interface SubtitleApiResponse {
   error?: SubtitleApiError;
 }
 
+interface SubtitleIndexEntry {
+  titleKey: string;
+  epKey: string;
+  path: string;
+  time: number;
+}
+
 interface OpenSubtitleItem {
   IDSubtitleFile: string;
   SubFileName: string;
@@ -114,6 +121,16 @@ function writeTextFile(dest: string, text: string): void {
   } finally {
     fs.closeSync(f);
   }
+}
+
+function normalizeKey(text: string): string {
+  return text.trim().toLowerCase().replace(/[^0-9a-zA-Z\u4e00-\u9fa5]+/g, '');
+}
+
+function episodeKey(pos: SeasonEpisodePos): string {
+  if (pos.episode <= 0) return '';
+  const s: string = pos.season > 0 ? pos.season.toString() : '1';
+  return 's' + s.padStart(2, '0') + 'e' + pos.episode.toString().padStart(2, '0');
 }
 
 export class SubtitleService {
@@ -240,6 +257,71 @@ export class SubtitleService {
       if (out.length >= 12) break;
     }
     return out;
+  }
+
+  /** 记住「片名+集数 → 字幕文件」，供下次播放自动加载 */
+  remember(filesDir: string, title: string, epName: string, path: string): void {
+    if (path.length === 0) return;
+    const dir: string = filesDir + '/subtitles';
+    if (!fs.accessSync(dir)) fs.mkdirSync(dir, true);
+    const indexFile: string = dir + '/auto_index.json';
+    let entries: SubtitleIndexEntry[] = [];
+    try {
+      if (fs.accessSync(indexFile)) {
+        const st = fs.statSync(indexFile);
+        const buf = new ArrayBuffer(st.size);
+        const f = fs.openSync(indexFile, fs.OpenMode.READ_ONLY);
+        try { fs.readSync(f.fd, buf); } finally { fs.closeSync(f); }
+        entries = JSON.parse(new util.TextDecoder('utf-8').decodeToString(new Uint8Array(buf))) as SubtitleIndexEntry[];
+      }
+    } catch (e) {
+      entries = [];
+    }
+    const key: string = normalizeKey(title);
+    const ep: string = episodeKey(parseSeasonEpisode(epName));
+    const rest: SubtitleIndexEntry[] = entries.filter((e: SubtitleIndexEntry): boolean =>
+      !(e.titleKey === key && e.epKey === ep));
+    rest.push({ titleKey: key, epKey: ep, path: path, time: Date.now() });
+    writeTextFile(indexFile, JSON.stringify(rest));
+    hilog.info(0x0001, 'SubtitleService', 'remember %{public}s %{public}s -> %{public}s', key, ep, path);
+  }
+
+  /** 播放时自动找已下载/已选择的本地字幕 */
+  findLocal(filesDir: string, title: string, epName: string): string {
+    const dir: string = filesDir + '/subtitles';
+    if (!fs.accessSync(dir)) return '';
+    const key: string = normalizeKey(title);
+    const ep: string = episodeKey(parseSeasonEpisode(epName));
+    if (key.length === 0) return '';
+    const indexFile: string = dir + '/auto_index.json';
+    try {
+      if (fs.accessSync(indexFile)) {
+        const st = fs.statSync(indexFile);
+        const buf = new ArrayBuffer(st.size);
+        const f = fs.openSync(indexFile, fs.OpenMode.READ_ONLY);
+        try { fs.readSync(f.fd, buf); } finally { fs.closeSync(f); }
+        const entries: SubtitleIndexEntry[] = JSON.parse(
+          new util.TextDecoder('utf-8').decodeToString(new Uint8Array(buf))) as SubtitleIndexEntry[];
+        for (const e of entries) {
+          if (e.titleKey === key && (e.epKey === ep || e.epKey.length === 0) &&
+            e.path.length > 0 && fs.accessSync(e.path)) return e.path;
+        }
+      }
+    } catch (e) {
+      hilog.error(0x0001, 'SubtitleService', 'read index failed');
+    }
+    // 兼容早期版本：文件名里直接带片名
+    try {
+      const names: string[] = fs.listFileSync(dir);
+      for (const name of names) {
+        const lower: string = normalizeKey(name);
+        if (!lower.includes(key)) continue;
+        if (ep.length > 0 && !lower.includes(ep.toLowerCase())) continue;
+        const path: string = dir + '/' + name;
+        if (fs.accessSync(path)) return path;
+      }
+    } catch (e) {}
+    return '';
   }
 
   /** 下载候选字幕到应用沙箱 */

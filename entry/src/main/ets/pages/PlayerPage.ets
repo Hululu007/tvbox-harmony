@@ -120,6 +120,7 @@ struct PlayerPage {
   @State subtitleCandidates: SubtitleCandidate[] = [];
   private subtitlePath: string = '';
   private subtitleFd: number = -1;
+  private subtitleUserDisabled: boolean = false;
   private subtitleService: SubtitleService = new SubtitleService();
   @State videoSkipEnabled: boolean = false;
   @State videoSkipIntroSec: number = 0;
@@ -674,7 +675,7 @@ struct PlayerPage {
     this.preparing = true;
     player.prepare().then(() => {
       this.preparing = false;
-      this.attachSavedSubtitle();
+      this.autoLoadLocalSubtitle();
       // prepare() resolve 即资源就绪，立即起播；DASH 的 stateChange('prepared') 事件可能延迟十几秒，
       // 不能等它（否则会被 15s loading 看门狗判超时切源）
       if (!this.playStarted) {
@@ -1441,6 +1442,22 @@ struct PlayerPage {
     }
   }
 
+  private autoLoadLocalSubtitle(): void {
+    if (this.subtitleUserDisabled || this.subtitlePath.length > 0) return;
+    try {
+      const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      const path: string = this.subtitleService.findLocal(ctx.filesDir, this.subtitleTitle(), this.epName);
+      if (path.length > 0) {
+        this.subtitlePath = path;
+        this.subtitleLabel = '字幕✓';
+        this.attachSavedSubtitle();
+        hilog.info(0x0001, 'PlayerPage', 'auto subtitle loaded %{public}s', path);
+      }
+    } catch (e) {
+      hilog.error(0x0001, 'PlayerPage', 'auto subtitle failed');
+    }
+  }
+
   private attachSavedSubtitle(): void {
     if (this.subtitlePath.length === 0 || !this.avPlayer) return;
     hilog.info(0x0001, 'PlayerPage', 'attach subtitle path=%{public}s exists=%{public}d state=%{public}s',
@@ -1480,6 +1497,8 @@ struct PlayerPage {
       const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
       const path: string = await this.subtitleService.pickLocal(ctx, ctx.filesDir);
       if (path.length === 0) return;
+      this.subtitleService.remember(ctx.filesDir, this.subtitleTitle(), this.epName, path);
+      this.subtitleUserDisabled = false;
       await this.applySubtitlePath(path);
       this.showSubtitleMenu = false;
       promptAction.showToast({ message: '本地字幕已加载' });
@@ -1494,6 +1513,8 @@ struct PlayerPage {
     try {
       const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
       const path: string = await this.subtitleService.download(item, ctx.filesDir);
+      this.subtitleService.remember(ctx.filesDir, this.subtitleTitle(), this.epName, path);
+      this.subtitleUserDisabled = false;
       await this.applySubtitlePath(path);
       this.showSubtitleMenu = false;
       promptAction.showToast({ message: '字幕已加载：' + item.language });
@@ -1509,6 +1530,7 @@ struct PlayerPage {
     this.subtitlePath = '';
     this.subtitleLabel = '字幕';
     this.subtitleCandidates = [];
+    this.subtitleUserDisabled = true;
     this.showSubtitleMenu = false;
     promptAction.showToast({ message: '字幕已关闭' });
   }

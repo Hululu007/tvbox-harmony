@@ -63,6 +63,7 @@ struct MpvPlayerPage {
   @Local subtitleBusy: boolean = false;
   @Local subtitleCandidates: SubtitleCandidate[] = [];
   private subtitlePath: string = '';
+  private subtitleUserDisabled: boolean = false;
   private subtitleService: SubtitleService = new SubtitleService();
   @Local videoSkipEnabled: boolean = false;
   @Local videoSkipIntroSec: number = 0;
@@ -214,7 +215,7 @@ struct MpvPlayerPage {
     this.currentDurationSec = 0;
     this.playing = true;
     this.player.open(new Media(url, { httpHeaders: headers }));
-    setTimeout((): void => { this.attachSavedSubtitle(); }, 300);
+    setTimeout((): void => { this.autoLoadLocalSubtitle(); }, 300);
   }
 
   private saveHistory(): void {
@@ -307,6 +308,22 @@ struct MpvPlayerPage {
     return ep === undefined ? '' : ep.name;
   }
 
+  private autoLoadLocalSubtitle(): void {
+    if (this.subtitleUserDisabled || this.subtitlePath.length > 0) return;
+    try {
+      const ctx = getContext(this) as common.UIAbilityContext;
+      const path: string = this.subtitleService.findLocal(ctx.filesDir, this.subtitleTitle(), this.subtitleEpName());
+      if (path.length > 0) {
+        this.subtitlePath = path;
+        this.subtitleLabel = '字幕✓';
+        this.attachSavedSubtitle();
+        hilog.info(0x0001, 'MpvPlayerPage', 'auto subtitle loaded %{public}s', path);
+      }
+    } catch (e) {
+      hilog.error(0x0001, 'MpvPlayerPage', 'auto subtitle failed');
+    }
+  }
+
   private attachSavedSubtitle(): void {
     if (this.subtitlePath.length === 0) return;
     try {
@@ -343,6 +360,8 @@ struct MpvPlayerPage {
       const ctx = getContext(this) as common.UIAbilityContext;
       const path: string = await this.subtitleService.pickLocal(ctx, ctx.filesDir);
       if (path.length === 0) return;
+      this.subtitleService.remember(ctx.filesDir, this.subtitleTitle(), this.subtitleEpName(), path);
+      this.subtitleUserDisabled = false;
       await this.applySubtitlePath(path);
       this.showSubtitleMenu = false;
       promptAction.showToast({ message: '本地字幕已加载' });
@@ -357,6 +376,8 @@ struct MpvPlayerPage {
     try {
       const ctx = getContext(this) as common.UIAbilityContext;
       const path: string = await this.subtitleService.download(item, ctx.filesDir);
+      this.subtitleService.remember(ctx.filesDir, this.subtitleTitle(), this.subtitleEpName(), path);
+      this.subtitleUserDisabled = false;
       await this.applySubtitlePath(path);
       this.showSubtitleMenu = false;
       promptAction.showToast({ message: '字幕已加载：' + item.language });
@@ -372,6 +393,7 @@ struct MpvPlayerPage {
     this.subtitlePath = '';
     this.subtitleLabel = '字幕';
     this.subtitleCandidates = [];
+    this.subtitleUserDisabled = true;
     this.showSubtitleMenu = false;
     promptAction.showToast({ message: '字幕已关闭' });
   }
