@@ -64,6 +64,7 @@ struct FloatPlayerPage {
   private savedY: number = 120;
   private foregroundStoppingPiP: boolean = false;
   private pipState: number = 0;
+  private pipActive: boolean = false;
   private returnedToFullScreen: boolean = false;
 
   aboutToAppear(): void {
@@ -314,11 +315,13 @@ struct FloatPlayerPage {
         hilog.info(0x0001, 'FloatPlayerPage', 'pip state=%{public}d reason=%{public}s', state, reason);
         this.pipState = state;
         if (state === PiPWindow.PiPState.STARTED) {
+          this.pipActive = true;
           this.hideWindowForPiP();
         } else if (state === PiPWindow.PiPState.ABOUT_TO_RESTORE) {
           this.returnedToFullScreen = true;
           this.returnToFullScreen();
         } else if (state === PiPWindow.PiPState.STOPPED) {
+          this.pipActive = false;
           const restore: boolean = reason === 'panelActionRestore' || this.foregroundStoppingPiP;
           this.foregroundStoppingPiP = false;
           if (this.returnedToFullScreen) {
@@ -589,6 +592,14 @@ struct FloatPlayerPage {
   private closeFloat(): void {
     AppStorage.setOrCreate<boolean>('pipSuppressed', true);
     AppStorage.setOrCreate<boolean>('floatPipActive', false);
+    const c: PiPWindow.PiPController | null = this.pipController;
+    if (c !== null) {
+      try { c.setAutoStartEnabled(false); } catch (_e) {}
+      if (this.pipActive) {
+        try { c.stopPiP().catch((_e: Object): void => {}); } catch (_e) {}
+      }
+    }
+    this.pipActive = false;
     try {
       const win: window.Window = window.findWindow(FLOAT_WINDOW_NAME);
       win.destroyWindow().catch((_e: Object): void => {});
