@@ -574,6 +574,7 @@ struct PlayerPage {
     }
     if (this.hideTimerId !== -1) { clearTimeout(this.hideTimerId); this.hideTimerId = -1; }
     if (this.pendingClickTimerId !== -1) { clearTimeout(this.pendingClickTimerId); this.pendingClickTimerId = -1; }
+    this.setPiPAutoStart(false);
     this.releaseAVPlayer();
     if (!this.castHelper.isCasting) {
       this.castHelper.release();
@@ -812,6 +813,7 @@ struct PlayerPage {
           this.hasError = false;
           this.errorMsg = '';
           this.ensurePiP();
+          this.setPiPAutoStart(true);
           this.syncPiPControlStatus();
           this.clearLoadingWatchdog();
           this.castHelper.setPlaying(true);
@@ -822,6 +824,7 @@ struct PlayerPage {
           break;
         case 'paused':
           this.isPlaying = false;
+          this.setPiPAutoStart(false);
           this.syncPiPControlStatus();
           this.castHelper.setPlaying(false);
           break;
@@ -1523,11 +1526,13 @@ struct PlayerPage {
     if (this.isPlaying) {
       if (this.avPlayer) { this.avPlayer.pause(); }
       this.isPlaying = false;
+      this.setPiPAutoStart(false);
       this.danmakuPlaying = false;
       this.castHelper.setPlaying(false);
     } else {
       if (this.avPlayer) { this.avPlayer.play(); }
       this.isPlaying = true;
+      this.setPiPAutoStart(true);
       this.danmakuPlaying = true;
       this.castHelper.setPlaying(true);
     }
@@ -2137,7 +2142,9 @@ struct PlayerPage {
           if (oldController !== null) {
             try { oldController.off('stateChange'); oldController.off('controlEvent'); } catch (_e) {}
           }
-          setTimeout((): void => { this.ensurePiP(); }, 300);
+          if (this.isPlaying) {
+            setTimeout((): void => { this.ensurePiP(); }, 300);
+          }
           if (reason === 'panelActionDelete' || reason === 'dragDelete') {
             const player: media.AVPlayer | null = this.avPlayer;
             if (player !== null) { try { player.pause(); } catch (_e) {} }
@@ -2148,6 +2155,12 @@ struct PlayerPage {
     } catch (e) {
       console.error('[Player] pip init failed: ' + String(e));
     }
+  }
+
+  private setPiPAutoStart(enabled: boolean): void {
+    const c: PiPWindow.PiPController | null = this.pipController;
+    if (c === null) return;
+    try { c.setAutoStartEnabled(enabled); } catch (_e) {}
   }
 
   private syncPiPControlStatus(): void {
@@ -2162,7 +2175,7 @@ struct PlayerPage {
   private disablePiP(): void {
     const c: PiPWindow.PiPController | null = this.pipController;
     if (c === null) return;
-    try { c.setAutoStartEnabled(false); } catch (_e) {}
+    this.setPiPAutoStart(false);
     if (this.pipActive) {
       try { c.stopPiP().catch((_e: Object): void => {}); } catch (_e) {}
     }
@@ -3168,6 +3181,12 @@ struct PlayerPage {
             Row({ space: 6 }) {
               TextInput({ placeholder: '片头自定义：90 或 01:30', text: this.videoSkipIntroInput })
                 .fontSize(12)
+                .fontColor($r('app.color.media_text'))
+                .placeholderColor($r('app.color.media_text_tertiary'))
+                .caretColor($r('app.color.media_text'))
+                .backgroundColor($r('app.color.media_overlay'))
+                .borderRadius(12)
+                .padding({ left: 10, right: 10 })
                 .layoutWeight(1)
                 .height(34)
                 .onChange((v: string): void => { this.videoSkipIntroInput = v; })
@@ -3198,6 +3217,12 @@ struct PlayerPage {
             Row({ space: 6 }) {
               TextInput({ placeholder: '片尾自定义：90 或 01:30', text: this.videoSkipOutroInput })
                 .fontSize(12)
+                .fontColor($r('app.color.media_text'))
+                .placeholderColor($r('app.color.media_text_tertiary'))
+                .caretColor($r('app.color.media_text'))
+                .backgroundColor($r('app.color.media_overlay'))
+                .borderRadius(12)
+                .padding({ left: 10, right: 10 })
                 .layoutWeight(1)
                 .height(34)
                 .onChange((v: string): void => { this.videoSkipOutroInput = v; })

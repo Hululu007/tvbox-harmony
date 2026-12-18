@@ -175,6 +175,7 @@ struct MpvPlayerPage {
       this.listenersBound = true;
       this.player.stream.playing.listen((value: boolean): void => {
         this.playing = value;
+        this.setMpvPiPAutoStart(value);
         if (value) { this.error = ''; }
       });
       this.player.stream.position.listen((value: number): void => {
@@ -438,6 +439,7 @@ struct MpvPlayerPage {
   }
 
   aboutToDisappear(): void {
+    this.setMpvPiPAutoStart(false);
     try { display.off('change', this.displayListener); } catch (_e) {}
     if (this.pipStopTimer >= 0) { clearInterval(this.pipStopTimer); this.pipStopTimer = -1; }
     // 单例播放器不销毁，避免下次进入时 JVM 已加载导致 mpv_create() 失败
@@ -498,6 +500,7 @@ struct MpvPlayerPage {
         if (event.controlType === PiPWindow.PiPControlType.VIDEO_PLAY_PAUSE) {
           if (this.playing) { this.player.pause(); this.playing = false; }
           else { this.player.play(); this.playing = true; }
+          this.setMpvPiPAutoStart(this.playing);
           this.syncMpvPiPStatus();
         }
       });
@@ -510,7 +513,9 @@ struct MpvPlayerPage {
           if (oldController !== null) {
             try { oldController.off('stateChange'); oldController.off('controlEvent'); } catch (_e) {}
           }
-          setTimeout((): void => { this.ensureMpvPiP(); }, 300);
+          if (this.playing) {
+            setTimeout((): void => { this.ensureMpvPiP(); }, 300);
+          }
         } else if (state === PiPWindow.PiPState.STARTED) {
           this.pipActive = true;
           AppStorage.setOrCreate<boolean>('pipActiveGlobal', true);
@@ -530,6 +535,12 @@ struct MpvPlayerPage {
     }
   }
 
+  private setMpvPiPAutoStart(enabled: boolean): void {
+    const c: PiPWindow.PiPController | null = this.pipController;
+    if (c === null) return;
+    try { c.setAutoStartEnabled(enabled); } catch (_e) {}
+  }
+
   private syncMpvPiPStatus(): void {
     const c: PiPWindow.PiPController | null = this.pipController;
     if (c === null) return;
@@ -543,6 +554,7 @@ struct MpvPlayerPage {
     const c: PiPWindow.PiPController | null = this.pipController;
     if (c === null) { this.ensureMpvPiP().then((): void => this.startMpvPiP()); return; }
     try { c.startPiP().catch((_e: Object): void => {}); } catch (_e) {}
+    this.setMpvPiPAutoStart(true);
     if (!this.playing) { this.player.play(); this.playing = true; }
   }
 
@@ -1361,6 +1373,12 @@ struct MpvPlayerPage {
             Row({ space: 6 }) {
               TextInput({ placeholder: '片头自定义：90 或 01:30', text: this.videoSkipIntroInput })
                 .fontSize(12)
+                .fontColor($r('app.color.media_text'))
+                .placeholderColor($r('app.color.media_text_tertiary'))
+                .caretColor($r('app.color.media_text'))
+                .backgroundColor($r('app.color.media_overlay'))
+                .borderRadius(12)
+                .padding({ left: 10, right: 10 })
                 .layoutWeight(1)
                 .height(34)
                 .onChange((v: string): void => { this.videoSkipIntroInput = v; })
@@ -1391,6 +1409,12 @@ struct MpvPlayerPage {
             Row({ space: 6 }) {
               TextInput({ placeholder: '片尾自定义：90 或 01:30', text: this.videoSkipOutroInput })
                 .fontSize(12)
+                .fontColor($r('app.color.media_text'))
+                .placeholderColor($r('app.color.media_text_tertiary'))
+                .caretColor($r('app.color.media_text'))
+                .backgroundColor($r('app.color.media_overlay'))
+                .borderRadius(12)
+                .padding({ left: 10, right: 10 })
                 .layoutWeight(1)
                 .height(34)
                 .onChange((v: string): void => { this.videoSkipOutroInput = v; })
