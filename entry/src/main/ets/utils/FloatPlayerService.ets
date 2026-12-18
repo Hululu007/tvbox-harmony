@@ -105,6 +105,9 @@ class FloatPlayerServiceImpl {
       await win.moveWindowToAsync(this.x, this.y);
       await win.setUIContent(FLOAT_PAGE);
       await win.showWindow();
+      // 小窗不抢主窗口焦点，避免主应用无法操作；自身仍可触摸
+      try { await win.setWindowFocusable(false); } catch (_e) {}
+      try { await win.setWindowTouchable(true); } catch (_e) {}
       // 先移出屏幕，等目标播放器 prepared/playing 后再移回，消除切换黑屏
       try { await win.moveWindowToAsync(-10000, -10000); } catch (_e) {}
       hilog.info(DOMAIN, TAG, 'enterFloatPlay: sub-window prepared offscreen');

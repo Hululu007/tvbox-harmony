@@ -217,6 +217,7 @@ struct PlayerPage {
 
 
   async aboutToAppear() {
+    AppStorage.setOrCreate<boolean>('pipSuppressed', false);
     const params = router.getParams() as PlayerParams;
     if (params) {
       this.vodId = params.vodId;
@@ -1918,6 +1919,7 @@ struct PlayerPage {
 
   private async ensurePiP(): Promise<void> {
     if (this.pipInited || this.mpvBridge || !PiPWindow.isPiPEnabled()) return;
+    if (AppStorage.get<boolean>('pipSuppressed') === true) return;
     this.pipInited = true;
     try {
       const config: PiPWindow.PiPConfiguration = {

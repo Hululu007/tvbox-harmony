@@ -587,6 +587,8 @@ struct FloatPlayerPage {
   }
 
   private closeFloat(): void {
+    AppStorage.setOrCreate<boolean>('pipSuppressed', true);
+    AppStorage.setOrCreate<boolean>('floatPipActive', false);
     try {
       const win: window.Window = window.findWindow(FLOAT_WINDOW_NAME);
       win.destroyWindow().catch((_e: Object): void => {});
