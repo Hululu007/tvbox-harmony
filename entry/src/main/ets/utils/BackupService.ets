@@ -594,17 +594,24 @@ export class BackupService {
   }
 
   static async backupOnExitIfEnabled(): Promise<boolean> {
-    if (autoRunning) return false;
-    const enabled: boolean = await PreferencesUtil.getBool(K_EXIT_ENABLED, false);
-    hilog.info(0x0001, 'BackupService', 'backupOnExit enabled=%{public}s', enabled ? 'true' : 'false');
-    if (!enabled) return false;
-    // 退出备份每次都执行；时间戳备份不会互相覆盖，跳过 60s 去重（去重只给定时备份用）
-    autoRunning = true;
+    if (autoRunning) {
+      hilog.info(0x0001, 'BackupService', 'backupOnExit skipped: autoRunning');
+      return false;
+    }
     try {
-      const ok: boolean = await BackupService.performAutoBackup();
+      const enabled: boolean = await PreferencesUtil.getBool(K_EXIT_ENABLED, false);
+      hilog.info(0x0001, 'BackupService', 'backupOnExit enabled=%{public}s', enabled ? 'true' : 'false');
+      if (!enabled) return false;
+      const target: string = await PreferencesUtil.get(K_TARGET, 'local');
+      hilog.info(0x0001, 'BackupService', 'backupOnExit target=%{public}s', target);
+      autoRunning = true;
+      const ok: boolean = await BackupService.performAutoBackup(target);
       hilog.info(0x0001, 'BackupService', 'backupOnExit result=%{public}s', ok ? 'true' : 'false');
       if (ok) await PreferencesUtil.putInt(K_LAST_BACKUP_AT, Date.now());
       return ok;
+    } catch (e) {
+      hilog.error(0x0001, 'BackupService', 'backupOnExit error=%{public}s', formatError(e));
+      return false;
     } finally {
       autoRunning = false;
     }
@@ -612,14 +619,28 @@ export class BackupService {
 
   // ---------------------------------------------------------------- 内部辅助
 
-  private static async performAutoBackup(): Promise<boolean> {
-    const target: string = await PreferencesUtil.get(K_TARGET, 'local');
+  private static async performAutoBackup(target?: string): Promise<boolean> {
+    const t: string = target ?? (await PreferencesUtil.get(K_TARGET, 'local'));
     let ok: boolean = false;
-    if (target === 'local' || target === 'both') {
-      try { await BackupService.backupToLocal(); ok = true; } catch (_eLocal) {}
+    if (t === 'local' || t === 'both') {
+      try {
+        hilog.info(0x0001, 'BackupService', 'autoBackup local start');
+        await BackupService.backupToLocal();
+        hilog.info(0x0001, 'BackupService', 'autoBackup local done');
+        ok = true;
+      } catch (eLocal) {
+        hilog.error(0x0001, 'BackupService', 'autoBackup local error=%{public}s', formatError(eLocal));
+      }
     }
-    if (target === 'webdav' || target === 'both') {
-      try { await BackupService.backupToWebDav({}); ok = true; } catch (_eWebDav) {}
+    if (t === 'webdav' || t === 'both') {
+      try {
+        hilog.info(0x0001, 'BackupService', 'autoBackup webdav start');
+        await BackupService.backupToWebDav({});
+        hilog.info(0x0001, 'BackupService', 'autoBackup webdav done');
+        ok = true;
+      } catch (eWebDav) {
+        hilog.error(0x0001, 'BackupService', 'autoBackup webdav error=%{public}s', formatError(eWebDav));
+      }
     }
     return ok;
   }
