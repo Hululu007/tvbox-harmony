@@ -130,6 +130,15 @@ export default class EntryAbility extends UIAbility {
   }
 
   private mainWindow: window.Window | null = null;
+  private densityCallback: (density: number) => void = (_density: number): void => {
+    try {
+      const win: window.Window | null = this.mainWindow;
+      if (win) {
+        const rect: window.Rect = win.getWindowProperties().windowRect;
+        this.windowSizeCallback({ width: rect.width, height: rect.height });
+      }
+    } catch (_e) {}
+  };
   private windowSizeCallback: (size: window.Size) => void = (size: window.Size): void => {
     const wVp: number = px2vp(size.width);
     const hVp: number = px2vp(size.height);
@@ -163,6 +172,7 @@ export default class EntryAbility extends UIAbility {
         AppStorage.setOrCreate<boolean>(BP_IS_LAND, wVp > hVp);
         AppStorage.setOrCreate<string>(BP_ASPECT, getVerticalBreakpointByVp(wVp, hVp));
         this.mainWindow.on('windowSizeChange', this.windowSizeCallback);
+        this.mainWindow.on('systemDensityChange', this.densityCallback);
       } catch (_eSize) {}
       // 开启全屏沉浸式布局：内容延伸到状态栏/导航条区域
       this.mainWindow.setWindowLayoutFullScreen(true).catch((e: Object) => {

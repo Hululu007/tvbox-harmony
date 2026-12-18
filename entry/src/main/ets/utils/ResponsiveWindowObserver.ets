@@ -11,6 +11,7 @@ export class ResponsiveWindowObserver {
   private win: window.Window | null = null;
   private readonly onChange: (bp: Breakpoint, isLand: boolean, vbp: VerticalBreakpoint) => void;
   private readonly cb: (size: window.Size) => void;
+  private readonly densityCb: (density: number) => void;
 
   constructor(onChange: (bp: Breakpoint, isLand: boolean, vbp: VerticalBreakpoint) => void) {
     this.onChange = onChange;
@@ -19,6 +20,14 @@ export class ResponsiveWindowObserver {
       const hVp: number = px2vp(size.height);
       if (wVp <= 0 || hVp <= 0) return;
       this.onChange(getBreakpointByVp(wVp), wVp > hVp, getVerticalBreakpointByVp(wVp, hVp));
+    };
+    this.densityCb = (_density: number): void => {
+      try {
+        if (this.win) {
+          const rect: window.Rect = this.win.getWindowProperties().windowRect;
+          this.cb({ width: rect.width, height: rect.height });
+        }
+      } catch (_e) {}
     };
   }
 
@@ -29,6 +38,7 @@ export class ResponsiveWindowObserver {
         const rect: window.Rect = win.getWindowProperties().windowRect;
         this.cb({ width: rect.width, height: rect.height });
         win.on('windowSizeChange', this.cb);
+        win.on('systemDensityChange', this.densityCb);
       }).catch((): void => {
         const bp: Breakpoint = getBreakpoint();
         this.onChange(bp, false, VB_LG);
@@ -41,7 +51,10 @@ export class ResponsiveWindowObserver {
 
   detach(): void {
     try {
-      if (this.win) { this.win.off('windowSizeChange', this.cb); }
+      if (this.win) {
+        this.win.off('windowSizeChange', this.cb);
+        this.win.off('systemDensityChange', this.densityCb);
+      }
     } catch (_e) {}
     this.win = null;
   }
