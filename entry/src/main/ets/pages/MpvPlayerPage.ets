@@ -1054,6 +1054,16 @@ struct MpvPlayerPage {
           })
           .width(this.videoBoxW() > 0 ? this.videoBoxW() : '100%')
           .height(this.videoBoxH() > 0 ? this.videoBoxH() : '100%')
+          .onAreaChange((_o: Area, n: Area): void => {
+            const wPx: number = Math.round(vp2px(n.width as number));
+            const hPx: number = Math.round(vp2px(n.height as number));
+            if (wPx > 0 && hPx > 0) {
+              try {
+                this.player.native.setProperty('ohos-surface-size', `${wPx}x${hPx}`);
+                hilog.info(0x0001, 'MpvPlayerPage', 'xcomponent area %{public}dx%{public}d px', wPx, hPx);
+              } catch (_e) {}
+            }
+          })
         if (this.danmakuEnabled && this.danmakuItems.length > 0) {
           DanmakuView({
             items: this.danmakuItems,
