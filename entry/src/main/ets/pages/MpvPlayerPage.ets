@@ -123,8 +123,8 @@ struct MpvPlayerPage {
     try {
       this.player.stream.videoParams.listen((vp: VideoParamsInfo): void => {
         if (vp.dw > 0 && vp.dh > 0) {
-          this.pipVideoWidth = vp.dh;
-          this.pipVideoHeight = vp.dw;
+          this.pipVideoWidth = vp.dw;
+          this.pipVideoHeight = vp.dh;
           hilog.info(0x0001, 'MpvPlayerPage', 'videoParams dw=%{public}d dh=%{public}d', vp.dw, vp.dh);
           if (!this.pipCropDetected) {
             this.pipCropDetected = true;
@@ -132,7 +132,7 @@ struct MpvPlayerPage {
           }
           const c: PiPWindow.PiPController | null = this.pipController;
           if (c !== null) {
-            try { c.updateContentSize(vp.dh, vp.dw); } catch (_e) {}
+            try { c.updateContentSize(vp.dw, vp.dh); } catch (_e) {}
           }
         }
       });
@@ -335,7 +335,11 @@ struct MpvPlayerPage {
             const cw: number = right - left + 1;
             const ch: number = bottom - top + 1;
             hilog.info(0x0001, 'MpvPlayerPage', 'crop by screenshot %{public}d x %{public}d at %{public}d,%{public}d', cw, ch, left, top);
-            if (cw > 100 && ch > 100 && cw <= w && ch <= h && (h - ch > h * 0.05 || w - cw > w * 0.05)) {
+            const expected: number = this.pipVideoWidth / this.pipVideoHeight;
+            const actual: number = cw / ch;
+            const ratioOk: boolean = expected > 0 && actual > 0 && actual > expected * 0.75 && actual < expected * 1.33;
+            const coverageOk: boolean = cw > w * 0.5 && ch > h * 0.5;
+            if (ratioOk && coverageOk && cw <= w && ch <= h && (h - ch > h * 0.05 || w - cw > w * 0.05)) {
               this.pipVideoWidth = cw;
               this.pipVideoHeight = ch;
               const c: PiPWindow.PiPController | null = this.pipController;
@@ -389,7 +393,7 @@ struct MpvPlayerPage {
         try {
           const dw: number = Math.round(this.player.native.getProperty('video-params/dw'));
           const dh: number = Math.round(this.player.native.getProperty('video-params/dh'));
-          if (dw > 0 && dh > 0) { this.pipVideoWidth = dh; this.pipVideoHeight = dw; }
+          if (dw > 0 && dh > 0) { this.pipVideoWidth = dw; this.pipVideoHeight = dh; }
         } catch (_e) {}
       }
       hilog.info(0x0001, 'MpvPlayerPage', 'pip content size %{public}d x %{public}d',
