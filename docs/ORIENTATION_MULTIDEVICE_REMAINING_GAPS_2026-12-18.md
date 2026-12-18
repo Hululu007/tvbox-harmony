@@ -53,6 +53,20 @@
 - `AUTO_ROTATION_RESTRICTED` 是官方推荐的可旋转应用默认策略，符合当前需求。
 - `module.json5` 应用级初始方向、播放页进入/退出方向恢复均符合官方要求。
 
+## 实施记录（2026-12-18）
+
+| 差距 | 提交 | 修法 |
+| --- | --- | --- |
+| P0 GridRow 内置断点未用 | `94be4e8` | 所有 GridRow 改为 `columns` 对象 + `breakpoints: { value: [...], reference: BreakpointsReference.WindowSize }` |
+| P1 首页虚拟化网格未迁移 | `d8af9af` | 首页内容行改为 GridRow/GridCol，保留虚拟化缓存 |
+| P1 纵向断点覆盖不足 | `89b1c56` | 首页/搜索/收藏/历史/播放器网格按 `VB_SM/VB_MD` 差异化列数 |
+| P1 Mpv 安全区缺失 | `5fb8abb` | 接入 `SafeAreaBinding`，播控栏按上下左右 inset 避让 |
+| P2 systemDensityChange 未监听 | `3923ee6` | EntryAbility 与页面监听器均监听 `systemDensityChange` 并重算断点 |
+| P2 系统断点 API 未用 | `b8f8f03` | 使用 `UIContext.getWindowWidthBreakpoint()/getWindowHeightBreakpoint()` |
+| P2 Ability 注销未解绑 | `6ec6929` | `onDestroy()` 解绑 `windowSizeChange` 与 `systemDensityChange` |
+
+每次提交前均执行 `hvigorw assembleHap --no-daemon`，均 `BUILD SUCCESSFUL`。
+
 ## 结论
 
-硬性机制已基本齐全；剩余差距集中在：**GridRow 内置断点未用、首页虚拟化网格未迁移、纵向断点覆盖面不足、mpv 安全区缺失、密度变化与系统断点 API 未接、Ability 注销清理不完整**。
+剩余差距已全部关闭。当前 tvbox-harmony 已按官方鸿蒙 7 规范完成：**GridRow 内置断点 + WindowSize 参考、纵向断点全覆盖、首页 GridRow/GridCol、Mpv 安全区、密度变化监听、系统断点 API、Ability 监听解绑**。
