@@ -375,12 +375,7 @@ struct MpvPlayerPage {
   }
 
   private async openMedia(url: string, headers: Map<string, string>): Promise<void> {
-    try {
-      await MpvPlayerHolder.waitReady();
-    } catch (_e) {
-      this.error = 'mpv 画面初始化超时';
-      return;
-    }
+    // 0.5.0 原逻辑：XComponent 自建路径不走 onReady 门控，直接 open；attachSurface 后再补尺寸
     try { this.player.stop(); } catch (_e) {}
     this.error = '';
     this.playbackPosition = 0;
