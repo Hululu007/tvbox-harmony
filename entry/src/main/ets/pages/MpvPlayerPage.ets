@@ -14,6 +14,7 @@ import { FloatPlayerService, FloatPlayParams, FloatEpisode } from '../utils/Floa
 import { SourceViewModel } from '../viewmodel/SourceViewModel';
 import { HistoryRepository } from '../data/Database';
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import { image } from '@kit.ImageKit';
 import { SubtitleService, SubtitleCandidate } from '../utils/SubtitleService';
 
 interface VideoParamsInfo {
@@ -96,6 +97,7 @@ struct MpvPlayerPage {
   private pipController: PiPWindow.PiPController | null = null;
   private pipInited: boolean = false;
   private pipActive: boolean = false;
+  private pipCropDetected: boolean = false;
   private pipVideoWidth: number = 0;
   private pipVideoHeight: number = 0;
   private pipStopTimer: number = -1;
@@ -120,6 +122,10 @@ struct MpvPlayerPage {
           this.pipVideoWidth = vp.dh;
           this.pipVideoHeight = vp.dw;
           hilog.info(0x0001, 'MpvPlayerPage', 'videoParams dw=%{public}d dh=%{public}d', vp.dw, vp.dh);
+          if (!this.pipCropDetected) {
+            this.pipCropDetected = true;
+            setTimeout((): void => { this.captureAndDetectCrop(); }, 800);
+          }
           const c: PiPWindow.PiPController | null = this.pipController;
           if (c !== null) {
             try { c.updateContentSize(vp.dh, vp.dw); } catch (_e) {}
@@ -268,6 +274,74 @@ struct MpvPlayerPage {
     }).catch((e: Error): void => {
       hilog.error(0x0001, 'MPV_HISTORY', 'save failed: %{public}s', e.message);
     });
+  }
+
+  private captureAndDetectCrop(): void {
+    try {
+      const ctx: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      const path: string = `${ctx.filesDir}/pip_frame.png`;
+      this.player.native.command(['screenshot-to-file', path, 'video']);
+      setTimeout((): void => { this.detectCropFromFile(path); }, 500);
+    } catch (e) {
+      hilog.error(0x0001, 'MpvPlayerPage', 'capture crop failed: %{public}s', String(e));
+    }
+  }
+
+  private detectCropFromFile(path: string): void {
+    try {
+      const src: image.ImageSource = image.createImageSource(path);
+      src.createPixelMap({ desiredPixelFormat: image.PixelMapFormat.RGBA_8888 })
+        .then((pm: image.PixelMap): void => {
+          const info: image.ImageInfo = pm.getImageInfoSync();
+          const w: number = info.size.width;
+          const h: number = info.size.height;
+          const buf: ArrayBuffer = new ArrayBuffer(w * h * 4);
+          pm.readPixelsToBuffer(buf).then((): void => {
+            const px: Uint8Array = new Uint8Array(buf);
+            const darkRow = (y: number): boolean => {
+              let n: number = 0;
+              let dark: number = 0;
+              for (let x: number = 0; x < w; x += 8) {
+                const i: number = (y * w + x) * 4;
+                const mx: number = Math.max(px[i], px[i + 1], px[i + 2]);
+                if (mx < 24) dark++;
+                n++;
+              }
+              return n > 0 && dark * 100 / n > 95;
+            };
+            const darkCol = (x: number): boolean => {
+              let n: number = 0;
+              let dark: number = 0;
+              for (let y: number = 0; y < h; y += 8) {
+                const i: number = (y * w + x) * 4;
+                const mx: number = Math.max(px[i], px[i + 1], px[i + 2]);
+                if (mx < 24) dark++;
+                n++;
+              }
+              return n > 0 && dark * 100 / n > 95;
+            };
+            let top: number = 0;
+            while (top < h / 3 && darkRow(top)) top++;
+            let bottom: number = h - 1;
+            while (bottom > h * 2 / 3 && darkRow(bottom)) bottom--;
+            let left: number = 0;
+            while (left < w / 3 && darkCol(left)) left++;
+            let right: number = w - 1;
+            while (right > w * 2 / 3 && darkCol(right)) right--;
+            const cw: number = right - left + 1;
+            const ch: number = bottom - top + 1;
+            hilog.info(0x0001, 'MpvPlayerPage', 'crop by screenshot %{public}d x %{public}d at %{public}d,%{public}d', cw, ch, left, top);
+            if (cw > 100 && ch > 100 && cw <= w && ch <= h && (h - ch > h * 0.05 || w - cw > w * 0.05)) {
+              this.pipVideoWidth = cw;
+              this.pipVideoHeight = ch;
+              const c: PiPWindow.PiPController | null = this.pipController;
+              if (c !== null) { try { c.updateContentSize(cw, ch); } catch (_e) {} }
+            }
+          }).catch((): void => {});
+        }).catch((): void => {});
+    } catch (e) {
+      hilog.error(0x0001, 'MpvPlayerPage', 'detect crop failed: %{public}s', String(e));
+    }
   }
 
   aboutToDisappear(): void {
