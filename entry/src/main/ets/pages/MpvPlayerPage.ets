@@ -391,7 +391,7 @@ struct MpvPlayerPage {
       if (!/^[A-Za-z0-9!#$%&'*+.^_|~-]+$/.test(key) || /[\r\n]/.test(value)) { return; }
       fields.push((key + ': ' + value).replace(/\\/g, '\\\\').replace(/,/g, '\\,'));
     });
-    try { this.player.native.setProperty('http-header-fields', fields.join(',')); } catch (_e) {}
+    if (fields.length > 0) { try { this.player.native.setProperty('http-header-fields', fields.join(',')); } catch (_e) {} }
     this.player.open(new Media(url));
     this.ensureMpvPiP();
     setTimeout((): void => { this.autoLoadLocalSubtitle(); }, 300);
