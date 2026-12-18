@@ -36,6 +36,7 @@ import { LanConfigServer, getLanIp } from '../utils/LanConfigServer';
 import { appendCrashLog } from '../utils/CrashLog';
 import { FIRST_LICENSE_NOTICE, releaseNotesFor } from '../utils/ReleaseNotes';
 import { showTextDialog } from '../utils/LaunchNotice';
+import { QuietStartUpdate } from '../utils/QuietStartUpdate';
 interface SiteBreakerState {
   timeouts: number;
   openUntil: number;
@@ -98,6 +99,8 @@ const TAG: string = 'SettingsPage';
 struct SettingsPage {
   @State settingsTab: number = 0;
   @State swipeDx: number = 0;  // 0通用 1数据 2备份还原 3赞助 4关于
+  @State quietStartAppId: string = '774';
+  private updates: QuietStartUpdate = new QuietStartUpdate();
   @State sponsorTab: number = 0;   // 0支付宝 1微信
   @State showDiagDialog: boolean = false;
   @State diagSourceKey: string = '';
@@ -263,6 +266,8 @@ struct SettingsPage {
         if (tab >= 0 && tab <= 4) this.settingsTab = tab;
       }
     } catch (_e) {}
+    this.quietStartAppId = PreferencesUtil.getSync('quietstart_app_id', '774');
+    if (this.quietStartAppId.length === 0 || this.quietStartAppId === '0') this.quietStartAppId = '774';
     this.themeMode = ThemeManager.getSavedMode();
     this.orientMode = OrientationManager.getSavedMode();
     PreferencesUtil.getBool('player_mpv_fallback', false).then((v: boolean): void => { this.mpvFallback = v; }).catch((): void => {});
@@ -2650,9 +2655,35 @@ struct SettingsPage {
           .backgroundColor(Palette.surface(this.isDark))
           .borderRadius(12)
           .onClick(() => { showTextDialog(this.getUIContext(), '版本更新', this.releaseNote); })
+        Text('检查更新')
+          .fontSize(DS.smallFont(this.bp))
+          .fontColor(Palette.accent())
+          .padding({ left: 14, right: 14, top: 8, bottom: 8 })
+          .backgroundColor(Palette.surface(this.isDark))
+          .borderRadius(12)
+          .onClick(() => { this.updates.check(this.getUIContext(), true); })
       }
       .width('100%')
       .margin({ top: 8 })
+
+      Row() {
+        Text('轻启应用 ID')
+          .fontSize(DS.smallFont(this.bp))
+          .fontColor(Palette.textSecondary(this.isDark))
+          .width(96)
+        TextInput({ text: this.quietStartAppId, placeholder: '上架后填写' })
+          .fontSize(DS.smallFont(this.bp))
+          .fontColor(Palette.textPrimary(this.isDark))
+          .layoutWeight(1)
+          .onChange((value: string): void => {
+            this.quietStartAppId = value.trim();
+            PreferencesUtil.put('quietstart_app_id', this.quietStartAppId);
+          })
+      }
+      .width('100%')
+      .padding({ left: 14, right: 14, top: 8, bottom: 8 })
+      .backgroundColor(Palette.surface(this.isDark))
+      .borderRadius(12)
 
         this.GroupTitle('反馈与交流')
       Column({ space: 8 }) {
