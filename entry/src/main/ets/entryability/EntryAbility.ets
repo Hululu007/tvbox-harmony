@@ -192,7 +192,7 @@ export default class EntryAbility extends UIAbility {
           epName: AppStorage.get<string>('pipEpName') ?? '',
           epUrl: AppStorage.get<string>('pipEpUrl') ?? ''
         };
-        main.getUIContext().getRouter().pushUrl({ url: page, params: p }).catch((_e: Object): void => {});
+        main.getUIContext().getRouter().replaceUrl({ url: page, params: p }).catch((_e: Object): void => {});
       } else if (page === 'pages/MpvPlayerPage') {
         const p: PipMpvParams = {
           url: AppStorage.get<string>('pipUrl') ?? '',
@@ -204,7 +204,7 @@ export default class EntryAbility extends UIAbility {
           pic: AppStorage.get<string>('pipPic') ?? '',
           resolved: true
         };
-        main.getUIContext().getRouter().pushUrl({ url: page, params: p }).catch((_e: Object): void => {});
+        main.getUIContext().getRouter().replaceUrl({ url: page, params: p }).catch((_e: Object): void => {});
       }
     } catch (e) {
       hilog.error(DOMAIN, 'EntryAbility', 'restore pip failed: %{public}s', String(e));

@@ -290,9 +290,7 @@ struct MpvPlayerPage {
       const config: PiPWindow.PiPConfiguration = {
         context: this.getUIContext().getHostContext() as common.UIAbilityContext,
         componentController: this.player as XComponentController,
-        templateType: PiPWindow.PiPTemplateType.VIDEO_PLAY,
-        contentWidth: 1920,
-        contentHeight: 1080
+        templateType: PiPWindow.PiPTemplateType.VIDEO_PLAY
       };
       const c: PiPWindow.PiPController = await PiPWindow.create(config);
       this.pipController = c;

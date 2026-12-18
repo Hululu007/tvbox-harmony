@@ -534,6 +534,10 @@ struct PlayerPage {
 
   onPageHide() {
     if (this.pausedForBackground) return;
+    if (AppStorage.get<boolean>('pipActiveGlobal') === true && this.hasActuallyPlayed) {
+      this.bgResumeMs = this.currentTime;
+      return;
+    }
     if (this.avPlayer && this.hasActuallyPlayed) {
       if (this.currentTime > 3000) {
         this.updateCurrentEpProgress(this.currentTime, this.duration);
