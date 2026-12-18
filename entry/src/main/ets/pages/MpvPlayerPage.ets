@@ -4,7 +4,7 @@
  */
 import { router, promptAction, PiPWindow } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
-import { Media, Player, PlayerSurface, LogObserver } from '@mpv-ohos/mpv-arkts';
+import { Media, Player, PlayerSurface } from '@mpv-ohos/mpv-arkts';
 import { MpvPlayerHolder } from '../utils/MpvPlayerHolder';
 import { OrientationManager } from '../utils/OrientationManager';
 import { Palette } from '../utils/ThemeManager';
@@ -15,19 +15,6 @@ import { SourceViewModel } from '../viewmodel/SourceViewModel';
 import { HistoryRepository } from '../data/Database';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { SubtitleService, SubtitleCandidate } from '../utils/SubtitleService';
-
-let mpvCropCallback: (w: number, h: number) => void = (): void => {};
-
-class MpvCropLogObserver implements LogObserver {
-  onLogMessage(prefix: string, level: string, msg: string): void {
-    const m: RegExpMatchArray | null = msg.match(/crop=(\d+):(\d+):(\d+):(\d+)/);
-    if (m !== null) {
-      const w: number = Number(m[1]);
-      const h: number = Number(m[2]);
-      if (w > 0 && h > 0) { mpvCropCallback(w, h); }
-    }
-  }
-}
 
 interface VideoParamsInfo {
   dw: number;
@@ -109,7 +96,6 @@ struct MpvPlayerPage {
   private pipController: PiPWindow.PiPController | null = null;
   private pipInited: boolean = false;
   private pipActive: boolean = false;
-  private cropObserver: MpvCropLogObserver | null = null;
   private pipVideoWidth: number = 0;
   private pipVideoHeight: number = 0;
   private pipStopTimer: number = -1;
@@ -128,29 +114,15 @@ struct MpvPlayerPage {
     this.lastPipStopRequest = Date.now();
     AppStorage.setOrCreate<number>('pipStopRequest', this.lastPipStopRequest);
     this.startPipStopWatcher();
-    mpvCropCallback = (w: number, h: number): void => {
-      if (w <= 0 || h <= 0) return;
-      this.pipVideoWidth = w;
-      this.pipVideoHeight = h;
-      const c: PiPWindow.PiPController | null = this.pipController;
-      if (c !== null) { try { c.updateContentSize(w, h); } catch (_e) {} }
-      hilog.info(0x0001, 'MpvPlayerPage', 'cropdetect %{public}d x %{public}d', w, h);
-    };
-    try {
-      this.cropObserver = new MpvCropLogObserver();
-      this.player.native.addLogObserver(this.cropObserver);
-      this.player.native.requestLogMessages('v');
-      this.player.native.command(['vf', 'add', 'lavfi=[cropdetect=limit=24:round=2:reset=0]']);
-    } catch (_e) {}
     try {
       this.player.stream.videoParams.listen((vp: VideoParamsInfo): void => {
         if (vp.dw > 0 && vp.dh > 0) {
-          this.pipVideoWidth = vp.dw;
-          this.pipVideoHeight = vp.dh;
+          this.pipVideoWidth = vp.dh;
+          this.pipVideoHeight = vp.dw;
           hilog.info(0x0001, 'MpvPlayerPage', 'videoParams dw=%{public}d dh=%{public}d', vp.dw, vp.dh);
           const c: PiPWindow.PiPController | null = this.pipController;
           if (c !== null) {
-            try { c.updateContentSize(vp.dw, vp.dh); } catch (_e) {}
+            try { c.updateContentSize(vp.dh, vp.dw); } catch (_e) {}
           }
         }
       });
@@ -299,12 +271,6 @@ struct MpvPlayerPage {
   }
 
   aboutToDisappear(): void {
-    try {
-      if (this.cropObserver !== null) {
-        this.player.native.removeLogObserver(this.cropObserver);
-      }
-      this.player.native.command(['vf', 'remove', 'lavfi=[cropdetect=limit=24:round=2:reset=0]']);
-    } catch (_e) {}
     if (this.pipStopTimer >= 0) { clearInterval(this.pipStopTimer); this.pipStopTimer = -1; }
     // 单例播放器不销毁，避免下次进入时 JVM 已加载导致 mpv_create() 失败
     this.saveHistory();
