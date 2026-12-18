@@ -5,55 +5,64 @@
 import { display, window } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
 
-export type Breakpoint = 'sm' | 'md' | 'lg';
+export type Breakpoint = 'xs' | 'sm' | 'md' | 'lg' | 'xl';
 
-export const BP_SM: Breakpoint = 'sm'; // <600vp 手机竖屏
-export const BP_MD: Breakpoint = 'md'; // <840vp 手机横屏/小平板
-export const BP_LG: Breakpoint = 'lg'; // >=840vp 大平板/折叠展开
+export const BP_XS: Breakpoint = 'xs'; // <320vp 窄分屏
+export const BP_SM: Breakpoint = 'sm'; // 320-600vp 手机竖屏
+export const BP_MD: Breakpoint = 'md'; // 600-840vp 手机横屏/小平板
+export const BP_LG: Breakpoint = 'lg'; // 840-1440vp 大平板/折叠展开
+export const BP_XL: Breakpoint = 'xl'; // >=1440vp 2in1/超大屏
 
-/** 依据当前默认屏幕的 vp 宽度返回断点 */
+/** 应用窗口尺寸写入 AppStorage，所有页面断点/方向统一从这里读，避免分屏/自由窗口下用屏幕尺寸误判 */
+export const BP_WIDTH: string = 'BP_WIDTH';
+export const BP_HEIGHT: string = 'BP_HEIGHT';
+
+/** 依据 vp 宽度返回五档断点 */
+export function getBreakpointByVp(widthVp: number): Breakpoint {
+  if (widthVp < 320) return BP_XS;
+  if (widthVp < 600) return BP_SM;
+  if (widthVp < 840) return BP_MD;
+  if (widthVp < 1440) return BP_LG;
+  return BP_XL;
+}
+
+/** 依据当前应用窗口宽度返回断点；未初始化时回退到屏幕宽度 */
 export function getBreakpoint(): Breakpoint {
+  const stored: number | undefined = AppStorage.get<number>(BP_WIDTH);
+  if (stored !== undefined && stored > 0) {
+    return getBreakpointByVp(stored);
+  }
   try {
     const d = display.getDefaultDisplaySync();
     const density: number = d.densityPixels > 0 ? d.densityPixels : 1;
-    const widthVp: number = d.width / density;
-    if (widthVp < 600) {
-      return BP_SM;
-    }
-    if (widthVp < 840) {
-      return BP_MD;
-    }
-    return BP_LG;
+    return getBreakpointByVp(d.width / density);
   } catch (e) {
     return BP_SM;
   }
 }
 
-/** 是否横向布局（手机横屏/平板） */
-/** Compute breakpoint from a window width in px (for windowSizeChange, avoids display timing issues on rotation). */
+/** 由窗口 px 宽度计算断点（兼容老调用） */
 export function getBreakpointByWidth(widthPx: number): Breakpoint {
   try {
     const d = display.getDefaultDisplaySync();
     const density: number = d.densityPixels > 0 ? d.densityPixels : 1;
-    const widthVp: number = widthPx / density;
-    if (widthVp < 600) {
-      return BP_SM;
-    }
-    if (widthVp < 840) {
-      return BP_MD;
-    }
-    return BP_LG;
+    return getBreakpointByVp(widthPx / density);
   } catch (e) {
     return BP_SM;
   }
 }
 
 export function isWide(bp: Breakpoint): boolean {
-  return bp === BP_MD || bp === BP_LG;
+  return bp === BP_MD || bp === BP_LG || bp === BP_XL;
 }
 
-/** 真实横屏判定：物理宽 > 高（区分平板竖屏与横屏） */
+/** 窗口方向判定：优先使用应用窗口尺寸，分屏/自由窗口下也能正确切换 */
 export function isLandscape(): boolean {
+  const w: number | undefined = AppStorage.get<number>(BP_WIDTH);
+  const h: number | undefined = AppStorage.get<number>(BP_HEIGHT);
+  if (w !== undefined && w > 0 && h !== undefined && h > 0) {
+    return w > h;
+  }
   try {
     const d = display.getDefaultDisplaySync();
     return d.width > d.height;

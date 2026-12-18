@@ -4,6 +4,8 @@
  */
 import { router } from '@kit.ArkUI';
 import { promptAction } from '@kit.ArkUI';
+import { common } from '@kit.AbilityKit';
+import { SafeAreaBinding } from '../utils/SafeAreaHelper';
 import { Palette } from '../utils/ThemeManager';
 import { NetDriveConfig, NetDriveConfigData } from '../utils/NetDriveConfig';
 import { AListClient, AListFile } from '../api/pan/AListClient';
@@ -19,8 +21,19 @@ struct PanBrowsePage {
   @State files: AListFile[] = [];
   @State loading: boolean = false;
   @State error: string = '';
+  @State topInset: number = 38;
+  @State bottomInset: number = 0;
+  @State leftInset: number = 0;
+  @State rightInset: number = 0;
+  private safeArea: SafeAreaBinding = new SafeAreaBinding();
 
   aboutToAppear(): void {
+    this.safeArea.init(this.getUIContext().getHostContext() as common.UIAbilityContext, {
+      setTop: (v: number): void => { if (v > 0) this.topInset = v; },
+      setBottom: (v: number): void => { this.bottomInset = v; },
+      setLeft: (v: number): void => { this.leftInset = v; },
+      setRight: (v: number): void => { this.rightInset = v; }
+    });
     NetDriveConfig.get().then((d: NetDriveConfigData): void => {
       this.base = d.alistBase;
       this.token = d.alistToken;
@@ -144,8 +157,11 @@ struct PanBrowsePage {
       }
     }
     .width('100%').height('100%')
+.padding({ top: this.topInset, bottom: this.bottomInset, left: this.leftInset, right: this.rightInset })
     .backgroundColor(Palette.surface(this.isDark))
   }
+
+  aboutToDisappear(): void { this.safeArea.close(); }
 
   private formatSize(size: number): string {
     if (size <= 0) return '文件';

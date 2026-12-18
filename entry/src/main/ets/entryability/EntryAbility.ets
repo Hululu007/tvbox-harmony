@@ -14,6 +14,7 @@ import { MpvPlayerHolder } from '../utils/MpvPlayerHolder';
 import { PanConfig } from '../utils/PanConfig';
 import { BackupService } from '../utils/BackupService';
 import { fileIo } from '@kit.CoreFileKit';
+import { BP_WIDTH, BP_HEIGHT } from '../utils/ScreenAdapter';
 import qjs from 'libqjs_napi.so';
 
 interface PipFullParams {
@@ -128,6 +129,16 @@ export default class EntryAbility extends UIAbility {
   }
 
   private mainWindow: window.Window | null = null;
+  private windowSizeCallback: (size: window.Size) => void = (size: window.Size): void => {
+    const wVp: number = px2vp(size.width);
+    const hVp: number = px2vp(size.height);
+    if (wVp > 0 && wVp !== AppStorage.get<number>(BP_WIDTH)) {
+      AppStorage.setOrCreate<number>(BP_WIDTH, wVp);
+    }
+    if (hVp > 0 && hVp !== AppStorage.get<number>(BP_HEIGHT)) {
+      AppStorage.setOrCreate<number>(BP_HEIGHT, hVp);
+    }
+  };
   /** 后台延时取消 suspendDelay 的定时器 id（onDestroy 要能清） */
   private suspendTimer: number = -1;
 
@@ -135,6 +146,13 @@ export default class EntryAbility extends UIAbility {
     try {
       this.mainWindow = windowStage.getMainWindowSync();
       AppStorage.setOrCreate<window.Window>('mainWindow', this.mainWindow);
+      // 全局窗口尺寸广播：断点/横竖屏统一按应用窗口，而非物理屏幕
+      try {
+        const size: window.Size = this.mainWindow.getWindowProperties().windowRect;
+        AppStorage.setOrCreate<number>(BP_WIDTH, px2vp(size.width));
+        AppStorage.setOrCreate<number>(BP_HEIGHT, px2vp(size.height));
+        this.mainWindow.on('windowSizeChange', this.windowSizeCallback);
+      } catch (_eSize) {}
       // 开启全屏沉浸式布局：内容延伸到状态栏/导航条区域
       this.mainWindow.setWindowLayoutFullScreen(true).catch((e: Object) => {
         hilog.error(DOMAIN, 'EntryAbility', 'setWindowLayoutFullScreen failed: %{public}s', JSON.stringify(e) ?? '');
@@ -160,6 +178,12 @@ export default class EntryAbility extends UIAbility {
   }
   onWindowStageDestroy(): void {
     hilog.info(DOMAIN, 'EntryAbility', 'onWindowStageDestroy');
+    try {
+      if (this.mainWindow) {
+        this.mainWindow.off('windowSizeChange', this.windowSizeCallback);
+      }
+    } catch (_eSize) {}
+    this.mainWindow = null;
   }
 
   onForeground(): void {

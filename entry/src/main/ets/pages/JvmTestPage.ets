@@ -7,6 +7,7 @@ import { bundleManager } from '@kit.AbilityKit';
 import { picker } from '@kit.CoreFileKit';
 import { writeRuleTextToUri } from '../api/GuardRuleStore';
 import common from '@ohos.app.ability.common';
+import { SafeAreaBinding } from '../utils/SafeAreaHelper';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import jvm from 'libjvm_napi.so';
 
@@ -20,8 +21,19 @@ struct JvmTestPage {
   @State lightMode: boolean = false;
   @State copyHint: string = '';
   private context = getContext(this) as common.UIAbilityContext;
+  @State topInset: number = 38;
+  @State bottomInset: number = 0;
+  @State leftInset: number = 0;
+  @State rightInset: number = 0;
+  private safeArea: SafeAreaBinding = new SafeAreaBinding();
 
   aboutToAppear() {
+    this.safeArea.init(this.context, {
+      setTop: (v: number): void => { if (v > 0) this.topInset = v; },
+      setBottom: (v: number): void => { this.bottomInset = v; },
+      setLeft: (v: number): void => { this.leftInset = v; },
+      setRight: (v: number): void => { this.rightInset = v; }
+    });
     // jadx 布局：JRE 在 <bundle>/libs/arm64/jre/（真机把 arm64-v8a 规范化为 arm64），
     // 由 native 从 libjvm_napi.so 同级的 jre 子目录加载（RPATH=$ORIGIN/jre/lib/server）。
     // resfile 只放 spider class（jvm-host）和 jvm-options.txt。
@@ -45,6 +57,8 @@ struct JvmTestPage {
   }
 
   /** 生成准确的诊断头部信息（路径、版本、JRE 文件实测结果） */
+  aboutToDisappear(): void { this.safeArea.close(); }
+
   private buildHeaderText(): string {
     const lines: string[] = [];
     lines.push('鸿视 JVM 诊断信息');
@@ -231,6 +245,7 @@ struct JvmTestPage {
       .width('100%').margin({ top: 8 })
       Text(this.copyHint).fontSize(11).fontColor('#4caf50').height(16)
     }
-    .padding(16).width('100%').height('100%')
+    .width('100%').height('100%')
+    .padding({ top: this.topInset, bottom: this.bottomInset, left: 16 + this.leftInset, right: 16 + this.rightInset })
   }
 }

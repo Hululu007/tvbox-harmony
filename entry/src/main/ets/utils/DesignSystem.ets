@@ -4,22 +4,26 @@
  * 用法: 组件持有 @State bp: Breakpoint, 传入这里的取值函数按当前断点返回尺寸。
  */
 import { curves } from '@kit.ArkUI';
-import { Breakpoint, BP_SM, BP_MD, BP_LG } from './ScreenAdapter';
+import { Breakpoint, BP_XS, BP_SM, BP_MD, BP_LG, BP_XL } from './ScreenAdapter';
 
 function pick<T>(bp: Breakpoint, sm: T, md: T, lg: T): T {
-  if (bp === BP_SM) return sm;
+  if (bp === BP_XS || bp === BP_SM) return sm;
   if (bp === BP_MD) return md;
   return lg;
 }
 
 export class DS {
   /** 内容区左右安全边距 */
-  static hPadding(bp: Breakpoint): number { return pick(bp, 16, 24, 32); }
+  static hPadding(bp: Breakpoint): number { return bp === BP_XL ? 40 : pick(bp, 16, 24, 32); }
 
   /** 屏幕物理圆角安全边距(vp)：贴边/贴角内容额外内缩，避免被圆角裁切。手机圆角更大 */
   static cornerInset(bp: Breakpoint): number { return pick(bp, 6, 5, 4); }
   /** 海报网格列数 */
-  static gridColumns(bp: Breakpoint): number { return pick(bp, 3, 8, 9); }
+  static gridColumns(bp: Breakpoint): number {
+    if (bp === BP_XS) return 2;
+    if (bp === BP_XL) return 10;
+    return pick(bp, 3, 8, 9);
+  }
   /** 海报网格模板字符串 */
   static gridTemplate(bp: Breakpoint): string {
     const n: number = DS.gridColumns(bp);
@@ -68,7 +72,7 @@ export class DS {
   static readonly indicatorHeight: number = 2;
 
   /** 弹窗最大宽度(横屏/平板时不要铺满) */
-  static dialogMaxWidth(bp: Breakpoint): number { return pick(bp, 340, 460, 520); }
+  static dialogMaxWidth(bp: Breakpoint): number { return bp === BP_XL ? 640 : pick(bp, 340, 460, 520); }
 }
 
 /** 统一动画时长/曲线 */
