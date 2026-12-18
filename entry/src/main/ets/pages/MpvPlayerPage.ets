@@ -55,6 +55,7 @@ interface MpvPlayerParams {
   name?: string;
   pic?: string;
   resolved?: boolean;
+  returnToApp?: boolean;
   /** 默认播放速度，由系统播放器拉起 mpv 时透传 */
   speed?: number;
 }
@@ -217,6 +218,7 @@ struct MpvPlayerPage {
   private lastSkipSeekAt: number = 0;
   private readonly scaleNames: string[] = ['默认', '拉伸', '平铺'];
   private disposed: boolean = false;
+  private returnToApp: boolean = false;
   private eventSink: MpvEventSink | null = null;
   private playRequestSeq: number = 0;
   private timerBag: PlaybackTimerBag = new PlaybackTimerBag();
@@ -355,6 +357,7 @@ struct MpvPlayerPage {
     if (params !== undefined) {
       const seq: number = ++this.playRequestSeq;
       const p: MpvPlayerParams = params;
+      this.returnToApp = p.returnToApp === true;
       this.url = p.url;
       const fullTitle: string = p.title !== undefined ? p.title : 'mpv 播放';
       const titleParts: string[] = fullTitle.split(' · ');
@@ -670,11 +673,30 @@ struct MpvPlayerPage {
   }
 
   private closePage(): void {
-    try {
-      (getContext(this) as common.UIAbilityContext).terminateSelf();
-    } catch (_e) {
-      router.back();
+    const finish = (): void => {
+      try {
+        (getContext(this) as common.UIAbilityContext).terminateSelf().catch((): void => {});
+      } catch (_e) {
+        try { router.back(); } catch (_e2) {}
+      }
+    };
+    if (this.returnToApp) {
+      // Mpv 运行在独立进程任务栈，直接 terminateSelf 可能回到桌面；
+      // 先把主 Ability 拉回前台（保留其中的详情/历史页栈），再结束 mpv 任务。
+      try {
+        const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+        ctx.startAbility({
+          bundleName: 'com.wyf.tvbox',
+          abilityName: 'EntryAbility'
+        }).then((): void => {
+          finish();
+        }).catch((): void => {
+          finish();
+        });
+        return;
+      } catch (_eStart) {}
     }
+    finish();
   }
 
   /** 返回/退出前的小窗接入：仅当开关打开且正在播放时进入应用内小窗 */

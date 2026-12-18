@@ -451,6 +451,7 @@ struct DetailPage {
           bundleName: 'com.wyf.tvbox',
           abilityName: 'MpvPlayerAbility',
           parameters: {
+            returnToApp: true,
             url: playUrl,
             title: info.name + ' · ' + series[epIndex].name,
             headers: headers,

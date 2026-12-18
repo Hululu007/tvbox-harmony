@@ -2397,10 +2397,34 @@ struct PlayerPage {
     } catch (_e) {}
   }
 
+  private canRouterBack(): boolean {
+    try {
+      return Number(router.getLength()) > 1;
+    } catch (_e) {
+      return true;
+    }
+  }
+
+  private leavePlayerPage(): void {
+    if (this.canRouterBack()) {
+      router.back();
+      return;
+    }
+    // 栈里只剩播放页时，router.back() 会直接退到桌面；改为回到详情页兜底。
+    if (this.vodId.length > 0 && this.sourceKey.length > 0) {
+      router.replaceUrl({
+        url: 'pages/DetailPage',
+        params: { vodId: this.vodId, sourceKey: this.sourceKey, name: this.name }
+      }).catch((): void => {});
+      return;
+    }
+    router.replaceUrl({ url: 'pages/HomePage' }).catch((): void => {});
+  }
+
   goBack() {
     if (this.onBackPress()) { return; }
     this.saveHistory();
-    router.back();
+    this.leavePlayerPage();
   }
 
   // 返回键：优先收起选集/倍速/续播弹框，否则退出页面（退出前尝试转入小窗）
@@ -2416,6 +2440,11 @@ struct PlayerPage {
       return true;
     }
     if (this.maybeEnterFloatPlay()) { return true; }
+    if (!this.canRouterBack()) {
+      this.saveHistory();
+      this.leavePlayerPage();
+      return true;
+    }
     return false;
   }
 
@@ -2495,6 +2524,7 @@ struct PlayerPage {
         bundleName: 'com.wyf.tvbox',
         abilityName: 'MpvPlayerAbility',
         parameters: {
+            returnToApp: true,
           url: this.playUrl,
           title: this.name + (this.epName.length > 0 ? ' · ' + this.epName : ''),
           headers: this.headersToRecord(),

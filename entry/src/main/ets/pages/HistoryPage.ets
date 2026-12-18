@@ -153,6 +153,7 @@ struct HistoryPage {
           bundleName: 'com.wyf.tvbox',
           abilityName: 'MpvPlayerAbility',
           parameters: {
+            returnToApp: true,
             url: epUrl,
             title: rec.name + (rec.epName.length > 0 ? ' · ' + rec.epName : ''),
             headers: {},
