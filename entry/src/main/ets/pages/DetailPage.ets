@@ -716,20 +716,18 @@ struct DetailPage {
       .margin({ top: 6 })
     }
 
-    // 豆瓣评分行（精确匹配才显示）
-    if (this.doubanRating.length > 0) {
-      Row() {
-        Text('豆瓣评分：')
-          .fontSize(this.breakpoint === BP_SM ? 13 : 15)
-          .fontColor(Palette.textSecondary(this.isDark))
-        Text(this.doubanRating)
-          .fontSize(this.breakpoint === BP_SM ? 14 : 16)
-          .fontWeight(FontWeight.Bold)
-          .fontColor('#FFC000')
-      }
-      .width('100%')
-      .margin({ top: 6 })
+    // 豆瓣评分行：没有评分时明确显示「无评分」
+    Row() {
+      Text('豆瓣评分：')
+        .fontSize(this.breakpoint === BP_SM ? 13 : 15)
+        .fontColor(Palette.textSecondary(this.isDark))
+      Text(this.doubanRating.length > 0 ? this.doubanRating : '无评分')
+        .fontSize(this.breakpoint === BP_SM ? 14 : 16)
+        .fontWeight(this.doubanRating.length > 0 ? FontWeight.Bold : FontWeight.Normal)
+        .fontColor(this.doubanRating.length > 0 ? '#FFC000' : Palette.textSecondary(this.isDark))
     }
+    .width('100%')
+    .margin({ top: 6 })
 
     // 内容简介
     if (this.vodInfo && this.vodInfo.des.length > 0) {

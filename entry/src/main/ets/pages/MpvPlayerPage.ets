@@ -332,7 +332,7 @@ struct MpvPlayerPage {
       this.subtitleCandidates = list;
       promptAction.showToast({ message: list.length > 0 ? ('找到 ' + list.length + ' 个字幕') : '未找到匹配字幕' });
     } catch (e) {
-      promptAction.showToast({ message: '在线搜索失败' });
+      promptAction.showToast({ message: '在线搜索失败：' + String((e as Error).message || e) });
     } finally {
       this.subtitleBusy = false;
     }

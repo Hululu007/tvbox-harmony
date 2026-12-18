@@ -119,8 +119,13 @@ export class SubtitleService {
       if (response.responseCode !== 200 || typeof response.result !== 'string') {
         throw new Error('字幕搜索失败：HTTP ' + response.responseCode);
       }
+      hilog.info(0x0001, 'SubtitleService', 'search response http=%{public}d len=%{public}d', response.responseCode, (response.result as string).length);
       const body = JSON.parse(response.result as string) as SubtitleApiResponse;
-      if (body.ok === false || !body.data) return [];
+      if (body.ok === false || !body.data) {
+        const msg: string = body.error?.message || '未知错误';
+        hilog.error(0x0001, 'SubtitleService', 'search api error %{public}s', msg);
+        throw new Error('字幕服务：' + msg);
+      }
       const out: SubtitleCandidate[] = [];
       const pushItems = (items: SubtitleApiItem[] | undefined, label: string): void => {
         if (!items) return;
@@ -150,6 +155,7 @@ export class SubtitleService {
         if (d !== 0) return d;
         return rankFormat(a.format) - rankFormat(b.format);
       });
+      hilog.info(0x0001, 'SubtitleService', 'search candidates=%{public}d', out.length);
       return out.slice(0, 12);
     } finally {
       request.destroy();
