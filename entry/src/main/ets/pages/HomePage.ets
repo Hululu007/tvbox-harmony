@@ -35,21 +35,21 @@ interface RowData {
   items: VodItem[];
 }
 
-/** 官方 LazyForEach 数据源：Grid 内按需创建卡片，避免一次性生成全部 VodCard */
-class VodDataSource implements IDataSource {
-  private items: VodItem[] = [];
+/** 官方 LazyForEach 数据源：按行懒加载，行内仍使用原来的 GridRow/GridCol，样式与虚拟化版本一致 */
+class VodRowDataSource implements IDataSource {
+  private rows: RowData[] = [];
   private listeners: DataChangeListener[] = [];
 
-  constructor(items: VodItem[]) {
-    this.items = items;
+  constructor(rows: RowData[]) {
+    this.rows = rows;
   }
 
   totalCount(): number {
-    return this.items.length;
+    return this.rows.length;
   }
 
-  getData(index: number): VodItem {
-    return this.items[index];
+  getData(index: number): RowData {
+    return this.rows[index];
   }
 
   registerDataChangeListener(listener: DataChangeListener): void {
@@ -65,8 +65,8 @@ class VodDataSource implements IDataSource {
     }
   }
 
-  updateItems(items: VodItem[]): void {
-    this.items = items;
+  updateRows(rows: RowData[]): void {
+    this.rows = rows;
     this.listeners.forEach((listener: DataChangeListener): void => { listener.onDataChange(0); });
   }
 }
@@ -554,12 +554,22 @@ struct HomePage {
     return '全部';
   }
 
-  /** 官方 LazyForEach 数据源：videoList 变化后通过 DataChangeListener 通知 Grid 增量刷新 */
-  private vodDataSource: VodDataSource = new VodDataSource([]);
+  /** 官方 LazyForEach 数据源：按行懒加载，显示结构保持虚拟化版本原样 */
+  private rowDataSource: VodRowDataSource = new VodRowDataSource([]);
 
-  /** videoList 变化后必须调这个刷新数据源 */
+  /** videoList 变化后必须调这个刷新行数据源 */
   private refreshRows(): void {
-    this.vodDataSource.updateItems(this.videoList);
+    this.rowDataSource.updateRows(this.getRows());
+  }
+
+  private getRows(): RowData[] {
+    const cols: number = this.gridCols();
+    const rows: RowData[] = [];
+    const list: VodItem[] = this.videoList;
+    for (let i: number = 0; i < list.length; i += cols) {
+      rows.push({ rowIndex: i / cols, items: list.slice(i, i + cols) });
+    }
+    return rows;
   }
 
   /** 显示列数：与恢复前的 GridRow 断点列数完全一致，保证样式不变 */
@@ -1330,16 +1340,30 @@ struct HomePage {
         .columnStart(1)
         .columnEnd(this.gridDisplayCols())
 
-        LazyForEach(this.vodDataSource, (item: VodItem) => {
+        LazyForEach(this.rowDataSource, (rowData: RowData) => {
           GridItem() {
-            VodCard({
-              item: item,
-              pic: item.pic, note: item.note, title: item.name,
-              bp: this.bp,
-              onItemClick: (vod: VodItem): void => { this.openItem(vod) }
-            })
+            GridRow({
+              columns: { xs: 2, sm: 3, md: this.vbp === VB_MD ? 3 : 4, lg: this.vbp === VB_SM ? 6 : 5, xl: 6 },
+              breakpoints: { value: ['320vp', '600vp', '840vp', '1440vp'], reference: BreakpointsReference.WindowSize },
+              gutter: { x: DS.gridGap(this.bp), y: DS.gridGap(this.bp) }
+            }) {
+              ForEach(rowData.items, (item: VodItem) => {
+                GridCol({ span: 1 }) {
+                  Column() {
+                    VodCard({
+                      item: item,
+                      pic: item.pic, note: item.note, title: item.name,
+                      bp: this.bp,
+                      onItemClick: (vod: VodItem): void => { this.openItem(vod) }
+                    })
+                  }
+                  .width('100%')
+                }
+              }, (item: VodItem): string => item.id + '_' + item.sourceKey)
+            }
+            .width('100%')
           }
-        }, (item: VodItem): string => item.id + '_' + item.sourceKey)
+        }, (rowData: RowData): string => 'row_' + rowData.rowIndex + '_c' + rowData.items.length)
       }
     }
     .columnsTemplate(this.gridColumnsTemplate())
