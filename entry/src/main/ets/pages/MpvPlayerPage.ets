@@ -16,7 +16,7 @@ import { HistoryRepository } from '../data/Database';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { image } from '@kit.ImageKit';
 import { SubtitleService, SubtitleCandidate } from '../utils/SubtitleService';
-import { DanmakuService, DanmakuItem } from '../utils/DanmakuService';
+import { DanmakuService, DanmakuItem, DEFAULT_DANMAKU_API } from '../utils/DanmakuService';
 import { DanmakuView } from '../components/DanmakuView';
 import { isLandscape } from '../utils/ScreenAdapter';
 
@@ -274,6 +274,14 @@ struct MpvPlayerPage {
     }
   }
 
+  private reloadDanmakuStyle(): void {
+    PreferencesUtil.getBool('danmaku_enabled', false).then((v: boolean): void => { this.danmakuEnabled = v; }).catch((): void => {});
+    PreferencesUtil.get('danmaku_opacity', '1').then((v: string): void => { this.danmakuOpacity = Number(v) || 1; }).catch((): void => {});
+    PreferencesUtil.get('danmaku_font_scale', '1').then((v: string): void => { this.danmakuFontScale = Number(v) || 1; }).catch((): void => {});
+    PreferencesUtil.get('danmaku_speed', '1').then((v: string): void => { this.danmakuSpeed = Number(v) || 1; }).catch((): void => {});
+    PreferencesUtil.get('danmaku_area', '0.75').then((v: string): void => { this.danmakuArea = Number(v) || 0.75; }).catch((): void => {});
+  }
+
   private async loadDanmaku(): Promise<void> {
     try {
       if (!this.danmakuEnabled) return;
@@ -286,8 +294,9 @@ struct MpvPlayerPage {
         }
       }
       const auto: boolean = PreferencesUtil.getBoolSync('danmaku_auto', true);
-      const api: string = await PreferencesUtil.get('danmaku_api_url', '');
-      if (!auto || api.trim().length === 0) return;
+      let api: string = await PreferencesUtil.get('danmaku_api_url', DEFAULT_DANMAKU_API);
+      if (api.trim().length === 0) api = DEFAULT_DANMAKU_API;
+      if (!auto) return;
       const title: string = DanmakuService.cleanTitle(this.videoName.length > 0 ? this.videoName : this.baseTitle);
       if (title.length === 0) return;
       const episode: string =
@@ -409,6 +418,10 @@ struct MpvPlayerPage {
     } catch (e) {
       hilog.error(0x0001, 'MpvPlayerPage', 'detect crop failed: %{public}s', String(e));
     }
+  }
+
+  onPageShow(): void {
+    this.reloadDanmakuStyle();
   }
 
   aboutToDisappear(): void {
@@ -880,10 +893,10 @@ struct MpvPlayerPage {
             mediaPosition: this.danmakuPosition,
             playing: this.danmakuPlaying,
             visible: true,
-            danmakuOpacity: this.danmakuOpacity,
-            fontScale: this.danmakuFontScale,
-            speed: this.danmakuSpeed,
-            area: this.danmakuArea
+            dmOpacity: this.danmakuOpacity,
+            dmFontScale: this.danmakuFontScale,
+            dmSpeed: this.danmakuSpeed,
+            dmArea: this.danmakuArea
           })
             .width('100%')
             .height('100%')

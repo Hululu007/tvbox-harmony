@@ -36,10 +36,10 @@ export struct DanmakuView {
   @Param mediaPosition: number = 0;
   @Param playing: boolean = true;
   @Param visible: boolean = true;
-  @Param danmakuOpacity: number = 1;
-  @Param fontScale: number = 1;
-  @Param speed: number = 1;
-  @Param area: number = 0.75;
+  @Param dmOpacity: number = 1;
+  @Param dmFontScale: number = 1;
+  @Param dmSpeed: number = 1;
+  @Param dmArea: number = 0.75;
 
   private settings: RenderingContextSettings = new RenderingContextSettings(true);
   private ctx: CanvasRenderingContext2D = new CanvasRenderingContext2D(this.settings);
@@ -86,9 +86,9 @@ export struct DanmakuView {
   }
 
   private rebuildActive(): void {
-    const laneCount: number = Math.max(3, Math.floor((this.canvasH * this.area) / (26 * this.fontScale)));
+    const laneCount: number = Math.max(3, Math.floor((this.canvasH * this.dmArea) / (26 * this.dmFontScale)));
     const topLaneCount: number = Math.max(1, Math.floor(laneCount / 3));
-    const duration: number = DANMAKU_DURATION / Math.max(0.25, this.speed);
+    const duration: number = DANMAKU_DURATION / Math.max(0.25, this.dmSpeed);
     const next: DanmakuActive[] = [];
     let lo: number = 0;
     let hi: number = this.items.length;
@@ -103,7 +103,7 @@ export struct DanmakuView {
       if (item.time > this.currentMedia) break;
       const elapsed: number = this.currentMedia - item.time;
       if (elapsed < 0 || elapsed > duration) continue;
-      const size: number = Math.max(12, item.fontSize * this.fontScale);
+      const size: number = Math.max(12, item.fontSize * this.dmFontScale);
       this.ctx.font = Math.round(size) + 'px sans-serif';
       const textWidth: number = this.ctx.measureText(item.text).width;
       const lane: number = hashOf(item.id + item.text) % laneCount;
@@ -114,12 +114,12 @@ export struct DanmakuView {
         y = 12 + (lane % topLaneCount) * (size + 10);
       } else if (item.mode === 4) {
         x = (this.canvasW - textWidth) / 2;
-        y = this.canvasH * this.area - (size + 10) - (lane % topLaneCount) * (size + 10);
+        y = this.canvasH * this.dmArea - (size + 10) - (lane % topLaneCount) * (size + 10);
       } else {
         const travel: number = this.canvasW + textWidth;
         x = this.canvasW - elapsed * travel / duration;
         y = 12 + lane * (size + 10);
-        if (y > this.canvasH * this.area - size) y = 12 + (lane % laneCount) * (size + 10);
+        if (y > this.canvasH * this.dmArea - size) y = 12 + (lane % laneCount) * (size + 10);
       }
       if (x + textWidth >= -10 && x <= this.canvasW + 10) {
         const active: DanmakuActive = { item: item, x: x, y: y, width: textWidth, lane: lane };
@@ -133,13 +133,13 @@ export struct DanmakuView {
     const ctx: CanvasRenderingContext2D = this.ctx;
     try {
       ctx.clearRect(0, 0, this.canvasW, this.canvasH);
-      ctx.globalAlpha = Math.max(0, Math.min(1, this.danmakuOpacity));
+      ctx.globalAlpha = Math.max(0, Math.min(1, this.dmOpacity));
       ctx.textBaseline = 'top';
       ctx.lineWidth = 2;
       ctx.strokeStyle = '#000000';
       for (let i: number = 0; i < this.active.length; i++) {
         const a: DanmakuActive = this.active[i];
-        const size: number = Math.max(12, a.item.fontSize * this.fontScale);
+        const size: number = Math.max(12, a.item.fontSize * this.dmFontScale);
         ctx.font = Math.round(size) + 'px sans-serif';
         ctx.fillStyle = colorCss(a.item.color);
         ctx.strokeText(a.item.text, a.x, a.y);

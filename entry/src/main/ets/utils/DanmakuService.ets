@@ -27,6 +27,7 @@ export interface DanmakuCandidate {
   url: string;
 }
 
+export const DEFAULT_DANMAKU_API: string = 'https://xiaosutang-danmu-api.hf.space/87654321';
 const MAX_DANMAKU_BYTES: number = 10 * 1024 * 1024;
 const DEFAULT_TIMEOUT_MS: number = 60000;
 const COMMENT_TIMEOUT_MS: number = 120000;

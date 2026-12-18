@@ -15,7 +15,7 @@ import { HomeResult } from '../model/Movie';
 import { ParseBean } from '../model/ParseBean';
 import { formatError } from '../utils/HttpUtil';
 import { PreferencesUtil } from '../utils/PreferencesUtil';
-import { DanmakuService } from '../utils/DanmakuService';
+import { DanmakuService, DEFAULT_DANMAKU_API } from '../utils/DanmakuService';
 import { BackupService, BackupStatus, BackupTarget } from '../utils/BackupService';
 import { BackupRestorePanel } from '../components/BackupRestorePanel';
 import { SourceViewModel } from '../viewmodel/SourceViewModel';
@@ -176,7 +176,7 @@ struct SettingsPage {
   @State audioEffectEnabled: boolean = true;
   @State danmakuEnabled: boolean = false;
   @State danmakuAuto: boolean = true;
-  @State danmakuApiUrl: string = '';
+  @State danmakuApiUrl: string = DEFAULT_DANMAKU_API;
   @State danmakuLocalPath: string = '';
   @State danmakuFontScale: number = 1;
   @State danmakuOpacity: number = 1;
@@ -288,7 +288,10 @@ struct SettingsPage {
     PreferencesUtil.getBool('audio_effect_enabled', true).then((v: boolean): void => { this.audioEffectEnabled = v; }).catch((): void => {});
     PreferencesUtil.getBool('danmaku_enabled', false).then((v: boolean): void => { this.danmakuEnabled = v; }).catch((): void => {});
     PreferencesUtil.getBool('danmaku_auto', true).then((v: boolean): void => { this.danmakuAuto = v; }).catch((): void => {});
-    PreferencesUtil.get('danmaku_api_url', '').then((v: string): void => { this.danmakuApiUrl = v; }).catch((): void => {});
+    PreferencesUtil.get('danmaku_api_url', DEFAULT_DANMAKU_API).then((v: string): void => {
+      this.danmakuApiUrl = v.trim().length > 0 ? v : DEFAULT_DANMAKU_API;
+      if (v.trim().length === 0) { PreferencesUtil.put('danmaku_api_url', DEFAULT_DANMAKU_API).catch((): void => {}); }
+    }).catch((): void => {});
     PreferencesUtil.get('danmaku_local_path', '').then((v: string): void => { this.danmakuLocalPath = v; }).catch((): void => {});
     PreferencesUtil.get('danmaku_font_scale', '1').then((v: string): void => { this.danmakuFontScale = Number(v) || 1; }).catch((): void => {});
     PreferencesUtil.get('danmaku_opacity', '1').then((v: string): void => { this.danmakuOpacity = Number(v) || 1; }).catch((): void => {});
