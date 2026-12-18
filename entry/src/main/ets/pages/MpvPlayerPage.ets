@@ -180,9 +180,15 @@ struct MpvPlayerPage {
         if (vp.w > 0 && vp.h > 0) {
           this.pipVideoWidth = vp.w;
           this.pipVideoHeight = vp.h;
-          const asp: number = vp.aspect !== undefined ? vp.aspect : 0;
+          let asp: number = vp.aspect !== undefined ? vp.aspect : 0;
+          if (asp <= 0) {
+            try {
+              const pa: number = this.player.native.getProperty('video-params/aspect');
+              if (pa > 0) { asp = pa; }
+            } catch (_e) {}
+          }
           if (asp > 0) { this.videoDisplayAspect = asp; }
-          hilog.info(0x0001, 'MpvPlayerPage', 'videoParams w=%{public}d h=%{public}d dw=%{public}d dh=%{public}d aspect=%{public}f', vp.w, vp.h, vp.dw, vp.dh, asp);
+          hilog.info(0x0001, 'MpvPlayerPage', 'videoParams w=%{public}d h=%{public}d dw=%{public}d dh=%{public}d aspect=%{public}s', vp.w, vp.h, vp.dw, vp.dh, `${asp}`);
           if (!this.pipCropDetected) {
             this.pipCropDetected = true;
             setTimeout((): void => { this.captureAndDetectCrop(); }, 800);
@@ -1655,7 +1661,7 @@ struct MpvPlayerPage {
         if (this.isLand !== land) {
           this.isLand = land;
         }
-        hilog.info(0x0001, 'MpvPlayerPage', 'root area %{public}fx%{public}f isLand=%{public}s', w, h, `${this.isLand}`);
+        hilog.info(0x0001, 'MpvPlayerPage', 'root area %{public}sx%{public}s isLand=%{public}s', `${w}`, `${h}`, `${this.isLand}`);
       }
     })
     .onClick(() => {
