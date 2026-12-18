@@ -1530,6 +1530,7 @@ struct MpvPlayerPage {
               .fontColor($r('app.color.media_text_secondary'))
               .margin({ top: 14 })
           }
+          .alignItems(HorizontalAlign.Start)
           .width('86%')
           .constraintSize({ maxWidth: 520 })
           .padding(20)

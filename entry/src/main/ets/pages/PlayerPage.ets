@@ -3338,6 +3338,7 @@ struct PlayerPage {
               .fontColor($r('app.color.media_text_secondary'))
               .margin({ top: 14 })
           }
+          .alignItems(HorizontalAlign.Start)
           .width('86%')
           .constraintSize({ maxWidth: DS.dialogMaxWidth(this.bp) })
           .padding(20)
