@@ -244,13 +244,23 @@ struct FloatPlayerPage {
     if (win === null) { return; }
     const next: number = (this.sizeIndex + 1) % FLOAT_SIZE_PRESETS.length;
     const preset = FLOAT_SIZE_PRESETS[next];
-    hilog.info(0x0001, 'FloatPlayerPage', 'cycleSize -> %{public}s %{public}d x %{public}d',
-      preset.label, preset.width, preset.height);
+    let before: string = 'unknown';
+    try {
+      const r = win.getWindowProperties().windowRect;
+      before = r.width + 'x' + r.height + ' status=' + String(win.getWindowStatus());
+    } catch (_e) {}
+    hilog.info(0x0001, 'FloatPlayerPage', 'cycleSize -> %{public}s %{public}d x %{public}d before=%{public}s',
+      preset.label, preset.width, preset.height, before);
     try {
       await win.resize(preset.width, preset.height);
       this.sizeIndex = next;
       this.sizeLabel = preset.label;
-      hilog.info(0x0001, 'FloatPlayerPage', 'cycleSize done %{public}s', preset.label);
+      let after: string = 'unknown';
+      try {
+        const r2 = win.getWindowProperties().windowRect;
+        after = r2.width + 'x' + r2.height;
+      } catch (_e) {}
+      hilog.info(0x0001, 'FloatPlayerPage', 'cycleSize done %{public}s after=%{public}s', preset.label, after);
     } catch (e) {
       this.reportError('resize', e as Object);
     }
