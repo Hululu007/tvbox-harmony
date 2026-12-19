@@ -1242,6 +1242,11 @@ struct MpvPlayerPage {
     } catch (_e) {}
   }
 
+  rightDockWidth(): number {
+    const w: number = this.containerW;
+    return w > 0 ? Math.floor(w / 3) : 320;
+  }
+
   episodeNames(): string[] {
     return this.episodes.map((ep: MpvEpisode): string => ep.name);
   }
@@ -1640,6 +1645,8 @@ struct MpvPlayerPage {
           if (this.showEpisodes && !this.isLand && this.episodes.length > 0) {
             BottomSheet({
               show: true,
+              sidePanel: this.isLand,
+              panelWidth: this.rightDockWidth(),
               title: '选集',
               sheetHeight: 0,
               mediaStyle: true,
@@ -1681,6 +1688,8 @@ struct MpvPlayerPage {
           if (this.showSpeedMenu) {
             BottomSheet({
               show: true,
+              sidePanel: this.isLand,
+              panelWidth: this.rightDockWidth(),
               title: '播放速度',
               sheetHeight: 0,
               mediaStyle: true,
@@ -1714,6 +1723,8 @@ struct MpvPlayerPage {
           if (this.showSubtitleMenu) {
             BottomSheet({
               show: true,
+              sidePanel: this.isLand,
+              panelWidth: this.rightDockWidth(),
               title: '字幕',
               sheetHeight: 0,
               mediaStyle: true,
@@ -1765,6 +1776,8 @@ struct MpvPlayerPage {
           if (this.showSkipSettings) {
             BottomSheet({
               show: true,
+              sidePanel: this.isLand,
+              panelWidth: this.rightDockWidth(),
               title: '片头片尾',
               sheetHeight: 0,
               mediaStyle: true,

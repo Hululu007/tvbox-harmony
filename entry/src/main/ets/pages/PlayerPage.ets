@@ -1662,6 +1662,11 @@ struct PlayerPage {
     }
   }
 
+  rightDockWidth(): number {
+    const w: number = this.containerW;
+    return w > 0 ? Math.floor(w / 3) : 320;
+  }
+
   episodeNames(): string[] {
     const list: VodSeries[] = this.getCurrentSeries();
     return list.map((s: VodSeries): string => s.name);
@@ -3221,6 +3226,8 @@ struct PlayerPage {
           if (this.showEpisodes && !this.isLand) {
             BottomSheet({
               show: true,
+              sidePanel: this.isLand,
+              panelWidth: this.rightDockWidth(),
               title: '选集',
               sheetHeight: 0,
               mediaStyle: true,
@@ -3304,6 +3311,8 @@ struct PlayerPage {
           if (this.showSpeedMenu) {
             BottomSheet({
               show: true,
+              sidePanel: this.isLand,
+              panelWidth: this.rightDockWidth(),
               title: '播放速度',
               sheetHeight: 0,
               mediaStyle: true,
@@ -3340,6 +3349,8 @@ struct PlayerPage {
           if (this.showSubtitleMenu) {
             BottomSheet({
               show: true,
+              sidePanel: this.isLand,
+              panelWidth: this.rightDockWidth(),
               title: '字幕',
               sheetHeight: 0,
               mediaStyle: true,
@@ -3391,6 +3402,8 @@ struct PlayerPage {
           if (this.showSkipSettings) {
             BottomSheet({
               show: true,
+              sidePanel: this.isLand,
+              panelWidth: this.rightDockWidth(),
               title: '片头片尾',
               sheetHeight: 0,
               mediaStyle: true,
@@ -3560,6 +3573,8 @@ struct PlayerPage {
           if (this.showResumeDialog) {
             BottomSheet({
               show: true,
+              sidePanel: this.isLand,
+              panelWidth: this.rightDockWidth(),
               title: '继续观看',
               sheetHeight: 0,
               mediaStyle: true,

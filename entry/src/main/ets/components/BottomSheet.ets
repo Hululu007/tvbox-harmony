@@ -12,6 +12,8 @@ export struct BottomSheet {
   @Prop subtitle: string = '';
   @Prop sheetHeight: number = 0;
   @Prop mediaStyle: boolean = false;
+  @Prop sidePanel: boolean = false;
+  @Prop panelWidth: number = 320;
   @Prop showClose: boolean = true;
   @StorageProp('isDarkMode') isDark: boolean = false;
   @State sheetVisible: boolean = false;
@@ -21,6 +23,9 @@ export struct BottomSheet {
   private showTimer: number = -1;
 
   aboutToAppear(): void {
+    if (this.sidePanel) {
+      return;
+    }
     // 延后一帧再弹出，确保 bindSheet 走系统弹出动画
     this.showTimer = setTimeout(() => {
       this.showTimer = -1;
@@ -66,18 +71,85 @@ export struct BottomSheet {
   }
 
   build() {
-    Column() {
+    if (this.sidePanel) {
+      Row() {
+        Column() {
+          Row() {
+            Column() {
+              if (this.title.length > 0) {
+                Text(this.title)
+                  .fontSize(18)
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor(this.mediaStyle ? $r('app.color.media_text') : Palette.textPrimary(this.isDark))
+                  .width('100%')
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+              }
+              if (this.subtitle.length > 0) {
+                Text(this.subtitle)
+                  .fontSize(12)
+                  .fontColor(this.mediaStyle ? $r('app.color.media_text_secondary') : Palette.textSecondary(this.isDark))
+                  .width('100%')
+                  .maxLines(2)
+                  .margin({ top: 2 })
+              }
+            }
+            .layoutWeight(1)
+            .alignItems(HorizontalAlign.Start)
+            Text('×')
+              .fontSize(24)
+              .fontColor(this.mediaStyle ? $r('app.color.media_text') : Palette.textPrimary(this.isDark))
+              .width(44)
+              .height(44)
+              .textAlign(TextAlign.Center)
+              .stateStyles({ pressed: { opacity: 0.6 } })
+              .onClick(() => { this.onClose(); })
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Top)
+
+          Scroll() {
+            Column() {
+              this.content()
+            }
+            .width('100%')
+            .padding({ left: 4, right: 4, top: 6, bottom: 16 })
+          }
+          .layoutWeight(1)
+          .width('100%')
+          .scrollBar(BarState.Off)
+          .edgeEffect(EdgeEffect.Spring)
+        }
+        .width(this.panelWidth)
+        .height('100%')
+        .padding({ left: 12, right: 12, top: 12, bottom: 8 })
+        .backgroundColor(this.mediaStyle ? $r('app.color.media_panel') : Palette.surface(this.isDark))
+        .linearGradient({
+          angle: 90,
+          colors: [['#00000000', 0.0], ['#99000000', 0.45], ['#E6000000', 0.85], ['#F2000000', 1.0]]
+        })
+        .hitTestBehavior(HitTestMode.Default)
+      }
+      .width('100%')
+      .height('100%')
+      .justifyContent(FlexAlign.End)
+      .hitTestBehavior(HitTestMode.Transparent)
+      .zIndex(60)
+      .transition(TransitionEffect.translate({ x: this.panelWidth + 40 }).animation({ duration: 220, curve: Curve.EaseInOut }))
+    } else {
+      Column() {
+      }
+      .width('100%')
+      .height(0)
+      .bindSheet($$this.sheetVisible, this.sheetContent(), {
+        height: this.sheetHeight > 0 ? this.sheetHeight : SheetSize.FIT_CONTENT,
+        dragBar: true,
+        showClose: this.showClose,
+        title: this.title.length > 0 ? { title: this.title, subtitle: this.subtitle } : undefined,
+        preferType: SheetType.BOTTOM,
+        backgroundColor: this.mediaStyle ? $r('app.color.media_panel') : Palette.surface(this.isDark),
+        onDisappear: () => { this.onClose(); }
+      })
     }
-    .width('100%')
-    .height(0)
-    .bindSheet($$this.sheetVisible, this.sheetContent(), {
-      height: this.sheetHeight > 0 ? this.sheetHeight : SheetSize.FIT_CONTENT,
-      dragBar: true,
-      showClose: this.showClose,
-      title: this.title.length > 0 ? { title: this.title, subtitle: this.subtitle } : undefined,
-      preferType: SheetType.BOTTOM,
-      backgroundColor: this.mediaStyle ? $r('app.color.media_panel') : Palette.surface(this.isDark),
-      onDisappear: () => { this.onClose(); }
-    })
   }
 }
