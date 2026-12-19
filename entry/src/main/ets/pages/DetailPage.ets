@@ -28,6 +28,9 @@ import { Palette } from '../utils/ThemeManager';
 import { PreferencesUtil } from '../utils/PreferencesUtil';
 import { OrientationManager } from '../utils/OrientationManager';
 import { DoubanRating } from '../utils/DoubanRating';
+import { GlassScene, blurStyleFor, blurOptions, tintFor } from '../utils/MaterialSpec';
+
+const AGG_ALL_SOURCES: string = '__ALL__';
 
 interface DetailParams {
   vodId: string;
@@ -75,6 +78,11 @@ struct DetailPage {
   @State searchResults: VodItem[] = [];
   @State searchDoneCount: number = 0;
   @State searchTotalCount: number = 0;
+  @State aggregateFilteredList: VodItem[] = [];
+  @State aggregateVisibleSourceKeys: string[] = [];
+  @State aggregateSourceNames: Map<string, string> = new Map();
+  @State aggregateHitCounts: Map<string, number> = new Map();
+  @State aggregateSelectedSourceKey: string = AGG_ALL_SOURCES;
   @State breakpoint: Breakpoint = BP_SM;
   @State vbp: VerticalBreakpoint = VB_LG;
   private responsiveObserver = new ResponsiveWindowObserver((bp: Breakpoint, _isLand: boolean, vbp: VerticalBreakpoint): void => {
@@ -90,7 +98,8 @@ struct DetailPage {
   @State rightInset: number = 0;
   /** 剧集 LazyForEach 数据源；状态变化时必须 setData */
   private seriesDS: SeriesDataSource = new SeriesDataSource();
-  private aggregateDS: VodItemDataSource = new VodItemDataSource();
+  private aggregateFilteredDS: VodItemDataSource = new VodItemDataSource();
+  private aggregateSourceOrder: string[] = [];
   /** 剧集数组缓存：倒序/切线路只算一次，避免每个 LazyForEach 单元格反复 slice().reverse() */
   private seriesCacheKey: string = '';
   private seriesCacheList: VodSeries[] = [];
@@ -340,6 +349,44 @@ struct DetailPage {
     return kw;
   }
 
+  private refreshAggregateFiltered(): void {
+    if (this.aggregateSelectedSourceKey === AGG_ALL_SOURCES) {
+      this.aggregateFilteredList = this.searchResults.slice();
+    } else {
+      const key: string = this.aggregateSelectedSourceKey;
+      this.aggregateFilteredList = this.searchResults.filter((v: VodItem): boolean => v.sourceKey === key);
+    }
+    this.aggregateFilteredDS.setData(this.aggregateFilteredList);
+  }
+
+  private syncAggregateVisibleSources(): void {
+    const out: string[] = [];
+    for (const key of this.aggregateSourceOrder) {
+      if ((this.aggregateHitCounts.get(key) ?? 0) > 0) out.push(key);
+    }
+    this.aggregateVisibleSourceKeys = out;
+    if (this.aggregateSelectedSourceKey !== AGG_ALL_SOURCES && out.indexOf(this.aggregateSelectedSourceKey) < 0) {
+      this.aggregateSelectedSourceKey = AGG_ALL_SOURCES;
+      this.refreshAggregateFiltered();
+    }
+  }
+
+  private aggregateCellCount(key: string): number {
+    if (key === AGG_ALL_SOURCES) return this.searchResults.length;
+    return this.aggregateHitCounts.get(key) ?? 0;
+  }
+
+  private aggregateProgressText(): string {
+    if (this.searching) {
+      return '聚合搜索中 ' + this.searchDoneCount + '/' + this.searchTotalCount + ' · 已找到 ' + this.searchResults.length;
+    }
+    if (this.aggregateSelectedSourceKey === AGG_ALL_SOURCES) {
+      return '共找到 ' + this.aggregateFilteredList.length + ' 个可播放资源';
+    }
+    const name: string = this.aggregateSourceNames.get(this.aggregateSelectedSourceKey) ?? this.aggregateSelectedSourceKey;
+    return name + ': ' + this.aggregateFilteredList.length + ' 个可播放资源';
+  }
+
   async startAggregateSearch() {
     const keyword = this.getSearchKeyword();
     if (keyword.length === 0) {
@@ -352,20 +399,47 @@ struct DetailPage {
     this.searching = true;
     this.hasError = false;
     this.searchResults = [];
-    this.aggregateDS.setData([]);
+    this.aggregateFilteredList = [];
+    this.aggregateFilteredDS.setData([]);
     this.searchDoneCount = 0;
+    this.aggregateHitCounts = new Map();
+    this.aggregateSelectedSourceKey = AGG_ALL_SOURCES;
 
     const config = getApiConfig();
-    const sources: SourceBean[] = config.getSearchableSources();
+    const sources: SourceBean[] = config.getSearchableSources(true);
     const keys: string[] = [];
+    const nameMap: Map<string, string> = new Map();
     for (const s of sources) {
-      if (s.key !== this.sourceKey) keys.push(s.key);
+      if (s.key !== this.sourceKey) {
+        keys.push(s.key);
+        nameMap.set(s.key, s.name.length > 0 ? s.name : s.key);
+      }
     }
+    this.aggregateSourceNames = nameMap;
+    this.aggregateSourceOrder = keys.slice();
+    this.aggregateVisibleSourceKeys = [];
     this.searchTotalCount = keys.length;
 
+    const kwLower: string = keyword.toLowerCase();
+    const kwNoSpace: string = kwLower.replace(/\s+/g, '');
     // 复用带 8 并发/10s 超时/每源 clearSpider 的流式搜索，避免 151 源同时建 QuickJS VM。
-    // 结果按 20 条批量合并，避免每个源回调都整表复制 + 全页重建。
+    // 结果过滤与搜索页一致（片名包含关键词），按 20 条批量合并。
     let pending: VodItem[] = [];
+    let pendingCounts: Map<string, number> = new Map();
+    const flush = (): void => {
+      if (gen !== this.aggregateGen) return;
+      if (pending.length === 0) return;
+      this.searchResults = this.searchResults.concat(pending);
+      const counts: Map<string, number> = new Map(this.aggregateHitCounts);
+      pendingCounts.forEach((cnt: number, key: string): void => {
+        counts.set(key, (counts.get(key) ?? 0) + cnt);
+      });
+      this.aggregateHitCounts = counts;
+      this.refreshAggregateFiltered();
+      this.syncAggregateVisibleSources();
+      pending = [];
+      pendingCounts = new Map();
+    };
     SourceViewModel.multiSearchStream(keys, keyword, 10000,
       (key: string, xml: AbsXml, err: string): void => {
         if (gen !== this.aggregateGen) return;
@@ -373,20 +447,26 @@ struct DetailPage {
         if (err.length > 0 || xml === null) return;
         const list: VodItem[] = xml.videoList;
         if (!list || list.length === 0) return;
-        for (const v of list) { v.sourceKey = key; pending.push(v); }
-        if (pending.length >= 20) {
-          this.searchResults = this.searchResults.concat(pending);
-          this.aggregateDS.setData(this.searchResults);
-          pending = [];
+        let accepted: number = 0;
+        for (const v of list) {
+          const nm: string = (v.name || '').toString();
+          if (nm.length === 0) continue;
+          const nmLower: string = nm.toLowerCase();
+          const nmNoSpace: string = nmLower.replace(/\s+/g, '');
+          if (nmNoSpace.indexOf(kwNoSpace) >= 0 || nmLower.indexOf(kwLower) >= 0) {
+            v.sourceKey = key;
+            pending.push(v);
+            accepted++;
+          }
+        }
+        if (accepted > 0) {
+          pendingCounts.set(key, (pendingCounts.get(key) ?? 0) + accepted);
+          flush();
         }
       },
       (): void => {
         if (gen !== this.aggregateGen) return;
-        if (pending.length > 0) {
-          this.searchResults = this.searchResults.concat(pending);
-          this.aggregateDS.setData(this.searchResults);
-          pending = [];
-        }
+        flush();
         this.searching = false;
         if (this.searchResults.length === 0) {
           this.hasError = true;
@@ -703,61 +783,128 @@ struct DetailPage {
   }
 
   @Builder
+  AggregateSourceCell(label: string, key: string) {
+    Row() {
+      Text(label)
+        .fontSize(14)
+        .fontWeight(this.aggregateSelectedSourceKey === key ? FontWeight.Medium : FontWeight.Regular)
+        .fontColor(this.aggregateSelectedSourceKey === key ? Palette.textPrimary(this.isDark) : Palette.textSecondary(this.isDark))
+        .layoutWeight(1)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+      if (this.aggregateCellCount(key) > 0) {
+        Text(this.aggregateCellCount(key) >= 10 ? 'N' : this.aggregateCellCount(key).toString())
+          .fontSize(10)
+          .fontWeight(FontWeight.Bold)
+          .fontColor($r('app.color.font_on_brand'))
+          .backgroundColor(Palette.accent())
+          .width(18)
+          .height(18)
+          .borderRadius(999)
+          .textAlign(TextAlign.Center)
+          .margin({ left: 6 })
+      }
+    }
+    .width('100%')
+    .padding({ left: 10, right: 10, top: 8, bottom: 8 })
+    .backgroundColor(this.aggregateSelectedSourceKey === key ? $r('app.color.interactive_select') : Color.Transparent)
+    .borderRadius(8)
+    .margin({ bottom: 4 })
+    .clickEffect({ level: ClickEffectLevel.LIGHT })
+    .onClick(() => {
+      this.aggregateSelectedSourceKey = key;
+      this.refreshAggregateFiltered();
+    })
+  }
+
+  @Builder
   AggregateSearchView() {
     Column() {
-      // 顶部状态：搜索进度
       Row() {
-        if (this.searching) {
-          LoadingProgress()
-            .width(20)
-            .height(20)
-            .color(Palette.textPrimary(this.isDark))
+        // 左侧搜索来源（与搜索页一致）
+        if (this.searchTotalCount > 0) {
+          Column() {
+            Text('搜索来源')
+              .fontSize(12)
+              .fontColor(Palette.textSecondary(this.isDark))
+              .padding({ left: 10, top: 6, bottom: 6 })
+            List() {
+              ListItem() { this.AggregateSourceCell('全部来源', AGG_ALL_SOURCES) }
+              ForEach(this.aggregateVisibleSourceKeys, (key: string) => {
+                ListItem() {
+                  this.AggregateSourceCell(this.aggregateSourceNames.get(key) ?? key, key)
+                }
+              }, (key: string): string => 'agg_src_' + key)
+            }
+            .width('100%')
+            .layoutWeight(1)
+            .scrollBar(BarState.Off)
+            .edgeEffect(EdgeEffect.Spring)
+          }
+          .width(140)
+          .height('100%')
+          .padding({ top: 8, bottom: 8, left: 6, right: 4 })
+          .backgroundColor(tintFor(GlassScene.PANEL))
+          .backgroundBlurStyle(blurStyleFor(GlassScene.PANEL), blurOptions(this.isDark))
+          .border({ width: { right: 0.5 }, color: Palette.glassBorder(this.isDark) })
         }
-        Text(this.searching
-          ? ('聚合搜索中 ' + this.searchDoneCount + '/' + this.searchTotalCount + ' · 已找到 ' + this.searchResults.length)
-          : ('共找到 ' + this.searchResults.length + ' 个可播放资源'))
-          .fontSize(DS.smallFont(this.breakpoint) + 2)
-          .fontColor(Palette.textSecondary(this.isDark))
-          .margin({ left: 8 })
+
+        // 右侧聚合搜索结果
+        Column() {
+          Row() {
+            Text(this.aggregateProgressText())
+              .fontSize(DS.smallFont(this.breakpoint) + 2)
+              .fontColor(Palette.textSecondary(this.isDark))
+              .layoutWeight(1)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+            if (this.searching) {
+              LoadingProgress()
+                .width(18)
+                .height(18)
+                .color(Palette.textSecondary(this.isDark))
+            }
+          }
+          .width('100%')
+          .padding({ left: 12, right: 12, top: 8, bottom: 4 })
+          .alignItems(VerticalAlign.Center)
+
+          if (this.aggregateFilteredList.length > 0) {
+            GridRow({
+              columns: { xs: 2, sm: 3, md: this.vbp === VB_MD ? 3 : 4, lg: this.vbp === VB_SM ? 6 : 5, xl: 6 },
+              breakpoints: { value: ['320vp', '600vp', '840vp', '1440vp'], reference: BreakpointsReference.WindowSize },
+              gutter: { x: 10, y: 12 }
+            }) {
+              LazyForEach(this.aggregateFilteredDS, (item: VodItem, index: number) => {
+                GridCol({ span: 1 }) {
+                  VodCard({
+                    item: item,
+                    pic: item.pic,
+                    note: item.note,
+                    title: item.name,
+                    bp: this.breakpoint,
+                    onItemClick: (vod: VodItem): void => { this.goSearchResult(vod) }
+                  })
+                }
+              }, (item: VodItem, index: number): string => item.sourceKey + '_' + item.id + '_' + index)
+            }
+            .padding({ left: 12, right: 12, top: 4, bottom: 12 + this.bottomInset })
+            .width('100%')
+            .layoutWeight(1)
+          } else if (!this.searching) {
+            EmptyState({ text: this.errorMsg.length > 0 ? this.errorMsg : '未搜索到可播放资源', onRetry: (): void => { this.startAggregateSearch() } })
+          } else {
+            Column()
+              .layoutWeight(1)
+          }
+        }
+        .layoutWeight(1)
+        .height('100%')
+        .alignItems(HorizontalAlign.Start)
       }
       .width('100%')
-      .padding({ left: DS.hPadding(this.breakpoint), right: DS.hPadding(this.breakpoint), top: 8, bottom: 8 })
-      .alignItems(VerticalAlign.Center)
-
-      if (this.searchResults.length > 0) {
-        GridRow({
-          columns: { xs: 2, sm: 3, md: this.vbp === VB_MD ? 3 : 4, lg: this.vbp === VB_SM ? 6 : 5, xl: 6 },
-          breakpoints: { value: ['320vp', '600vp', '840vp', '1440vp'], reference: BreakpointsReference.WindowSize },
-          gutter: { x: DS.gridGap(this.breakpoint), y: 12 }
-        }) {
-          LazyForEach(this.aggregateDS, (item: VodItem, index: number) => {
-            GridCol({ span: 1 }) {
-              Column() {
-                VodCard({
-                  item: item,
-                  pic: item.pic, note: item.note, title: item.name,
-                  bp: this.breakpoint,
-                  onItemClick: (vod: VodItem): void => { this.goSearchResult(vod) }
-                })
-                Text('[' + (getApiConfig().getSource(item.sourceKey)?.name ?? item.sourceKey) + ']')
-                  .fontSize(DS.cardBadgeFont(this.breakpoint))
-                  .fontColor(Palette.textSecondary(this.isDark))
-                  .maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  .margin({ top: 2 })
-              }
-            }
-          }, (item: VodItem, index: number): string => item.sourceKey + '_' + item.id + '_' + index)
-        }
-        .padding({ left: DS.hPadding(this.breakpoint), right: DS.hPadding(this.breakpoint), top: 8, bottom: 40 })
-        .width('100%')
-        .layoutWeight(1)
-      } else if (!this.searching) {
-        EmptyState({ text: this.errorMsg.length > 0 ? this.errorMsg : '未搜索到可播放资源', onRetry: (): void => { this.startAggregateSearch() } })
-      } else {
-        Column()
-          .layoutWeight(1)
-      }
+      .layoutWeight(1)
+      .alignItems(VerticalAlign.Top)
     }
     .width('100%')
     .layoutWeight(1)
