@@ -13,6 +13,10 @@ const TAG: string = 'RichMediaMeta';
 export const KEY_DOUBANINFO: string = 'doubaninfo_api_key';
 export const KEY_TMDB: string = 'tmdb_api_key';
 const IMG_BASE: string = 'https://image.tmdb.org/t/p/';
+const TMDB_HOSTS: string[] = ['https://api.themoviedb.org/3/', 'https://api.tmdb.org/3/'];
+const CACHE_PREFIX: string = 'rich_meta_cache_';
+const CACHE_INDEX: string = 'rich_meta_cache_index';
+const CACHE_TTL_MS: number = 7 * 24 * 60 * 60 * 1000;
 
 export class RichCast {
   name: string = '';
@@ -140,6 +144,60 @@ function tmdbHeaders(): Map<string, string> {
   const h: Map<string, string> = new Map();
   h.set('User-Agent', 'okhttp/3.15');
   return h;
+}
+
+async function tmdbGet(pathWithQuery: string, key: string, timeout: number): Promise<string> {
+  for (const host of TMDB_HOSTS) {
+    const url: string = host + pathWithQuery + (pathWithQuery.indexOf('?') >= 0 ? '&' : '?') +
+      'api_key=' + encodeURIComponent(key.trim());
+    try {
+      return await httpGet(url, tmdbHeaders(), timeout, 1);
+    } catch (_e) {
+      // 下一个域名继续尝试
+    }
+  }
+  throw new Error('TMDB unavailable');
+}
+
+function cacheKey(title: string, year: number): string {
+  return CACHE_PREFIX + encodeURIComponent(title.trim().toLowerCase()) + '_' + String(year);
+}
+
+async function loadDiskCache(key: string): Promise<RichMediaMeta | null> {
+  let raw: string = '';
+  try {
+    raw = await PreferencesUtil.get(key, '');
+  } catch (_e) { return null; }
+  if (raw.length === 0) return null;
+  try {
+    const box: Record<string, Object> = JSON.parse(raw) as Record<string, Object>;
+    const savedAt: number = Number(box['time']);
+    if (!isFinite(savedAt) || Date.now() - savedAt > CACHE_TTL_MS) { return null; }
+    const metaRaw: string = str(box['meta']);
+    if (metaRaw.length === 0) return null;
+    return JSON.parse(metaRaw) as RichMediaMeta;
+  } catch (_e) { return null; }
+}
+
+async function saveDiskCache(key: string, meta: RichMediaMeta): Promise<void> {
+  try {
+    const box: Record<string, Object> = {};
+    box['time'] = Date.now();
+    box['meta'] = JSON.stringify(meta);
+    await PreferencesUtil.put(key, JSON.stringify(box));
+
+    let index: string[] = [];
+    try {
+      const rawIndex: string = await PreferencesUtil.get(CACHE_INDEX, '');
+      if (rawIndex.length > 0) index = JSON.parse(rawIndex) as string[];
+    } catch (_e) {}
+    if (index.indexOf(key) < 0) index.push(key);
+    while (index.length > 30) {
+      const old: string | undefined = index.shift();
+      if (old !== undefined) { await PreferencesUtil.delete(old); }
+    }
+    await PreferencesUtil.put(CACHE_INDEX, JSON.stringify(index));
+  } catch (_e) {}
 }
 
 function firstDataObj(raw: Object): Record<string, Object> {
@@ -467,13 +525,12 @@ function parseTmdbDetail(meta: RichMediaMeta, detail: Record<string, Object>, is
 
 async function fetchTmdbDetail(id: string, mediaType: string, key: string): Promise<RichMediaMeta | null> {
   const type: string = mediaType === 'tv' ? 'tv' : 'movie';
-  const url: string = 'https://api.themoviedb.org/3/' + type + '/' + encodeURIComponent(id) +
-    '?api_key=' + encodeURIComponent(key.trim()) + '&language=zh-CN' +
-    '&append_to_response=credits,videos,images,similar,recommendations,release_dates,content_ratings,external_ids' +
+  const path: string = type + '/' + encodeURIComponent(id) + '?language=zh-CN' +
+    '&append_to_response=credits,videos,images,similar,release_dates,content_ratings,external_ids' +
     '&include_image_language=zh,en,null';
   let body: string = '';
   try {
-    body = await httpGet(url, tmdbHeaders(), 12000, 1);
+    body = await tmdbGet(path, key, 10000);
   } catch (e) {
     hilog.warn(DOMAIN, TAG, 'tmdb detail failed: %{public}s', JSON.stringify(e) ?? '');
     return null;
@@ -496,12 +553,11 @@ async function fetchTmdbDetail(id: string, mediaType: string, key: string): Prom
 }
 
 async function searchTmdb(title: string, year: number, key: string): Promise<RichMediaMeta | null> {
-  let url: string = 'https://api.themoviedb.org/3/search/multi?api_key=' + encodeURIComponent(key.trim()) +
-    '&language=zh-CN&query=' + encodeURIComponent(title) + '&include_adult=false';
-  if (year > 0) url += '&year=' + String(year);
+  let path: string = 'search/multi?language=zh-CN&query=' + encodeURIComponent(title) + '&include_adult=false';
+  if (year > 0) path += '&year=' + String(year);
   let body: string = '';
   try {
-    body = await httpGet(url, tmdbHeaders(), 10000, 1);
+    body = await tmdbGet(path, key, 8000);
   } catch (e) {
     hilog.warn(DOMAIN, TAG, 'tmdb search failed: %{public}s', JSON.stringify(e) ?? '');
     return null;
@@ -511,10 +567,9 @@ async function searchTmdb(title: string, year: number, key: string): Promise<Ric
   let results: Object[] = arr(rec(raw)['results']);
   if (results.length === 0 && year > 0) {
     // 带年份可能无结果，去掉年份再搜一次
-    const retryUrl: string = 'https://api.themoviedb.org/3/search/multi?api_key=' + encodeURIComponent(key.trim()) +
-      '&language=zh-CN&query=' + encodeURIComponent(title) + '&include_adult=false';
+    const retryPath: string = 'search/multi?language=zh-CN&query=' + encodeURIComponent(title) + '&include_adult=false';
     try {
-      const b2: string = await httpGet(retryUrl, tmdbHeaders(), 10000, 1);
+      const b2: string = await tmdbGet(retryPath, key, 8000);
       results = arr(rec(JSON.parse(b2) as Object)['results']);
     } catch (_e2) {}
   }
@@ -580,9 +635,14 @@ const metaCache: Map<string, RichMediaMeta> = new Map<string, RichMediaMeta>();
 export async function fetchRichMediaMeta(title: string, year: number): Promise<RichMediaMeta | null> {
   const cleanTitle: string = title.trim();
   if (cleanTitle.length === 0) return null;
-  const cacheKey: string = cleanTitle.toLowerCase() + '|' + String(year);
-  const cached: RichMediaMeta | undefined = metaCache.get(cacheKey);
+  const key: string = cacheKey(cleanTitle, year);
+  const cached: RichMediaMeta | undefined = metaCache.get(key);
   if (cached !== undefined) return cached;
+  const diskCached: RichMediaMeta | null = await loadDiskCache(key);
+  if (diskCached !== null) {
+    metaCache.set(key, diskCached);
+    return diskCached;
+  }
 
   const doubanKey: string = (await PreferencesUtil.get(KEY_DOUBANINFO, '')).trim();
   const tmdbKey: string = (await PreferencesUtil.get(KEY_TMDB, '')).trim();
@@ -612,15 +672,23 @@ export async function fetchRichMediaMeta(title: string, year: number): Promise<R
     }
   }
   if (result !== null) {
-    metaCache.set(cacheKey, result);
+    metaCache.set(key, result);
     if (metaCache.size > 30) {
       const first: string | undefined = metaCache.keys().next().value;
       if (first !== undefined) metaCache.delete(first);
     }
+    await saveDiskCache(key, result);
   }
   return result;
 }
 
 export async function clearRichMetaCache(): Promise<void> {
   metaCache.clear();
+  try {
+    const raw: string = await PreferencesUtil.get(CACHE_INDEX, '');
+    if (raw.length === 0) return;
+    const keys: string[] = JSON.parse(raw) as string[];
+    for (const k of keys) { await PreferencesUtil.delete(k); }
+    await PreferencesUtil.delete(CACHE_INDEX);
+  } catch (_e) {}
 }
