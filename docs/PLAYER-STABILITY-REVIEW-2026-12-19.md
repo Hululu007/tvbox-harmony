@@ -60,9 +60,12 @@
 2. `98ad432` mpv 页面：进度/弹幕改为 `PlaybackProgressV2(@ObservedV2/@Trace)` + `MpvProgressControl(@ComponentV2/@Event)`，弹幕同样使用 `PlaybackClock`。
 3. `2efeef6` 抽出 `PiPStopWatcher` 共享 PiP 停止轮询器，统一两页 400ms 轮询注册/释放；顺带修复 AVPlayer 退出未清理该轮询的泄漏。
 4. `c6fd9f7` 抽出 `loadDanmakuPrefs()` 统一弹幕偏好读取，替换两页共 4 处重复加载链；双页面各自用 `applyDanmakuPrefs()` 应用结果。
+5. `6b401ae` 抽出 `PlayerHistorySaver` 统一历史进度节流（同集变化≥2s）与异常兜底，替换两页历史保存实现。
+6. `d6ff6f5` 抽出 `decideSkipSeek()` 统一片头片尾跳过判定，两页只保留各自 seek 与时间单位（ms/秒）适配。
+7. `a577f40` 抽出 `SubtitleSession` 统一字幕本地查找、在线搜索、本地选择记忆、在线下载记忆流程。
 
 ## 仍保留的已知优化项（未在本轮改动）
-- P2-10：弹幕/字幕/片头片尾/历史等页面级流程仍分属两页；进度条、弹幕进度已完成状态解耦（见上），后续可继续抽字幕/片头片尾/历史共享控制器。
+- P2-10：进度/弹幕、PiP 停止轮询、弹幕偏好、历史保存、片头片尾判定、字幕会话均已抽共享模块；两页仍保留各自 UI 渲染与播放器事件绑定（AVPlayer / mpv 引擎差异）。
 - P2-4：错误码表目前覆盖 5400101–5400107 的常用映射；遇到新系统版本新增码时需要继续补全。
 - P2-9：`keepScreenOn(false)`/`restoreSystemBars()` 在 `aboutToDisappear` 中未 await。
 - 旧 P1-10 残留：mpv 裁剪检测已改为按需执行且仅一次，但实现仍走 `screenshot-to-file` 落盘 `pip_frame.png` 再读取；后续可评估内存截图方案。
