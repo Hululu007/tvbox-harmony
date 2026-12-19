@@ -169,7 +169,7 @@ struct BiliLoginPage {
         .width('100%').padding({ left: 12 + this.leftSafe, right: 12 + this.rightSafe, top: 2, bottom: 4 })
 
       Text(this.currentUrl)
-        .fontSize(11).fontColor(Palette.textTertiary(this.isDark))
+        .fontSize(12).fontColor(Palette.textTertiary(this.isDark))
         .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
         .width('100%').padding({ left: 12 + this.leftSafe, right: 12 + this.rightSafe, bottom: 4 })
 

@@ -1678,7 +1678,7 @@ struct HomePage {
         Column() {
           LoadingProgress().width(48).height(48).color(Palette.textPrimary(this.isDark))
           Text('正在备份，完成后自动退出…')
-            .fontSize(15)
+            .fontSize(16)
             .fontColor(Palette.textPrimary(this.isDark))
             .margin({ top: 12 })
         }

@@ -30,7 +30,7 @@ struct BackupRestorePage {
   build() {
     Column() {
       Row() {
-        Text('‹').fontSize(28).fontColor(Palette.textPrimary(this.isDark)).width(40)
+        Text('‹').fontSize(30).fontColor(Palette.textPrimary(this.isDark)).width(40)
           .onClick(() => { router.back(); })
         Text('备份还原').fontSize(18).fontWeight(FontWeight.Bold).fontColor(Palette.textPrimary(this.isDark)).layoutWeight(1)
       }

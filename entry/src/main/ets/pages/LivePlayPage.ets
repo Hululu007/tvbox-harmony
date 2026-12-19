@@ -1517,7 +1517,7 @@ struct LivePlayPage {
       // Channel number input indicator (top-right, shows digits being typed)
       if (this.showChannelNumInput) {
         Text(this.channelNumInput)
-          .fontSize(96)
+          .fontSize(56)
           .fontColor($r('app.color.media_text'))
           .fontWeight(FontWeight.Bold)
           .position({ x: '100%', y: 20 })
@@ -1696,7 +1696,7 @@ struct LivePlayPage {
 
             if (!this.isNarrowScreen()) {
               Text(this.netSpeed)
-                .fontSize(13)
+                .fontSize(14)
                 .fontColor($r('app.color.media_text_secondary'))
                 .margin({ right: 10 })
             }
@@ -1799,7 +1799,7 @@ struct LivePlayPage {
               // 频道列表
               Row() {
                 SymbolGlyph($r('sys.symbol.list_bullet'))
-                  .fontSize(22)
+                  .fontSize(24)
                   .fontColor([this.showChannelList ? Palette.accent() : $r('app.color.media_text')])
                   .renderingStrategy(SymbolRenderingStrategy.SINGLE)
               }
@@ -1820,7 +1820,7 @@ struct LivePlayPage {
             Scroll() {
               Row() {
                 Text(this.getScaleModeText())
-                  .fontSize(13)
+                  .fontSize(14)
                   .fontColor($r('app.color.media_text'))
                   .height(36)
                   .padding({ left: 12, right: 12 })
@@ -1831,7 +1831,7 @@ struct LivePlayPage {
                   .onClick(() => this.onScaleModeClick())
 
                 Text('线路' + (this.sourceNum > 1 ? ' ' + (this.sourceIndex + 1) + '/' + this.sourceNum : ''))
-                  .fontSize(13)
+                  .fontSize(14)
                   .fontColor(this.showLinePicker ? Palette.accent() : $r('app.color.media_text'))
                   .height(36)
                   .padding({ left: 12, right: 12 })
@@ -1853,7 +1853,7 @@ struct LivePlayPage {
                   })
 
                 Text('超时' + (this.timeoutEnabled ? this.timeoutSec + 's' : '关'))
-                  .fontSize(13)
+                  .fontSize(14)
                   .fontColor(this.showTimeoutPicker ? Palette.accent() : $r('app.color.media_text'))
                   .height(36)
                   .padding({ left: 12, right: 12 })
@@ -1871,7 +1871,7 @@ struct LivePlayPage {
                   })
 
                 Text('直播源')
-                  .fontSize(13)
+                  .fontSize(14)
                   .fontColor(this.showLiveSourceDialog ? Palette.accent() : $r('app.color.media_text'))
                   .height(36)
                   .padding({ left: 12, right: 12 })

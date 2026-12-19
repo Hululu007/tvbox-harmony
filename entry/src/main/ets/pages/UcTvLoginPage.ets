@@ -162,7 +162,7 @@ struct UcTvLoginPage {
 
       Column({ space: 16 }) {
         Text('使用 UC 网盘 App 扫描二维码并确认授权')
-          .fontSize(15)
+          .fontSize(16)
           .fontWeight(FontWeight.Medium)
           .fontColor(Palette.textPrimary(this.isDark))
           .textAlign(TextAlign.Center)
@@ -187,7 +187,7 @@ struct UcTvLoginPage {
         .alignContent(Alignment.Center)
 
         Text(this.status)
-          .fontSize(13)
+          .fontSize(14)
           .fontColor(Palette.textSecondary(this.isDark))
           .textAlign(TextAlign.Center)
           .width('100%')

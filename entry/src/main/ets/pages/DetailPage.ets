@@ -806,7 +806,7 @@ struct DetailPage {
         .textOverflow({ overflow: TextOverflow.Ellipsis })
       if (this.aggregateCellCount(key) > 0) {
         Text(this.aggregateCellCount(key) >= 10 ? 'N' : this.aggregateCellCount(key).toString())
-          .fontSize(10)
+          .fontSize(12)
           .fontWeight(FontWeight.Bold)
           .fontColor($r('app.color.font_on_brand'))
           .backgroundColor(Palette.accent())
@@ -1203,7 +1203,7 @@ struct DetailPage {
           .width('100%')
           .height(40)
           .responseRegion({ x: 0, y: -2, width: '100%', height: 44 })
-          .fontSize(15)
+          .fontSize(16)
           .fontColor(Palette.textSecondary(this.isDark))
           .backgroundColor(Color.Transparent)
           .borderRadius(10)

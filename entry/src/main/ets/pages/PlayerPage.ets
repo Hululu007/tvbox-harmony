@@ -2651,7 +2651,7 @@ struct PlayerPage {
         Column({ space: 12 }) {
           if (this.hasError) {
             Text('播放地址解析失败')
-              .fontSize(15)
+              .fontSize(16)
               .fontColor($r('app.color.media_text'))
             Text(this.errorMsg)
               .fontSize(12)
@@ -2664,7 +2664,7 @@ struct PlayerPage {
               .width(38)
               .height(38)
             Text('正在切换到 mpv…')
-              .fontSize(13)
+              .fontSize(14)
               .fontColor($r('app.color.media_text_secondary'))
           }
         }
@@ -2890,7 +2890,7 @@ struct PlayerPage {
                 : this.orientationMode === 'landscape'
                   ? $r('sys.symbol.rectangle_portrait_rotate')
                   : $r('sys.symbol.auto_mode'))
-                .fontSize(21)
+                .fontSize(20)
                 .fontColor([$r('app.color.media_text')])
                 .renderingStrategy(SymbolRenderingStrategy.SINGLE)
             }
@@ -3106,7 +3106,7 @@ struct PlayerPage {
         Row({ space: 24 }) {
           Button() {
             SymbolGlyph($r('sys.symbol.backward_end_fill'))
-              .fontSize(26)
+              .fontSize(24)
               .fontColor([$r('app.color.media_text')])
               .renderingStrategy(SymbolRenderingStrategy.SINGLE)
           }
@@ -3136,7 +3136,7 @@ struct PlayerPage {
 
           Button() {
             SymbolGlyph($r('sys.symbol.forward_end_fill'))
-              .fontSize(26)
+              .fontSize(24)
               .fontColor([$r('app.color.media_text')])
               .renderingStrategy(SymbolRenderingStrategy.SINGLE)
           }
@@ -3157,7 +3157,7 @@ struct PlayerPage {
         Stack() {
           Button() {
             SymbolGlyph(this.screenLocked ? $r('sys.symbol.lock') : $r('sys.symbol.lock_open'))
-              .fontSize(21)
+              .fontSize(20)
               .fontColor([$r('app.color.media_text')])
               .renderingStrategy(SymbolRenderingStrategy.SINGLE)
           }
@@ -3360,7 +3360,7 @@ struct PlayerPage {
               }.height(200).width('100%')
             }
             Text('在线源：TheSubtitleDB（无需登录）')
-              .fontSize(11).fontColor($r('app.color.media_text_secondary'))
+              .fontSize(12).fontColor($r('app.color.media_text_secondary'))
           }
           .width('86%')
           .constraintSize({ maxWidth: DS.dialogMaxWidth(this.bp) })
@@ -3391,7 +3391,7 @@ struct PlayerPage {
               .backgroundColor($r('app.color.media_overlay'))
               .onClick(() => this.toggleVideoSkip())
 
-            Text('片头时间（分 / 秒）').fontSize(13).fontColor($r('app.color.media_text_secondary')).margin({ top: 12, bottom: 6 })
+            Text('片头时间（分 / 秒）').fontSize(14).fontColor($r('app.color.media_text_secondary')).margin({ top: 12, bottom: 6 })
             Text('预设').fontSize(12).fontColor($r('app.color.media_text_secondary')).margin({ bottom: 4 })
             Row({ space: 6 }) {
               ForEach([0, 10, 30, 60, 90, 120], (sec: number): void => {
@@ -3463,7 +3463,7 @@ struct PlayerPage {
             .justifyContent(this.isLand ? FlexAlign.Center : FlexAlign.Start)
             .margin({ top: 8 })
 
-            Text('片尾时间（分 / 秒）').fontSize(13).fontColor($r('app.color.media_text_secondary')).margin({ top: 12, bottom: 6 })
+            Text('片尾时间（分 / 秒）').fontSize(14).fontColor($r('app.color.media_text_secondary')).margin({ top: 12, bottom: 6 })
             Text('预设').fontSize(12).fontColor($r('app.color.media_text_secondary')).margin({ bottom: 4 })
             Row({ space: 6 }) {
               ForEach([0, 10, 30, 60, 90, 120], (sec: number): void => {

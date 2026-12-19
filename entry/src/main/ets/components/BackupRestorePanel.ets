@@ -33,7 +33,7 @@ struct BackupFileDialog {
   build() {
     Column() {
       Row() {
-        Text(this.title).fontSize(17).fontWeight(FontWeight.Bold).fontColor(Palette.textPrimary(true))
+        Text(this.title).fontSize(18).fontWeight(FontWeight.Bold).fontColor(Palette.textPrimary(true))
         Blank()
         Text('关闭').fontSize(14).fontColor(Palette.accent())
           .onClick(() => { this.controller.close(); })
@@ -46,17 +46,17 @@ struct BackupFileDialog {
           ForEach(this.files, (file: BackupFileInfo): void => {
             ListItem() {
               Column() {
-                Text(formatBackupTime(file.createdAt)).fontSize(15).fontColor(Palette.textPrimary(true))
+                Text(formatBackupTime(file.createdAt)).fontSize(16).fontColor(Palette.textPrimary(true))
                 Text(file.name).fontSize(12).fontColor(Palette.textSecondary(true))
                   .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).margin({ top: 3 })
                 Row() {
-                  Text('恢复').fontSize(13).fontColor($r('app.color.font_on_brand')).backgroundColor(Palette.accent())
+                  Text('恢复').fontSize(14).fontColor($r('app.color.font_on_brand')).backgroundColor(Palette.accent())
                     .padding({ left: 14, right: 14, top: 6, bottom: 6 }).borderRadius(14)
                     .onClick(() => { this.controller.close(); this.onRestore(file); })
-                  Text('下载').fontSize(13).fontColor(Palette.accent())
+                  Text('下载').fontSize(14).fontColor(Palette.accent())
                     .padding({ left: 14, right: 14, top: 6, bottom: 6 })
                     .onClick(() => { this.onDownload(file); })
-                  Text('删除').fontSize(13).fontColor($r('app.color.danger'))
+                  Text('删除').fontSize(14).fontColor($r('app.color.danger'))
                     .padding({ left: 14, right: 14, top: 6, bottom: 6 })
                     .onClick(() => { this.onDelete(file); this.controller.close(); })
                 }.margin({ top: 8 })
@@ -345,7 +345,7 @@ export struct BackupRestorePanel {
 
   @Builder
   SectionTitle(text: string) {
-    Text(text).fontSize(13).fontColor(Palette.textSecondary(this.isDark))
+    Text(text).fontSize(14).fontColor(Palette.textSecondary(this.isDark))
       .margin({ left: 20, top: 14, bottom: 6 })
   }
 
@@ -355,7 +355,7 @@ export struct BackupRestorePanel {
       Column() {
         Row() {
           Column() {
-            Text('定时备份').fontSize(15).fontColor(Palette.textPrimary(this.isDark))
+            Text('定时备份').fontSize(16).fontColor(Palette.textPrimary(this.isDark))
             Text('按间隔自动备份线路/历史/收藏/设置').fontSize(12).fontColor(Palette.textSecondary(this.isDark)).margin({ top: 3 })
           }.layoutWeight(1).alignItems(HorizontalAlign.Start)
           Toggle({ type: ToggleType.Switch, isOn: this.status.scheduleEnabled })
@@ -371,11 +371,11 @@ export struct BackupRestorePanel {
 
         Row() {
           Column() {
-            Text('备份时间').fontSize(15).fontColor(Palette.textPrimary(this.isDark))
+            Text('备份时间').fontSize(16).fontColor(Palette.textPrimary(this.isDark))
             Text('距上次备份达到该时长后自动执行').fontSize(12).fontColor(Palette.textSecondary(this.isDark)).margin({ top: 3 })
           }.layoutWeight(1).alignItems(HorizontalAlign.Start)
           Row() {
-            Text(this.status.intervalHours + '小时').fontSize(13).fontColor(Palette.textPrimary(this.isDark))
+            Text(this.status.intervalHours + '小时').fontSize(14).fontColor(Palette.textPrimary(this.isDark))
             SymbolGlyph($r('sys.symbol.chevron_down')).fontSize(14)
               .fontColor([Palette.textSecondary(this.isDark)]).margin({ left: 6 })
           }
@@ -396,11 +396,11 @@ export struct BackupRestorePanel {
 
         Row() {
           Column() {
-            Text('备份目标').fontSize(15).fontColor(Palette.textPrimary(this.isDark))
+            Text('备份目标').fontSize(16).fontColor(Palette.textPrimary(this.isDark))
             Text('定时与退出备份共用').fontSize(12).fontColor(Palette.textSecondary(this.isDark)).margin({ top: 3 })
           }.layoutWeight(1).alignItems(HorizontalAlign.Start)
           Row() {
-            Text(this.status.target === 'local' ? '本地' : this.status.target === 'webdav' ? 'WebDAV' : '本地+WebDAV').fontSize(13).fontColor(Palette.textPrimary(this.isDark))
+            Text(this.status.target === 'local' ? '本地' : this.status.target === 'webdav' ? 'WebDAV' : '本地+WebDAV').fontSize(14).fontColor(Palette.textPrimary(this.isDark))
             SymbolGlyph($r('sys.symbol.chevron_down')).fontSize(14)
               .fontColor([Palette.textSecondary(this.isDark)]).margin({ left: 6 })
           }
@@ -421,7 +421,7 @@ export struct BackupRestorePanel {
 
         Row() {
           Column() {
-            Text('退出应用时备份').fontSize(15).fontColor(Palette.textPrimary(this.isDark))
+            Text('退出应用时备份').fontSize(16).fontColor(Palette.textPrimary(this.isDark))
             Text('退出前自动备份一次，短时间不重复').fontSize(12).fontColor(Palette.textSecondary(this.isDark)).margin({ top: 3 })
           }.layoutWeight(1).alignItems(HorizontalAlign.Start)
           Toggle({ type: ToggleType.Switch, isOn: this.status.exitEnabled })
@@ -442,27 +442,27 @@ export struct BackupRestorePanel {
       Column() {
         Row() {
           Column() {
-            Text('本地备份').fontSize(15).fontColor(Palette.textPrimary(this.isDark))
+            Text('本地备份').fontSize(16).fontColor(Palette.textPrimary(this.isDark))
             Text('生成带时间戳的备份，不覆盖旧备份').fontSize(12).fontColor(Palette.textSecondary(this.isDark)).margin({ top: 3 })
           }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-          Text('备份').fontSize(13).fontColor(Palette.accent())
+          Text('备份').fontSize(14).fontColor(Palette.accent())
         }
         .width('100%').padding({ left: 16, right: 16, top: 12, bottom: 12 })
         .onClick(() => { this.doLocalBackup(); })
 
         Row() {
           Column() {
-            Text('本地还原').fontSize(15).fontColor(Palette.textPrimary(this.isDark))
+            Text('本地还原').fontSize(16).fontColor(Palette.textPrimary(this.isDark))
             Text('从备份列表选择，可删除指定备份').fontSize(12).fontColor(Palette.textSecondary(this.isDark)).margin({ top: 3 })
           }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-          Text(this.localFiles.length + '个备份').fontSize(13).fontColor(Palette.accent())
+          Text(this.localFiles.length + '个备份').fontSize(14).fontColor(Palette.accent())
         }
         .width('100%').padding({ left: 16, right: 16, top: 12, bottom: 12 })
         .onClick(() => { this.openLocalDialog(); })
 
         Row() {
           Column() {
-            Text('从本地文件恢复').fontSize(15).fontColor(Palette.textPrimary(this.isDark))
+            Text('从本地文件恢复').fontSize(16).fontColor(Palette.textPrimary(this.isDark))
             Text('浏览并选择本机 .json 备份文件恢复').fontSize(12).fontColor(Palette.textSecondary(this.isDark)).margin({ top: 3 })
           }.layoutWeight(1).alignItems(HorizontalAlign.Start)
           SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(16)
@@ -490,7 +490,7 @@ export struct BackupRestorePanel {
           .fontSize(14).fontColor(Palette.textPrimary(this.isDark)).margin({ top: 8 })
           .onChange((v: string): void => { this.wdDir = v; })
         Row() {
-          Text('保存设置').fontSize(13).fontColor($r('app.color.font_on_brand')).backgroundColor(Palette.accent())
+          Text('保存设置').fontSize(14).fontColor($r('app.color.font_on_brand')).backgroundColor(Palette.accent())
             .padding({ left: 14, right: 14, top: 7, bottom: 7 }).borderRadius(14)
             .onClick(() => { this.saveWebDavConfig().catch((): void => {}); })
         }.margin({ top: 12 })
@@ -501,20 +501,20 @@ export struct BackupRestorePanel {
       Column() {
         Row() {
           Column() {
-            Text('WebDAV 备份').fontSize(15).fontColor(Palette.textPrimary(this.isDark))
+            Text('WebDAV 备份').fontSize(16).fontColor(Palette.textPrimary(this.isDark))
             Text('上传到备份专用 WebDAV，带时间戳').fontSize(12).fontColor(Palette.textSecondary(this.isDark)).margin({ top: 3 })
           }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-          Text('备份').fontSize(13).fontColor(Palette.accent())
+          Text('备份').fontSize(14).fontColor(Palette.accent())
         }
         .width('100%').padding({ left: 16, right: 16, top: 12, bottom: 12 })
         .onClick(() => { this.doWebDavBackup(); })
 
         Row() {
           Column() {
-            Text('WebDAV 还原').fontSize(15).fontColor(Palette.textPrimary(this.isDark))
+            Text('WebDAV 还原').fontSize(16).fontColor(Palette.textPrimary(this.isDark))
             Text('从远端列表选择，可删除指定备份').fontSize(12).fontColor(Palette.textSecondary(this.isDark)).margin({ top: 3 })
           }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-          Text(this.webdavFiles.length + '个备份').fontSize(13).fontColor(Palette.accent())
+          Text(this.webdavFiles.length + '个备份').fontSize(14).fontColor(Palette.accent())
         }
         .width('100%').padding({ left: 16, right: 16, top: 12, bottom: 12 })
         .onClick(() => { this.openWebDavDialog(); })
@@ -523,7 +523,7 @@ export struct BackupRestorePanel {
       .backgroundColor(Palette.surface(this.isDark)).borderRadius(14)
 
       if (this.busy.length > 0) {
-        Text(this.busy).fontSize(13).fontColor(Palette.textSecondary(this.isDark))
+        Text(this.busy).fontSize(14).fontColor(Palette.textSecondary(this.isDark))
           .padding({ left: 20, bottom: 16 })
       }
     }

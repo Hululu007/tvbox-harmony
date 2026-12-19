@@ -855,7 +855,7 @@ struct PanConfigPage {
               .copyOption(CopyOptions.LocalDevice)
               .onChange((v: string) => { this.biliCookie = v; })
             Row() {
-              Text('保存修改').fontSize(13).fontColor(Palette.textPrimary(this.isDark))
+              Text('保存修改').fontSize(14).fontColor(Palette.textPrimary(this.isDark))
                 .backgroundColor($r('app.color.glass_border')).borderRadius(8)
                 .padding({ left: 14, right: 14, top: 6, bottom: 6 })
                 .clickEffect({ level: ClickEffectLevel.LIGHT })

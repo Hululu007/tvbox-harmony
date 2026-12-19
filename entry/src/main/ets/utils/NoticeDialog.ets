@@ -71,7 +71,7 @@ export function NoticeDialogContent(params: NoticeDialogParams): void {
     Row() {
       Blank()
       Text('知道了')
-        .fontSize(15)
+        .fontSize(16)
         .fontWeight(FontWeight.Medium)
         .fontColor($r('app.color.font_on_brand'))
         .backgroundColor($r('app.color.brand'))

@@ -1262,7 +1262,7 @@ struct MpvPlayerPage {
   @Builder
   ControlChip(text: string, active: boolean, action: () => void) {
     Button(text)
-      .fontSize(13)
+      .fontSize(14)
       .fontColor(active ? $r('app.color.media_focus') : $r('app.color.media_text'))
       .height(34)
       .padding({ left: 11, right: 11 })
@@ -1320,7 +1320,7 @@ struct MpvPlayerPage {
             .fontSize(16)
             .fontColor($r('app.color.media_error_text'))
           Text(this.error)
-            .fontSize(13)
+            .fontSize(14)
             .fontColor($r('app.color.media_text_secondary'))
             .margin({ top: 8 })
         }
@@ -1341,7 +1341,7 @@ struct MpvPlayerPage {
             .placeholderColor($r('app.color.media_text_secondary'))
             .onChange((value: string): void => { this.inputUrl = value; })
           Text('播放')
-            .fontSize(15)
+            .fontSize(16)
             .fontColor($r('app.color.media_text'))
             .padding({ left: 28, right: 28, top: 10, bottom: 10 })
             .borderRadius(10)
@@ -1413,7 +1413,7 @@ struct MpvPlayerPage {
                 : this.orientationMode === 'landscape'
                   ? $r('sys.symbol.rectangle_portrait_rotate')
                   : $r('sys.symbol.auto_mode'))
-                .fontSize(21)
+                .fontSize(20)
                 .fontColor([$r('app.color.media_text')])
                 .renderingStrategy(SymbolRenderingStrategy.SINGLE)
             }
@@ -1438,7 +1438,7 @@ struct MpvPlayerPage {
                 Flex({ wrap: FlexWrap.Wrap }) {
                   ForEach(this.episodes, (ep: MpvEpisode, index: number): void => {
                     Text(ep.name)
-                      .fontSize(13)
+                      .fontSize(14)
                       .fontColor(index === this.epIndex ? $r('app.color.media_focus') : $r('app.color.media_text'))
                       .padding({ left: 10, right: 10, top: 7, bottom: 7 })
                       .margin({ right: 6, bottom: 6 })
@@ -1580,7 +1580,7 @@ struct MpvPlayerPage {
         Row({ space: 24 }) {
           Button() {
             SymbolGlyph($r('sys.symbol.backward_end_fill'))
-              .fontSize(26)
+              .fontSize(24)
               .fontColor([$r('app.color.media_text')])
               .renderingStrategy(SymbolRenderingStrategy.SINGLE)
           }
@@ -1602,7 +1602,7 @@ struct MpvPlayerPage {
 
           Button() {
             SymbolGlyph($r('sys.symbol.forward_end_fill'))
-              .fontSize(26)
+              .fontSize(24)
               .fontColor([$r('app.color.media_text')])
               .renderingStrategy(SymbolRenderingStrategy.SINGLE)
           }
@@ -1618,7 +1618,7 @@ struct MpvPlayerPage {
       Stack() {
         Button() {
           SymbolGlyph(this.screenLocked ? $r('sys.symbol.lock') : $r('sys.symbol.lock_open'))
-            .fontSize(21)
+            .fontSize(20)
             .fontColor([$r('app.color.media_text')])
             .renderingStrategy(SymbolRenderingStrategy.SINGLE)
         }
@@ -1688,7 +1688,7 @@ struct MpvPlayerPage {
               }.height(200).width('100%')
             }
             Text('在线源：TheSubtitleDB（无需登录）')
-              .fontSize(11).fontColor($r('app.color.media_text_secondary'))
+              .fontSize(12).fontColor($r('app.color.media_text_secondary'))
           }
           .width('86%')
           .constraintSize({ maxWidth: 520 })
@@ -1719,7 +1719,7 @@ struct MpvPlayerPage {
               .backgroundColor($r('app.color.media_overlay'))
               .onClick(() => this.toggleVideoSkip())
 
-            Text('片头时间（分 / 秒）').fontSize(13).fontColor($r('app.color.media_text_secondary')).margin({ top: 12, bottom: 6 })
+            Text('片头时间（分 / 秒）').fontSize(14).fontColor($r('app.color.media_text_secondary')).margin({ top: 12, bottom: 6 })
             Text('预设').fontSize(12).fontColor($r('app.color.media_text_secondary')).margin({ bottom: 4 })
             Row({ space: 6 }) {
               ForEach([0, 10, 30, 60, 90, 120], (sec: number): void => {
@@ -1791,7 +1791,7 @@ struct MpvPlayerPage {
             .justifyContent(this.landscapeLayout() ? FlexAlign.Center : FlexAlign.Start)
             .margin({ top: 8 })
 
-            Text('片尾时间（分 / 秒）').fontSize(13).fontColor($r('app.color.media_text_secondary')).margin({ top: 12, bottom: 6 })
+            Text('片尾时间（分 / 秒）').fontSize(14).fontColor($r('app.color.media_text_secondary')).margin({ top: 12, bottom: 6 })
             Text('预设').fontSize(12).fontColor($r('app.color.media_text_secondary')).margin({ bottom: 4 })
             Row({ space: 6 }) {
               ForEach([0, 10, 30, 60, 90, 120], (sec: number): void => {

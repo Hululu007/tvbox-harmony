@@ -275,7 +275,7 @@ struct HistoryPage {
 
                 if (this.formatProgress(rec.position, rec.duration).length > 0) {
                   Text(this.formatProgress(rec.position, rec.duration))
-                    .fontSize(11)
+                    .fontSize(12)
                     .fontColor(Palette.textSecondary(this.isDark))
                     .maxLines(1)
                     .margin({ top: 2 })

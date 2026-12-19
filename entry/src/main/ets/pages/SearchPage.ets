@@ -296,7 +296,7 @@ struct SearchPage {
       // 结果数量徽标：直接从 state 读取以保持响应式；0 不显示；>=10 显示 N
       if (this.cellCount(key) > 0) {
         Text(this.cellCount(key) >= 10 ? 'N' : this.cellCount(key).toString())
-          .fontSize(10)
+          .fontSize(12)
           .fontWeight(FontWeight.Bold)
           .fontColor($r('app.color.font_on_brand'))
           .backgroundColor(Palette.accent())

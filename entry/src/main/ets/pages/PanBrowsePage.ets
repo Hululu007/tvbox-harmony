@@ -123,7 +123,7 @@ struct PanBrowsePage {
           })
         }.width('100%').margin({ top: 8 })
         if (this.error.length > 0) {
-          Text(this.error).fontSize(13).fontColor($r('app.color.danger')).margin({ top: 8 })
+          Text(this.error).fontSize(14).fontColor($r('app.color.danger')).margin({ top: 8 })
         }
       }
       .width('100%').padding(16)
@@ -138,9 +138,9 @@ struct PanBrowsePage {
           ForEach(this.files, (item: AListFile): void => {
             ListItem() {
               Row() {
-                Text(item.isDir ? '📁' : '🎬').fontSize(22).margin({ right: 12 })
+                Text(item.isDir ? '📁' : '🎬').fontSize(24).margin({ right: 12 })
                 Column() {
-                  Text(item.name).fontSize(15).fontColor(Palette.textPrimary(this.isDark))
+                  Text(item.name).fontSize(16).fontColor(Palette.textPrimary(this.isDark))
                     .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
                   Text(item.isDir ? '目录' : this.formatSize(item.size))
                     .fontSize(12).fontColor(Palette.textSecondary(this.isDark))

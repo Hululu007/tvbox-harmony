@@ -177,9 +177,9 @@ struct JvmTestPage {
 
   build() {
     Column() {
-      Text('JVM Spider 诊断').fontSize(22).fontWeight(FontWeight.Bold).margin({ bottom: 16 })
+      Text('JVM Spider 诊断').fontSize(24).fontWeight(FontWeight.Bold).margin({ bottom: 16 })
       Text('侧载专用 · 验证内嵌 JVM 能否跑 TVBox spider')
-        .fontSize(13).fontColor($r('app.color.font_secondary')).margin({ bottom: 20 })
+        .fontSize(14).fontColor($r('app.color.font_secondary')).margin({ bottom: 20 })
 
       Button('⓪ 探测 RWX 内存权限（先测这个）')
         .width('100%').height(44).margin({ bottom: 12 })
@@ -246,7 +246,7 @@ struct JvmTestPage {
           .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } }).onClick(() => this.exportDiag())
       }
       .width('100%').margin({ top: 8 })
-      Text(this.copyHint).fontSize(11).fontColor($r('app.color.success')).height(16)
+      Text(this.copyHint).fontSize(12).fontColor($r('app.color.success')).height(16)
     }
     .width('100%').height('100%')
     .padding({ top: this.topInset, bottom: this.bottomInset, left: 16 + this.leftInset, right: 16 + this.rightInset })
