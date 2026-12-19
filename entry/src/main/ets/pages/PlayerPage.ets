@@ -3106,7 +3106,7 @@ struct PlayerPage {
             .visibility(this.showControls ? Visibility.Visible : Visibility.None)
 
           // 屏幕中央悬浮播控：播放/暂停、上一集、下一集（仅图标，跟随控制栏显隐，锁屏时隐藏）
-          if (this.showControls && !this.screenLocked && !this.showSkipSettings && !this.mpvBridge && this.engineResolved) {
+          if (this.showControls && !this.screenLocked && !this.showEpisodes && !this.showSubtitleMenu && !this.showResumeDialog && !this.showSpeedMenu && !this.showSkipSettings && !this.mpvBridge && this.engineResolved) {
             Row({ space: 24 }) {
               Button() {
                 SymbolGlyph($r('sys.symbol.backward_end_fill'))

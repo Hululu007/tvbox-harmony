@@ -26,29 +26,6 @@ export struct BottomSheet {
   }
 
   @Builder
-  sheetTitle() {
-    Column() {
-      Text(this.title)
-        .fontSize(18)
-        .fontWeight(FontWeight.Bold)
-        .fontColor(Palette.textPrimary(this.isDark))
-        .width('100%')
-        .maxLines(1)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
-      if (this.subtitle.length > 0) {
-        Text(this.subtitle)
-          .fontSize(12)
-          .fontColor(Palette.textSecondary(this.isDark))
-          .width('100%')
-          .margin({ top: 2 })
-      }
-    }
-    .width('100%')
-    .alignItems(HorizontalAlign.Start)
-    .padding({ left: 16, right: 48, top: 8, bottom: 6 })
-  }
-
-  @Builder
   sheetContent() {
     Scroll() {
       Column() {
@@ -72,7 +49,7 @@ export struct BottomSheet {
       height: this.sheetHeight,
       dragBar: true,
       showClose: this.showClose,
-      title: this.title.length > 0 ? this.sheetTitle : undefined,
+      title: this.title.length > 0 ? { title: this.title, subtitle: this.subtitle } : undefined,
       preferType: SheetType.BOTTOM,
       backgroundColor: Palette.surface(this.isDark),
       onDisappear: () => { this.onClose(); }
