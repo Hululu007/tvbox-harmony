@@ -5,6 +5,7 @@ import { launchMpvPlayer } from '../utils/MpvLaunchHelper';
 import { router, promptAction } from '@kit.ArkUI';
 import { ObjectDataSource } from '../components/ListDataSource';
 import { getApiConfig } from '../api/ApiConfig';
+import { getLocalPackageManager } from '../utils/LocalPackageManager';
 import { regenerateAllGuardRules } from '../api/GuardAutoRule';
 import {
   loadUserRules, saveUserRules, clearUserRules, exportUserRules, getRuleSummary,
@@ -213,6 +214,7 @@ struct SettingsPage {
   @State loadHint: string = '';
   /** 配置地址输入的即时校验提示 */
   @State inputUrlHint: string = '';
+  @State localImportHint: string = '';
   /** 本轮加载最近一次失败原因（用于失败时给出可操作提示） */
   private lastLoadErr: string = '';
   /** 慢站熔断：连续超时 2 次冷却 3 分钟，避免死站反复占满扫描 worker */
@@ -786,6 +788,28 @@ struct SettingsPage {
     if (this.lanServer) await this.lanServer.stop();
   }
 
+  /** 从系统文件选择器导入本地配置 / 本地包，并立即加载 */
+  private async importLocalConfigFromPicker(zip: boolean): Promise<void> {
+    try {
+      const ctx = getContext(this) as common.UIAbilityContext;
+      const dp = new picker.DocumentViewPicker(ctx);
+      const opt = new picker.DocumentSelectOptions();
+      opt.maxSelectNumber = 1;
+      opt.fileSuffixFilters = zip ? ['.zip'] : ['.json', '.txt'];
+      const uris: string[] = await dp.select(opt);
+      if (uris.length === 0) return;
+      const manager = getLocalPackageManager();
+      const ref = zip ? manager.importPackageZip(uris[0]) : manager.importConfigFile(uris[0]);
+      this.inputConfigUrl = ref.address;
+      this.inputUrlHint = '';
+      this.localImportHint = '已导入：' + ref.name + (zip ? '（本地包已解压到应用私有目录）' : '（本地配置文件）');
+      promptAction.showToast({ message: '已导入 ' + ref.name });
+      await this.loadConfig();
+    } catch (e) {
+      promptAction.showToast({ message: '导入本地包失败：' + formatError(e as Object) });
+    }
+  }
+
   openConfigUrlDialog(): void {
     this.closeOtherPopups('configUrl');
     this.inputConfigUrl = this.configUrl;
@@ -995,9 +1019,10 @@ struct SettingsPage {
     for (let i = 0; i < parts.length; i++) {
       const u: string = parts[i];
       const isUrl: boolean = u.startsWith('http://') || u.startsWith('https://');
+      const isLocal: boolean = u.startsWith('localpkg://');
       const isJson: boolean = u.startsWith('{') || u.startsWith('[');
-      if (!isUrl && !isJson) {
-        return '第 ' + (i + 1) + ' 行不像地址（应以 http:// 或 https:// 开头，或直接粘贴 JSON）';
+      if (!isUrl && !isLocal && !isJson) {
+        return '第 ' + (i + 1) + ' 行不像地址（应以 http://、localpkg:// 开头，或直接粘贴 JSON）';
       }
       if (/\s/.test(u)) return '第 ' + (i + 1) + ' 行含空格，请检查是否粘贴完整';
     }
@@ -3358,6 +3383,37 @@ struct SettingsPage {
               }
               .width('100%')
               .margin({ top: 16 })
+            }
+
+            Row({ space: 8 }) {
+              Button('选择本地配置')
+                .fontSize(12)
+                .fontColor(Palette.textSecondary(this.isDark))
+                .backgroundColor(($r('app.color.comp_background_chip')))
+                .borderRadius(8)
+                .height(36)
+                .layoutWeight(1)
+                .responseRegion({ x: 0, y: -4, width: '100%', height: 44 })
+                .onClick(() => { this.importLocalConfigFromPicker(false); })
+              Button('导入本地包 ZIP')
+                .fontSize(12)
+                .fontColor(Palette.textSecondary(this.isDark))
+                .backgroundColor(($r('app.color.comp_background_chip')))
+                .borderRadius(8)
+                .height(36)
+                .layoutWeight(1)
+                .responseRegion({ x: 0, y: -4, width: '100%', height: 44 })
+                .onClick(() => { this.importLocalConfigFromPicker(true); })
+            }
+            .width('100%')
+            .margin({ top: 10 })
+
+            if (this.localImportHint.length > 0) {
+              Text(this.localImportHint)
+                .fontSize(DS.smallFont(this.bp) - 1)
+                .fontColor(Palette.textSecondary(this.isDark))
+                .width('100%')
+                .margin({ top: 6 })
             }
 
             // 局域网扫码配置：手机同网段扫码打开网页，填接口地址推送到电视输入框

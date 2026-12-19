@@ -24,6 +24,7 @@ import { GuardDexEngine, GuardDexResult } from './GuardDexEngine';
 import { regenerateAllGuardRules, loadPersistedRules, hasRuntimeRuleFor, AutoBatchResult } from './GuardAutoRule';
 import { loadUserRules, GuardRuleStoreResult } from './GuardRuleStore';
 import { getInjectedContext } from '../utils/PreferencesUtil';
+import { getLocalPackageManager } from '../utils/LocalPackageManager';
 import { common } from '@kit.AbilityKit';
 
 interface WarehouseLine {
@@ -46,13 +47,16 @@ function toWarehouseLine(item: Object, index: number): WarehouseLine | null {
   if (item === null || item === undefined) return null;
   if (typeof item === 'string') {
     const s: string = (item as string).trim();
-    if (!s.startsWith('http://') && !s.startsWith('https://')) return null;
+    if (!s.startsWith('http://') && !s.startsWith('https://') &&
+        !s.startsWith('localpkg://') && !s.startsWith('/')) return null;
     return { name: '线路 ' + (index + 1), url: s };
   }
   if (typeof item !== 'object') return null;
   const rec: Record<string, Object> = item as Record<string, Object>;
   const url: string = pickEntryString(rec, ['url', 'sourceUrl', 'source', 'link', 'configUrl', 'address']);
   if (url.length === 0) return null;
+  if (!url.startsWith('http://') && !url.startsWith('https://') &&
+      !url.startsWith('localpkg://') && !url.startsWith('/')) return null;
   const nameRaw: string = pickEntryString(rec, ['name', 'sourceName', 'title', 'label', 'desc']);
   return {
     name: nameRaw.length > 0 ? nameRaw : ('线路 ' + (index + 1)),
@@ -291,6 +295,10 @@ export class ApiConfig {
 
   private configUrl(apiUrl: string): string {
     this.tempKey = null;
+    const trimmed: string = apiUrl.trim();
+    if (trimmed.startsWith('localpkg://') || trimmed.startsWith('/data/app/')) {
+      return trimmed;
+    }
     let url = this.normalizeUrl(apiUrl).replace('file://', 'clan://localhost/');
     const pk = ';pk;';
     if (url.includes(pk)) {
@@ -306,6 +314,21 @@ export class ApiConfig {
       url = 'http://' + url;
     }
     return url;
+  }
+
+  /** 统一配置文本读取：http(s) 走网络，本地包走沙箱文件（并改寫相对路径） */
+  private async fetchConfigText(url: string): Promise<string> {
+    if (url.startsWith('localpkg://') || url.startsWith('/data/app/')) {
+      this.tempKey = null;
+      if (url.startsWith('localpkg://')) {
+        return getLocalPackageManager().readConfigText(url);
+      }
+      return getLocalPackageManager().readConfigTextByPath(url);
+    }
+    const resolvedUrl: string = this.configUrl(url);
+    const configKey: string | null = this.tempKey;
+    const rawResponse: string = await httpGet(resolvedUrl);
+    return fixContentPath(resolvedUrl, await findResult(rawResponse, configKey));
   }
 
   /** 配置加载互斥：后台刷新与用户操作并发时，resetConfigData 会 destroy
@@ -331,15 +354,7 @@ export class ApiConfig {
           console.warn('[ApiConfig] 粘贴配置含相对路径脚本，无基准 URL 无法下载；请用配置 URL 导入');
         }
       } else {
-        const resolvedUrl = this.configUrl(url);
-        const configKey = this.tempKey;
-        const rawResponse = await httpGet(resolvedUrl);
-
-        // 解?
-        jsonStr = await findResult(rawResponse, configKey);
-
-        // 修复相对路?
-        jsonStr = fixContentPath(resolvedUrl, jsonStr);
+        jsonStr = await this.fetchConfigText(url);
       }
 
       // 宽松解析配置（容忍 // 注释行、图片/文本噪声前缀、多个 JSON 对象/尾部杂项、顶层数组）
@@ -532,9 +547,7 @@ export class ApiConfig {
       if (rawUrl.trim().startsWith('{') || rawUrl.trim().startsWith('[')) {
         jsonStr = rawUrl;
       } else {
-        const resolvedUrl: string = this.configUrl(rawUrl);
-        const resp: string = await httpGet(resolvedUrl);
-        jsonStr = fixContentPath(resolvedUrl, await findResult(resp, this.tempKey));
+        jsonStr = await this.fetchConfigText(rawUrl);
       }
       const root: Object | null = this.parseVariantRoot(jsonStr);
       if (root !== null) {
@@ -547,7 +560,8 @@ export class ApiConfig {
       const seen: Set<string> = new Set<string>();
       for (const rawLine of plain) {
         const t: string = rawLine.trim();
-        if (!t.startsWith('http://') && !t.startsWith('https://')) continue;
+        if (!t.startsWith('http://') && !t.startsWith('https://') &&
+            !t.startsWith('localpkg://') && !t.startsWith('/')) continue;
         if (seen.has(t)) continue;
         seen.add(t);
         out.push({ name: '线路 ' + (out.length + 1), url: t });
@@ -567,11 +581,7 @@ export class ApiConfig {
     if (url.startsWith('{') || url.startsWith('[')) {
       jsonStr = url;
     } else {
-      const resolvedUrl = this.configUrl(url);
-      const configKey = this.tempKey;
-      const rawResponse = await httpGet(resolvedUrl);
-      jsonStr = await findResult(rawResponse, configKey);
-      jsonStr = fixContentPath(resolvedUrl, jsonStr);
+      jsonStr = await this.fetchConfigText(url);
     }
     const root: Object | null = this.parseVariantRoot(jsonStr);
     if (root === null) return [];

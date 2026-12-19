@@ -9,6 +9,7 @@ import { LiveChannelItem, LiveChannelGroup } from '../model/LiveChannel';
 import { parseLiveContentAsync } from '../api/LiveParser';
 import { getApiConfig } from '../api/ApiConfig';
 import { httpGet, formatError } from '../utils/HttpUtil';
+import { getLocalPackageManager } from '../utils/LocalPackageManager';
 import { PreferencesUtil } from '../utils/PreferencesUtil';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { common } from '@kit.AbilityKit';
@@ -683,7 +684,14 @@ struct LivePlayPage {
     this.loading = true;
     this.hasError = false;
     try {
-      const raw: string = await httpGet(this.liveUrl);
+      let raw: string = '';
+      if (this.liveUrl.startsWith('localpkg://')) {
+        raw = getLocalPackageManager().readConfigText(this.liveUrl);
+      } else if (this.liveUrl.startsWith('/')) {
+        raw = getLocalPackageManager().readConfigTextByPath(this.liveUrl);
+      } else {
+        raw = await httpGet(this.liveUrl);
+      }
       const groups: LiveChannelGroup[] = await parseLiveContentAsync(raw);
       if (groups.length === 0) {
         this.hasError = true;
