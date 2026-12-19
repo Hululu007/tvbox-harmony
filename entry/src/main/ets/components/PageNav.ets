@@ -11,6 +11,8 @@
  */
 import { router } from '@kit.ArkUI';
 import { Palette } from '../utils/ThemeManager';
+import { GlassScene, blurStyleFor, blurOptions, tintFor, materialFor } from '../utils/MaterialSpec';
+import { Motion } from '../utils/DesignSystem';
 
 @Component
 export struct PageNav {
@@ -108,16 +110,18 @@ export struct PageNav {
     .height(56)
     .padding({ left: 4, right: 4 })
     .alignItems(VerticalAlign.Center)
-    .backgroundColor(Palette.surface(this.isDark))
-    .border({ width: { bottom: 1 }, color: Palette.border(this.isDark) })
+    .border({ width: { bottom: 0.5 }, color: Palette.glassBorder(this.isDark) })
     }
     .width('100%')
     .padding({ top: this.topInset })
-    .backgroundColor(Palette.surface(this.isDark))
+    .position({ x: 0, y: 0 })
     .opacity(this.topBarHidden ? 0 : 1)
     .translate({ y: this.topBarHidden ? -(this.topInset + 56) : 0 })
-    .animation({ duration: 220, curve: Curve.EaseOut })
+    .animation({ duration: Motion.DUR_BASE, curve: Motion.spring() })
     .hitTestBehavior(this.topBarHidden ? HitTestMode.None : HitTestMode.Default)
+    .backgroundColor(tintFor(GlassScene.APP_TOP_BAR))
+    .backgroundBlurStyle(blurStyleFor(GlassScene.APP_TOP_BAR), blurOptions(this.isDark))
+    .systemMaterial(materialFor(GlassScene.APP_TOP_BAR))
   }
 
   build() {
