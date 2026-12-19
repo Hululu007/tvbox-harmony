@@ -331,6 +331,16 @@ export class LocalPackageManager {
     return out.join('\n');
   }
 
+  /** 本地包配置可能以 // 注释或说明文字开头，不能只看首字符判断 JSON */
+  private isJsonConfigText(text: string): boolean {
+    const t: string = text.trim();
+    if (t.startsWith('{') || t.startsWith('[')) return true;
+    if (!t.includes('{')) return false;
+    return t.includes('"sites"') || t.includes('"lives"') || t.includes('"urls"') ||
+      t.includes('"storeHouse"') || t.includes('"sources"') || t.includes('"warehouse"') ||
+      t.includes('"parses"');
+  }
+
   /** 从任意包内路径反推包根目录（/localpkg/pkgs/<id>/） */
   private packageRootForPath(path: string): string {
     const marker: string = '/localpkg/pkgs/';
@@ -351,8 +361,7 @@ export class LocalPackageManager {
     }
     const dir: string = path.substring(0, path.lastIndexOf('/'));
     const loc: LocalLocation = { filePath: path, baseDir: dir, packageRoot: this.packageRootForPath(path), packageId: '' };
-    const trimmed: string = text.trim();
-    if (trimmed.startsWith('{') || trimmed.startsWith('[')) return this.localizeJson(text, loc);
+    if (this.isJsonConfigText(text)) return this.localizeJson(text, loc);
     return this.localizeText(text, loc);
   }
 
@@ -363,8 +372,7 @@ export class LocalPackageManager {
     if (text.length === 0) {
       throw new Error('本地配置读取失败: ' + loc.filePath);
     }
-    const trimmed: string = text.trim();
-    if (trimmed.startsWith('{') || trimmed.startsWith('[')) return this.localizeJson(text, loc);
+    if (this.isJsonConfigText(text)) return this.localizeJson(text, loc);
     return this.localizeText(text, loc);
   }
 }
