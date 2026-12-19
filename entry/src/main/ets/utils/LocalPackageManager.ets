@@ -134,6 +134,13 @@ export class LocalPackageManager {
     return { address: 'localpkg://files/' + name, name: name, kind: 'config' };
   }
 
+  /** fs 接受 Context.filesDir 的相对沙箱路径，但 zlib 解压要求 /data/storage 开头的绝对路径 */
+  private sandboxAbsolute(path: string): string {
+    if (path.startsWith('/')) return path;
+    if (path.startsWith('data/storage/')) return '/' + path;
+    return path;
+  }
+
   /** 选择本地包 ZIP：解压到沙箱，自动识别包内 config.json / 本地仓.txt 等入口 */
   importPackageZip(uri: string): LocalPackageRef {
     const ctx: common.Context = this.context();
@@ -150,7 +157,7 @@ export class LocalPackageManager {
       this.copyUriToSandbox(uri, tmpZip);
       // 不指定 keepTopLevelFolder：本地包 ZIP 常有多个顶层文件/目录，
       // 指定 false 时真机会解出 0 个文件；保留顶层结构后递归扫描即可。
-      zlib.decompressFile(tmpZip, staging, {});
+      zlib.decompressFile(this.sandboxAbsolute(tmpZip), this.sandboxAbsolute(staging), {});
       const entry: string = this.findConfigEntry(staging);
       const rel: string = entry.substring(staging.length).replace(/^\/+/, '');
       try { fs.unlinkSync(tmpZip); } catch (_e) { /* ignore */ }
