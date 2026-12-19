@@ -1202,6 +1202,7 @@ struct DetailPage {
         Button('取消')
           .width('100%')
           .height(40)
+          .responseRegion({ x: 0, y: -2, width: '100%', height: 44 })
           .fontSize(15)
           .fontColor(Palette.textSecondary(this.isDark))
           .backgroundColor(Color.Transparent)
@@ -1453,6 +1454,7 @@ struct DetailPage {
                 .backgroundColor(Palette.accent())
                 .borderRadius(8)
                 .height(40)
+                .responseRegion({ x: 0, y: -2, width: '100%', height: 44 })
                 .padding({ left: 20, right: 20 })
                 .onClick(() => { this.startAggregateSearch(); })
             }

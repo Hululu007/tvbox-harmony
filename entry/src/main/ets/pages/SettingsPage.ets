@@ -3432,6 +3432,7 @@ struct SettingsPage {
                 .borderRadius(10)
                 .layoutWeight(1)
                 .height(42)
+                .responseRegion({ x: 0, y: -1, width: '100%', height: 44 })
                 .enabled(!this.clearingData)
                 .onClick(() => { if (!this.clearingData) this.showClearDataDialog = false; })
 
@@ -3443,6 +3444,7 @@ struct SettingsPage {
                 .borderRadius(10)
                 .layoutWeight(1)
                 .height(42)
+                .responseRegion({ x: 0, y: -1, width: '100%', height: 44 })
                 .enabled(!this.clearingData)
                 .onClick(() => { this.confirmClearData().catch((): void => {}); })
             }
@@ -3590,6 +3592,7 @@ struct SettingsPage {
                 .backgroundColor(($r('app.color.comp_background_chip')))
                 .borderRadius(8)
                 .height(32)
+                .responseRegion({ x: 0, y: -6, width: '100%', height: 44 })
                 .width('100%')
                 .margin({ top: 10 })
                 .onClick(() => { this.startLanConfig(); })
@@ -3602,6 +3605,7 @@ struct SettingsPage {
                   .fontSize(12).fontColor(Palette.textSecondary(this.isDark)).margin({ top: 8 })
                 Button('关闭扫码')
                   .fontSize(12).height(30).margin({ top: 8 })
+                  .responseRegion({ x: 0, y: -7, width: '100%', height: 44 })
                   .onClick(() => { this.stopLanConfig(); })
               }
               .width('100%').margin({ top: 12 })
@@ -3698,6 +3702,7 @@ struct SettingsPage {
               .borderRadius(8)
               .width('100%')
               .height(40)
+              .responseRegion({ x: 0, y: -2, width: '100%', height: 44 })
               .margin({ top: 12 })
               .onClick(() => { this.showWarehouseDialog = false; })
           }
@@ -3761,6 +3766,7 @@ struct SettingsPage {
                         .backgroundColor($r('app.color.comp_background_elevated'))
                         .borderRadius(6)
                         .height(30)
+                        .responseRegion({ x: 0, y: -7, width: '100%', height: 44 })
                         .padding({ left: 10, right: 10 })
                         .onClick(() => {
                           this.removeHistoryLine(line);

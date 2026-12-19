@@ -205,6 +205,7 @@ struct UcTvLoginPage {
             .backgroundColor($r('app.color.comp_background_chip'))
             .borderRadius(10)
             .height(42)
+            .responseRegion({ x: 0, y: -1, width: '100%', height: 44 })
             .layoutWeight(1)
             .enabled(!this.busy)
             .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } }).onClick(() => { this.startQr().catch((): void => {}); })
@@ -215,6 +216,7 @@ struct UcTvLoginPage {
             .backgroundColor($r('app.color.comp_background_chip'))
             .borderRadius(10)
             .height(42)
+            .responseRegion({ x: 0, y: -1, width: '100%', height: 44 })
             .layoutWeight(1)
             .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } }).onClick(() => { router.back(); })
         }

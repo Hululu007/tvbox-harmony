@@ -232,14 +232,17 @@ struct JvmTestPage {
       Row() {
         Button(this.lightMode ? '🌙 深色' : '☀️ 浅色')
           .fontSize(12).height(36).layoutWeight(1)
+          .responseRegion({ x: 0, y: -4, width: '100%', height: 44 })
           .margin({ right: 6 })
           .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } }).onClick(() => { this.lightMode = !this.lightMode; })
         Button('📋 复制结果')
           .fontSize(12).height(36).layoutWeight(1)
+          .responseRegion({ x: 0, y: -4, width: '100%', height: 44 })
           .margin({ right: 6 })
           .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } }).onClick(() => this.copyResult())
         Button('📤 导出诊断')
           .fontSize(12).height(36).layoutWeight(1)
+          .responseRegion({ x: 0, y: -4, width: '100%', height: 44 })
           .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } }).onClick(() => this.exportDiag())
       }
       .width('100%').margin({ top: 8 })

@@ -1623,6 +1623,7 @@ struct MpvPlayerPage {
             .renderingStrategy(SymbolRenderingStrategy.SINGLE)
         }
         .width(40).height(40).padding(0).borderRadius(20)
+        .responseRegion({ x: 0, y: -2, width: '100%', height: 44 })
         .backgroundColor($r('app.color.media_overlay'))
         .accessibilityDescription(this.screenLocked ? '解锁屏幕' : '锁定屏幕')
         .onClick(() => this.toggleScreenLock())
@@ -1646,6 +1647,7 @@ struct MpvPlayerPage {
               Text('字幕').fontSize(18).fontColor($r('app.color.media_text')).fontWeight(FontWeight.Medium).layoutWeight(1)
               Text('✕').fontSize(18).fontColor($r('app.color.media_text'))
                 .width(36).height(36).textAlign(TextAlign.Center).borderRadius(18)
+                .responseRegion({ x: 0, y: -4, width: '100%', height: 44 })
                 .backgroundColor($r('app.color.media_overlay'))
                 .onClick(() => { this.showSubtitleMenu = false; })
             }.width('100%')
@@ -1735,6 +1737,7 @@ struct MpvPlayerPage {
             .justifyContent(this.landscapeLayout() ? FlexAlign.Center : FlexAlign.Start)
             Row({ space: 6 }) {
               Text('−').fontSize(16).fontColor($r('app.color.media_text')).width(26).height(28)
+              .responseRegion({ x: 0, y: -8, width: '100%', height: 44 })
                 .textAlign(TextAlign.Center).borderRadius(10).backgroundColor($r('app.color.media_overlay'))
                 .onClick(() => this.adjustIntroMin(-1))
             TextInput({ text: String(this.videoSkipIntroMin) })
@@ -1754,10 +1757,12 @@ struct MpvPlayerPage {
                   this.commitIntroTime();
                 })
               Text('+').fontSize(16).fontColor($r('app.color.media_text')).width(26).height(28)
+              .responseRegion({ x: 0, y: -8, width: '100%', height: 44 })
                 .textAlign(TextAlign.Center).borderRadius(10).backgroundColor($r('app.color.media_overlay'))
                 .onClick(() => this.adjustIntroMin(1))
               Text('分').fontSize(12).fontColor($r('app.color.media_text_secondary'))
               Text('−').fontSize(16).fontColor($r('app.color.media_text')).width(26).height(28)
+              .responseRegion({ x: 0, y: -8, width: '100%', height: 44 })
                 .textAlign(TextAlign.Center).borderRadius(10).backgroundColor($r('app.color.media_overlay'))
                 .onClick(() => this.adjustIntroSec(-1))
             TextInput({ text: String(this.videoSkipIntroSecPart) })
@@ -1777,6 +1782,7 @@ struct MpvPlayerPage {
                   this.commitIntroTime();
                 })
               Text('+').fontSize(16).fontColor($r('app.color.media_text')).width(26).height(28)
+              .responseRegion({ x: 0, y: -8, width: '100%', height: 44 })
                 .textAlign(TextAlign.Center).borderRadius(10).backgroundColor($r('app.color.media_overlay'))
                 .onClick(() => this.adjustIntroSec(1))
               Text('秒').fontSize(12).fontColor($r('app.color.media_text_secondary'))
@@ -1803,6 +1809,7 @@ struct MpvPlayerPage {
             .justifyContent(this.landscapeLayout() ? FlexAlign.Center : FlexAlign.Start)
             Row({ space: 6 }) {
               Text('−').fontSize(16).fontColor($r('app.color.media_text')).width(26).height(28)
+              .responseRegion({ x: 0, y: -8, width: '100%', height: 44 })
                 .textAlign(TextAlign.Center).borderRadius(10).backgroundColor($r('app.color.media_overlay'))
                 .onClick(() => this.adjustOutroMin(-1))
             TextInput({ text: String(this.videoSkipOutroMin) })
@@ -1822,10 +1829,12 @@ struct MpvPlayerPage {
                   this.commitOutroTime();
                 })
               Text('+').fontSize(16).fontColor($r('app.color.media_text')).width(26).height(28)
+              .responseRegion({ x: 0, y: -8, width: '100%', height: 44 })
                 .textAlign(TextAlign.Center).borderRadius(10).backgroundColor($r('app.color.media_overlay'))
                 .onClick(() => this.adjustOutroMin(1))
               Text('分').fontSize(12).fontColor($r('app.color.media_text_secondary'))
               Text('−').fontSize(16).fontColor($r('app.color.media_text')).width(26).height(28)
+              .responseRegion({ x: 0, y: -8, width: '100%', height: 44 })
                 .textAlign(TextAlign.Center).borderRadius(10).backgroundColor($r('app.color.media_overlay'))
                 .onClick(() => this.adjustOutroSec(-1))
             TextInput({ text: String(this.videoSkipOutroSecPart) })
@@ -1845,6 +1854,7 @@ struct MpvPlayerPage {
                   this.commitOutroTime();
                 })
               Text('+').fontSize(16).fontColor($r('app.color.media_text')).width(26).height(28)
+              .responseRegion({ x: 0, y: -8, width: '100%', height: 44 })
                 .textAlign(TextAlign.Center).borderRadius(10).backgroundColor($r('app.color.media_overlay'))
                 .onClick(() => this.adjustOutroSec(1))
               Text('秒').fontSize(12).fontColor($r('app.color.media_text_secondary'))
