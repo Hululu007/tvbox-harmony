@@ -62,6 +62,11 @@ export function ensureBridgeRegistered(): void {
     // drpy 的 local 存储（存 cookie 等）。进程内有效；重启后由站点重新获取。
     'localSet': (argsJson: string): string => {
       const a: string[] = JSON.parse(argsJson) as string[];
+      // 容量上限：脚本若用动态 key（带时间戳/随机串）长期会无限涨，超过淘汰最旧项
+      if (localStore.size >= 500 && !localStore.has(a[0] + '|' + a[1])) {
+        const first: string | undefined = localStore.keys().next().value;
+        if (first !== undefined) localStore.delete(first);
+      }
       localStore.set(a[0] + '|' + a[1], a[2]);
       return '';
     },

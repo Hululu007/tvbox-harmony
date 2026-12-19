@@ -10,6 +10,7 @@ import { Palette } from '../utils/ThemeManager';
 import { NetDriveConfig, NetDriveConfigData } from '../utils/NetDriveConfig';
 import { AListClient, AListFile } from '../api/pan/AListClient';
 import { PageNav } from '../components/PageNav';
+import { ArrayDataSource } from '../components/ListDataSource';
 
 @Entry
 @Component
@@ -20,6 +21,9 @@ struct PanBrowsePage {
   @State password: string = '';
   @State path: string = '/';
   @State files: AListFile[] = [];
+  private filesDS: ArrayDataSource<AListFile> = new ArrayDataSource<AListFile>((): AListFile => {
+    return { name: '', path: '', isDir: false, size: 0 };
+  });
   @State loading: boolean = false;
   @State error: string = '';
   @State topInset: number = 38;
@@ -55,6 +59,7 @@ struct PanBrowsePage {
     this.loading = true;
     this.error = '';
     this.files = [];
+    this.filesDS.setData([]);
     try {
       await this.saveConfig();
       const list: AListFile[] = await AListClient.listFiles(this.base, this.path, this.password);
@@ -62,6 +67,7 @@ struct PanBrowsePage {
         if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
         return a.name.localeCompare(b.name);
       });
+      this.filesDS.setData(this.files);
     } catch (e) {
       this.error = (e as Error).message;
     }
@@ -136,7 +142,7 @@ struct PanBrowsePage {
             Text('暂无文件').fontColor(Palette.textSecondary(this.isDark)).margin({ top: 24 })
           } else {
             List({ space: 2 }) {
-              ForEach(this.files, (item: AListFile): void => {
+              LazyForEach(this.filesDS, (item: AListFile, index: number): void => {
                 ListItem() {
                   Row() {
                     Text(item.isDir ? '📁' : '🎬').fontSize(24).margin({ right: 12 })
@@ -152,7 +158,7 @@ struct PanBrowsePage {
                   .borderRadius(8)
                   .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } }).onClick((): void => { this.open(item).catch((): void => {}); })
                 }
-              }, (item: AListFile): string => item.path)
+              }, (item: AListFile, index: number): string => item.path + '#' + index)
             }
             .layoutWeight(1).width('100%').padding({ left: 12, right: 12, bottom: 12 })
           }

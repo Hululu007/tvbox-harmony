@@ -9,6 +9,7 @@ import { Palette } from '../utils/ThemeManager';
 import { NetDriveConfig, NetDriveConfigData } from '../utils/NetDriveConfig';
 import { WebDavClient, WebDavFile } from '../api/pan/WebDavClient';
 import { PageNav } from '../components/PageNav';
+import { ArrayDataSource } from '../components/ListDataSource';
 
 @Entry
 @Component
@@ -19,6 +20,9 @@ struct WebDavBrowsePage {
   @State password: string = '';
   @State path: string = '/';
   @State files: WebDavFile[] = [];
+  private filesDS: ArrayDataSource<WebDavFile> = new ArrayDataSource<WebDavFile>((): WebDavFile => {
+    return { name: '', path: '', isDir: false, size: 0 };
+  });
   @State loading: boolean = false;
   @State error: string = '';
   @State topInset: number = 38;
@@ -54,6 +58,7 @@ struct WebDavBrowsePage {
     this.loading = true;
     this.error = '';
     this.files = [];
+    this.filesDS.setData([]);
     try {
       await this.saveConfig();
       const list: WebDavFile[] = await WebDavClient.listFiles(this.base, this.path, this.user, this.password);
@@ -61,6 +66,7 @@ struct WebDavBrowsePage {
         if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
         return a.name.localeCompare(b.name);
       });
+      this.filesDS.setData(this.files);
     } catch (e) {
       this.error = (e as Error).message;
     }
@@ -136,7 +142,7 @@ struct WebDavBrowsePage {
             Text('暂无文件').fontColor(Palette.textSecondary(this.isDark)).margin({ top: 24 })
           } else {
             List({ space: 2 }) {
-              ForEach(this.files, (item: WebDavFile): void => {
+              LazyForEach(this.filesDS, (item: WebDavFile, index: number): void => {
                 ListItem() {
                   Row() {
                     Text(item.isDir ? '📁' : '🎬').fontSize(24).margin({ right: 12 })
@@ -152,7 +158,7 @@ struct WebDavBrowsePage {
                   .borderRadius(8)
                   .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } }).onClick((): void => { this.open(item).catch((): void => {}); })
                 }
-              }, (item: WebDavFile): string => item.path)
+              }, (item: WebDavFile, index: number): string => item.path + '#' + index)
             }
             .layoutWeight(1).width('100%').padding({ left: 12, right: 12, bottom: 12 })
           }
