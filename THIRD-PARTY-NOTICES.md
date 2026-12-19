@@ -57,8 +57,8 @@
 > 内含的上述组件版权归各自权利人；若权利人认为需要调整，请联系仓库作者处理。
 > 许可正本位置更正：只有 dexlib2 系列 4 个 jar 内带 `META-INF 下的 LICENSE.txt` / `NOTICE.txt`；
 > 其余 jar 的许可正文以本仓库 `licenses/` 与根 `LICENSE` 为准，不能笼统写「随 jar 的 META-INF 附带」。
-> `entry/src/main/resources/resfile/jvm-host/null/AiWex/libwexproxy.so` 是运行时下载的二进制，
-> 当前仓库内为未完整下载文件，许可未声明；如确认不再需要应移除，需要则须补上游许可与署名。
+> `entry/src/main/resources/resfile/jvm-host/null/AiWex/libwexproxy.so` 曾作为运行时下载的二进制残留，
+> 因文件不完整、许可未声明且源码未引用，已从仓库移除；运行时如需要会按上游逻辑重新下载。
 
 ## 5. QuickJS 运行时 JS 库（`entry/src/main/resources/rawfile/js/lib/`）
 
