@@ -55,8 +55,14 @@
 - **MPV 错误自动重试一次**：流错误且尚未真正起播、错误属于网络/超时类（DNS、连接拒绝、超时等）时，自动调用一次 `retryMpvPlayback()`；同 URL/集再次失败则展示错误，不循环重试。
 - **MPV 错误文案本地化**：新增 `utils/PlayerErrorUtil.ets`，按网络/DNS/超时/403/404/格式/服务端错误映射中文提示，未知错误保留原文；`pendingError` 展示与 `openMedia` 打开失败统一走 `describeMpvError()`。
 
+## 页面级架构优化（第四轮，逐项提交）
+1. `be469d8` AVPlayer 页面：`currentTime`/`sliderValue`/`danmakuPosition` 从页面 @State 迁出，改为 `PlayerProgressState(@Observed)` + `PlayerProgressControl(@ObjectLink)`；弹幕改读 `PlaybackClock` 全局时钟。
+2. `98ad432` mpv 页面：进度/弹幕改为 `PlaybackProgressV2(@ObservedV2/@Trace)` + `MpvProgressControl(@ComponentV2/@Event)`，弹幕同样使用 `PlaybackClock`。
+3. `2efeef6` 抽出 `PiPStopWatcher` 共享 PiP 停止轮询器，统一两页 400ms 轮询注册/释放；顺带修复 AVPlayer 退出未清理该轮询的泄漏。
+4. `c6fd9f7` 抽出 `loadDanmakuPrefs()` 统一弹幕偏好读取，替换两页共 4 处重复加载链；双页面各自用 `applyDanmakuPrefs()` 应用结果。
+
 ## 仍保留的已知优化项（未在本轮改动）
-- P2-1/旧 P2-10：两个页面仍各自维护弹幕/字幕/片头片尾/PiP/历史等逻辑，且进度条、时间文本未拆子组件；大页面重建问题只做了节流缓解。后续可抽公共控制器并拆分播放控制栏。
+- P2-10：弹幕/字幕/片头片尾/历史等页面级流程仍分属两页；进度条、弹幕进度已完成状态解耦（见上），后续可继续抽字幕/片头片尾/历史共享控制器。
 - P2-4：错误码表目前覆盖 5400101–5400107 的常用映射；遇到新系统版本新增码时需要继续补全。
 - P2-9：`keepScreenOn(false)`/`restoreSystemBars()` 在 `aboutToDisappear` 中未 await。
 - 旧 P1-10 残留：mpv 裁剪检测已改为按需执行且仅一次，但实现仍走 `screenshot-to-file` 落盘 `pip_frame.png` 再读取；后续可评估内存截图方案。
