@@ -26,6 +26,7 @@ interface ToastOptions {
 @Component
 struct FavoritePage {
   @State records: CollectRecord[] = [];
+  @State scrollY: number = 0;
   @State loading: boolean = true;
   @State topSafe: number = AppStorage.get<number>('SAFE_TOP') ?? 0;
   @State bottomSafe: number = AppStorage.get<number>('SAFE_BOTTOM') ?? 0;
@@ -160,7 +161,7 @@ struct FavoritePage {
 
   build() {
     Stack() {
-      PageNav({ title: '我的收藏', topInset: this.topSafe, isDark: this.isDark, actionText: '清空', onAction: () => { this.clearAll(); } }) {
+      PageNav({ title: '我的收藏', topInset: this.topSafe, isDark: this.isDark, actionText: '清空', onAction: () => { this.clearAll(); }, autoHideTopBar: true, scrollY: this.scrollY }) {
         Column() {
           if (this.records.length > 0) {
             Scroll() {
@@ -219,6 +220,7 @@ struct FavoritePage {
             .scrollBar(BarState.Off)
             .edgeEffect(EdgeEffect.Spring)
             .align(Alignment.TopStart)
+            .onDidScroll((_x: number, y: number): void => { this.scrollY = y; })
           } else {
             Column() {
               Text(this.loading ? '加载中...' : '暂无收藏')

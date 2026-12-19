@@ -111,6 +111,7 @@ const TAG: string = 'SettingsPage';
 @Component
 struct SettingsPage {
   @State settingsTab: number = 0;
+  @State scrollY: number = 0;
   @State swipeDx: number = 0;  // 0通用 1播放 2数据 3备份还原 4赞助 5关于
   @State quietStartAppId: string = '774';
   private updates: QuietStartUpdate = new QuietStartUpdate();
@@ -3236,7 +3237,7 @@ struct SettingsPage {
 
   build() {
     Stack() {
-      PageNav({ title: '设置', topInset: this.topSafe, isDark: this.isDark, onBack: () => { this.goHome(); } }) {
+      PageNav({ title: '设置', topInset: this.topSafe, isDark: this.isDark, onBack: () => { this.goHome(); }, autoHideTopBar: true, scrollY: this.scrollY }) {
         Stack() {
           Column() {
             // 可滚动设置列表（分组卡片）
@@ -3519,6 +3520,7 @@ struct SettingsPage {
                 .onActionUpdate((ev: GestureEvent): void => { this.onSettingsSwipeUpdate(ev.offsetX); })
                 .onActionEnd((ev: GestureEvent): void => { this.onSwipeEnd(ev.offsetX); })
             )
+            .onDidScroll((_x: number, y: number): void => { this.scrollY = y; })
           }
           .width('100%')
           .height('100%')

@@ -33,6 +33,7 @@ interface MpHistoryEpisode {
 @Component
 struct HistoryPage {
   @State records: HistoryRecord[] = [];
+  @State scrollY: number = 0;
   @State loading: boolean = true;
   @State topSafe: number = AppStorage.get<number>('SAFE_TOP') ?? 0;
   @State bottomSafe: number = AppStorage.get<number>('SAFE_BOTTOM') ?? 0;
@@ -213,7 +214,7 @@ struct HistoryPage {
 
   build() {
     Stack() {
-      PageNav({ title: '观看历史', topInset: this.topSafe, isDark: this.isDark, actionText: '清空', onAction: () => { this.clearAll(); } }) {
+      PageNav({ title: '观看历史', topInset: this.topSafe, isDark: this.isDark, actionText: '清空', onAction: () => { this.clearAll(); } , autoHideTopBar: true, scrollY: this.scrollY }) {
         Column() {
           if (this.records.length > 0) {
             Scroll() {
@@ -291,6 +292,7 @@ struct HistoryPage {
             .scrollBar(BarState.Off)
             .edgeEffect(EdgeEffect.Spring)
             .align(Alignment.TopStart)
+            .onDidScroll((_x: number, y: number): void => { this.scrollY = y; })
           } else {
             Column() {
               Text(this.loading ? '加载中...' : '暂无观看历史')

@@ -1,9 +1,13 @@
 /**
- * 统一页面外壳（全自绘顶栏）：
- * 所有页面顶栏统一为自绘沉浸形态（与首页 TopBar 一致），不再使用 Navigation 系统标题栏，
- * 消除系统标题栏与自绘顶栏混用导致的切页跳变。
+ * 统一页面外壳（全自绘顶栏 + 滚动自动隐藏）：
+ * 所有页面顶栏统一为自绘沉浸形态（与首页 TopBar 一致），不再使用 Navigation 系统标题栏。
+ * 顶栏叠在内容之上，向下滚动自动隐藏、向上或回顶自动显示（与首页一致）。
  * - 普通页：顶部自绘「返回 + 标题 + 右侧操作」一行，56vp 高，surface 底 + 细分割线。
  * - 沉浸页（hideTitleBar: true）：整条顶栏隐藏，由页面自身画顶栏（首页/直播/播放等）。
+ *
+ * 普通页用法：PageNav({ ..., autoHideTopBar: true, scrollY: this.scrollY })
+ *   Scroll() { ... }.onDidScroll((_x: number, y: number): void => { this.scrollY = y; })
+ * 不传 autoHideTopBar 时顶栏常驻（兼容未接滚动的页面）。
  */
 import { router } from '@kit.ArkUI';
 import { Palette } from '../utils/ThemeManager';
@@ -19,7 +23,39 @@ export struct PageNav {
   onBack: () => void = (): void => { router.back(); };
   @Prop actionText: string = '';
   onAction: () => void = (): void => {};
+  /** 是否随滚动自动隐藏顶栏（首页同款），默认关闭 */
+  @Prop autoHideTopBar: boolean = false;
+  /** 当前滚动位置，由页面 Scroll.onDidScroll 写入 */
+  @Prop @Watch('onScrollYChange') scrollY: number = 0;
   @BuilderParam content: () => void;
+
+  @State private topBarHidden: boolean = false;
+  private lastY: number = 0;
+  private scrollAccum: number = 0;
+
+  private onScrollYChange(): void {
+    if (!this.autoHideTopBar) { return; }
+    const dy: number = this.scrollY - this.lastY;
+    this.lastY = this.scrollY;
+    if (this.scrollY <= 20) {
+      this.scrollAccum = 0;
+      if (this.topBarHidden) { this.topBarHidden = false; }
+      return;
+    }
+    if (Math.abs(dy) < 1) { return; }
+    if ((dy > 0 && this.scrollAccum < 0) || (dy < 0 && this.scrollAccum > 0)) {
+      this.scrollAccum = 0;
+    }
+    this.scrollAccum += dy;
+    const threshold: number = 24;
+    if (this.scrollAccum > threshold && !this.topBarHidden) {
+      this.topBarHidden = true;
+      this.scrollAccum = 0;
+    } else if (this.scrollAccum < -threshold && this.topBarHidden) {
+      this.topBarHidden = false;
+      this.scrollAccum = 0;
+    }
+  }
 
   @Builder
   topBar() {
@@ -78,19 +114,27 @@ export struct PageNav {
     .width('100%')
     .padding({ top: this.topInset })
     .backgroundColor(Palette.surface(this.isDark))
+    .opacity(this.topBarHidden ? 0 : 1)
+    .translate({ y: this.topBarHidden ? -(this.topInset + 56) : 0 })
+    .animation({ duration: 220, curve: Curve.EaseOut })
+    .hitTestBehavior(this.topBarHidden ? HitTestMode.None : HitTestMode.Default)
   }
 
   build() {
     Navigation() {
-      Column() {
-        if (!this.hideTitleBar) {
-          this.topBar()
-        }
+      Stack({ alignContent: Alignment.Top }) {
+        // 内容区：顶部预留顶栏高度，滚动时内容从顶栏下方穿过
         Column() {
           this.content()
         }
         .width('100%')
-        .layoutWeight(1)
+        .height('100%')
+        .padding({ top: this.hideTitleBar ? 0 : this.topInset + 56 })
+
+        // 顶栏叠在内容之上，随滚动自动隐藏（首页同款）
+        if (!this.hideTitleBar) {
+          this.topBar()
+        }
       }
       .width('100%')
       .height('100%')

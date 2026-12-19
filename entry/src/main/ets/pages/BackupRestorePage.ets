@@ -14,6 +14,7 @@ import { PageNav } from '../components/PageNav';
 struct BackupRestorePage {
   @StorageProp('isDarkMode') isDark: boolean = true;
   @State topInset: number = 38;
+  @State scrollY: number = 0;
   @State bottomInset: number = AppStorage.get<number>('SAFE_BOTTOM') ?? 0;
   @State leftInset: number = AppStorage.get<number>('SAFE_LEFT') ?? 0;
   @State rightInset: number = AppStorage.get<number>('SAFE_RIGHT') ?? 0;
@@ -38,12 +39,13 @@ struct BackupRestorePage {
 
   build() {
     Stack() {
-      PageNav({ title: '备份还原', topInset: this.topInset, isDark: this.isDark }) {
+      PageNav({ title: '备份还原', topInset: this.topInset, isDark: this.isDark , autoHideTopBar: true, scrollY: this.scrollY }) {
         Column() {
           Scroll() {
             BackupRestorePanel()
           }
           .layoutWeight(1)
+            .onDidScroll((_x: number, y: number): void => { this.scrollY = y; })
         }
         .width('100%').height('100%')
         .padding({ bottom: this.bottomInset, left: this.leftInset, right: this.rightInset })

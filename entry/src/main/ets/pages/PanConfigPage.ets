@@ -23,6 +23,7 @@ interface ToastOpt { message: string; duration?: number; }
 struct PanConfigPage {
   @StorageProp('isDarkMode') isDark: boolean = false;
   @State bp: Breakpoint = BP_SM;
+  @State scrollY: number = 0;
   private responsiveObserver = new ResponsiveWindowObserver((bp: Breakpoint, _isLand: boolean, _vbp: VerticalBreakpoint): void => {
     this.bp = bp;
 });
@@ -356,7 +357,7 @@ struct PanConfigPage {
 
   build() {
     Stack() {
-      PageNav({ title: 'Cookie 配置', topInset: this.topSafe, isDark: this.isDark, onBack: () => { this.goBack(); } }) {
+      PageNav({ title: 'Cookie 配置', topInset: this.topSafe, isDark: this.isDark, onBack: () => { this.goBack(); } , autoHideTopBar: true, scrollY: this.scrollY }) {
         Column() {
           Scroll() {
             Column({ space: 12 }) {
@@ -378,6 +379,7 @@ struct PanConfigPage {
           .scrollBar(BarState.Off)
           .edgeEffect(EdgeEffect.Spring)
           .layoutWeight(1)
+            .onDidScroll((_x: number, y: number): void => { this.scrollY = y; })
         }
         .width('100%')
         .height('100%')
