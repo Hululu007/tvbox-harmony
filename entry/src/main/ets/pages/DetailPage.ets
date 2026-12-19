@@ -1657,7 +1657,7 @@ struct DetailPage {
                 .width(24)
                 .height(24)
                 .textAlign(TextAlign.Center)
-                .backgroundColor('#2FA34F')
+                .backgroundColor($r('app.color.douban_green'))
                 .borderRadius(6)
               Text(this.metaDoubanRating())
                 .fontSize(20)
@@ -1799,7 +1799,7 @@ struct DetailPage {
                 Column()
                   .width(3)
                   .height(18)
-                  .backgroundColor('#F0A020')
+                  .backgroundColor($r('app.color.star_gold'))
                   .borderRadius(2)
                   .margin({ right: 8 })
                 Text(item.label)
@@ -2015,7 +2015,7 @@ struct DetailPage {
                 if (item.rating.length > 0) {
                   Text('★ ' + item.rating)
                     .fontSize(11)
-                    .fontColor('#F0A020')
+                    .fontColor($r('app.color.star_gold'))
                     .margin({ left: 6 })
                 }
               }

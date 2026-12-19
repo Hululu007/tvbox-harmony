@@ -108,8 +108,61 @@ jstring stdToJstring(JNIEnv *env, const std::string &s) {
     return env->NewStringUTF(s.c_str());
 }
 
+std::string escapeJson(const std::string &msg) {
+    std::string out;
+    out.reserve(msg.size() + 16);
+    for (char c : msg) {
+        if (c == '\\') out += "\\\\";
+        else if (c == '"') out += "\\\"";
+        else if (c == '\n') out += "\\n";
+        else if (c == '\r') out += "\\r";
+        else if (c == '\t') out += "\\t";
+        else if (static_cast<unsigned char>(c) < 0x20) {
+            char buf[8];
+            snprintf(buf, sizeof(buf), "\\u%04x", static_cast<unsigned char>(c));
+            out += buf;
+        } else out += c;
+    }
+    return out;
+}
+
 std::string err(const std::string &msg) {
-    return "{\"ok\":false,\"error\":\"" + msg + "\"}";
+    return "{\"ok\":false,\"error\":\"" + escapeJson(msg) + "\"}";
+}
+
+/**
+ * 读取并清除当前挂起的 JNI 异常，返回 Throwable.toString() 的真实消息。
+ * 原来只 ExceptionDescribe() 到 stderr 后返回泛化错误串，Java 侧真实异常
+ * （类名+消息）被吞掉，只剩 "call threw exception" 无从定位。
+ */
+std::string takeJniException(JNIEnv *env) {
+    if (env == nullptr || !env->ExceptionCheck()) return "";
+    jthrowable ex = env->ExceptionOccurred();
+    env->ExceptionClear();
+    std::string msg;
+    if (ex != nullptr) {
+        jclass cls = env->GetObjectClass(ex);
+        if (cls != nullptr) {
+            jmethodID mid = env->GetMethodID(cls, "toString", "()Ljava/lang/String;");
+            if (mid != nullptr) {
+                jstring s = static_cast<jstring>(env->CallObjectMethod(ex, mid));
+                if (env->ExceptionCheck()) env->ExceptionClear();
+                else if (s != nullptr) { msg = jstringToStd(env, s); env->DeleteLocalRef(s); }
+            } else {
+                env->ExceptionClear();
+            }
+            env->DeleteLocalRef(cls);
+        }
+        env->DeleteLocalRef(ex);
+    }
+    return msg;
+}
+
+/** 基础错误串 + JNI 异常真实消息后缀（msg 为空时保持原样） */
+std::string withJniDetail(const std::string &base, JNIEnv *env) {
+    std::string detail = takeJniException(env);
+    if (detail.empty()) return base;
+    return base + ": " + detail;
 }
 
 napi_value napiRet(napi_env env, const std::string &s) {
@@ -467,9 +520,7 @@ napi_value Call(napi_env env, napi_callback_info info) {
                 jstring result = static_cast<jstring>(g_env->CallStaticObjectMethod(
                     runner, mid, jSpider, jMethod, jExt, jA1, jA2));
                 if (g_env->ExceptionCheck()) {
-                    g_env->ExceptionDescribe();
-                    g_env->ExceptionClear();
-                    ret = err("SpiderRunner.call threw exception");
+                    ret = err(withJniDetail("SpiderRunner.call threw exception", g_env));
                 } else {
                     ret = jstringToStd(g_env, result);
                 }
@@ -525,9 +576,7 @@ napi_value Convert(napi_env env, napi_callback_info info) {
                 jstring jOut = stdToJstring(g_env, outJar);
                 jstring result = static_cast<jstring>(g_env->CallStaticObjectMethod(runner, mid, jDex, jOut));
                 if (g_env->ExceptionCheck()) {
-                    g_env->ExceptionDescribe();
-                    g_env->ExceptionClear();
-                    ret = err("SpiderRunner.convert threw exception");
+                    ret = err(withJniDetail("SpiderRunner.convert threw exception", g_env));
                 } else {
                     ret = jstringToStd(g_env, result);
                 }
@@ -578,9 +627,7 @@ napi_value CallJar(napi_env env, napi_callback_info info) {
                 jstring result = static_cast<jstring>(g_env->CallStaticObjectMethod(
                     runner, mid, jJar, jSpider, jMethod, jExt, jA1, jA2));
                 if (g_env->ExceptionCheck()) {
-                    g_env->ExceptionDescribe();
-                    g_env->ExceptionClear();
-                    ret = err("SpiderRunner.callJar threw exception");
+                    ret = err(withJniDetail("SpiderRunner.callJar threw exception", g_env));
                 } else {
                     ret = jstringToStd(g_env, result);
                 }
@@ -628,9 +675,7 @@ napi_value GuardWarmup(napi_env env, napi_callback_info info) {
                 jstring jJar = stdToJstring(g_env, jarPath);
                 jstring result = static_cast<jstring>(g_env->CallStaticObjectMethod(runner, mid, jJar, (jlong) waitMs));
                 if (g_env->ExceptionCheck()) {
-                    g_env->ExceptionDescribe();
-                    g_env->ExceptionClear();
-                    ret = err("SpiderRunner.guardWarmup threw exception");
+                    ret = err(withJniDetail("SpiderRunner.guardWarmup threw exception", g_env));
                 } else {
                     ret = result != nullptr ? jstringToStd(g_env, result) : "null";
                 }
@@ -678,7 +723,7 @@ static std::string jvmAsyncInvoke(JNIEnv *je, int kind, const std::string *args)
         jstring res = withExt
             ? static_cast<jstring>(je->CallStaticObjectMethod(runner, mid, a0, a1, a2, a3, a4, a5))
             : static_cast<jstring>(je->CallStaticObjectMethod(runner, mid, a0, a1, a2, a3, a4));
-        if (je->ExceptionCheck()) { je->ExceptionDescribe(); je->ExceptionClear(); out = err("SpiderRunner.call threw exception"); }
+        if (je->ExceptionCheck()) { out = err(withJniDetail("SpiderRunner.call threw exception", je)); }
         else { out = jstringToStd(je, res); }
         je->DeleteLocalRef(a0); je->DeleteLocalRef(a1); je->DeleteLocalRef(a2);
         je->DeleteLocalRef(a3); je->DeleteLocalRef(a4);
@@ -698,7 +743,7 @@ static std::string jvmAsyncInvoke(JNIEnv *je, int kind, const std::string *args)
         jstring res = withExt
             ? static_cast<jstring>(je->CallStaticObjectMethod(runner, mid, a0, a1, a2, a3, a4, a5, a6))
             : static_cast<jstring>(je->CallStaticObjectMethod(runner, mid, a0, a1, a2, a3, a4, a5));
-        if (je->ExceptionCheck()) { je->ExceptionDescribe(); je->ExceptionClear(); out = err("SpiderRunner.callJar threw exception"); }
+        if (je->ExceptionCheck()) { out = err(withJniDetail("SpiderRunner.callJar threw exception", je)); }
         else { out = jstringToStd(je, res); }
         je->DeleteLocalRef(a0); je->DeleteLocalRef(a1); je->DeleteLocalRef(a2);
         je->DeleteLocalRef(a3); je->DeleteLocalRef(a4); je->DeleteLocalRef(a5);
@@ -711,7 +756,7 @@ static std::string jvmAsyncInvoke(JNIEnv *je, int kind, const std::string *args)
         jstring jJar = stdToJstring(je, args[0]);
         jlong waitMs = (jlong)strtoll(args[1].c_str(), nullptr, 10);
         jstring res = static_cast<jstring>(je->CallStaticObjectMethod(runner, mid, jJar, waitMs));
-        if (je->ExceptionCheck()) { je->ExceptionDescribe(); je->ExceptionClear(); out = err("SpiderRunner.guardWarmup threw exception"); }
+        if (je->ExceptionCheck()) { out = err(withJniDetail("SpiderRunner.guardWarmup threw exception", je)); }
         else { out = res != nullptr ? jstringToStd(je, res) : "null"; }
         je->DeleteLocalRef(jJar);
         if (res != nullptr) je->DeleteLocalRef(res);
@@ -721,7 +766,7 @@ static std::string jvmAsyncInvoke(JNIEnv *je, int kind, const std::string *args)
         if (mid == nullptr) { je->ExceptionClear(); if (localClass) je->DeleteLocalRef(runner); return err("GetStaticMethodID setPanCredentials failed"); }
         jstring jInput = stdToJstring(je, args[0]);
         jstring res = static_cast<jstring>(je->CallStaticObjectMethod(runner, mid, jInput));
-        if (je->ExceptionCheck()) { je->ExceptionDescribe(); je->ExceptionClear(); out = err("SpiderRunner.setPanCredentials threw exception"); }
+        if (je->ExceptionCheck()) { out = err(withJniDetail("SpiderRunner.setPanCredentials threw exception", je)); }
         else { out = res != nullptr ? jstringToStd(je, res) : "null"; }
         je->DeleteLocalRef(jInput);
         if (res != nullptr) je->DeleteLocalRef(res);
@@ -732,7 +777,7 @@ static std::string jvmAsyncInvoke(JNIEnv *je, int kind, const std::string *args)
         jstring jJar = stdToJstring(je, args[0]);
         jstring jParams = stdToJstring(je, args[1]);
         jstring res = static_cast<jstring>(je->CallStaticObjectMethod(runner, mid, jJar, jParams));
-        if (je->ExceptionCheck()) { je->ExceptionDescribe(); je->ExceptionClear(); out = err("SpiderRunner.callProxy threw exception"); }
+        if (je->ExceptionCheck()) { out = err(withJniDetail("SpiderRunner.callProxy threw exception", je)); }
         else { out = res != nullptr ? jstringToStd(je, res) : "null"; }
         je->DeleteLocalRef(jJar); je->DeleteLocalRef(jParams);
         if (res != nullptr) je->DeleteLocalRef(res);
@@ -741,7 +786,7 @@ static std::string jvmAsyncInvoke(JNIEnv *je, int kind, const std::string *args)
         if (mid == nullptr) { je->ExceptionClear(); if (localClass) je->DeleteLocalRef(runner); return err("GetStaticMethodID convert failed"); }
         jstring a0 = stdToJstring(je, args[0]); jstring a1 = stdToJstring(je, args[1]);
         jstring res = static_cast<jstring>(je->CallStaticObjectMethod(runner, mid, a0, a1));
-        if (je->ExceptionCheck()) { je->ExceptionDescribe(); je->ExceptionClear(); out = err("SpiderRunner.convert threw exception"); }
+        if (je->ExceptionCheck()) { out = err(withJniDetail("SpiderRunner.convert threw exception", je)); }
         else { out = jstringToStd(je, res); }
         je->DeleteLocalRef(a0); je->DeleteLocalRef(a1);
         if (res != nullptr) je->DeleteLocalRef(res);
@@ -965,8 +1010,7 @@ static napi_value CallProxy(napi_env env, napi_callback_info info) {
                 jstring jParams = stdToJstring(g_env, params);
                 jstring res = static_cast<jstring>(g_env->CallStaticObjectMethod(runner, mid, jJar, jParams));
                 if (g_env->ExceptionCheck()) {
-                    g_env->ExceptionDescribe(); g_env->ExceptionClear();
-                    ret = err("SpiderRunner.callProxy threw exception");
+                    ret = err(withJniDetail("SpiderRunner.callProxy threw exception", g_env));
                 } else {
                     ret = jstringToStd(g_env, res);
                 }
@@ -1003,8 +1047,7 @@ static napi_value SetPanCredentials(napi_env env, napi_callback_info info) {
                 jstring jInput = stdToJstring(g_env, input);
                 jstring res = static_cast<jstring>(g_env->CallStaticObjectMethod(runner, mid, jInput));
                 if (g_env->ExceptionCheck()) {
-                    g_env->ExceptionDescribe(); g_env->ExceptionClear();
-                    ret = err("SpiderRunner.setPanCredentials threw exception");
+                    ret = err(withJniDetail("SpiderRunner.setPanCredentials threw exception", g_env));
                 } else {
                     ret = jstringToStd(g_env, res);
                 }

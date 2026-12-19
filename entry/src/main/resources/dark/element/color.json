@@ -259,6 +259,22 @@
     {
       "name": "media_side_scrim_3",
       "value": "#F2000000"
+    },
+    {
+      "name": "star_gold",
+      "value": "#F0A020"
+    },
+    {
+      "name": "douban_green",
+      "value": "#2FA34F"
+    },
+    {
+      "name": "dialog_action_secondary",
+      "value": "#CCCCCC"
+    },
+    {
+      "name": "dialog_action_primary",
+      "value": "#6BA0FF"
     }
   ]
 }

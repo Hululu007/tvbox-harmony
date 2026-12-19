@@ -1136,7 +1136,11 @@ napi_value SetCaFile(napi_env env, napi_callback_info info) {
     std::string path(len + 1, '\0');
     napi_get_value_string_utf8(env, args[0], &path[0], len + 1, nullptr);
     path.resize(len);
-    g_caBundlePath = path;
+    // 与 ensureTlsConfigured 的读取统一由 g_tlsMutex 保护，避免并发写 std::string 数据竞争
+    {
+        std::lock_guard<std::mutex> lk(g_tlsMutex);
+        g_caBundlePath = path;
+    }
     return nullptr;
 }
 

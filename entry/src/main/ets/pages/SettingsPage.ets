@@ -1793,7 +1793,7 @@ struct SettingsPage {
     promptAction.showDialog({
       title: '重置引擎缓存',
       message: '清除 JVM 日志、Guard 规则与中间产物（不删除配置、历史、收藏）。\n清完后请重启应用生效。',
-      buttons: [{ text: '取消', color: '#888888' }, { text: '清除', color: '#3370FF' }]
+      buttons: [{ text: '取消', color: $r('app.color.dialog_action_secondary') }, { text: '清除', color: $r('app.color.dialog_action_primary') }]
     }).then((r): void => {
       if (r.index !== 1) return;
       const res = clearEngineCaches();
@@ -1808,7 +1808,7 @@ struct SettingsPage {
     promptAction.showDialog({
       title: '引擎诊断',
       message: text,
-      buttons: [{ text: '关闭', color: '#3370FF' }]
+      buttons: [{ text: '关闭', color: $r('app.color.dialog_action_primary') }]
     }).catch((_e: Error): void => {});
   }
 
