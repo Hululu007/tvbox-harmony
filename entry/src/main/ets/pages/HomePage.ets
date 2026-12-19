@@ -246,8 +246,8 @@ struct HomePage {
   // 滚动方向控制底部 Tab 栏显隐：向下滚动累计超阈值隐藏，向上则显示
   private onContentScroll(dy: number): void {
     // 接近顶部时始终显示 Tab 栏，避免隐藏后找不回来
-    // dy 就是 onDidScroll 给的 yOffset，不用再同步查一次 scroller（那是同步查询，每帧两次很浪费）
-    const curY: number = this.scroller.currentOffset().yOffset;
+    // 直接用回调传入的 yOffset，避免每帧同步查询 scroller（同步布局，浪费）
+    const curY: number = dy;
     if (curY <= 20) {
       this.scrollAccum = 0;
       if (!this.showTabBar) {
@@ -274,7 +274,7 @@ struct HomePage {
   }
 
   private onHeaderScroll(dy: number): void {
-    const curY: number = this.scroller.currentOffset().yOffset;
+    const curY: number = dy;
     if (curY <= 20) {
       this.headerAccum = 0;
       if (this.headerHidden) { this.headerHidden = false; }
@@ -1087,7 +1087,7 @@ struct HomePage {
     .borderRadius(14)
     .justifyContent(FlexAlign.Center)
     .alignItems(HorizontalAlign.Center)
-    .backgroundColor(active ? (this.isDark ? '#1F317AF7' : '#1F0A59F7') : Color.Transparent)
+    .backgroundColor(active ? $r('app.color.interactive_select') : Color.Transparent)
     .accessibilityDescription(label)
     .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
     .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.9 })
@@ -1118,10 +1118,10 @@ struct HomePage {
         .clip(true)
         .justifyContent(FlexAlign.Center)
         .alignItems(HorizontalAlign.Center)
-        .backgroundColor(this.isDark ? '#F01C1C1E' : '#9FFFFFFF')
+        .backgroundColor($r('app.color.glass_floating'))
         .backgroundBlurStyle(blurStyleFor(GlassScene.BOTTOM_TAB_BAR), blurOptions(this.isDark))
-        .border({ width: 1, color: this.isDark ? '#33FFFFFF' : '#33000000' })
-        .shadow({ radius: 24, color: this.isDark ? '#33FFFFFF' : '#33000000', offsetX: 0, offsetY: 8 })
+        .border({ width: 1, color: $r('app.color.glass_border') })
+        .shadow({ radius: 24, color: $r('app.color.glass_border'), offsetX: 0, offsetY: 8 })
         .opacity(this.showTabBar ? 1 : 0)
         .translate({ x: this.showTabBar ? 0 : 120 })
         .animation({ duration: Motion.DUR_BASE, curve: Motion.spring() })
@@ -1149,10 +1149,10 @@ struct HomePage {
         .clip(true)
         .justifyContent(FlexAlign.Center)
         .alignItems(VerticalAlign.Center)
-        .backgroundColor(this.isDark ? '#F01C1C1E' : '#9FFFFFFF')
+        .backgroundColor($r('app.color.glass_floating'))
         .backgroundBlurStyle(blurStyleFor(GlassScene.BOTTOM_TAB_BAR), blurOptions(this.isDark))
-        .border({ width: 1, color: this.isDark ? '#33FFFFFF' : '#33000000' })
-        .shadow({ radius: 24, color: this.isDark ? '#33FFFFFF' : '#33000000', offsetX: 0, offsetY: 8 })
+        .border({ width: 1, color: $r('app.color.glass_border') })
+        .shadow({ radius: 24, color: $r('app.color.glass_border'), offsetX: 0, offsetY: 8 })
         .opacity(this.showTabBar ? 1 : 0)
         .translate({ y: this.showTabBar ? 0 : 120 })
         .animation({ duration: Motion.DUR_BASE, curve: Motion.spring() })

@@ -15,6 +15,7 @@ struct BackupRestorePage {
   @StorageProp('isDarkMode') isDark: boolean = true;
   @State topInset: number = 38;
   @State scrollY: number = 0;
+  @State private navTouching: boolean = false;
   @State bottomInset: number = AppStorage.get<number>('SAFE_BOTTOM') ?? 0;
   @State leftInset: number = AppStorage.get<number>('SAFE_LEFT') ?? 0;
   @State rightInset: number = AppStorage.get<number>('SAFE_RIGHT') ?? 0;
@@ -45,7 +46,8 @@ struct BackupRestorePage {
             BackupRestorePanel()
           }
           .layoutWeight(1)
-            .onDidScroll((_x: number, y: number): void => { this.scrollY = y; })
+            .onDidScroll((_x: number, y: number): void => { if (this.navTouching) { this.scrollY = y; } })
+            .onTouch((event: TouchEvent): void => { this.navTouching = event.type === TouchType.Down || event.type === TouchType.Move; })
         }
         .width('100%').height('100%')
         .padding({ bottom: this.bottomInset, left: this.leftInset, right: this.rightInset })

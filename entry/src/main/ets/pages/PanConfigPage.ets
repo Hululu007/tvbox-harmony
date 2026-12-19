@@ -24,6 +24,7 @@ struct PanConfigPage {
   @StorageProp('isDarkMode') isDark: boolean = false;
   @State bp: Breakpoint = BP_SM;
   @State scrollY: number = 0;
+  @State private navTouching: boolean = false;
   private responsiveObserver = new ResponsiveWindowObserver((bp: Breakpoint, _isLand: boolean, _vbp: VerticalBreakpoint): void => {
     this.bp = bp;
 });
@@ -379,7 +380,8 @@ struct PanConfigPage {
           .scrollBar(BarState.Off)
           .edgeEffect(EdgeEffect.Spring)
           .layoutWeight(1)
-            .onDidScroll((_x: number, y: number): void => { this.scrollY = y; })
+            .onDidScroll((_x: number, y: number): void => { if (this.navTouching) { this.scrollY = y; } })
+            .onTouch((event: TouchEvent): void => { this.navTouching = event.type === TouchType.Down || event.type === TouchType.Move; })
         }
         .width('100%')
         .height('100%')

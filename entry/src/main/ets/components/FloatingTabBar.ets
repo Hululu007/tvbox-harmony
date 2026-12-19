@@ -24,17 +24,17 @@ export struct FloatingTabBar {
 
   /** 胶囊底色：深色接近不透明压住模糊后的浅灰，浅色保留玻璃感（对齐 legado navBackgroundAlpha） */
   private barBackground(): ResourceColor {
-    return this.isDark ? '#F01C1C1E' : '#9FFFFFFF';
+    return $r('app.color.glass_floating');
   }
 
   /** 1vp 细描边：用 onSurface 的低透明色，浅色下也能立起轮廓 */
   private barBorder(): ResourceColor {
-    return this.isDark ? '#33FFFFFF' : '#33000000';
+    return $r('app.color.glass_border');
   }
 
   private tabHighlight(isActive: boolean): ResourceColor {
     if (!isActive) { return Color.Transparent; }
-    return this.isDark ? '#1F317AF7' : '#1F0A59F7';
+    return $r('app.color.interactive_select');
   }
 
   @Builder
