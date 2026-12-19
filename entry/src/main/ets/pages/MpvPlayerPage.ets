@@ -1308,7 +1308,8 @@ struct MpvPlayerPage {
             dmFontSize: this.danmakuFontSize,
             dmSpeed: this.danmakuSpeed,
             dmArea: this.danmakuArea,
-            dmRandomColor: this.danmakuRandomColor
+            dmRandomColor: this.danmakuRandomColor,
+            playbackSpeed: this.speed
           })
             .width('100%')
             .height('100%')

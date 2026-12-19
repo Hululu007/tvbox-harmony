@@ -49,6 +49,8 @@ export struct DanmakuView {
   @Param dmFontSize: number = 25;
   @Param dmSpeed: number = 1;
   @Param dmArea: number = 0.75;
+  /** 视频播放倍速：用于位置更新间隔内按倍速外推，避免 2x 时每 250ms 跳动 */
+  @Param playbackSpeed: number = 1.0;
   @Param dmRandomColor: boolean = false;
 
   private settings: RenderingContextSettings = new RenderingContextSettings(true);
@@ -89,7 +91,8 @@ export struct DanmakuView {
         this.active = [];
       }
     } else if (this.playing) {
-      this.currentMedia += (now - this.lastWallMs) / 1000;
+      const speed: number = this.playbackSpeed > 0.1 ? this.playbackSpeed : 1.0;
+      this.currentMedia += ((now - this.lastWallMs) / 1000) * speed;
       this.lastWallMs = now;
     } else {
       this.lastWallMs = now;
