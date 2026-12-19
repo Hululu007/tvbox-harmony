@@ -12,6 +12,7 @@ import { formatError } from '../utils/HttpUtil';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { GlassScene, materialFor } from '../utils/MaterialSpec';
 import { ArrayDataSource } from './ListDataSource';
+import { BottomSheet } from './BottomSheet';
 
 function pad2(n: number): string { return n < 10 ? '0' + n : String(n); }
 
@@ -20,67 +21,6 @@ function formatBackupTime(ms: number): string {
   const d: Date = new Date(ms);
   return String(d.getFullYear()) + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) +
     ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds());
-}
-
-@CustomDialog
-struct BackupFileDialog {
-  controller: CustomDialogController;
-  title: string = '';
-  files: BackupFileInfo[] = [];
-  onRestore: (file: BackupFileInfo) => void = (): void => {};
-  onDelete: (file: BackupFileInfo) => void = (): void => {};
-  onDownload: (file: BackupFileInfo) => void = (): void => {};
-  private fileDS: ArrayDataSource<BackupFileInfo> =
-    new ArrayDataSource<BackupFileInfo>((): BackupFileInfo => ({ name: '', path: '', size: 0, createdAt: 0 }));
-
-  aboutToAppear(): void {
-    this.fileDS.setData(this.files);
-  }
-
-  build() {
-    Column() {
-      Row() {
-        Text(this.title).fontSize(18).fontWeight(FontWeight.Bold).fontColor(Palette.textPrimary(true))
-        Blank()
-        Text('关闭').fontSize(14).fontColor(Palette.accent())
-          .onClick(() => { this.controller.close(); })
-      }.width('100%').padding({ left: 16, right: 16, top: 12, bottom: 10 })
-
-      if (this.files.length === 0) {
-        Text('暂无备份文件').fontSize(14).fontColor(Palette.textSecondary(true)).padding(24)
-      } else {
-        List() {
-          LazyForEach(this.fileDS, (file: BackupFileInfo): void => {
-            ListItem() {
-              Column() {
-                Text(formatBackupTime(file.createdAt)).fontSize(16).fontColor(Palette.textPrimary(true))
-                Text(file.name).fontSize(12).fontColor(Palette.textSecondary(true))
-                  .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).margin({ top: 3 })
-                Row() {
-                  Text('恢复').fontSize(14).fontColor($r('app.color.font_on_brand')).backgroundColor(Palette.accent())
-                    .padding({ left: 14, right: 14, top: 6, bottom: 6 }).borderRadius(16)
-                    .onClick(() => { this.controller.close(); this.onRestore(file); })
-                  Text('下载').fontSize(14).fontColor(Palette.accent())
-                    .padding({ left: 14, right: 14, top: 6, bottom: 6 })
-                    .onClick(() => { this.onDownload(file); })
-                  Text('删除').fontSize(14).fontColor($r('app.color.danger'))
-                    .padding({ left: 14, right: 14, top: 6, bottom: 6 })
-                    .onClick(() => { this.onDelete(file); this.controller.close(); })
-                }.margin({ top: 8 })
-              }
-              .width('100%').alignItems(HorizontalAlign.Start)
-              .padding({ left: 16, right: 16, top: 10, bottom: 10 })
-              .border({ width: { bottom: 0.5 }, color: $r('app.color.glass_border') })
-            }
-          }, (file: BackupFileInfo): string => file.name)
-        }.height('60%')
-      }
-    }
-    .width('100%')
-    .backgroundColor($r('app.color.font_on_brand'))
-    .borderRadius(16)
-    .padding({ bottom: 12 })
-  }
 }
 
 @Component
@@ -100,35 +40,14 @@ export struct BackupRestorePanel {
   @State webdavFiles: BackupFileInfo[] = [];
   @State busy: string = '';
 
-  private dialogFiles: BackupFileInfo[] = [];
-  private localDialog: CustomDialogController | null = null;
-  private webDavDialog: CustomDialogController | null = null;
+  @State showFileDialog: boolean = false;
+  @State fileDialogWebDav: boolean = false;
+  private fileDS: ArrayDataSource<BackupFileInfo> =
+    new ArrayDataSource<BackupFileInfo>((): BackupFileInfo => ({ name: '', path: '', size: 0, createdAt: 0 }));
   private readonly intervalOptions: number[] = [6, 12, 24, 48, 72];
   private readonly targetOptions: string[] = ['local', 'webdav', 'both'];
 
   aboutToAppear(): void {
-    this.localDialog = new CustomDialogController({
-      builder: BackupFileDialog({
-        title: '选择本地备份恢复',
-        files: this.dialogFiles,
-        onRestore: (file: BackupFileInfo): void => { this.restoreLocal(file); },
-        onDelete: (file: BackupFileInfo): void => { this.deleteLocal(file); },
-        onDownload: (file: BackupFileInfo): void => { this.downloadBackup(file, false); }
-      }),
-      customStyle: true,
-      alignment: DialogAlignment.Center
-    });
-    this.webDavDialog = new CustomDialogController({
-      builder: BackupFileDialog({
-        title: '选择 WebDAV 备份恢复',
-        files: this.dialogFiles,
-        onRestore: (file: BackupFileInfo): void => { this.restoreWebDav(file); },
-        onDelete: (file: BackupFileInfo): void => { this.deleteWebDav(file); },
-        onDownload: (file: BackupFileInfo): void => { this.downloadBackup(file, true); }
-      }),
-      customStyle: true,
-      alignment: DialogAlignment.Center
-    });
     this.reload().catch((): void => {});
   }
 
@@ -229,14 +148,69 @@ export struct BackupRestorePanel {
 
   private openLocalDialog(): void {
     if (this.localFiles.length === 0) { this.toast('暂无本地备份'); return; }
-    this.dialogFiles.splice(0, this.dialogFiles.length, ...this.localFiles);
-    if (this.localDialog !== null) this.localDialog.open();
+    this.fileDialogWebDav = false;
+    this.fileDS.setData(this.localFiles);
+    this.showFileDialog = true;
   }
 
   private async openWebDavDialog(): Promise<void> {
     await this.loadWebDavFiles();
-    this.dialogFiles.splice(0, this.dialogFiles.length, ...this.webdavFiles);
-    if (this.webDavDialog !== null) this.webDavDialog.open();
+    this.fileDialogWebDav = true;
+    this.fileDS.setData(this.webdavFiles);
+    this.showFileDialog = true;
+  }
+
+  private restoreSelected(file: BackupFileInfo): void {
+    this.showFileDialog = false;
+    if (this.fileDialogWebDav) { this.restoreWebDav(file); } else { this.restoreLocal(file); }
+  }
+
+  private deleteSelected(file: BackupFileInfo): void {
+    this.showFileDialog = false;
+    if (this.fileDialogWebDav) { this.deleteWebDav(file); } else { this.deleteLocal(file); }
+  }
+
+  private downloadSelected(file: BackupFileInfo): void {
+    this.downloadBackup(file, this.fileDialogWebDav);
+  }
+
+  @Builder
+  BackupFileList() {
+    if (this.fileDS.totalCount() === 0) {
+      Text('暂无备份文件').fontSize(14).fontColor(Palette.textSecondary(this.isDark)).padding(24)
+    } else {
+      List() {
+        LazyForEach(this.fileDS, (file: BackupFileInfo): void => {
+          ListItem() {
+            Column() {
+              Text(formatBackupTime(file.createdAt)).fontSize(16).fontColor(Palette.textPrimary(this.isDark))
+              Text(file.name).fontSize(12).fontColor(Palette.textSecondary(this.isDark))
+                .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).margin({ top: 3 })
+              Row({ space: 10 }) {
+                Text('恢复').fontSize(14).fontColor($r('app.color.font_on_brand')).backgroundColor(Palette.accent())
+                  .padding({ left: 14, right: 14, top: 6, bottom: 6 }).borderRadius(16)
+                  .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
+                  .onClick(() => { this.restoreSelected(file); })
+                Text('下载').fontSize(14).fontColor(Palette.accent())
+                  .padding({ left: 14, right: 14, top: 6, bottom: 6 }).borderRadius(16)
+                  .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
+                  .onClick(() => { this.downloadSelected(file); })
+                Text('删除').fontSize(14).fontColor($r('app.color.danger'))
+                  .padding({ left: 14, right: 14, top: 6, bottom: 6 }).borderRadius(16)
+                  .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
+                  .onClick(() => { this.deleteSelected(file); })
+              }.margin({ top: 8 })
+            }
+            .width('100%').alignItems(HorizontalAlign.Start)
+            .padding({ left: 4, right: 4, top: 10, bottom: 10 })
+            .border({ width: { bottom: 0.5 }, color: $r('app.color.glass_border') })
+          }
+        }, (file: BackupFileInfo): string => file.name)
+      }
+      .width('100%')
+      .height(360)
+      .scrollBar(BarState.Off)
+    }
   }
 
   private async restoreLocal(file: BackupFileInfo): Promise<void> {
@@ -271,7 +245,7 @@ export struct BackupRestorePanel {
     try {
       await BackupService.deleteLocalBackup(file.name);
       await this.loadLocalFiles();
-      this.dialogFiles.splice(0, this.dialogFiles.length, ...this.localFiles);
+      this.fileDS.setData(this.localFiles);
       this.toast('已删除本地备份');
     } catch (e) {
       this.toast('删除失败：' + formatError(e));
@@ -282,7 +256,7 @@ export struct BackupRestorePanel {
     try {
       await BackupService.deleteWebDavBackup(file.name, this.config());
       await this.loadWebDavFiles();
-      this.dialogFiles.splice(0, this.dialogFiles.length, ...this.webdavFiles);
+      this.fileDS.setData(this.webdavFiles);
       this.toast('已删除 WebDAV 备份');
     } catch (e) {
       this.toast('删除失败：' + formatError(e));
@@ -532,6 +506,17 @@ export struct BackupRestorePanel {
       if (this.busy.length > 0) {
         Text(this.busy).fontSize(14).fontColor(Palette.textSecondary(this.isDark))
           .padding({ left: 20, bottom: 16 })
+      }
+
+      if (this.showFileDialog) {
+        BottomSheet({
+          show: true,
+          title: this.fileDialogWebDav ? '选择 WebDAV 备份恢复' : '选择本地备份恢复',
+          sheetHeight: 480,
+          onClose: () => { this.showFileDialog = false; }
+        }) {
+          this.BackupFileList()
+        }
       }
     }
     .width('100%')
