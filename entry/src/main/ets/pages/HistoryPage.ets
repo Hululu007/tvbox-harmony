@@ -203,6 +203,14 @@ struct HistoryPage {
     return (m < 10 ? '0' : '') + m + ':' + (s < 10 ? '0' : '') + s + ' / ' + Math.round(p * 100) + '%';
   }
 
+  // 统一页面转场：淡入淡出替代系统默认滑动，消除大屏切换跳切感
+  pageTransition() {
+    PageTransitionEnter({ type: RouteType.None, duration: 150, curve: Curve.EaseOut })
+      .opacity(0)
+    PageTransitionExit({ type: RouteType.None, duration: 120, curve: Curve.EaseIn })
+      .opacity(0)
+  }
+
   build() {
     Stack() {
       PageNav({ title: '观看历史', topInset: this.topSafe, isDark: this.isDark, actionText: '清空', onAction: () => { this.clearAll(); } }) {
