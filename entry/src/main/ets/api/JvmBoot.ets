@@ -74,6 +74,15 @@ export function bootJvmAsync(ctx: common.UIAbilityContext, delayMs: number = 150
           ctx.bundleCodeDir, 0, ctx.filesDir);
         started = r.indexOf('"ok":true') >= 0;
         if (started) console.info('[JvmBoot] 清缓存后重试启动成功');
+        // 仍失败：多半是 JIT 的 RWX mmap 权限不满足（签名 profile 换了/受限），
+        // 自动降级到 -Xint 纯解释模式再试一次，保证 JVM 系 spider 仍可用。
+        if (!started) {
+          console.error('[JvmBoot] JIT 启动失败，降级 -Xint 纯解释模式: ' + r);
+          r = jvm.jreStart(resfile + '/jre', resfile + '/jre', classPath,
+            ctx.bundleCodeDir, 1, ctx.filesDir);
+          started = r.indexOf('"ok":true') >= 0;
+          if (started) console.info('[JvmBoot] -Xint 纯解释模式启动成功');
+        }
       }
       notifyBootDone(started);
       // JVM 起来后立刻同步网盘凭证：首帧那次调用发生在 JVM 启动前，必须是 ok:true 才算同步

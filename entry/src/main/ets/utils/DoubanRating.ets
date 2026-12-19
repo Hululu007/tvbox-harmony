@@ -54,7 +54,13 @@ export class DoubanRating {
     DoubanRating.inflight.set(key, task);
     try {
       const rate: string = await task;
-      DoubanRating.cache.set(key, rate);
+      // 容量上限：超过 200 部影片就淘汰最早的，避免浏览越多占用越大
+    const MAX: number = 200;
+    if (DoubanRating.cache.size >= MAX) {
+      const first: string | undefined = DoubanRating.cache.keys().next().value;
+      if (first !== undefined) DoubanRating.cache.delete(first);
+    }
+    DoubanRating.cache.set(key, rate);
       return rate;
     } finally {
       DoubanRating.inflight.delete(key);

@@ -59,6 +59,8 @@ std::mutex g_mutex;
 int g_next = 1;
 napi_ref g_bridgeRef = nullptr;
 
+std::string escapeJson(const std::string &s); // 前向声明
+
 std::string jsToJsonString(JSContext *ctx, JSValueConst value) {
     JSValue str = JS_JSONStringify(ctx, value, JS_UNDEFINED, JS_UNDEFINED);
     if (JS_IsException(str)) {
@@ -67,7 +69,8 @@ std::string jsToJsonString(JSContext *ctx, JSValueConst value) {
         std::string out = msg ? msg : "unknown error";
         if (msg) JS_FreeCString(ctx, msg);
         JS_FreeValue(ctx, ex);
-        return out;
+        // 异常串原样当成功结果返回会破坏 JSON 且吞真错误；统一包成 error 对象
+        return "{\"error\":\"" + escapeJson(out) + "\"}";
     }
     const char *s = JS_ToCString(ctx, str);
     std::string out = s ? s : "";
@@ -283,8 +286,11 @@ napi_value RegisterBridge(napi_env env, napi_callback_info info) {
     napi_value args[1];
     napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
     if (argc < 1) return nullptr;
-    if (g_bridgeRef) napi_delete_reference(env, g_bridgeRef);
-    napi_create_reference(env, args[0], 1, &g_bridgeRef);
+    {
+        std::lock_guard<std::mutex> lk(g_mutex);
+        if (g_bridgeRef) napi_delete_reference(env, g_bridgeRef);
+        napi_create_reference(env, args[0], 1, &g_bridgeRef);
+    }
     // 记录主线程；创建线程安全函数供 worker 线程的桥调用切回主线程执行。
     g_mainThreadId = std::this_thread::get_id();
     {
@@ -302,9 +308,14 @@ napi_value RegisterBridge(napi_env env, napi_callback_info info) {
 
 /** 从 ArkTS 桥对象同步调用一个原生函数；argsJson 作为单个 JSON 字符串参数传入 */
 static std::string doDirectBridgeCall(napi_env env, const std::string &name, const std::string &aj) {
-    if (!g_bridgeRef) return "";
+    napi_ref ref = nullptr;
+    {
+        std::lock_guard<std::mutex> lk(g_mutex);
+        ref = g_bridgeRef;
+    }
+    if (!ref) return "";
     napi_value bridge;
-    napi_get_reference_value(env, g_bridgeRef, &bridge);
+    napi_get_reference_value(env, ref, &bridge);
     napi_value fn;
     if (napi_get_named_property(env, bridge, name.c_str(), &fn) != napi_ok) {
         return "";

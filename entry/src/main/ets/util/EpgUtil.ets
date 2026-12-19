@@ -67,7 +67,13 @@ export class EpgUtil {
     try {
       const body: string = await httpGet(url);
       const epgList: EpgInfo[] = EpgUtil.parseEpgJson(body);
-      EpgUtil.epgCache.set(cacheKey, epgList);
+      // 容量上限：超过 64 个日期缓存就淘汰最早的（Map 保序），避免长期运行无限增长
+    const MAX: number = 64;
+    if (EpgUtil.epgCache.size >= MAX) {
+      const first: string | undefined = EpgUtil.epgCache.keys().next().value;
+      if (first !== undefined) EpgUtil.epgCache.delete(first);
+    }
+    EpgUtil.epgCache.set(cacheKey, epgList);
       return epgList;
     } catch (_e) {
       return [];

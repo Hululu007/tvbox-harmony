@@ -38,6 +38,7 @@
 namespace {
 
 JavaVM *g_jvm = nullptr;
+static std::mutex g_jvmStartMutex;  // 串行化 JreStart，避免并发重复 JNI_CreateJavaVM
 JNIEnv *g_bootEnv = nullptr;
 jclass g_runnerClass = nullptr;  // 主线程 FindClass 的全局引用（worker 线程 FindClass 可能失败）
 std::string g_jreHome;
@@ -201,6 +202,8 @@ napi_value JreStart(napi_env env, napi_callback_info info) {
     napi_value args[7];
     napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
     if (argc < 4) return napiRet(env, err("jreStart needs 4-5 args"));
+    // 串行化整个启动流程：判空与 JNI_CreateJavaVM 之间无其他线程能插入
+    std::lock_guard<std::mutex> lk(g_jvmStartMutex);
 
     // 取字符串参数
     auto getStr = [&](napi_value v) -> std::string {
