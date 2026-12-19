@@ -1583,7 +1583,7 @@ struct MpvPlayerPage {
           }
 
           // 屏幕中央悬浮播控：播放/暂停、上一集、下一集（仅图标，跟随控制栏显隐，锁屏时隐藏）
-          if (this.showControls && !this.screenLocked && !this.showSubtitleMenu && !this.showSkipSettings && this.url.length > 0 && this.error.length === 0) {
+          if (this.showControls && !this.screenLocked && !this.showEpisodes && !this.showSubtitleMenu && !this.showSkipSettings && this.url.length > 0 && this.error.length === 0) {
             Row({ space: 24 }) {
               Button() {
                 SymbolGlyph($r('sys.symbol.backward_end_fill'))
@@ -1646,23 +1646,24 @@ struct MpvPlayerPage {
             BottomSheet({
               show: true,
               title: '字幕',
-              sheetHeight: 460,
+              sheetHeight: 0,
+              mediaStyle: true,
               onClose: () => { this.showSubtitleMenu = false; }
             }) {
               Column() {
                     Row({ space: 8 }) {
                       Text('在线自动匹配').fontSize(14).fontColor(Palette.accent())
                         .padding({ left: 12, right: 12, top: 8, bottom: 8 })
-                        .backgroundColor($r('app.color.comp_background_chip')).borderRadius(16)
+                        .backgroundColor($r('app.color.media_overlay')).borderRadius(16)
                         .onClick(() => this.searchOnlineSubtitle())
                       Text('本地文件').fontSize(14).fontColor(Palette.accent())
                         .padding({ left: 12, right: 12, top: 8, bottom: 8 })
-                        .backgroundColor($r('app.color.comp_background_chip')).borderRadius(16)
+                        .backgroundColor($r('app.color.media_overlay')).borderRadius(16)
                         .onClick(() => this.pickLocalSubtitle())
                       if (this.subtitlePath.length > 0) {
-                        Text('关闭字幕').fontSize(14).fontColor(Palette.textPrimary(this.isDark))
+                        Text('关闭字幕').fontSize(14).fontColor($r('app.color.media_text'))
                           .padding({ left: 12, right: 12, top: 8, bottom: 8 })
-                          .backgroundColor($r('app.color.comp_background_chip')).borderRadius(16)
+                          .backgroundColor($r('app.color.media_overlay')).borderRadius(16)
                           .onClick(() => this.closeSubtitle())
                       }
                     }
@@ -1675,11 +1676,11 @@ struct MpvPlayerPage {
                           ForEach(this.subtitleCandidates, (item: SubtitleCandidate): void => {
                             Text(item.label)
                               .fontSize(12)
-                              .fontColor(Palette.textPrimary(this.isDark))
+                              .fontColor($r('app.color.media_text'))
                               .maxLines(2)
                               .textOverflow({ overflow: TextOverflow.Ellipsis })
                               .padding(10)
-                              .backgroundColor($r('app.color.comp_background_chip'))
+                              .backgroundColor($r('app.color.media_overlay'))
                               .borderRadius(16)
                               .onClick(() => this.downloadSubtitle(item))
                           }, (item: SubtitleCandidate): string => 'mpvsub' + item.id)
@@ -1687,7 +1688,7 @@ struct MpvPlayerPage {
                       }.height(200).width('100%')
                     }
                     Text('在线源：TheSubtitleDB（无需登录）')
-                      .fontSize(12).fontColor(Palette.textSecondary(this.isDark))
+                      .fontSize(12).fontColor($r('app.color.media_text_secondary'))
               }
               .width('100%')
             }
@@ -1696,45 +1697,46 @@ struct MpvPlayerPage {
             BottomSheet({
               show: true,
               title: '片头片尾',
-              sheetHeight: 620,
+              sheetHeight: 0,
+              mediaStyle: true,
               onClose: () => { this.showSkipSettings = false; }
             }) {
               Column() {
                     Text(this.videoSkipEnabled ? '跳过：已开启（点击关闭）' : '跳过：已关闭（点击开启）')
                       .fontSize(14)
-                      .fontColor(this.videoSkipEnabled ? Palette.accent() : Palette.textSecondary(this.isDark))
+                      .fontColor(this.videoSkipEnabled ? Palette.accent() : $r('app.color.media_text_secondary'))
                       .padding({ left: 12, right: 12, top: 6, bottom: 6 })
                       .borderRadius(16)
-                      .backgroundColor($r('app.color.comp_background_chip'))
+                      .backgroundColor($r('app.color.media_overlay'))
                       .onClick(() => this.toggleVideoSkip())
 
-                    Text('片头时间（分 / 秒）').fontSize(14).fontColor(Palette.textSecondary(this.isDark)).margin({ top: 12, bottom: 6 })
-                    Text('预设').fontSize(12).fontColor(Palette.textSecondary(this.isDark)).margin({ bottom: 4 })
+                    Text('片头时间（分 / 秒）').fontSize(14).fontColor($r('app.color.media_text_secondary')).margin({ top: 12, bottom: 6 })
+                    Text('预设').fontSize(12).fontColor($r('app.color.media_text_secondary')).margin({ bottom: 4 })
                     Row({ space: 6 }) {
                       ForEach([0, 10, 30, 60, 90, 120], (sec: number): void => {
                         Text(sec === 0 ? '关闭' : sec + '秒')
                           .fontSize(12)
-                          .fontColor(sec === this.videoSkipIntroSec ? Palette.accent() : Palette.textPrimary(this.isDark))
+                          .fontColor(sec === this.videoSkipIntroSec ? Palette.accent() : $r('app.color.media_text'))
                           .padding({ left: 8, right: 8, top: 5, bottom: 5 })
                           .borderRadius(16)
-                          .backgroundColor($r('app.color.comp_background_chip'))
-                          .border({ width: 1, color: sec === this.videoSkipIntroSec ? Palette.accent() : Palette.textTertiary(this.isDark) })
+                          .backgroundColor($r('app.color.media_overlay'))
+                          .border({ width: 1, color: sec === this.videoSkipIntroSec ? Palette.accent() : $r('app.color.media_text_tertiary') })
                           .onClick(() => this.setVideoIntroSec(sec))
                       }, (sec: number): string => 'mpv-intro' + sec)
                     }
                     .width('100%')
                     .justifyContent(this.landscapeLayout() ? FlexAlign.Center : FlexAlign.Start)
                     Row({ space: 6 }) {
-                      Text('−').fontSize(16).fontColor(Palette.textPrimary(this.isDark)).width(26).height(28)
+                      Text('−').fontSize(16).fontColor($r('app.color.media_text')).width(26).height(28)
                       .responseRegion({ x: 0, y: -8, width: '100%', height: 44 })
-                        .textAlign(TextAlign.Center).borderRadius(8).backgroundColor($r('app.color.comp_background_chip'))
+                        .textAlign(TextAlign.Center).borderRadius(8).backgroundColor($r('app.color.media_overlay'))
                         .onClick(() => this.adjustIntroMin(-1))
                     TextInput({ text: String(this.videoSkipIntroMin) })
                         .fontSize(12)
-                        .fontColor(Palette.textPrimary(this.isDark))
-                        .placeholderColor(Palette.textTertiary(this.isDark))
-                        .caretColor(Palette.textPrimary(this.isDark))
-                        .backgroundColor($r('app.color.comp_background_chip'))
+                        .fontColor($r('app.color.media_text'))
+                        .placeholderColor($r('app.color.media_text_tertiary'))
+                        .caretColor($r('app.color.media_text'))
+                        .backgroundColor($r('app.color.media_overlay'))
                         .borderRadius(8)
                         .width(46)
                         .height(34)
@@ -1745,21 +1747,21 @@ struct MpvPlayerPage {
                           this.videoSkipIntroMin = Math.max(0, Math.min(99, n));
                           this.commitIntroTime();
                         })
-                      Text('+').fontSize(16).fontColor(Palette.textPrimary(this.isDark)).width(26).height(28)
+                      Text('+').fontSize(16).fontColor($r('app.color.media_text')).width(26).height(28)
                       .responseRegion({ x: 0, y: -8, width: '100%', height: 44 })
-                        .textAlign(TextAlign.Center).borderRadius(8).backgroundColor($r('app.color.comp_background_chip'))
+                        .textAlign(TextAlign.Center).borderRadius(8).backgroundColor($r('app.color.media_overlay'))
                         .onClick(() => this.adjustIntroMin(1))
-                      Text('分').fontSize(12).fontColor(Palette.textSecondary(this.isDark))
-                      Text('−').fontSize(16).fontColor(Palette.textPrimary(this.isDark)).width(26).height(28)
+                      Text('分').fontSize(12).fontColor($r('app.color.media_text_secondary'))
+                      Text('−').fontSize(16).fontColor($r('app.color.media_text')).width(26).height(28)
                       .responseRegion({ x: 0, y: -8, width: '100%', height: 44 })
-                        .textAlign(TextAlign.Center).borderRadius(8).backgroundColor($r('app.color.comp_background_chip'))
+                        .textAlign(TextAlign.Center).borderRadius(8).backgroundColor($r('app.color.media_overlay'))
                         .onClick(() => this.adjustIntroSec(-1))
                     TextInput({ text: String(this.videoSkipIntroSecPart) })
                         .fontSize(12)
-                        .fontColor(Palette.textPrimary(this.isDark))
-                        .placeholderColor(Palette.textTertiary(this.isDark))
-                        .caretColor(Palette.textPrimary(this.isDark))
-                        .backgroundColor($r('app.color.comp_background_chip'))
+                        .fontColor($r('app.color.media_text'))
+                        .placeholderColor($r('app.color.media_text_tertiary'))
+                        .caretColor($r('app.color.media_text'))
+                        .backgroundColor($r('app.color.media_overlay'))
                         .borderRadius(8)
                         .width(46)
                         .height(34)
@@ -1770,43 +1772,43 @@ struct MpvPlayerPage {
                           this.videoSkipIntroSecPart = Math.max(0, Math.min(59, n));
                           this.commitIntroTime();
                         })
-                      Text('+').fontSize(16).fontColor(Palette.textPrimary(this.isDark)).width(26).height(28)
+                      Text('+').fontSize(16).fontColor($r('app.color.media_text')).width(26).height(28)
                       .responseRegion({ x: 0, y: -8, width: '100%', height: 44 })
-                        .textAlign(TextAlign.Center).borderRadius(8).backgroundColor($r('app.color.comp_background_chip'))
+                        .textAlign(TextAlign.Center).borderRadius(8).backgroundColor($r('app.color.media_overlay'))
                         .onClick(() => this.adjustIntroSec(1))
-                      Text('秒').fontSize(12).fontColor(Palette.textSecondary(this.isDark))
+                      Text('秒').fontSize(12).fontColor($r('app.color.media_text_secondary'))
                     }
                     .width('100%')
                     .justifyContent(this.landscapeLayout() ? FlexAlign.Center : FlexAlign.Start)
                     .margin({ top: 8 })
 
-                    Text('片尾时间（分 / 秒）').fontSize(14).fontColor(Palette.textSecondary(this.isDark)).margin({ top: 12, bottom: 6 })
-                    Text('预设').fontSize(12).fontColor(Palette.textSecondary(this.isDark)).margin({ bottom: 4 })
+                    Text('片尾时间（分 / 秒）').fontSize(14).fontColor($r('app.color.media_text_secondary')).margin({ top: 12, bottom: 6 })
+                    Text('预设').fontSize(12).fontColor($r('app.color.media_text_secondary')).margin({ bottom: 4 })
                     Row({ space: 6 }) {
                       ForEach([0, 10, 30, 60, 90, 120], (sec: number): void => {
                         Text(sec === 0 ? '关闭' : sec + '秒')
                           .fontSize(12)
-                          .fontColor(sec === this.videoSkipOutroSec ? Palette.accent() : Palette.textPrimary(this.isDark))
+                          .fontColor(sec === this.videoSkipOutroSec ? Palette.accent() : $r('app.color.media_text'))
                           .padding({ left: 8, right: 8, top: 5, bottom: 5 })
                           .borderRadius(16)
-                          .backgroundColor($r('app.color.comp_background_chip'))
-                          .border({ width: 1, color: sec === this.videoSkipOutroSec ? Palette.accent() : Palette.textTertiary(this.isDark) })
+                          .backgroundColor($r('app.color.media_overlay'))
+                          .border({ width: 1, color: sec === this.videoSkipOutroSec ? Palette.accent() : $r('app.color.media_text_tertiary') })
                           .onClick(() => this.setVideoOutroSec(sec))
                       }, (sec: number): string => 'mpv-outro' + sec)
                     }
                     .width('100%')
                     .justifyContent(this.landscapeLayout() ? FlexAlign.Center : FlexAlign.Start)
                     Row({ space: 6 }) {
-                      Text('−').fontSize(16).fontColor(Palette.textPrimary(this.isDark)).width(26).height(28)
+                      Text('−').fontSize(16).fontColor($r('app.color.media_text')).width(26).height(28)
                       .responseRegion({ x: 0, y: -8, width: '100%', height: 44 })
-                        .textAlign(TextAlign.Center).borderRadius(8).backgroundColor($r('app.color.comp_background_chip'))
+                        .textAlign(TextAlign.Center).borderRadius(8).backgroundColor($r('app.color.media_overlay'))
                         .onClick(() => this.adjustOutroMin(-1))
                     TextInput({ text: String(this.videoSkipOutroMin) })
                         .fontSize(12)
-                        .fontColor(Palette.textPrimary(this.isDark))
-                        .placeholderColor(Palette.textTertiary(this.isDark))
-                        .caretColor(Palette.textPrimary(this.isDark))
-                        .backgroundColor($r('app.color.comp_background_chip'))
+                        .fontColor($r('app.color.media_text'))
+                        .placeholderColor($r('app.color.media_text_tertiary'))
+                        .caretColor($r('app.color.media_text'))
+                        .backgroundColor($r('app.color.media_overlay'))
                         .borderRadius(8)
                         .width(46)
                         .height(34)
@@ -1817,21 +1819,21 @@ struct MpvPlayerPage {
                           this.videoSkipOutroMin = Math.max(0, Math.min(99, n));
                           this.commitOutroTime();
                         })
-                      Text('+').fontSize(16).fontColor(Palette.textPrimary(this.isDark)).width(26).height(28)
+                      Text('+').fontSize(16).fontColor($r('app.color.media_text')).width(26).height(28)
                       .responseRegion({ x: 0, y: -8, width: '100%', height: 44 })
-                        .textAlign(TextAlign.Center).borderRadius(8).backgroundColor($r('app.color.comp_background_chip'))
+                        .textAlign(TextAlign.Center).borderRadius(8).backgroundColor($r('app.color.media_overlay'))
                         .onClick(() => this.adjustOutroMin(1))
-                      Text('分').fontSize(12).fontColor(Palette.textSecondary(this.isDark))
-                      Text('−').fontSize(16).fontColor(Palette.textPrimary(this.isDark)).width(26).height(28)
+                      Text('分').fontSize(12).fontColor($r('app.color.media_text_secondary'))
+                      Text('−').fontSize(16).fontColor($r('app.color.media_text')).width(26).height(28)
                       .responseRegion({ x: 0, y: -8, width: '100%', height: 44 })
-                        .textAlign(TextAlign.Center).borderRadius(8).backgroundColor($r('app.color.comp_background_chip'))
+                        .textAlign(TextAlign.Center).borderRadius(8).backgroundColor($r('app.color.media_overlay'))
                         .onClick(() => this.adjustOutroSec(-1))
                     TextInput({ text: String(this.videoSkipOutroSecPart) })
                         .fontSize(12)
-                        .fontColor(Palette.textPrimary(this.isDark))
-                        .placeholderColor(Palette.textTertiary(this.isDark))
-                        .caretColor(Palette.textPrimary(this.isDark))
-                        .backgroundColor($r('app.color.comp_background_chip'))
+                        .fontColor($r('app.color.media_text'))
+                        .placeholderColor($r('app.color.media_text_tertiary'))
+                        .caretColor($r('app.color.media_text'))
+                        .backgroundColor($r('app.color.media_overlay'))
                         .borderRadius(8)
                         .width(46)
                         .height(34)
@@ -1842,11 +1844,11 @@ struct MpvPlayerPage {
                           this.videoSkipOutroSecPart = Math.max(0, Math.min(59, n));
                           this.commitOutroTime();
                         })
-                      Text('+').fontSize(16).fontColor(Palette.textPrimary(this.isDark)).width(26).height(28)
+                      Text('+').fontSize(16).fontColor($r('app.color.media_text')).width(26).height(28)
                       .responseRegion({ x: 0, y: -8, width: '100%', height: 44 })
-                        .textAlign(TextAlign.Center).borderRadius(8).backgroundColor($r('app.color.comp_background_chip'))
+                        .textAlign(TextAlign.Center).borderRadius(8).backgroundColor($r('app.color.media_overlay'))
                         .onClick(() => this.adjustOutroSec(1))
-                      Text('秒').fontSize(12).fontColor(Palette.textSecondary(this.isDark))
+                      Text('秒').fontSize(12).fontColor($r('app.color.media_text_secondary'))
                     }
                     .width('100%')
                     .justifyContent(this.landscapeLayout() ? FlexAlign.Center : FlexAlign.Start)
@@ -1854,7 +1856,7 @@ struct MpvPlayerPage {
 
                     Text('本剧所有集共用此设置，已落盘')
                       .fontSize(12)
-                      .fontColor(Palette.textSecondary(this.isDark))
+                      .fontColor($r('app.color.media_text_secondary'))
                       .margin({ top: 14 })
               }
               .width('100%')

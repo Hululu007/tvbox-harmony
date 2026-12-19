@@ -1941,7 +1941,8 @@ struct LivePlayPage {
             BottomSheet({
               show: true,
               title: '选择线路',
-              sheetHeight: 340,
+              sheetHeight: 0,
+              mediaStyle: true,
               onClose: () => { this.showLinePicker = false; }
             }) {
               Column() {
@@ -1951,12 +1952,12 @@ struct LivePlayPage {
                           Row() {
                             SymbolGlyph($r(idx === this.sourceIndex ? 'sys.symbol.checkmark_circle_fill' : 'sys.symbol.circle'))
                               .fontSize(18)
-                              .fontColor([idx === this.sourceIndex ? Palette.accent() : Palette.textSecondary(this.isDark)])
+                              .fontColor([idx === this.sourceIndex ? Palette.accent() : $r('app.color.media_text_secondary')])
                               .renderingStrategy(SymbolRenderingStrategy.SINGLE)
                               .margin({ right: 10 })
                             Text(this.getLineName(idx))
                               .fontSize(14)
-                              .fontColor(idx === this.sourceIndex ? Palette.accent() : Palette.textPrimary(this.isDark))
+                              .fontColor(idx === this.sourceIndex ? Palette.accent() : $r('app.color.media_text'))
                               .maxLines(1)
                               .textOverflow({ overflow: TextOverflow.Ellipsis })
                               .layoutWeight(1)
@@ -1969,7 +1970,7 @@ struct LivePlayPage {
                     }
                     .width('100%')
                     .scrollBar(BarState.Off)
-                    .divider({ strokeWidth: 0.5, color: Palette.border(this.isDark), startMargin: 12, endMargin: 12 })
+                    .divider({ strokeWidth: 0.5, color: $r('app.color.media_border'), startMargin: 12, endMargin: 12 })
                     .constraintSize({ maxHeight: 220 })
                     .edgeEffect(EdgeEffect.Spring)
               }
@@ -1982,14 +1983,15 @@ struct LivePlayPage {
             BottomSheet({
               show: true,
               title: '超时换线路',
-              sheetHeight: 300,
+              sheetHeight: 0,
+              mediaStyle: true,
               onClose: () => { this.showTimeoutPicker = false; }
             }) {
               Column() {
                     Row() {
                       Text('启用超时换线路')
                         .fontSize(14)
-                        .fontColor(Palette.textPrimary(this.isDark))
+                        .fontColor($r('app.color.media_text'))
                         .layoutWeight(1)
                       Toggle({ type: ToggleType.Switch, isOn: this.timeoutEnabled })
                         .systemMaterial(materialFor(GlassScene.FLOATING_PILL))
@@ -2005,9 +2007,9 @@ struct LivePlayPage {
                         ForEach(LIVE_TIMEOUT_OPTIONS, (sec: number, index: number) => {
                           Text(sec + 's')
                             .fontSize(14)
-                            .fontColor(sec === this.timeoutSec ? Palette.accent() : Palette.textSecondary(this.isDark))
+                            .fontColor(sec === this.timeoutSec ? Palette.accent() : $r('app.color.media_text_secondary'))
                             .fontWeight(sec === this.timeoutSec ? FontWeight.Bold : FontWeight.Normal)
-                            .backgroundColor(sec === this.timeoutSec ? (Palette.border(this.isDark)) : ($r('app.color.comp_background_chip')))
+                            .backgroundColor(sec === this.timeoutSec ? ($r('app.color.media_border')) : ($r('app.color.media_overlay')))
                             .borderRadius(8)
                             .padding({ left: 8, right: 8, top: 5, bottom: 5 })
                             .margin({ right: 4 })
@@ -2028,7 +2030,8 @@ struct LivePlayPage {
             BottomSheet({
               show: true,
               title: '切换直播源',
-              sheetHeight: 360,
+              sheetHeight: 0,
+              mediaStyle: true,
               onClose: () => { this.showLiveSourceDialog = false; }
             }) {
               Column() {
@@ -2038,12 +2041,12 @@ struct LivePlayPage {
                           Row() {
                             SymbolGlyph($r(url === this.liveUrl ? 'sys.symbol.checkmark_circle_fill' : 'sys.symbol.circle'))
                               .fontSize(18)
-                              .fontColor([url === this.liveUrl ? Palette.accent() : Palette.textSecondary(this.isDark)])
+                              .fontColor([url === this.liveUrl ? Palette.accent() : $r('app.color.media_text_secondary')])
                               .renderingStrategy(SymbolRenderingStrategy.SINGLE)
                               .margin({ right: 10 })
                             Text(url)
                               .fontSize(14)
-                              .fontColor(url === this.liveUrl ? Palette.accent() : Palette.textPrimary(this.isDark))
+                              .fontColor(url === this.liveUrl ? Palette.accent() : $r('app.color.media_text'))
                               .maxLines(2)
                               .textOverflow({ overflow: TextOverflow.Ellipsis })
                               .layoutWeight(1)
@@ -2056,7 +2059,7 @@ struct LivePlayPage {
                     }
                     .width('100%')
                     .scrollBar(BarState.Off)
-                    .divider({ strokeWidth: 0.5, color: Palette.border(this.isDark), startMargin: 12, endMargin: 12 })
+                    .divider({ strokeWidth: 0.5, color: $r('app.color.media_border'), startMargin: 12, endMargin: 12 })
                     .constraintSize({ maxHeight: 260 })
                     .edgeEffect(EdgeEffect.Spring)
               }

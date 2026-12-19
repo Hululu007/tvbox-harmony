@@ -10,7 +10,8 @@ export struct BottomSheet {
   @Prop @Watch('onShowChange') show: boolean = false;
   @Prop title: string = '';
   @Prop subtitle: string = '';
-  @Prop sheetHeight: number = 480;
+  @Prop sheetHeight: number = 0;
+  @Prop mediaStyle: boolean = false;
   @Prop showClose: boolean = true;
   @StorageProp('isDarkMode') isDark: boolean = false;
   @State sheetVisible: boolean = false;
@@ -26,18 +27,27 @@ export struct BottomSheet {
   }
 
   @Builder
-  sheetContent() {
-    Scroll() {
-      Column() {
-        this.content()
-      }
-      .width('100%')
-      .padding({ left: 16, right: 16, top: 8, bottom: 24 })
+  contentColumn() {
+    Column() {
+      this.content()
     }
     .width('100%')
-    .height('100%')
-    .scrollBar(BarState.Off)
-    .edgeEffect(EdgeEffect.Spring)
+    .padding({ left: 16, right: 16, top: 8, bottom: 24 })
+  }
+
+  @Builder
+  sheetContent() {
+    if (this.sheetHeight > 0) {
+      Scroll() {
+        this.contentColumn()
+      }
+      .width('100%')
+      .height('100%')
+      .scrollBar(BarState.Off)
+      .edgeEffect(EdgeEffect.Spring)
+    } else {
+      this.contentColumn()
+    }
   }
 
   build() {
@@ -46,12 +56,12 @@ export struct BottomSheet {
     .width('100%')
     .height(0)
     .bindSheet($$this.sheetVisible, this.sheetContent(), {
-      height: this.sheetHeight,
+      height: this.sheetHeight > 0 ? this.sheetHeight : SheetSize.FIT_CONTENT,
       dragBar: true,
       showClose: this.showClose,
       title: this.title.length > 0 ? { title: this.title, subtitle: this.subtitle } : undefined,
       preferType: SheetType.BOTTOM,
-      backgroundColor: Palette.surface(this.isDark),
+      backgroundColor: this.mediaStyle ? $r('app.color.media_panel') : Palette.surface(this.isDark),
       onDisappear: () => { this.onClose(); }
     })
   }
