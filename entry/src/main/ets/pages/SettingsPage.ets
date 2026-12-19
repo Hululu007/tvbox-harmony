@@ -3433,30 +3433,30 @@ struct SettingsPage {
                   this.SettingToggleRow({ label: '豆瓣信息', subtitle: 'doubaninfo.com 中文主源', isOn: this.srcDoubaninfoEnabled,
                     onChange: (v: boolean): void => { this.srcDoubaninfoEnabled = v; this.saveMetaToggle(KEY_SRC_DOUBANINFO, v); } })
                   this.RowDivider()
+                  this.SettingRow({ label: '豆瓣信息 API Key', subtitle: 'doubaninfo.com 中文主源', value: this.metaKeyDisplay(this.doubaninfoKey), isPill: false, action: (): void => { this.openMetaKeyDialog('douban'); } })
+                  this.RowDivider()
                   this.SettingToggleRow({ label: 'apizero 豆瓣', subtitle: '豆瓣评分/短评补充', isOn: this.srcApizeroEnabled,
                     onChange: (v: boolean): void => { this.srcApizeroEnabled = v; this.saveMetaToggle(KEY_SRC_APIZERO, v); } })
+                  this.RowDivider()
+                  this.SettingRow({ label: 'apizero API Key', subtitle: '豆瓣补充，需豆瓣 ID；可匿名', value: this.metaKeyDisplay(this.apizeroKey), isPill: false, action: (): void => { this.openMetaKeyDialog('apizero'); } })
                   this.RowDivider()
                   this.SettingToggleRow({ label: 'TMDB', subtitle: '图片/演员/预告/相似作品', isOn: this.srcTmdbEnabled,
                     onChange: (v: boolean): void => { this.srcTmdbEnabled = v; this.saveMetaToggle(KEY_SRC_TMDB, v); } })
                   this.RowDivider()
+                  this.SettingRow({ label: 'TMDB API Key', subtitle: '图片/演员/预告/相似作品', value: this.metaKeyDisplay(this.tmdbKey), isPill: false, action: (): void => { this.openMetaKeyDialog('tmdb'); } })
+                  this.RowDivider()
                   this.SettingToggleRow({ label: 'OMDb', subtitle: 'IMDb/烂番茄/Metacritic 评分', isOn: this.srcOmdbEnabled,
                     onChange: (v: boolean): void => { this.srcOmdbEnabled = v; this.saveMetaToggle(KEY_SRC_OMDB, v); } })
+                  this.RowDivider()
+                  this.SettingRow({ label: 'OMDb API Key', subtitle: 'IMDb/烂番茄/Metacritic 评分兜底', value: this.metaKeyDisplay(this.omdbKey), isPill: false, action: (): void => { this.openMetaKeyDialog('omdb'); } })
                   this.RowDivider()
                   this.SettingToggleRow({ label: 'Fanart.tv', subtitle: '高清剧照/海报/Logo', isOn: this.srcFanartEnabled,
                     onChange: (v: boolean): void => { this.srcFanartEnabled = v; this.saveMetaToggle(KEY_SRC_FANART, v); } })
                   this.RowDivider()
+                  this.SettingRow({ label: 'Fanart.tv API Key', subtitle: '补充高清剧照/海报/Logo', value: this.metaKeyDisplay(this.fanartKey), isPill: false, action: (): void => { this.openMetaKeyDialog('fanart'); } })
+                  this.RowDivider()
                   this.SettingToggleRow({ label: 'TVMaze', subtitle: '剧集兜底源', isOn: this.srcTvmazeEnabled,
                     onChange: (v: boolean): void => { this.srcTvmazeEnabled = v; this.saveMetaToggle(KEY_SRC_TVMAZE, v); } })
-                  this.RowDivider()
-                  this.SettingRow({ label: '豆瓣信息 API Key', subtitle: 'doubaninfo.com 中文主源', value: this.metaKeyDisplay(this.doubaninfoKey), isPill: false, action: (): void => { this.openMetaKeyDialog('douban'); } })
-                  this.RowDivider()
-                  this.SettingRow({ label: 'apizero API Key', subtitle: '豆瓣补充，需豆瓣 ID；可匿名', value: this.metaKeyDisplay(this.apizeroKey), isPill: false, action: (): void => { this.openMetaKeyDialog('apizero'); } })
-                  this.RowDivider()
-                  this.SettingRow({ label: 'TMDB API Key', subtitle: '图片/演员/预告/相似作品', value: this.metaKeyDisplay(this.tmdbKey), isPill: false, action: (): void => { this.openMetaKeyDialog('tmdb'); } })
-                  this.RowDivider()
-                  this.SettingRow({ label: 'OMDb API Key', subtitle: 'IMDb/烂番茄/Metacritic 评分兜底', value: this.metaKeyDisplay(this.omdbKey), isPill: false, action: (): void => { this.openMetaKeyDialog('omdb'); } })
-                  this.RowDivider()
-                  this.SettingRow({ label: 'Fanart.tv API Key', subtitle: '补充高清剧照/海报/Logo', value: this.metaKeyDisplay(this.fanartKey), isPill: false, action: (): void => { this.openMetaKeyDialog('fanart'); } })
                   this.RowDivider()
                   this.SettingRow({ label: 'TVMaze 标识', subtitle: '剧集兜底源，接口本身免 Key', value: this.metaKeyDisplay(this.tvmazeKey), isPill: false, action: (): void => { this.openMetaKeyDialog('tvmaze'); } })
                 }
