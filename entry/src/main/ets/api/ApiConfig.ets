@@ -21,7 +21,7 @@ import { XbpqSpider } from './XbpqSpider';
 import { GuardRuleSpider, hasGuardRule, clearGuardSpiders } from './GuardRuleSpider';
 import { JvmSpider, clearJvmCaches } from './JvmSpider';
 import { GuardDexEngine, GuardDexResult } from './GuardDexEngine';
-import { regenerateAllGuardRules, loadPersistedRules, hasRuntimeRuleFor, AutoBatchResult } from './GuardAutoRule';
+import { regenerateAllGuardRules, loadPersistedRules, hasRuntimeRuleFor, cleanupGuardWorkDir, AutoBatchResult } from './GuardAutoRule';
 import { loadUserRules, GuardRuleStoreResult } from './GuardRuleStore';
 import { getInjectedContext } from '../utils/PreferencesUtil';
 import { getLocalPackageManager } from '../utils/LocalPackageManager';
@@ -1255,6 +1255,8 @@ export class ApiConfig {
   }
 
   private async ensureGuardRulesInner(filesDir: string): Promise<boolean> {
+    // 清理上次累积的 jar/payload 中间产物，避免 filesDir 越写越大
+    cleanupGuardWorkDir(filesDir + '/guard_auto');
     // 冷启动读回上次生成的规则
     loadPersistedRules(filesDir);
 

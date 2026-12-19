@@ -131,12 +131,22 @@ static void vmLogWrite(const char *line) {
     g_vmLog += line; g_vmLog += "\n";
     if (!g_vmLogPath.empty()) {
         // 复用常驻 FILE*（进程内可能写入很多行），不再每行 fopen/fclose
+        // 磁盘日志不能无限追加：JVM 长时间运行每轮 JIT/VerifyError 都写，
+        // 文件涨到上限后 trunc 重写（内存 g_vmLog 下面已有 16000 截断）。
+        static const long kMaxVmLogBytes = 256 * 1024;
         if (g_vmLogFp == nullptr || g_vmLogOpenPath != g_vmLogPath) {
             if (g_vmLogFp != nullptr) { fclose(g_vmLogFp); g_vmLogFp = nullptr; }
-            g_vmLogFp = fopen(g_vmLogPath.c_str(), "a");
+            g_vmLogFp = fopen(g_vmLogPath.c_str(), "a+");
             g_vmLogOpenPath = g_vmLogFp != nullptr ? g_vmLogPath : "";
         }
         if (g_vmLogFp != nullptr) {
+            long sz = ftell(g_vmLogFp);
+            if (sz < 0 || sz > kMaxVmLogBytes) {
+                // 超过上限：截断重写，保留一句轮转标记，避免反复空文件
+                freopen(g_vmLogPath.c_str(), "w", g_vmLogFp);
+                fputs("[jvm] log rotated (size limit)\n", g_vmLogFp);
+            }
+            fseek(g_vmLogFp, 0, SEEK_END);
             fputs(line, g_vmLogFp);
             fputc('\n', g_vmLogFp);
             fflush(g_vmLogFp);

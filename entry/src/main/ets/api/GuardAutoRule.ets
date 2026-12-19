@@ -22,6 +22,7 @@
  * 全程在 App 进程内完成，不启动任何外部服务。
  */
 import fs from '@ohos.file.fs';
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import zlib from '@ohos.zlib';
 import util from '@ohos.util';
 import { httpGetBytes, isPublicHttpUrl } from '../utils/HttpUtil';
@@ -96,6 +97,37 @@ function cleanDir(dir: string): void {
         fs.unlinkSync(dir + '/' + n);
       } catch (_e) {
         // 忽略
+      }
+    }
+  } catch (_e) {
+    // 目录不存在
+  }
+}
+
+/**
+ * 清理 guard_auto 工作目录里累积的中间产物（切配置/多 jar 会留 src_*.jar、payload 等）。
+ * 运行久了这些文件只增不减，占满 filesDir 会让 JVM tmpdir 与规则写入失败。
+ * 只删派生产物，不碰 filesDir 根下的规则 JSON。
+ */
+export function cleanupGuardWorkDir(workDir: string): void {
+  if (workDir.length === 0) return;
+  try {
+    const names: string[] = fs.listFileSync(workDir);
+    for (const n of names) {
+      const isDerived: boolean = n.startsWith('src_') && n.endsWith('.jar') ||
+        n === 'payload.zip' || n === 'payload' || n === 'jar' || n.endsWith('.tmp');
+      if (!isDerived) continue;
+      try {
+        const full: string = workDir + '/' + n;
+        const st = fs.statSync(full);
+        if (st.isDirectory()) {
+          cleanDir(full);
+          fs.rmdirSync(full);
+        } else {
+          fs.unlinkSync(full);
+        }
+      } catch (_e) {
+        // 忽略单个文件清理失败
       }
     }
   } catch (_e) {
@@ -671,6 +703,18 @@ export function loadPersistedRules(filesDir: string): number {
     }
     json = new util.TextDecoder('utf-8').decodeToString(new Uint8Array(buf));
     if (json.length === 0) return 0;
+    // 半截 JSON（上次写入被中断）会污染规则表并让所有 Guard 源解析失败。
+    // 先校验再注册，坏文件直接删掉，下次冷启动会重新生成。
+    try {
+      const parsed: Object = JSON.parse(json) as Object;
+      if (!Array.isArray(parsed) && (parsed === null || typeof parsed !== 'object')) {
+        throw new Error('bad rule json shape');
+      }
+    } catch (_e) {
+      hilog.warn(0x0001, 'YSC', 'loadPersistedRules: 规则文件损坏，删除重建');
+      try { fs.unlinkSync(path); } catch (_e2) {}
+      return 0;
+    }
     return registerRuntimeRules(json);
   } catch (_e) {
     return 0;
@@ -682,12 +726,15 @@ export function persistRules(filesDir: string, json: string): boolean {
   if (!json || json.length === 0) return false;
   try {
     const path = filesDir + '/' + RUNTIME_RULES_FILE;
-    const f = fs.openSync(path, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC);
+    const tmp = path + '.tmp';
+    // 原子写：先写 .tmp 再 rename，避免写入过程被杀留下半截 JSON
+    const f = fs.openSync(tmp, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC);
     try {
       fs.writeSync(f.fd, json);
     } finally {
       fs.closeSync(f);
     }
+    fs.renameSync(tmp, path);
     return true;
   } catch (_e) {
     return false;
