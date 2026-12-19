@@ -7,6 +7,7 @@ import { statistics } from '@kit.NetworkKit';
 import { common, bundleManager } from '@kit.AbilityKit';
 import { Media, Player, PlayerSurface } from '@mpv-ohos/mpv-arkts';
 import { MpvPlayerHolder } from '../utils/MpvPlayerHolder';
+import { MpvPlayerEventHub, MpvEventSink, MpvVideoParams } from '../utils/MpvEventHub';
 import { OrientationManager } from '../utils/OrientationManager';
 import { Palette } from '../utils/ThemeManager';
 import { PreferencesUtil } from '../utils/PreferencesUtil';
@@ -42,14 +43,6 @@ interface MpvXComponentContext {
   getXComponentSurfaceId(): string;
 }
 
-interface VideoParamsInfo {
-  w: number;
-  h: number;
-  dw: number;
-  dh: number;
-  aspect?: number;
-}
-
 interface MpvEpisode {
   name: string;
   url: string;
@@ -71,63 +64,6 @@ interface MpvPlayerParams {
   returnToApp?: boolean;
   /** 默认播放速度，由系统播放器拉起 mpv 时透传 */
   speed?: number;
-}
-
-class MpvEventSink {
-  onPlaying: (value: boolean) => void = (_value: boolean): void => {};
-  onPosition: (value: number) => void = (_value: number): void => {};
-  onDuration: (value: number) => void = (_value: number): void => {};
-  onBuffering: (value: boolean) => void = (_value: boolean): void => {};
-  onSpeed: (value: number) => void = (_value: number): void => {};
-  onError: (value: string) => void = (_value: string): void => {};
-  onVideoParams: (value: VideoParamsInfo) => void = (_value: VideoParamsInfo): void => {};
-}
-
-/** 全局只绑定一次 mpv 单例流的监听，页面通过 sink 切换，避免 listener 随页面实例累积。 */
-class MpvPlayerEventHub {
-  private static boundPlayer: Player | null = null;
-  private static sink: MpvEventSink | null = null;
-
-  static setSink(sink: MpvEventSink): void {
-    MpvPlayerEventHub.sink = sink;
-  }
-
-  static clearSink(sink: MpvEventSink): void {
-    if (MpvPlayerEventHub.sink === sink) { MpvPlayerEventHub.sink = null; }
-  }
-
-  static bind(player: Player): void {
-    if (MpvPlayerEventHub.boundPlayer === player) { return; }
-    MpvPlayerEventHub.boundPlayer = player;
-    player.stream.playing.listen((value: boolean): void => {
-      const sink: MpvEventSink | null = MpvPlayerEventHub.sink;
-      if (sink !== null) { sink.onPlaying(value); }
-    });
-    player.stream.position.listen((value: number): void => {
-      const sink: MpvEventSink | null = MpvPlayerEventHub.sink;
-      if (sink !== null) { sink.onPosition(value); }
-    });
-    player.stream.duration.listen((value: number): void => {
-      const sink: MpvEventSink | null = MpvPlayerEventHub.sink;
-      if (sink !== null) { sink.onDuration(value); }
-    });
-    player.stream.buffering.listen((value: boolean): void => {
-      const sink: MpvEventSink | null = MpvPlayerEventHub.sink;
-      if (sink !== null) { sink.onBuffering(value); }
-    });
-    player.stream.speed.listen((value: number): void => {
-      const sink: MpvEventSink | null = MpvPlayerEventHub.sink;
-      if (sink !== null) { sink.onSpeed(value); }
-    });
-    player.stream.error.listen((value: string): void => {
-      const sink: MpvEventSink | null = MpvPlayerEventHub.sink;
-      if (sink !== null) { sink.onError(value); }
-    });
-    player.stream.videoParams.listen((value: VideoParamsInfo): void => {
-      const sink: MpvEventSink | null = MpvPlayerEventHub.sink;
-      if (sink !== null) { sink.onVideoParams(value); }
-    });
-  }
 }
 
 @Entry
@@ -416,7 +352,7 @@ struct MpvPlayerPage {
         this.error = describeMpvError(this.pendingError);
       }, delay);
     };
-    sink.onVideoParams = (vp: VideoParamsInfo): void => {
+    sink.onVideoParams = (vp: MpvVideoParams): void => {
       if (this.disposed || vp.w <= 0 || vp.h <= 0) { return; }
       this.pipVideoWidth = vp.w;
       this.pipVideoHeight = vp.h;
