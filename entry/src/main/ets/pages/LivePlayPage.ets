@@ -91,6 +91,7 @@ struct LivePlayPage {
   @State rightSafe: number = AppStorage.get<number>('SAFE_RIGHT') ?? 0;
   @State scaleModeIndex: number = 0;
   @State netSpeed: string = '0KB/s';
+  @State showNetSpeed: boolean = true;
   @State videoWidth: number = 0;
   @State videoHeight: number = 0;
   @State timeoutEnabled: boolean = false;
@@ -174,6 +175,7 @@ struct LivePlayPage {
   aboutToAppear() {
     this.applyPlayOrientation();
     this.loadTimeoutPref();
+    this.showNetSpeed = PreferencesUtil.getBoolSync('show_net_speed', true);
     this.loadLiveHistory();
     this.initAVPlayer();
     this.castHelper.ensure(this.getUIContext().getHostContext() as common.UIAbilityContext).then((): void => { this.updateCastMetadata(); });
@@ -1702,7 +1704,7 @@ struct LivePlayPage {
                     .margin({ right: 10 })
                 }
 
-                if (!this.isNarrowScreen()) {
+                if (!this.isNarrowScreen() && this.showNetSpeed) {
                   Text(this.netSpeed)
                     .fontSize(14)
                     .fontColor($r('app.color.media_text_secondary'))

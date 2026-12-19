@@ -3,7 +3,8 @@
  * 控件布局对齐 AVPlayer：播放/暂停、从头/恢复、选集、上一集/下一集、倍速、比例、进度。
  */
 import { router, promptAction, PiPWindow, display, window } from '@kit.ArkUI';
-import { common } from '@kit.AbilityKit';
+import { statistics } from '@kit.NetworkKit';
+import { common, bundleManager } from '@kit.AbilityKit';
 import { Media, Player, PlayerSurface } from '@mpv-ohos/mpv-arkts';
 import { MpvPlayerHolder } from '../utils/MpvPlayerHolder';
 import { OrientationManager } from '../utils/OrientationManager';
@@ -170,6 +171,8 @@ struct MpvPlayerPage {
   @Local showSpeedMenu: boolean = false;
   @Local buffering: boolean = false;
   @Local seekBuffering: boolean = false;
+  @Local netSpeed: string = '0KB/s';
+  @Local showNetSpeed: boolean = true;
   @Local episodes: MpvEpisode[] = [];
   private episodeDS: ArrayDataSource<MpvEpisode> = new ArrayDataSource<MpvEpisode>((): MpvEpisode => ({ name: '', url: '' }));
   @Local epIndex: number = 0;
@@ -250,6 +253,11 @@ struct MpvPlayerPage {
   private stablePlaySince: number = 0;
   private seekDebounceTimerId: number = -1;
   private seekBufferingTimerId: number = -1;
+  private appUid: number = -1;
+  private netTimerId: number = -1;
+  private lastRxBytes: number = -1;
+  private lastNetReadAt: number = 0;
+  private netReadInFlight: boolean = false;
   private seekBufferingShownAt: number = 0;
   private seekBufferTargetSec: number = -1;
 
@@ -292,6 +300,8 @@ struct MpvPlayerPage {
     this.orientationMode = mode;
     this.applyOrientation(mode).catch((): void => {});
     this.defaultSpeed = Number(PreferencesUtil.getSync('default_play_speed', '1')) || 1;
+    this.showNetSpeed = PreferencesUtil.getBoolSync('show_net_speed', true);
+    if (this.showNetSpeed) { this.startNetSpeedTimer(); }
     this.setupEventSink();
 
     if (this.historyTimer === -1) {
@@ -785,6 +795,7 @@ struct MpvPlayerPage {
 
   aboutToDisappear(): void {
     this.disposed = true;
+    this.stopNetSpeedTimer();
     this.clearSeekDebounce();
     this.clearSeekBuffering();
     this.playRequestSeq++;
@@ -1282,6 +1293,62 @@ struct MpvPlayerPage {
     try { this.player.seek(target); } catch (_e) {}
   }
 
+  private resolveAppUid(): void {
+    if (this.appUid >= 0) return;
+    try {
+      const info: bundleManager.BundleInfo = bundleManager.getBundleInfoForSelfSync(
+        bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_APPLICATION);
+      this.appUid = info.appInfo.uid;
+    } catch (_e) {}
+  }
+
+  private async readRxBytes(): Promise<number> {
+    if (this.appUid >= 0) {
+      try {
+        return await statistics.getUidRxBytes(this.appUid);
+      } catch (_e) {}
+    }
+    return await statistics.getAllRxBytes();
+  }
+
+  private startNetSpeedTimer(): void {
+    this.stopNetSpeedTimer();
+    this.lastRxBytes = -1;
+    this.lastNetReadAt = 0;
+    this.netReadInFlight = false;
+    this.resolveAppUid();
+    this.netTimerId = setInterval((): void => {
+      if (this.disposed || this.netReadInFlight) { return; }
+      this.netReadInFlight = true;
+      const now: number = Date.now();
+      this.readRxBytes().then((total: number): void => {
+        const elapsed: number = this.lastNetReadAt > 0 ? Math.max(0.2, (now - this.lastNetReadAt) / 1000) : 1;
+        this.lastNetReadAt = now;
+        if (this.lastRxBytes >= 0 && total >= this.lastRxBytes) {
+          this.netSpeed = this.formatSpeed((total - this.lastRxBytes) / elapsed);
+        }
+        this.lastRxBytes = total;
+        this.netReadInFlight = false;
+      }).catch((): void => { this.netReadInFlight = false; });
+    }, 1000);
+  }
+
+  private stopNetSpeedTimer(): void {
+    if (this.netTimerId !== -1) {
+      clearInterval(this.netTimerId);
+      this.netTimerId = -1;
+    }
+  }
+
+  private formatSpeed(bytesPerSec: number): string {
+    if (bytesPerSec >= 1024 * 1024) {
+      return (bytesPerSec / (1024 * 1024)).toFixed(1) + 'MB/s';
+    } else if (bytesPerSec >= 1024) {
+      return (bytesPerSec / 1024).toFixed(0) + 'KB/s';
+    }
+    return bytesPerSec + 'B/s';
+  }
+
   private clearSeekBuffering(): void {
     this.seekBuffering = false;
     this.seekBufferTargetSec = -1;
@@ -1697,6 +1764,12 @@ struct MpvPlayerPage {
                   .layoutWeight(1)
                   .maxLines(1)
                   .textOverflow({ overflow: TextOverflow.Ellipsis })
+                if (isWide(this.bp) && this.showNetSpeed) {
+                  Text(this.netSpeed)
+                    .fontSize(14)
+                    .fontColor($r('app.color.media_text_secondary'))
+                    .margin({ right: 10 })
+                }
                 Text('mpv')
                   .fontSize(12)
                   .fontColor($r('app.color.media_focus'))

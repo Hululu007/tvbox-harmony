@@ -235,6 +235,7 @@ struct SettingsPage {
   @State sourceList: SourceBean[] = [];
   @State parseList: ParseBean[] = [];
   @State liveUrl: string = '';
+  @State showNetSpeed: boolean = true;
   @State loading: boolean = false;
   /** 加载配置的实时进度文案（对话框内显示，避免只转圈让用户以为卡死） */
   @State loadHint: string = '';
@@ -450,6 +451,7 @@ struct SettingsPage {
         try { this.failedConfigUrls = JSON.parse(failedRaw) as string[]; } catch (_e) { this.failedConfigUrls = []; }
       } else { this.failedConfigUrls = []; }
       this.liveUrl = await PreferencesUtil.get('live_url', '');
+    this.showNetSpeed = PreferencesUtil.getBoolSync('show_net_speed', true);
       this.inputLiveUrl = this.liveUrl;
       this.sourceList = config.getSources();
       this.currentSourceKey = config.getHomeSourceKey();
@@ -3256,6 +3258,9 @@ struct SettingsPage {
                   this.SettingSelectRow({ label: '显示设置', subtitle: '深色 / 浅色 / 跟随系统', value: ThemeManager.modeLabel(this.themeMode), options: ['跟随系统', '浅色', '深色'], onSelect: (index: number): void => { this.setThemeByIndex(index); } })
                   this.RowDivider()
                   this.SettingSelectRow({ label: '横竖屏设置', subtitle: '控制应用默认显示方向', value: OrientationManager.modeLabel(this.orientMode), options: ['跟随系统', '横屏', '竖屏'], onSelect: (index: number): void => { this.setOrientByIndex(index); } })
+                  this.RowDivider()
+                  this.SettingToggleRow({ label: '显示实时网速', subtitle: '直播与两个播放器顶部显示当前下载速度', isOn: this.showNetSpeed,
+                    onChange: (v: boolean): void => { this.showNetSpeed = v; PreferencesUtil.putBool('show_net_speed', v).catch((): void => {}); } })
                 }
                 .backgroundColor(Palette.surface(this.isDark))
                 .borderRadius(16)

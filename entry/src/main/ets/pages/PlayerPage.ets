@@ -176,6 +176,7 @@ struct PlayerPage {
 
   @State isSeeking: boolean = false;
   @State netSpeed: string = '0kb/s';
+  @State showNetSpeed: boolean = true;
   @State videoWidth: number = 0;
   @State videoHeight: number = 0;
   @State sysTime: string = '';
@@ -340,6 +341,7 @@ struct PlayerPage {
 
   private initNormalPlayer(): void {
     this.updateSysTime();
+    this.showNetSpeed = PreferencesUtil.getBoolSync('show_net_speed', true);
     this.startNetSpeedTimer();
     this.initSafeArea();
     this.applyPlayOrientation();
@@ -3027,7 +3029,7 @@ struct PlayerPage {
                 .margin({ left: 8 })
                 .alignItems(HorizontalAlign.Start)
 
-                if (!this.isNarrowScreen()) {
+                if (!this.isNarrowScreen() && this.showNetSpeed) {
                   Text(this.netSpeed)
                     .fontSize(14)
                     .fontColor($r('app.color.media_text_secondary'))
