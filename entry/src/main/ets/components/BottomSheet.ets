@@ -3,7 +3,7 @@
  * 条件挂载用法：if (show) { BottomSheet({ show: true, title: '...', onClose: () => { this.show = false; } }) { ... } }
  * 遮罩、圆角、拖拽条、关闭按钮、安全区与系统材质由框架负责。
  */
-import { GlassScene, materialFor } from '../utils/MaterialSpec';
+import { Palette } from '../utils/ThemeManager';
 
 @Component
 export struct BottomSheet {
@@ -12,6 +12,7 @@ export struct BottomSheet {
   @Prop subtitle: string = '';
   @Prop sheetHeight: number = 480;
   @Prop showClose: boolean = true;
+  @StorageProp('isDarkMode') isDark: boolean = false;
   @State sheetVisible: boolean = false;
   onClose: () => void = (): void => {};
   @BuilderParam content: () => void;
@@ -25,13 +26,41 @@ export struct BottomSheet {
   }
 
   @Builder
-  sheetContent() {
+  sheetTitle() {
     Column() {
-      this.content()
+      Text(this.title)
+        .fontSize(18)
+        .fontWeight(FontWeight.Bold)
+        .fontColor(Palette.textPrimary(this.isDark))
+        .width('100%')
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+      if (this.subtitle.length > 0) {
+        Text(this.subtitle)
+          .fontSize(12)
+          .fontColor(Palette.textSecondary(this.isDark))
+          .width('100%')
+          .margin({ top: 2 })
+      }
+    }
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
+    .padding({ left: 16, right: 48, top: 8, bottom: 6 })
+  }
+
+  @Builder
+  sheetContent() {
+    Scroll() {
+      Column() {
+        this.content()
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, top: 8, bottom: 24 })
     }
     .width('100%')
     .height('100%')
-    .padding({ left: 16, right: 16, top: 8, bottom: 24 })
+    .scrollBar(BarState.Off)
+    .edgeEffect(EdgeEffect.Spring)
   }
 
   build() {
@@ -43,8 +72,9 @@ export struct BottomSheet {
       height: this.sheetHeight,
       dragBar: true,
       showClose: this.showClose,
-      title: this.title.length > 0 ? { title: this.title, subtitle: this.subtitle } : undefined,
-      systemMaterial: materialFor(GlassScene.MODAL_SHEET),
+      title: this.title.length > 0 ? this.sheetTitle : undefined,
+      preferType: SheetType.BOTTOM,
+      backgroundColor: Palette.surface(this.isDark),
       onDisappear: () => { this.onClose(); }
     })
   }

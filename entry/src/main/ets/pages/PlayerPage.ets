@@ -3176,7 +3176,7 @@ struct PlayerPage {
             }
             .width('100%')
             .height('100%')
-            .padding({ right: 12 })
+            .padding({ right: 12 + this.rightSafe })
             .alignContent(Alignment.End)
             .hitTestBehavior(HitTestMode.Transparent)
             .zIndex(30)
@@ -3199,8 +3199,8 @@ struct PlayerPage {
                               .fontSize(12)
                               .fontColor(index === this.currentFlagIndex ? Palette.accent() : Palette.textPrimary(this.isDark))
                               .backgroundColor(index === this.currentFlagIndex
-                                ? ($r('app.color.overlay_subtle'))
-                                : (this.isDark ? $r('app.color.media_border') : $r('app.color.interactive_select')))
+                                ? ($r('app.color.comp_background_chip'))
+                                : (this.isDark ? Palette.border(this.isDark) : $r('app.color.interactive_select')))
                               .padding({ left: 10, right: 10, top: 5, bottom: 5 })
                               .borderRadius(16)
                               .stateStyles({
@@ -3236,8 +3236,8 @@ struct PlayerPage {
                                       ? Palette.textSecondary(this.isDark)
                                       : Palette.textPrimary(this.isDark)))
                                 .backgroundColor(index === this.epIndex
-                                  ? ($r('app.color.overlay_subtle'))
-                                  : ($r('app.color.overlay_subtle')))
+                                  ? ($r('app.color.comp_background_chip'))
+                                  : ($r('app.color.comp_background_chip')))
                                 .borderRadius(4)
                                 .padding({ top: 6, bottom: 6, left: 4, right: 4 })
                                 .width('100%')
@@ -3273,14 +3273,16 @@ struct PlayerPage {
               onClose: () => { this.showSpeedMenu = false; }
             }) {
               Column() {
+                Scroll() {
+                  Row({ space: 8 }) {
                     ForEach(SPEED_OPTIONS, (speed: number, index: number) => {
                       Text('x' + speed.toFixed(1))
                         .fontSize(14)
-                        .fontColor(speed === this.playbackSpeed ? Palette.accent() : $r('app.color.media_text'))
-                        .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+                        .fontColor(speed === this.playbackSpeed ? Palette.accent() : Palette.textPrimary(this.isDark))
+                        .padding({ left: 12, right: 12, top: 8, bottom: 8 })
                         .borderRadius(16)
-                        .backgroundColor($r('app.color.media_overlay'))
-                        .border({ width: 1, color: speed === this.playbackSpeed ? Palette.accent() : $r('app.color.media_text_tertiary') })
+                        .backgroundColor($r('app.color.comp_background_chip'))
+                        .border({ width: 1, color: speed === this.playbackSpeed ? Palette.accent() : Palette.border(this.isDark) })
                         .maxLines(1)
                         .stateStyles({
                           pressed: { opacity: 0.6 },
@@ -3288,6 +3290,12 @@ struct PlayerPage {
                         })
                         .onClick(() => this.onSpeedSelect(speed))
                     }, (speed: number, index: number): string => 'speed' + index + speed.toFixed(1))
+                  }
+                  .padding({ left: 2, right: 2, top: 2, bottom: 2 })
+                }
+                .scrollable(ScrollDirection.Horizontal)
+                .scrollBar(BarState.Off)
+                .width('100%')
               }
               .width('100%')
             }
@@ -3303,16 +3311,16 @@ struct PlayerPage {
                     Row({ space: 8 }) {
                       Text('在线自动匹配').fontSize(14).fontColor(Palette.accent())
                         .padding({ left: 12, right: 12, top: 8, bottom: 8 })
-                        .backgroundColor($r('app.color.media_overlay')).borderRadius(16)
+                        .backgroundColor($r('app.color.comp_background_chip')).borderRadius(16)
                         .onClick(() => this.searchOnlineSubtitle())
                       Text('本地文件').fontSize(14).fontColor(Palette.accent())
                         .padding({ left: 12, right: 12, top: 8, bottom: 8 })
-                        .backgroundColor($r('app.color.media_overlay')).borderRadius(16)
+                        .backgroundColor($r('app.color.comp_background_chip')).borderRadius(16)
                         .onClick(() => this.pickLocalSubtitle())
                       if (this.subtitlePath.length > 0) {
-                        Text('关闭字幕').fontSize(14).fontColor($r('app.color.media_text'))
+                        Text('关闭字幕').fontSize(14).fontColor(Palette.textPrimary(this.isDark))
                           .padding({ left: 12, right: 12, top: 8, bottom: 8 })
-                          .backgroundColor($r('app.color.media_overlay')).borderRadius(16)
+                          .backgroundColor($r('app.color.comp_background_chip')).borderRadius(16)
                           .onClick(() => this.closeSubtitle())
                       }
                     }
@@ -3325,11 +3333,11 @@ struct PlayerPage {
                           ForEach(this.subtitleCandidates, (item: SubtitleCandidate): void => {
                             Text(item.label)
                               .fontSize(12)
-                              .fontColor($r('app.color.media_text'))
+                              .fontColor(Palette.textPrimary(this.isDark))
                               .maxLines(2)
                               .textOverflow({ overflow: TextOverflow.Ellipsis })
                               .padding(10)
-                              .backgroundColor($r('app.color.media_overlay'))
+                              .backgroundColor($r('app.color.comp_background_chip'))
                               .borderRadius(16)
                               .onClick(() => this.downloadSubtitle(item))
                           }, (item: SubtitleCandidate): string => 'sub' + item.id)
@@ -3337,7 +3345,7 @@ struct PlayerPage {
                       }.height(200).width('100%')
                     }
                     Text('在线源：TheSubtitleDB（无需登录）')
-                      .fontSize(12).fontColor($r('app.color.media_text_secondary'))
+                      .fontSize(12).fontColor(Palette.textSecondary(this.isDark))
               }
               .width('100%')
             }
@@ -3352,39 +3360,39 @@ struct PlayerPage {
               Column() {
                     Text(this.videoSkipEnabled ? '跳过：已开启（点击关闭）' : '跳过：已关闭（点击开启）')
                       .fontSize(14)
-                      .fontColor(this.videoSkipEnabled ? Palette.accent() : $r('app.color.media_text_secondary'))
+                      .fontColor(this.videoSkipEnabled ? Palette.accent() : Palette.textSecondary(this.isDark))
                       .padding({ left: 12, right: 12, top: 6, bottom: 6 })
                       .borderRadius(16)
-                      .backgroundColor($r('app.color.media_overlay'))
+                      .backgroundColor($r('app.color.comp_background_chip'))
                       .onClick(() => this.toggleVideoSkip())
 
-                    Text('片头时间（分 / 秒）').fontSize(14).fontColor($r('app.color.media_text_secondary')).margin({ top: 12, bottom: 6 })
-                    Text('预设').fontSize(12).fontColor($r('app.color.media_text_secondary')).margin({ bottom: 4 })
+                    Text('片头时间（分 / 秒）').fontSize(14).fontColor(Palette.textSecondary(this.isDark)).margin({ top: 12, bottom: 6 })
+                    Text('预设').fontSize(12).fontColor(Palette.textSecondary(this.isDark)).margin({ bottom: 4 })
                     Row({ space: 6 }) {
                       ForEach([0, 10, 30, 60, 90, 120], (sec: number): void => {
                         Text(sec === 0 ? '关闭' : sec + '秒')
                           .fontSize(12)
-                          .fontColor(sec === this.videoSkipIntroSec ? Palette.accent() : $r('app.color.media_text'))
+                          .fontColor(sec === this.videoSkipIntroSec ? Palette.accent() : Palette.textPrimary(this.isDark))
                           .padding({ left: 8, right: 8, top: 5, bottom: 5 })
                           .borderRadius(16)
-                          .backgroundColor($r('app.color.media_overlay'))
-                          .border({ width: 1, color: sec === this.videoSkipIntroSec ? Palette.accent() : $r('app.color.media_text_tertiary') })
+                          .backgroundColor($r('app.color.comp_background_chip'))
+                          .border({ width: 1, color: sec === this.videoSkipIntroSec ? Palette.accent() : Palette.textTertiary(this.isDark) })
                           .onClick(() => this.setVideoIntroSec(sec))
                       }, (sec: number): string => 'intro' + sec)
                     }
                     .width('100%')
                     .justifyContent(this.isLand ? FlexAlign.Center : FlexAlign.Start)
                     Row({ space: 6 }) {
-                      Text('−').fontSize(16).fontColor($r('app.color.media_text')).width(26).height(28)
+                      Text('−').fontSize(16).fontColor(Palette.textPrimary(this.isDark)).width(26).height(28)
                       .responseRegion({ x: 0, y: -8, width: '100%', height: 44 })
-                        .textAlign(TextAlign.Center).borderRadius(8).backgroundColor($r('app.color.media_overlay'))
+                        .textAlign(TextAlign.Center).borderRadius(8).backgroundColor($r('app.color.comp_background_chip'))
                         .onClick(() => this.adjustIntroMin(-1))
                     TextInput({ text: String(this.videoSkipIntroMin) })
                         .fontSize(12)
-                        .fontColor($r('app.color.media_text'))
-                        .placeholderColor($r('app.color.media_text_tertiary'))
-                        .caretColor($r('app.color.media_text'))
-                        .backgroundColor($r('app.color.media_overlay'))
+                        .fontColor(Palette.textPrimary(this.isDark))
+                        .placeholderColor(Palette.textTertiary(this.isDark))
+                        .caretColor(Palette.textPrimary(this.isDark))
+                        .backgroundColor($r('app.color.comp_background_chip'))
                         .borderRadius(8)
                         .width(46)
                         .height(34)
@@ -3395,21 +3403,21 @@ struct PlayerPage {
                           this.videoSkipIntroMin = Math.max(0, Math.min(99, n));
                           this.commitIntroTime();
                         })
-                      Text('+').fontSize(16).fontColor($r('app.color.media_text')).width(26).height(28)
+                      Text('+').fontSize(16).fontColor(Palette.textPrimary(this.isDark)).width(26).height(28)
                       .responseRegion({ x: 0, y: -8, width: '100%', height: 44 })
-                        .textAlign(TextAlign.Center).borderRadius(8).backgroundColor($r('app.color.media_overlay'))
+                        .textAlign(TextAlign.Center).borderRadius(8).backgroundColor($r('app.color.comp_background_chip'))
                         .onClick(() => this.adjustIntroMin(1))
-                      Text('分').fontSize(12).fontColor($r('app.color.media_text_secondary'))
-                      Text('−').fontSize(16).fontColor($r('app.color.media_text')).width(26).height(28)
+                      Text('分').fontSize(12).fontColor(Palette.textSecondary(this.isDark))
+                      Text('−').fontSize(16).fontColor(Palette.textPrimary(this.isDark)).width(26).height(28)
                       .responseRegion({ x: 0, y: -8, width: '100%', height: 44 })
-                        .textAlign(TextAlign.Center).borderRadius(8).backgroundColor($r('app.color.media_overlay'))
+                        .textAlign(TextAlign.Center).borderRadius(8).backgroundColor($r('app.color.comp_background_chip'))
                         .onClick(() => this.adjustIntroSec(-1))
                     TextInput({ text: String(this.videoSkipIntroSecPart) })
                         .fontSize(12)
-                        .fontColor($r('app.color.media_text'))
-                        .placeholderColor($r('app.color.media_text_tertiary'))
-                        .caretColor($r('app.color.media_text'))
-                        .backgroundColor($r('app.color.media_overlay'))
+                        .fontColor(Palette.textPrimary(this.isDark))
+                        .placeholderColor(Palette.textTertiary(this.isDark))
+                        .caretColor(Palette.textPrimary(this.isDark))
+                        .backgroundColor($r('app.color.comp_background_chip'))
                         .borderRadius(8)
                         .width(46)
                         .height(34)
@@ -3420,43 +3428,43 @@ struct PlayerPage {
                           this.videoSkipIntroSecPart = Math.max(0, Math.min(59, n));
                           this.commitIntroTime();
                         })
-                      Text('+').fontSize(16).fontColor($r('app.color.media_text')).width(26).height(28)
+                      Text('+').fontSize(16).fontColor(Palette.textPrimary(this.isDark)).width(26).height(28)
                       .responseRegion({ x: 0, y: -8, width: '100%', height: 44 })
-                        .textAlign(TextAlign.Center).borderRadius(8).backgroundColor($r('app.color.media_overlay'))
+                        .textAlign(TextAlign.Center).borderRadius(8).backgroundColor($r('app.color.comp_background_chip'))
                         .onClick(() => this.adjustIntroSec(1))
-                      Text('秒').fontSize(12).fontColor($r('app.color.media_text_secondary'))
+                      Text('秒').fontSize(12).fontColor(Palette.textSecondary(this.isDark))
                     }
                     .width('100%')
                     .justifyContent(this.isLand ? FlexAlign.Center : FlexAlign.Start)
                     .margin({ top: 8 })
 
-                    Text('片尾时间（分 / 秒）').fontSize(14).fontColor($r('app.color.media_text_secondary')).margin({ top: 12, bottom: 6 })
-                    Text('预设').fontSize(12).fontColor($r('app.color.media_text_secondary')).margin({ bottom: 4 })
+                    Text('片尾时间（分 / 秒）').fontSize(14).fontColor(Palette.textSecondary(this.isDark)).margin({ top: 12, bottom: 6 })
+                    Text('预设').fontSize(12).fontColor(Palette.textSecondary(this.isDark)).margin({ bottom: 4 })
                     Row({ space: 6 }) {
                       ForEach([0, 10, 30, 60, 90, 120], (sec: number): void => {
                         Text(sec === 0 ? '关闭' : sec + '秒')
                           .fontSize(12)
-                          .fontColor(sec === this.videoSkipOutroSec ? Palette.accent() : $r('app.color.media_text'))
+                          .fontColor(sec === this.videoSkipOutroSec ? Palette.accent() : Palette.textPrimary(this.isDark))
                           .padding({ left: 8, right: 8, top: 5, bottom: 5 })
                           .borderRadius(16)
-                          .backgroundColor($r('app.color.media_overlay'))
-                          .border({ width: 1, color: sec === this.videoSkipOutroSec ? Palette.accent() : $r('app.color.media_text_tertiary') })
+                          .backgroundColor($r('app.color.comp_background_chip'))
+                          .border({ width: 1, color: sec === this.videoSkipOutroSec ? Palette.accent() : Palette.textTertiary(this.isDark) })
                           .onClick(() => this.setVideoOutroSec(sec))
                       }, (sec: number): string => 'outro' + sec)
                     }
                     .width('100%')
                     .justifyContent(this.isLand ? FlexAlign.Center : FlexAlign.Start)
                     Row({ space: 6 }) {
-                      Text('−').fontSize(16).fontColor($r('app.color.media_text')).width(26).height(28)
+                      Text('−').fontSize(16).fontColor(Palette.textPrimary(this.isDark)).width(26).height(28)
                       .responseRegion({ x: 0, y: -8, width: '100%', height: 44 })
-                        .textAlign(TextAlign.Center).borderRadius(8).backgroundColor($r('app.color.media_overlay'))
+                        .textAlign(TextAlign.Center).borderRadius(8).backgroundColor($r('app.color.comp_background_chip'))
                         .onClick(() => this.adjustOutroMin(-1))
                     TextInput({ text: String(this.videoSkipOutroMin) })
                         .fontSize(12)
-                        .fontColor($r('app.color.media_text'))
-                        .placeholderColor($r('app.color.media_text_tertiary'))
-                        .caretColor($r('app.color.media_text'))
-                        .backgroundColor($r('app.color.media_overlay'))
+                        .fontColor(Palette.textPrimary(this.isDark))
+                        .placeholderColor(Palette.textTertiary(this.isDark))
+                        .caretColor(Palette.textPrimary(this.isDark))
+                        .backgroundColor($r('app.color.comp_background_chip'))
                         .borderRadius(8)
                         .width(46)
                         .height(34)
@@ -3467,21 +3475,21 @@ struct PlayerPage {
                           this.videoSkipOutroMin = Math.max(0, Math.min(99, n));
                           this.commitOutroTime();
                         })
-                      Text('+').fontSize(16).fontColor($r('app.color.media_text')).width(26).height(28)
+                      Text('+').fontSize(16).fontColor(Palette.textPrimary(this.isDark)).width(26).height(28)
                       .responseRegion({ x: 0, y: -8, width: '100%', height: 44 })
-                        .textAlign(TextAlign.Center).borderRadius(8).backgroundColor($r('app.color.media_overlay'))
+                        .textAlign(TextAlign.Center).borderRadius(8).backgroundColor($r('app.color.comp_background_chip'))
                         .onClick(() => this.adjustOutroMin(1))
-                      Text('分').fontSize(12).fontColor($r('app.color.media_text_secondary'))
-                      Text('−').fontSize(16).fontColor($r('app.color.media_text')).width(26).height(28)
+                      Text('分').fontSize(12).fontColor(Palette.textSecondary(this.isDark))
+                      Text('−').fontSize(16).fontColor(Palette.textPrimary(this.isDark)).width(26).height(28)
                       .responseRegion({ x: 0, y: -8, width: '100%', height: 44 })
-                        .textAlign(TextAlign.Center).borderRadius(8).backgroundColor($r('app.color.media_overlay'))
+                        .textAlign(TextAlign.Center).borderRadius(8).backgroundColor($r('app.color.comp_background_chip'))
                         .onClick(() => this.adjustOutroSec(-1))
                     TextInput({ text: String(this.videoSkipOutroSecPart) })
                         .fontSize(12)
-                        .fontColor($r('app.color.media_text'))
-                        .placeholderColor($r('app.color.media_text_tertiary'))
-                        .caretColor($r('app.color.media_text'))
-                        .backgroundColor($r('app.color.media_overlay'))
+                        .fontColor(Palette.textPrimary(this.isDark))
+                        .placeholderColor(Palette.textTertiary(this.isDark))
+                        .caretColor(Palette.textPrimary(this.isDark))
+                        .backgroundColor($r('app.color.comp_background_chip'))
                         .borderRadius(8)
                         .width(46)
                         .height(34)
@@ -3492,11 +3500,11 @@ struct PlayerPage {
                           this.videoSkipOutroSecPart = Math.max(0, Math.min(59, n));
                           this.commitOutroTime();
                         })
-                      Text('+').fontSize(16).fontColor($r('app.color.media_text')).width(26).height(28)
+                      Text('+').fontSize(16).fontColor(Palette.textPrimary(this.isDark)).width(26).height(28)
                       .responseRegion({ x: 0, y: -8, width: '100%', height: 44 })
-                        .textAlign(TextAlign.Center).borderRadius(8).backgroundColor($r('app.color.media_overlay'))
+                        .textAlign(TextAlign.Center).borderRadius(8).backgroundColor($r('app.color.comp_background_chip'))
                         .onClick(() => this.adjustOutroSec(1))
-                      Text('秒').fontSize(12).fontColor($r('app.color.media_text_secondary'))
+                      Text('秒').fontSize(12).fontColor(Palette.textSecondary(this.isDark))
                     }
                     .width('100%')
                     .justifyContent(this.isLand ? FlexAlign.Center : FlexAlign.Start)
@@ -3504,7 +3512,7 @@ struct PlayerPage {
 
                     Text('本剧所有集共用此设置，已落盘')
                       .fontSize(12)
-                      .fontColor($r('app.color.media_text_secondary'))
+                      .fontColor(Palette.textSecondary(this.isDark))
                       .margin({ top: 14 })
               }
               .width('100%')
@@ -3520,13 +3528,13 @@ struct PlayerPage {
               Column() {
                     Text('是否从上次播放位置继续？')
                       .fontSize(14)
-                      .fontColor($r('app.color.media_text_secondary'))
+                      .fontColor(Palette.textSecondary(this.isDark))
                       .margin({ bottom: 20 })
                     Row() {
                       Button('从头开始')
                         .fontSize(14)
-                        .fontColor($r('app.color.media_text'))
-                        .backgroundColor($r('app.color.media_border'))
+                        .fontColor(Palette.textPrimary(this.isDark))
+                        .backgroundColor(Palette.border(this.isDark))
                         .borderRadius(8)
                         .layoutWeight(1)
                         .stateStyles({
@@ -3536,7 +3544,7 @@ struct PlayerPage {
                         .onClick(() => this.dismissResume())
                       Button('继续播放')
                         .fontSize(14)
-                        .fontColor($r('app.color.media_text'))
+                        .fontColor(Palette.textPrimary(this.isDark))
                         .backgroundColor(Palette.accent())
                         .borderRadius(8)
                         .layoutWeight(1)

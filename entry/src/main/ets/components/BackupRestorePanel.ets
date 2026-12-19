@@ -203,7 +203,7 @@ export struct BackupRestorePanel {
             }
             .width('100%').alignItems(HorizontalAlign.Start)
             .padding({ left: 4, right: 4, top: 10, bottom: 10 })
-            .border({ width: { bottom: 0.5 }, color: $r('app.color.glass_border') })
+            .border({ width: { bottom: 0.5 }, color: Palette.border(this.isDark) })
           }
         }, (file: BackupFileInfo): string => file.name)
       }

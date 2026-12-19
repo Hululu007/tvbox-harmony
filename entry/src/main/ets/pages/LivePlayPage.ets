@@ -2007,7 +2007,7 @@ struct LivePlayPage {
                             .fontSize(14)
                             .fontColor(sec === this.timeoutSec ? Palette.accent() : Palette.textSecondary(this.isDark))
                             .fontWeight(sec === this.timeoutSec ? FontWeight.Bold : FontWeight.Normal)
-                            .backgroundColor(sec === this.timeoutSec ? ($r('app.color.glass_border')) : ($r('app.color.overlay_subtle')))
+                            .backgroundColor(sec === this.timeoutSec ? (Palette.border(this.isDark)) : ($r('app.color.comp_background_chip')))
                             .borderRadius(8)
                             .padding({ left: 8, right: 8, top: 5, bottom: 5 })
                             .margin({ right: 4 })
