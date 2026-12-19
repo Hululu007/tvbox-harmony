@@ -62,12 +62,15 @@ export class LocalPackageManager {
 
   private joinPath(...parts: string[]): string {
     let out: string = '';
+    let absolute: boolean = false;
     for (let i: number = 0; i < parts.length; i++) {
-      const p: string = parts[i].replace(/^\/+|\/+$/g, '');
+      const raw: string = parts[i];
+      if (out.length === 0 && raw.startsWith('/')) absolute = true;
+      const p: string = raw.replace(/^\/+|\/+$/g, '');
       if (p.length === 0 || p === '.' || p === '..') continue;
       out = out.length === 0 ? p : out + '/' + p;
     }
-    return out;
+    return (absolute ? '/' : '') + out;
   }
 
   private ensureDir(path: string): void {
