@@ -10,6 +10,8 @@ import { GlassScene, blurStyleFor, blurOptions, tintFor } from '../utils/Materia
 import { getTopSafeAreaVp, getBottomSafeAreaVp, getLeftSafeAreaVp, getRightSafeAreaVp } from '../utils/ScreenAdapter';
 import { createUcTvQr, pollUcTvCode, exchangeUcTvCode, UcTvQrResult, UcTvTokenResult } from '../api/pan/UcTvAuth';
 import { PanConfig, PanCredential } from '../utils/PanConfig';
+import { syncUcTvTokensToBackend } from '../util/BackendSync';
+import { resetPanCredentialSync } from '../utils/PanCredentialBridge';
 
 interface ToastOpt { message: string; duration?: number; }
 
@@ -118,6 +120,8 @@ struct UcTvLoginPage {
       cred.accessExpireAt = token.expiresIn > 0 ? Date.now() + token.expiresIn * 1000 : 0;
       const ok: boolean = await PanConfig.set(cred);
       if (!ok) throw new Error('保存凭证失败');
+      resetPanCredentialSync();
+      await syncUcTvTokensToBackend(cred);
       this.busy = false;
       this.toast('UC TV Token 已获取并保存');
       router.back();

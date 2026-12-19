@@ -6,7 +6,7 @@ import { promptAction } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
 import { window } from '@kit.ArkUI';
 import { PanConfig, PanCredential, PanKind, PanCredentialSource, emptyCredential } from '../utils/PanConfig';
-import { syncCredentialToBackend } from '../util/BackendSync';
+import { syncCredentialToBackend, syncUcTvTokensToBackend } from '../util/BackendSync';
 import { Palette } from '../utils/ThemeManager';
 import { GlassScene, blurStyleFor, blurOptions, tintFor, materialFor } from '../utils/MaterialSpec';
 import { VerticalBreakpoint, getTopSafeAreaVp, getTopSafeAreaSync, getBottomSafeAreaVp, getLeftSafeAreaVp, getRightSafeAreaVp, getBreakpoint, Breakpoint, BP_SM } from '../utils/ScreenAdapter';
@@ -278,10 +278,14 @@ struct PanConfigPage {
     cred.ua = src.ua.trim();
     if (!(await PanConfig.set(cred))) { this.toast('保存失败（存储写入失败，请缩短 Cookie 后重试）'); return; }
     this.setStateByKind(kind, cred);
+    resetPanCredentialSync();
     let suffix: string = '';
     if (this.getSourceByKind(kind) === 'app' && cred.cookie.length > 0) {
       const synced: boolean = await syncCredentialToBackend(kind, cred.cookie);
       suffix = synced ? '，已同步后端' : '';
+    }
+    if (kind === 'uc' && cred.token.length > 0) {
+      await syncUcTvTokensToBackend(cred);
     }
     this.toast(PanConfig.kindLabel(kind) + '已保存' + suffix);
   }
@@ -289,6 +293,7 @@ struct PanConfigPage {
   private async clearKind(kind: PanKind): Promise<void> {
     await PanConfig.clear(kind);
     this.setStateByKind(kind, emptyCredential(kind));
+    resetPanCredentialSync();
     this.toast(PanConfig.kindLabel(kind) + '已清除');
   }
 

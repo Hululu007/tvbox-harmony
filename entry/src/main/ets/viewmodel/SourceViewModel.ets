@@ -10,7 +10,7 @@ import { parseJsonHome, parseJsonCategory, parseJsonDetail, parseJsonSearch } fr
 import { formatError } from '../utils/HttpUtil';
 import { PanConfig } from '../utils/PanConfig';
 import { detectPanByFlag } from '../util/PanDetector';
-import { syncCredentialToBackend } from '../util/BackendSync';
+import { syncCredentialToBackend, syncUcTvTokensToBackend } from '../util/BackendSync';
 import { syncPanCredentialsToJvm } from '../utils/PanCredentialBridge';
 import { recordOk, recordFail } from '../api/ParseDiagnostic';
 
@@ -347,8 +347,8 @@ export class SourceViewModel {
     if (source !== 'app') return;
     const cred = await PanConfig.get(hit.kind);
     const value: string = hit.kind === 'ali' ? cred.token : cred.cookie;
-    if (value.length === 0) return;
-    await syncCredentialToBackend(hit.kind, value);
+    if (value.length > 0) await syncCredentialToBackend(hit.kind, value);
+    if (hit.kind === 'uc' && cred.token.length > 0) await syncUcTvTokensToBackend(cred);
   }
 
   static async getPlayContent(
