@@ -91,6 +91,8 @@ struct HomePage {
   @State isLand: boolean = false;
   @State scrollContentHeight: number = 0;
   @State scrollViewportHeight: number = 0;
+  /** 累计滚动位置（onDidScroll 的 yOffset 是每帧增量，这里本地累加成绝对位置，避免每帧同步查 scroller） */
+  private scrollPos: number = 0;
   @StorageProp('isDarkMode') isDark: boolean = true;
   @StorageProp('emptyProbing') emptyProbing: boolean = false;
   @StorageProp('emptyProbeDone') emptyProbeDone: number = 0;
@@ -244,10 +246,9 @@ struct HomePage {
   }
 
   // 滚动方向控制底部 Tab 栏显隐：向下滚动累计超阈值隐藏，向上则显示
-  private onContentScroll(dy: number): void {
-    // 接近顶部时始终显示 Tab 栏，避免隐藏后找不回来
-    // 直接用回调传入的 yOffset，避免每帧同步查询 scroller（同步布局，浪费）
-    const curY: number = dy;
+  private onContentScroll(dy: number, curY: number): void {
+    // curY 为累计滚动位置（约等于 scroller.currentOffset().yOffset），
+    // dy 为 onDidScroll 回调给的每帧增量（不是位置）
     if (curY <= 20) {
       this.scrollAccum = 0;
       if (!this.showTabBar) {
@@ -273,8 +274,7 @@ struct HomePage {
     }
   }
 
-  private onHeaderScroll(dy: number): void {
-    const curY: number = dy;
+  private onHeaderScroll(dy: number, curY: number): void {
     if (curY <= 20) {
       this.headerAccum = 0;
       if (this.headerHidden) { this.headerHidden = false; }
@@ -1376,8 +1376,17 @@ struct HomePage {
       this.scrollViewportHeight = newArea.height as number;
     })
     .onDidScroll((xOffset: number, yOffset: number): void => {
-      this.onContentScroll(yOffset);
-      this.onHeaderScroll(yOffset);
+      // yOffset 是相对上一帧的增量（正=内容上滑、向下滚），累计成本地滚动位置
+      this.scrollPos = Math.max(0, this.scrollPos + yOffset);
+      this.onContentScroll(yOffset, this.scrollPos);
+      this.onHeaderScroll(yOffset, this.scrollPos);
+    })
+    .onScrollStop((): void => {
+      // 停止后用真实总偏移校准一次（每手势一次查询，非每帧）
+      try {
+        this.scrollPos = this.scroller.currentOffset().yOffset;
+      } catch (e) {
+      }
     })
   }
 
