@@ -2976,6 +2976,37 @@ struct PlayerPage {
 
               // 底部控制�?
               Column() {
+                // 杩涘害鏉¤�?
+                Row() {
+                  Text(this.formatTime(this.currentTime))
+                    .fontSize(14)
+                    .fontColor($r('app.color.media_text'))
+                    .width(60)
+                    .textAlign(TextAlign.End)
+
+                  Slider({
+                    value: this.sliderValue,
+                    min: 0,
+                    max: this.duration > 0 ? this.duration : 1,
+                    step: 1,
+                    style: SliderStyle.OutSet
+                  })
+                    .systemMaterial(materialFor(GlassScene.FLOATING_PILL))
+                    .layoutWeight(1)
+                    .blockColor($r('app.color.media_text'))
+                    .trackColor($r('app.color.media_track'))
+                    .selectedColor(Palette.accent())
+                    .onChange((value: number, mode: SliderChangeMode) => this.onSliderChange(value, mode))
+
+                  Text(this.formatTime(this.duration))
+                    .fontSize(14)
+                    .fontColor($r('app.color.media_text_secondary'))
+                    .width(60)
+                    .textAlign(TextAlign.Start)
+
+                }
+                .width('100%')
+
                 // 按钮行：播放/上一集/下一集已移到屏幕中央悬浮按钮，这里只保留次要控制并水平居中
                 Row() {
                   Scroll() {
@@ -3085,36 +3116,6 @@ struct PlayerPage {
                 .alignItems(VerticalAlign.Center)
                 .margin({ bottom: 4 })
 
-                // 杩涘害鏉¤�?
-                Row() {
-                  Text(this.formatTime(this.currentTime))
-                    .fontSize(14)
-                    .fontColor($r('app.color.media_text'))
-                    .width(60)
-                    .textAlign(TextAlign.End)
-
-                  Slider({
-                    value: this.sliderValue,
-                    min: 0,
-                    max: this.duration > 0 ? this.duration : 1,
-                    step: 1,
-                    style: SliderStyle.OutSet
-                  })
-                    .systemMaterial(materialFor(GlassScene.FLOATING_PILL))
-                    .layoutWeight(1)
-                    .blockColor($r('app.color.media_text'))
-                    .trackColor($r('app.color.media_track'))
-                    .selectedColor(Palette.accent())
-                    .onChange((value: number, mode: SliderChangeMode) => this.onSliderChange(value, mode))
-
-                  Text(this.formatTime(this.duration))
-                    .fontSize(14)
-                    .fontColor($r('app.color.media_text_secondary'))
-                    .width(60)
-                    .textAlign(TextAlign.Start)
-
-                }
-                .width('100%')
               }
               .width('100%')
               .padding({ left: 16 + this.leftSafe, right: 16 + this.rightSafe, top: 16, bottom: 4 + this.bottomSafe })
@@ -3213,6 +3214,10 @@ struct PlayerPage {
           // 选集悬浮弹框：从底部控制栏正上方弹出，无遮罩，保留播放器 UI（适配深/浅色）
           if (this.useSidePanel() && this.showEpisodes) {
             Row() {
+              Row()
+                .layoutWeight(1)
+                .height('100%')
+                .onClick(() => { this.showEpisodes = false; })
               EpisodeSidePanel({
                 title: this.vodInfo ? this.vodInfo.name : this.epName,
                 subtitle: this.episodeSubtitle(),

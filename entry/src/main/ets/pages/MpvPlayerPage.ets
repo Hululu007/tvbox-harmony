@@ -1471,6 +1471,30 @@ struct MpvPlayerPage {
 
               Column() {
                 Row() {
+                  Text(this.formatTime(this.playbackPosition))
+                    .fontSize(12)
+                    .fontColor($r('app.color.media_text'))
+                    .width(52)
+                    .textAlign(TextAlign.End)
+                  Slider({
+                    value: this.playbackPosition,
+                    min: 0,
+                    max: Math.max(this.duration, 1),
+                    step: 1,
+                    style: SliderStyle.OutSet
+                  })
+                    .layoutWeight(1)
+                    .margin({ left: 10, right: 10 })
+                    .onChange((value: number): void => { this.player.seek(value); })
+                  Text(this.formatTime(this.duration))
+                    .fontSize(12)
+                    .fontColor($r('app.color.media_text_secondary'))
+                    .width(52)
+                    .textAlign(TextAlign.Start)
+                }
+                .width('100%')
+
+                Row() {
                   Scroll() {
                     Row() {
                       Text('重播')
@@ -1557,29 +1581,6 @@ struct MpvPlayerPage {
                 .alignItems(VerticalAlign.Center)
                 .margin({ bottom: 6 })
 
-                Row() {
-                  Text(this.formatTime(this.playbackPosition))
-                    .fontSize(12)
-                    .fontColor($r('app.color.media_text'))
-                    .width(52)
-                    .textAlign(TextAlign.End)
-                  Slider({
-                    value: this.playbackPosition,
-                    min: 0,
-                    max: Math.max(this.duration, 1),
-                    step: 1,
-                    style: SliderStyle.OutSet
-                  })
-                    .layoutWeight(1)
-                    .margin({ left: 10, right: 10 })
-                    .onChange((value: number): void => { this.player.seek(value); })
-                  Text(this.formatTime(this.duration))
-                    .fontSize(12)
-                    .fontColor($r('app.color.media_text_secondary'))
-                    .width(52)
-                    .textAlign(TextAlign.Start)
-                }
-                .width('100%')
               }
               .width('100%')
               .padding({ left: 16, right: 16, top: 16, bottom: 18 })
@@ -1949,6 +1950,10 @@ struct MpvPlayerPage {
           }
           if (this.useSidePanel() && this.showEpisodes && this.episodes.length > 0) {
             Row() {
+              Row()
+                .layoutWeight(1)
+                .height('100%')
+                .onClick(() => { this.showEpisodes = false; })
               EpisodeSidePanel({
                 title: this.title,
                 subtitle: this.episodesSubtitle(),

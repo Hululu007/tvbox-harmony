@@ -47,8 +47,48 @@ export struct BottomSheet {
   }
 
   @Builder
+  mediaHeader() {
+    Row() {
+      Column() {
+        Text(this.title)
+          .fontSize(18)
+          .fontWeight(FontWeight.Bold)
+          .fontColor($r('app.color.media_text'))
+          .width('100%')
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        if (this.subtitle.length > 0) {
+          Text(this.subtitle)
+            .fontSize(12)
+            .fontColor($r('app.color.media_text_secondary'))
+            .width('100%')
+            .maxLines(2)
+            .margin({ top: 2 })
+        }
+      }
+      .layoutWeight(1)
+      .alignItems(HorizontalAlign.Start)
+
+      Text('×')
+        .fontSize(24)
+        .fontColor($r('app.color.media_text'))
+        .width(44)
+        .height(44)
+        .textAlign(TextAlign.Center)
+        .stateStyles({ pressed: { opacity: 0.6 } })
+        .onClick(() => { this.onClose(); })
+    }
+    .width('100%')
+    .alignItems(VerticalAlign.Top)
+    .margin({ bottom: 4 })
+  }
+
+  @Builder
   contentColumn() {
     Column() {
+      if (this.mediaStyle && this.title.length > 0) {
+        this.mediaHeader()
+      }
       this.content()
     }
     .width('100%')
@@ -73,6 +113,10 @@ export struct BottomSheet {
   build() {
     if (this.sidePanel) {
       Row() {
+        Row()
+          .layoutWeight(1)
+          .height('100%')
+          .onClick(() => { this.onClose(); })
         Column() {
           Row() {
             Column() {
@@ -144,8 +188,8 @@ export struct BottomSheet {
       .bindSheet($$this.sheetVisible, this.sheetContent(), {
         height: this.sheetHeight > 0 ? this.sheetHeight : SheetSize.FIT_CONTENT,
         dragBar: true,
-        showClose: this.showClose,
-        title: this.title.length > 0 ? { title: this.title, subtitle: this.subtitle } : undefined,
+        title: this.title.length > 0 && !this.mediaStyle ? { title: this.title, subtitle: this.subtitle } : undefined,
+        showClose: this.mediaStyle ? false : this.showClose,
         preferType: SheetType.BOTTOM,
         backgroundColor: this.mediaStyle ? $r('app.color.media_panel') : Palette.surface(this.isDark),
         onDisappear: () => { this.onClose(); }
