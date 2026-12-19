@@ -13,6 +13,7 @@ import qjs from 'libqjs_napi.so';
 import * as JsBridge from './JsBridge';
 import * as BridgeRegistry from './BridgeRegistry';
 import { httpGet } from '../utils/HttpUtil';
+import { KeyedMutex } from '../utils/KeyedMutex';
 import { stripEsImports, unsafeScriptReason } from './JsScriptGuard';
 
 interface SpiderResult {
@@ -243,39 +244,50 @@ export async function loadSpider(key: string, jsCode: string): Promise<boolean> 
 
 /** 同步调用 spider 方法 */
 export async function callSpider(key: string, method: string, argsJson: string): Promise<SpiderResult> {
-  const h = contexts.get(key);
-  if (h === undefined) {
-    return { success: false, result: '', error: 'spider not loaded: ' + key };
-  }
-  let out: string = '';
+  // 同一 handle 串行化：避免一路 destroy 时另一路还在用旧 handle（P1-3）
+  const unlock: () => void = await KeyedMutex.acquire('qjs:' + key);
   try {
-    out = await qjs.callAsync(h, method, argsJson);
-  } catch (e) {
-    // native 调用异常：上下文可能已损坏，丢弃它，后续调用会重新加载
-    try { qjs.destroy(h); } catch (_e2) {}
-    contexts.delete(key);
-    return { success: false, result: '', error: 'QuickJS 调用异常: ' + String(e) };
+    const h = contexts.get(key);
+    if (h === undefined) {
+      return { success: false, result: '', error: 'spider not loaded: ' + key };
+    }
+    let out: string = '';
+    try {
+      out = await qjs.callAsync(h, method, argsJson);
+    } catch (e) {
+      // native 调用异常：上下文可能已损坏，丢弃它，后续调用会重新加载
+      try { qjs.destroy(h); } catch (_e2) {}
+      contexts.delete(key);
+      return { success: false, result: '', error: 'QuickJS 调用异常: ' + String(e) };
+    }
+    if (out.indexOf('{"error"') === 0) {
+      return { success: false, result: '', error: out };
+    }
+    let result: string = out;
+    try {
+      const parsed: Object = JSON.parse(out) as Object;
+      if (typeof parsed === 'string') result = parsed as string;
+    } catch (_e) {}
+    return { success: true, result: result, error: '' };
+  } finally {
+    unlock();
   }
-  if (out.indexOf('{"error"') === 0) {
-    return { success: false, result: '', error: out };
-  }
-  let result: string = out;
-  try {
-    const parsed: Object = JSON.parse(out) as Object;
-    if (typeof parsed === 'string') result = parsed as string;
-  } catch (_e) {}
-  return { success: true, result: result, error: '' };
 }
 
 export function isLoaded(key: string): boolean {
   return contexts.has(key);
 }
 
-export function destroySpider(key: string): void {
-  const h = contexts.get(key);
-  if (h !== undefined) {
-    try { qjs.destroy(h); } catch (_e) {}
-    contexts.delete(key);
+export async function destroySpiderAsync(key: string): Promise<void> {
+  const unlock: () => void = await KeyedMutex.acquire('qjs:' + key);
+  try {
+    const h = contexts.get(key);
+    if (h !== undefined) {
+      try { qjs.destroy(h); } catch (_e) {}
+      contexts.delete(key);
+    }
+  } finally {
+    unlock();
   }
 }
 

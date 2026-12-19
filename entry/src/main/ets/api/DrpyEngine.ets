@@ -22,6 +22,7 @@
  */
 import qjs from 'libqjs_napi.so';
 import { ensureBridgeRegistered } from './BridgeRegistry';
+import { KeyedMutex } from '../utils/KeyedMutex';
 import { stripEsImports, unsafeScriptReason } from './JsScriptGuard';
 
 export class DrpyCallResult {
@@ -471,6 +472,16 @@ export async function loadSource(key: string, engineCode: string, siteCode: stri
 
 /** 调用 drpy 方法：home/category/detail/search/play */
 export async function call(key: string, method: string, args: Object[]): Promise<DrpyCallResult> {
+  // 同一 handle 串行化：避免一路 destroy 时另一路还在用旧 handle（P1-4）
+  const unlock: () => void = await KeyedMutex.acquire('drpy:' + key);
+  try {
+    return await callInner(key, method, args);
+  } finally {
+    unlock();
+  }
+}
+
+async function callInner(key: string, method: string, args: Object[]): Promise<DrpyCallResult> {
   const r: DrpyCallResult = new DrpyCallResult();
   const h: number | undefined = engines.get(key);
   if (h === undefined) {

@@ -569,7 +569,7 @@ export class JsSpider extends Spider {
 
   destroy(): void {
     this.initialized = false;
-    QuickJsEngine.destroySpider(this.siteKey);
+    void QuickJsEngine.destroySpiderAsync(this.siteKey).catch((): void => {});
     DrpyEngine.destroy(this.siteKey);
     super.destroy();
   }
