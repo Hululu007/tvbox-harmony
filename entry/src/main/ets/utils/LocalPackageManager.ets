@@ -249,12 +249,12 @@ export class LocalPackageManager {
   }
 
   private localizeJson(text: string, loc: LocalLocation): string {
-    const re: RegExp = /"((?:\.\.?\/|clan:\/\/localhost\/|file:\/\/)[^"]*)"/g;
+    const re: RegExp = /"(\s*(?:\.\.?\/|clan:\/\/localhost\/|file:\/\/)[^"]*)"/g;
     let out: string = '';
     let last: number = 0;
     let match: RegExpExecArray | null = re.exec(text);
     while (match !== null) {
-      const raw: string = match[1];
+      const raw: string = match[1].trim();
       out += text.substring(last, match.index);
       let resolved: string = '';
       if (raw.startsWith('./') || raw.startsWith('../')) {
