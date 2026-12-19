@@ -13,6 +13,7 @@ import { detectPanByFlag } from '../util/PanDetector';
 import { syncCredentialToBackend, syncUcTvTokensToBackend } from '../util/BackendSync';
 import { syncPanCredentialsToJvm } from '../utils/PanCredentialBridge';
 import { recordOk, recordFail } from '../api/ParseDiagnostic';
+import { deviceSearchCapacity } from '../utils/SearchCapacity';
 
 export class SourceViewModel {
 
@@ -273,6 +274,16 @@ export class SourceViewModel {
     return list;
   }
 
+  /** 昂贵源判定：.js / csp_ / drpy 走 native 引擎（QuickJS/JVM）同步桥接，后置低并发跑 */
+  private static isHeavySearchSource(key: string): boolean {
+    const config = getApiConfig();
+    const bean = config.getSource(key);
+    if (bean === null || bean === undefined) return false;
+    const api: string = bean.api.toLowerCase();
+    return api.endsWith('.js') || api.includes('.js?') ||
+      api.startsWith('csp_') || api.startsWith('drpy');
+  }
+
   static multiSearchStream(
     sourceKeys: string[],
     keyword: string,
@@ -281,37 +292,70 @@ export class SourceViewModel {
     onDone: () => void,
     shouldCancel?: () => boolean
   ): void {
-    let remaining: number = sourceKeys.length;
-    if (remaining === 0) { onDone(); return; }
-    // 并发窗口：全部源一次性并发会创建上百个 QuickJS VM，主线程/内存被打满导致界面卡死。
-    // 用固定数量 worker 共享游标，搜完一个立即释放该源的 spider。
-    const CONCURRENCY: number = 8;
-    let cursor: number = 0;
+    const total: number = sourceKeys.length;
+    if (total === 0) { onDone(); return; }
+    // 按机型性能自动定并发（探测不到退回 6），上限 16，避免小内存设备被拖死。
+    // @js/csp/drpy 这类 native 同步桥接源后置并折半并发，普通源先出结果。
+    const capacity = deviceSearchCapacity();
+    const normalConcurrency: number = capacity.concurrency;
+    const heavyConcurrency: number = Math.max(1, Math.floor(normalConcurrency / 2));
+    const normalKeys: string[] = [];
+    const heavyKeys: string[] = [];
+    for (const key of sourceKeys) {
+      if (SourceViewModel.isHeavySearchSource(key)) heavyKeys.push(key);
+      else normalKeys.push(key);
+    }
+    // 兜底：分类异常时也要把全部源跑完
+    if (normalKeys.length + heavyKeys.length !== total) {
+      normalKeys.length = 0;
+      heavyKeys.length = 0;
+      for (const key of sourceKeys) normalKeys.push(key);
+    }
+
     let doneCount: number = 0;
     const config = getApiConfig();
     const finishOne = (): void => {
       doneCount++;
-      if (doneCount >= remaining) { try { onDone(); } catch (_e) {} }
+      if (doneCount >= total) { try { onDone(); } catch (_e) {} }
     };
-    const worker = async (): Promise<void> => {
-      while (true) {
-        if (shouldCancel !== undefined && shouldCancel()) break; // 退页后不再发起新源请求
-        const i: number = cursor++;
-        if (i >= sourceKeys.length) break;
-        const key: string = sourceKeys[i];
-        try {
-          const xml: AbsXml = await SourceViewModel.searchWithTimeout(key, keyword, timeoutMs);
-          if (shouldCancel !== undefined && shouldCancel()) { config.clearSpider(key); break; }
-          try { onEach(key, xml, ''); } catch (_e) {}
-        } catch (e) {
-          try { onEach(key, emptyAbsXml(), formatError(e as Object)); } catch (_e) {}
+    // 单阶段 worker 池：共享游标，搜完一个立即释放该源 spider。
+    // @param keys 本阶段要搜的源；@param concurrency 本阶段并发数；@param onPhaseDone 阶段结束回调
+    const runPhase = (keys: string[], concurrency: number, onPhaseDone: () => void): void => {
+      let cursor: number = 0;
+      let workersDone: number = 0;
+      const workers: number = Math.min(concurrency, keys.length);
+      const onWorkerExit = (): void => {
+        workersDone++;
+        if (workersDone >= workers) { try { onPhaseDone(); } catch (_e) {} }
+      };
+      const worker = async (): Promise<void> => {
+        while (true) {
+          if (shouldCancel !== undefined && shouldCancel()) break; // 退页后不再发起新源请求
+          const i: number = cursor++;
+          if (i >= keys.length) break;
+          const key: string = keys[i];
+          try {
+            const xml: AbsXml = await SourceViewModel.searchWithTimeout(key, keyword, timeoutMs);
+            if (shouldCancel !== undefined && shouldCancel()) { config.clearSpider(key); break; }
+            try { onEach(key, xml, ''); } catch (_e) {}
+          } catch (e) {
+            try { onEach(key, emptyAbsXml(), formatError(e as Object)); } catch (_e) {}
+          }
+          config.clearSpider(key);
+          finishOne();
         }
-        config.clearSpider(key);
-        finishOne();
-      }
+        onWorkerExit();
+      };
+      if (workers === 0) onPhaseDone();
+      else for (let i: number = 0; i < workers; i++) { void worker(); }
     };
-    const workers: number = Math.min(CONCURRENCY, sourceKeys.length);
-    for (let i: number = 0; i < workers; i++) { void worker(); }
+
+    // 阶段 1：普通源（机型并发）；阶段 2：昂贵源（折半并发），取消后阶段 2 不自启动
+    runPhase(normalKeys, normalConcurrency, (): void => {
+      if (shouldCancel !== undefined && shouldCancel()) return;
+      if (heavyKeys.length === 0) return;
+      runPhase(heavyKeys, heavyConcurrency, (): void => {});
+    });
     // 不阻塞调用方（fire-and-forget），结果通过 onEach/onDone 回调流式返回
   }
 
