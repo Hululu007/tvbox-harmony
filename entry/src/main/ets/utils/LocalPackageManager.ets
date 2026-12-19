@@ -153,16 +153,16 @@ export class LocalPackageManager {
       zlib.decompressFile(tmpZip, staging, {});
       const entry: string = this.findConfigEntry(staging);
       const rel: string = entry.substring(staging.length).replace(/^\/+/, '');
+      try { fs.unlinkSync(tmpZip); } catch (_e) { /* ignore */ }
       return {
         address: 'localpkg://pkgs/' + pkgId + '/' + rel,
         name: baseName,
         kind: 'package'
       };
     } catch (e) {
-      try { fs.rmdirSync(staging); } catch (_e) { /* ignore */ }
-      throw e as Error;
-    } finally {
-      try { fs.unlinkSync(tmpZip); } catch (_e) { /* ignore */ }
+      // 失败时保留 staging 和 ZIP 副本，便于真机上直接排查解压结果
+      const msg: string = (e as Error).message;
+      throw new Error('本地包导入失败（暂存目录 ' + staging + '，ZIP ' + tmpZip + '）：' + msg);
     }
   }
 
