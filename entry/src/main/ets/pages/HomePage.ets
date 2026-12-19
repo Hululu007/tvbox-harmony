@@ -47,6 +47,8 @@ struct HomePage {
   @State isRecommendTab: boolean = true;
   @State doubanCategories: DoubanCategory[] = [];
   private swiperController: SwiperController = new SwiperController();
+  private bannerController: SwiperController = new SwiperController();
+  @State bannerIndex: number = 0;
   @State videoList: VodItem[] = [];
   @State currentPage: number = 1;
   @State pagecount: number = 0;
@@ -1170,11 +1172,19 @@ struct HomePage {
     this.GridContent()
   }
 
+  private bannerScale(index: number): number {
+    return index === this.bannerIndex ? 1 : 0.86;
+  }
+
+  private bannerOpacity(index: number): number {
+    return index === this.bannerIndex ? 1 : 0.68;
+  }
+
   @Builder
   HomeBanner() {
     if (this.videoList.length >= 3) {
-      Swiper() {
-        ForEach(this.videoList.slice(0, 5), (item: VodItem) => {
+      Swiper(this.bannerController) {
+        ForEach(this.videoList.slice(0, 8), (item: VodItem, index: number) => {
           Stack({ alignContent: Alignment.BottomStart }) {
             NetworkImage({ imageUrl: item.pic, imageFit: ImageFit.Cover })
             // 底部渐变遮罩：透明 → 黑，保证标题可读
@@ -1210,8 +1220,18 @@ struct HomePage {
           .height(DS.bannerHeight(this.bp))
           .borderRadius(16)
           .clip(true)
+          .scale({ x: this.bannerScale(index), y: this.bannerScale(index) })
+          .opacity(this.bannerOpacity(index))
           .accessibilityDescription('轮播推荐：' + item.name)
-          .onClick(() => this.openItem(item))
+          .onClick(() => {
+            if (index === this.bannerIndex) {
+              this.openItem(item);
+            } else if (index < this.bannerIndex) {
+              this.bannerController.showPrevious();
+            } else {
+              this.bannerController.showNext();
+            }
+          })
         }, (item: VodItem): string => 'banner_' + item.id + '_' + item.sourceKey)
       }
       .autoPlay(true)
@@ -1220,6 +1240,10 @@ struct HomePage {
       .duration(400)
       .curve(Curve.FastOutSlowIn)
       .indicator(true)
+      .itemSpace(10)
+      .prevMargin(isWide(this.bp) ? 72 : 30)
+      .nextMargin(isWide(this.bp) ? 72 : 30)
+      .onChange((index: number): void => { this.bannerIndex = index; })
       .width('100%')
       .margin({ bottom: DS.sectionGap })
     }
