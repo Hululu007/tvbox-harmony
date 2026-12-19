@@ -1592,7 +1592,7 @@ struct LivePlayPage {
               }
               .width(this.isNarrowScreen() ? 108 : 220)
               .height('100%')
-              .backgroundColor($r('app.color.media_background'))
+              .backgroundColor($r('app.color.media_overlay_strong'))
               .padding({ left: 8 + this.leftSafe, right: 8 + this.rightSafe, top: 56 + this.topSafe, bottom: 12 + this.bottomSafe })
 
               // Channel list within selected group - width ~300vp
@@ -1646,7 +1646,7 @@ struct LivePlayPage {
               }
               .width(this.isNarrowScreen() ? (this.containerW > 0 ? this.containerW - 108 : 252) : 300)
               .height('100%')
-              .backgroundColor($r('app.color.media_background'))
+              .backgroundColor($r('app.color.media_overlay_strong'))
               .borderRadius({ topRight: 20, bottomRight: 20 })
               .padding({ left: 8 + this.leftSafe, right: 8 + this.rightSafe, top: 56 + this.topSafe, bottom: 12 + this.bottomSafe })
 
