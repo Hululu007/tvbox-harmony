@@ -201,4 +201,17 @@ export class PreferencesUtil {
       return false;
     }
   }
+
+  /** 清空全部偏好设置（恢复初始状态用） */
+  static async clearAll(): Promise<boolean> {
+    try {
+      const store = await getStore();
+      await store.clear();
+      await store.flush();
+      prefStore = null;
+      return true;
+    } catch (_e) {
+      return false;
+    }
+  }
 }

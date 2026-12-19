@@ -31,7 +31,7 @@ import { GlassScene, blurStyleFor, blurOptions, tintFor, materialFor, ImmersiveM
 import { MaterialPrefs } from '../utils/MaterialPrefs';
 import { OrientationManager, OrientMode } from '../utils/OrientationManager';
 import { display } from '@kit.ArkUI';
-import { common, bundleManager } from '@kit.AbilityKit';
+import { common, bundleManager, Want } from '@kit.AbilityKit';
 import { window } from '@kit.ArkUI';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { ParseRecord, getSourceRecords, summarize, kindLabel, clearRecords, recordFail, decideHiddenKeys } from '../api/ParseDiagnostic';
@@ -41,6 +41,7 @@ import { appendCrashLog } from '../utils/CrashLog';
 import { FIRST_LICENSE_NOTICE, releaseNotesFor } from '../utils/ReleaseNotes';
 import { showTextDialog } from '../utils/LaunchNotice';
 import { QuietStartUpdate } from '../utils/QuietStartUpdate';
+import { resetAppData } from '../utils/AppReset';
 interface SiteBreakerState {
   timeouts: number;
   openUntil: number;
@@ -106,6 +107,8 @@ struct SettingsPage {
   @State quietStartAppId: string = '774';
   private updates: QuietStartUpdate = new QuietStartUpdate();
   @State sponsorTab: number = 0;   // 0支付宝 1微信
+  @State showClearDataDialog: boolean = false;
+  @State clearingData: boolean = false;
   @State showDiagDialog: boolean = false;
   @State diagSourceKey: string = '';
   @State diagRecords: ParseRecord[] = [];
@@ -3072,6 +3075,40 @@ struct SettingsPage {
       .margin({ bottom: 8, top: 4 })
   }
 
+  /** 清除全部应用数据并重启到初始状态 */
+  async confirmClearData(): Promise<void> {
+    if (this.clearingData) return;
+    this.clearingData = true;
+    try {
+      const ctx: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      const err: string = await resetAppData(ctx);
+      if (err.length > 0) {
+        this.clearingData = false;
+        promptAction.showToast({ message: '部分数据清除失败：' + err } as ToastOptions);
+        return;
+      }
+      this.showClearDataDialog = false;
+      promptAction.showToast({ message: '已清除，应用将重启' } as ToastOptions);
+      const want: Want = {
+        bundleName: ctx.abilityInfo.bundleName,
+        abilityName: ctx.abilityInfo.name
+      };
+      setTimeout((): void => {
+        try {
+          const appCtx = ctx.getApplicationContext();
+          appCtx.restartApp(want);
+        } catch (e) {
+          this.clearingData = false;
+          hilog.error(DOMAIN, TAG, 'restartApp failed: %{public}s', formatError(e));
+          try { ctx.terminateSelf(); } catch (_eTerm) {}
+        }
+      }, 350);
+    } catch (e) {
+      this.clearingData = false;
+      promptAction.showToast({ message: '清除失败：' + formatError(e) } as ToastOptions);
+    }
+  }
+
   build() {
     Stack() {
       Column() {
@@ -3163,6 +3200,14 @@ struct SettingsPage {
                 .fontColor(Palette.textSecondary(this.isDark))
                 .width('100%')
                 .padding({ left: 16, right: 16, top: 10, bottom: 12 })
+            }
+            .backgroundColor(Palette.surface(this.isDark))
+            .borderRadius(16)
+            .margin({ left: 20, right: 20, bottom: 18 })
+
+              this.GroupTitle('存储')
+            Column() {
+              this.SettingRow({ label: '清除缓存', subtitle: '清除所有配置、缓存、观看记录与本地文件，恢复初始状态', value: this.clearingData ? '清理中…' : '清除', isPill: false, action: (): void => { if (!this.clearingData) this.showClearDataDialog = true; } })
             }
             .backgroundColor(Palette.surface(this.isDark))
             .borderRadius(16)
@@ -3350,6 +3395,66 @@ struct SettingsPage {
       }
       if (this.showStatusDialog) {
         this.SourceStatusDialog()
+      }
+
+      // ========== 清除缓存与数据确认对话框 ==========
+      if (this.showClearDataDialog) {
+        Stack() {
+          this.DialogMask((): void => { if (!this.clearingData) this.showClearDataDialog = false; })
+          Column() {
+            Text('清除缓存与数据')
+              .fontSize(18)
+              .fontColor(Palette.textPrimary(this.isDark))
+              .fontWeight(FontWeight.Bold)
+              .margin({ bottom: 14 })
+
+            Text('将清除订阅配置、筛选与播放设置、观看与搜索历史、收藏、本地包、弹幕与字幕、缓存及应用内下载文件，恢复为刚安装时的初始状态。')
+              .fontSize(14)
+              .fontColor(Palette.textSecondary(this.isDark))
+              .width('100%')
+              .lineHeight(22)
+
+            Text('此操作不可撤销；已下载到公共目录的文件不受影响。')
+              .fontSize(12)
+              .fontColor($r('app.color.warning'))
+              .width('100%')
+              .margin({ top: 10 })
+
+            Row({ space: 12 }) {
+              Button('取消')
+                .fontSize(14)
+                .fontColor(Palette.textPrimary(this.isDark))
+                .backgroundColor($r('app.color.comp_background_chip'))
+                .borderRadius(10)
+                .layoutWeight(1)
+                .height(42)
+                .enabled(!this.clearingData)
+                .onClick(() => { if (!this.clearingData) this.showClearDataDialog = false; })
+
+              Button(this.clearingData ? '清除中…' : '确认清除')
+                .fontSize(14)
+                .fontWeight(FontWeight.Medium)
+                .fontColor('#FFFFFFFF')
+                .backgroundColor($r('app.color.warning'))
+                .borderRadius(10)
+                .layoutWeight(1)
+                .height(42)
+                .enabled(!this.clearingData)
+                .onClick(() => { this.confirmClearData().catch((): void => {}); })
+            }
+            .width('100%')
+            .margin({ top: 18 })
+          }
+          .width('82%')
+          .constraintSize({ maxWidth: DS.dialogMaxWidth(this.bp) })
+          .padding(20)
+          .backgroundColor(tintFor(GlassScene.MODAL_SHEET))
+          .backgroundBlurStyle(blurStyleFor(GlassScene.MODAL_SHEET), blurOptions(this.isDark))
+          .borderRadius(20)
+        }
+        .width('100%')
+        .height('100%')
+        .transition(TransitionEffect.OPACITY.combine(TransitionEffect.scale({ x: 0.94, y: 0.94 })).animation({ duration: 220, curve: Curve.EaseOut }))
       }
 
       // ========== 配置地址对话框 ==========
