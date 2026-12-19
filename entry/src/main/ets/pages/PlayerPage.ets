@@ -37,6 +37,7 @@ import { DanmakuService, DanmakuItem, DEFAULT_DANMAKU_API } from '../utils/Danma
 import { DanmakuView } from '../components/DanmakuView';
 import { PlayerProgressControl, PlayerProgressState } from '../components/PlayerProgressControl';
 import { PlaybackClock } from '../utils/PlaybackClock';
+import { PiPStopWatcher } from '../utils/PiPStopWatcher';
 import { PlaybackManager } from '../utils/PlaybackManager';
 import { SeriesDataSource } from '../components/SeriesDataSource';
 import { EpisodeSidePanel } from '../components/EpisodeSidePanel';
@@ -107,9 +108,7 @@ struct PlayerPage {
   private pipActive: boolean = false;
   private pipVideoWidth: number = 0;
   private pipVideoHeight: number = 0;
-  private pipStopTimer: number = -1;
-  private lastPipStopRequest: number = 0;
-  private lastPipGlobalActive: boolean = false;
+  private pipStopWatcher: PiPStopWatcher = new PiPStopWatcher();
   private prepRetryCount: number = 0;
   private xComponentController: XComponentController = new XComponentController();
   private surfaceId: string = '';
@@ -286,8 +285,6 @@ struct PlayerPage {
     this.pageVisible = true;
     try { this.responsiveObserver.attach(this.getUIContext().getHostContext() as common.UIAbilityContext); } catch (_eResp) {}
     AppStorage.setOrCreate<boolean>('pipSuppressed', false);
-    this.lastPipStopRequest = Date.now();
-    AppStorage.setOrCreate<number>('pipStopRequest', this.lastPipStopRequest);
     this.startPipStopWatcher();
     const params = router.getParams() as PlayerParams;
     if (params) {
@@ -587,6 +584,7 @@ struct PlayerPage {
   aboutToDisappear() {
     this.disposed = true;
     this.pageVisible = false;
+    this.pipStopWatcher.stop();
     this.timerBag.dispose();
     this.playRequestSeq++;
     this.responsiveObserver.detach();
@@ -2424,19 +2422,10 @@ struct PlayerPage {
    * mpv 内核模式下本页只是跳转中转，实际播放在 MpvPlayerPage，故此处跳过。
    */
   private startPipStopWatcher(): void {
-    if (this.pipStopTimer >= 0) return;
-    this.pipStopTimer = setInterval((): void => {
-      const req: number = AppStorage.get<number>('pipStopRequest') ?? 0;
-      if (req > this.lastPipStopRequest) {
-        this.lastPipStopRequest = req;
-        if (this.pipActive) { this.disablePiP(); }
-      }
-      const globalActive: boolean = AppStorage.get<boolean>('pipActiveGlobal') === true;
-      if (this.lastPipGlobalActive && !globalActive && this.pipActive) {
-        this.disablePiP();
-      }
-      this.lastPipGlobalActive = globalActive;
-    }, 400);
+    this.pipStopWatcher.start((): void => {
+      if (!this.pipActive) { return; }
+      this.disablePiP();
+    });
   }
 
   private maybeEnterFloatPlay(): boolean {

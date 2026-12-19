@@ -31,6 +31,7 @@ import { BottomSheet } from '../components/BottomSheet';
 import { describeMpvError, isTransientMpvError } from '../utils/PlayerErrorUtil';
 import { MpvProgressControl, PlaybackProgressV2 } from '../components/PlayerProgressV2';
 import { PlaybackClock } from '../utils/PlaybackClock';
+import { PiPStopWatcher } from '../utils/PiPStopWatcher';
 
 interface MpvXComponentContext {
   getXComponentSurfaceId(): string;
@@ -218,9 +219,7 @@ struct MpvPlayerPage {
   @Local videoDisplayAspect: number = 0;
   @Local containerW: number = 0;
   @Local containerH: number = 0;
-  private pipStopTimer: number = -1;
-  private lastPipStopRequest: number = 0;
-  private lastPipGlobalActive: boolean = false;
+  private pipStopWatcher: PiPStopWatcher = new PiPStopWatcher();
   private readonly speedOptions: number[] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0];
   private defaultSpeed: number = 1.0;
   private skipIntroOutro: boolean = false;
@@ -265,8 +264,6 @@ struct MpvPlayerPage {
       setLeft: (v: number): void => { this.leftInset = v; },
       setRight: (v: number): void => { this.rightInset = v; }
     });
-    this.lastPipStopRequest = Date.now();
-    AppStorage.setOrCreate<number>('pipStopRequest', this.lastPipStopRequest);
     this.startPipStopWatcher();
     PreferencesUtil.getBool('danmaku_enabled', false).then((v: boolean): void => { this.danmakuEnabled = v; }).catch((): void => {});
     PreferencesUtil.get('danmaku_opacity', '1').then((v: string): void => { this.danmakuOpacity = Number(v) || 1; }).catch((): void => {});
@@ -775,7 +772,7 @@ struct MpvPlayerPage {
       OrientationManager.resetToSystem(this.getUIContext().getHostContext() as common.UIAbilityContext).catch((): void => {});
     } catch (_eOrient) {}
     try { display.off('change', this.displayListener); } catch (_e) {}
-    if (this.pipStopTimer >= 0) { clearInterval(this.pipStopTimer); this.pipStopTimer = -1; }
+    this.pipStopWatcher.stop();
     const pip: PiPWindow.PiPController | null = this.pipController;
     if (pip !== null) {
       try { pip.stopPiP().catch((): void => {}); } catch (_e) {}
@@ -940,23 +937,13 @@ struct MpvPlayerPage {
   }
 
   private startPipStopWatcher(): void {
-    if (this.pipStopTimer >= 0) return;
-    this.pipStopTimer = setInterval((): void => {
-      const req: number = AppStorage.get<number>('pipStopRequest') ?? 0;
-      if (req > this.lastPipStopRequest) {
-        this.lastPipStopRequest = req;
-        const c: PiPWindow.PiPController | null = this.pipController;
-        if (c !== null && this.pipActive) {
-          try { c.stopPiP().catch((_e: Object): void => {}); } catch (_e) {}
-        }
+    this.pipStopWatcher.start((): void => {
+      if (!this.pipActive) { return; }
+      const c: PiPWindow.PiPController | null = this.pipController;
+      if (c !== null) {
+        try { c.stopPiP().catch((_e: Object): void => {}); } catch (_e) {}
       }
-      const globalActive: boolean = AppStorage.get<boolean>('pipActiveGlobal') === true;
-      if (this.lastPipGlobalActive && !globalActive && this.pipActive) {
-        const c2: PiPWindow.PiPController | null = this.pipController;
-        if (c2 !== null) { try { c2.stopPiP().catch((_e: Object): void => {}); } catch (_e) {} }
-      }
-      this.lastPipGlobalActive = globalActive;
-    }, 400);
+    });
   }
 
   /** 退出播放页：PiP 由系统播放器负责，mpv 直接关闭 */
