@@ -488,6 +488,20 @@ struct LivePlayPage {
     });
   }
 
+  /** 无扩展名的直播地址补 ?m3u8 提示，让 AVPlayer 识别为 HLS；已有明确后缀的原样返回 */
+  private playUrlWithHlsHint(url: string): string {
+    if (url.length === 0) return url;
+    // 去掉查询/片段后看路径末尾是否有已知流扩展名
+    const clean: string = url.split('?')[0].split('#')[0];
+    const lower: string = clean.toLowerCase();
+    if (lower.endsWith('.m3u8') || lower.endsWith('.mpd') || lower.endsWith('.ism')
+        || lower.endsWith('.ts') || lower.endsWith('.mp4') || lower.endsWith('.flv')) {
+      return url;
+    }
+    const sep: string = url.includes('?') ? '&' : '?';
+    return url + sep + '.m3u8';
+  }
+
   async startPlayback(): Promise<void> {
     const player = this.avPlayer;
     if (!player || this.playUrl.length === 0) return;
@@ -496,24 +510,28 @@ struct LivePlayPage {
       if (player.state !== 'idle') {
         await player.reset();
       }
-      // 直播频道可能带鉴权 header；HLS(.m3u8) 直连以规避 HiStreamer 分片下载 bug
+      // 直播频道可能带鉴权 header；HLS 直连以规避 HiStreamer 分片下载 bug
       const ch: LiveChannelItem | null = this.getCurrentChannel();
       const headers: Map<string, string> = ch ? ch.channelHeader : new Map<string, string>();
-      const lowerUrl: string = this.playUrl.toLowerCase();
+      // 部分直播源用无扩展名地址（如 /c/g-0f4e5e/c-229a9f）返回 m3u8，
+      // AVPlayer 靠 URL 后缀识别流格式，不带 .m3u8 会被当成普通文件而播不了。
+      // 这类地址补 ?m3u8 查询参数（不改路径，服务端实测同样返回 m3u8），让 AVPlayer 正确识别为 HLS。
+      const playUrl: string = this.playUrlWithHlsHint(this.playUrl);
+      const lowerUrl: string = playUrl.toLowerCase();
       const isHls: boolean = lowerUrl.includes('m3u8');
       if (headers.size > 0 && !isHls) {
         const headerRecord: Record<string, string> = {};
         headers.forEach((v: string, k: string) => { headerRecord[k] = v; });
-        const mediaSource: media.MediaSource = media.createMediaSourceWithUrl(this.playUrl, headerRecord);
+        const mediaSource: media.MediaSource = media.createMediaSourceWithUrl(playUrl, headerRecord);
         await player.setMediaSource(mediaSource);
       } else {
-        player.url = this.playUrl;
+        player.url = playUrl;
       }
     } catch (e) {
       hilog.error(DOMAIN, TAG, 'startPlayback failed: %{public}s', JSON.stringify(e));
       try {
         if (this.avPlayer && this.avPlayer.state !== 'idle') { await this.avPlayer.reset(); }
-        if (this.avPlayer) { this.avPlayer.url = this.playUrl; }
+        if (this.avPlayer) { this.avPlayer.url = this.playUrlWithHlsHint(this.playUrl); }
       } catch (_e2) {
         this.onPlayError();
       }
