@@ -10,6 +10,7 @@
  * 不传 autoHideTopBar 时顶栏常驻（兼容未接滚动的页面）。
  */
 import { router } from '@kit.ArkUI';
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import { Palette } from '../utils/ThemeManager';
 import { GlassScene, blurStyleFor, blurOptions, tintFor, materialFor } from '../utils/MaterialSpec';
 import { Motion } from '../utils/DesignSystem';
@@ -34,30 +35,29 @@ export struct PageNav {
   @State private topBarHidden: boolean = false;
   private lastY: number = 0;
   private scrollAccum: number = 0;
+  private hiddenAtY: number = 0;
 
   private onScrollYChange(): void {
     if (!this.autoHideTopBar) { return; }
-    const dy: number = this.scrollY - this.lastY;
-    this.lastY = this.scrollY;
-    // 回顶（接近 0）时恢复显示；内容少的页面滚动幅度小，不能用 20 当硬门槛
-    if (this.scrollY <= 2) {
-      this.scrollAccum = 0;
+    const y: number = this.scrollY;
+    const goingDown: boolean = y > this.lastY;
+    hilog.info(0x0001, 'PNav', 'y=%{public}d down=%{public}s hidden=%{public}s hiddenAt=%{public}d',
+      y, String(goingDown), String(this.topBarHidden), this.hiddenAtY);
+    // 回顶显示
+    if (y <= 4) {
       if (this.topBarHidden) { this.topBarHidden = false; }
+      this.lastY = y;
       return;
     }
-    if (Math.abs(dy) < 0.5) { return; }
-    if ((dy > 0 && this.scrollAccum < 0) || (dy < 0 && this.scrollAccum > 0)) {
-      this.scrollAccum = 0;
-    }
-    this.scrollAccum += dy;
-    const threshold: number = 10;
-    if (this.scrollAccum > threshold && !this.topBarHidden) {
+    // 向下滚过 8vp 隐藏，并记住隐藏时的位置
+    if (goingDown && y >= 8 && !this.topBarHidden) {
       this.topBarHidden = true;
-      this.scrollAccum = 0;
-    } else if (this.scrollAccum < -threshold && this.topBarHidden) {
+      this.hiddenAtY = y;
+    } else if (this.topBarHidden && y < this.hiddenAtY - 10) {
+      // 只有明显上滑（比隐藏点低 10vp 以上）才恢复，避免回弹误触发
       this.topBarHidden = false;
-      this.scrollAccum = 0;
     }
+    this.lastY = y;
   }
 
   @Builder
