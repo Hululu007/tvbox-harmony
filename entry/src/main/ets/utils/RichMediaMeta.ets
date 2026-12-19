@@ -1,8 +1,6 @@
 /**
- * 详情页富元数据：优先 doubaninfo.com，失败后回退 TMDB；都用失败时返回 null，
- * 详情页仍展示原始解析结果（VodInfo）。
- *
- * Key 存放：PreferencesUtil 的 doubaninfo_api_key / tmdb_api_key。
+ * 详情页富元数据：doubaninfo → apizero 豆瓣 → TMDB → OMDb → TVMaze 逐级兜底，
+ * 再用 Fanart.tv 补充图片。全部失败时返回 null，详情页仍展示原始解析结果。
  */
 import { httpGet } from './HttpUtil';
 import { PreferencesUtil } from './PreferencesUtil';
@@ -12,6 +10,10 @@ const DOMAIN: number = 0x0001;
 const TAG: string = 'RichMediaMeta';
 export const KEY_DOUBANINFO: string = 'doubaninfo_api_key';
 export const KEY_TMDB: string = 'tmdb_api_key';
+export const KEY_APIZERO: string = 'apizero_api_key';
+export const KEY_OMDB: string = 'omdb_api_key';
+export const KEY_FANART: string = 'fanart_api_key';
+export const KEY_TVMAZE: string = 'tvmaze_api_key';
 const IMG_BASE: string = 'https://image.tmdb.org/t/p/';
 const TMDB_HOSTS: string[] = ['https://api.themoviedb.org/3/', 'https://api.tmdb.org/3/'];
 const CACHE_PREFIX: string = 'rich_meta_cache_';
@@ -45,7 +47,7 @@ export class RichParental {
 }
 
 export class RichMediaMeta {
-  origin: string = ''; // 'doubaninfo' | 'tmdb'
+  origin: string = ''; // doubaninfo / apizero / tmdb / omdb / tvmaze
   title: string = '';
   originalTitle: string = '';
   year: string = '';
@@ -63,6 +65,12 @@ export class RichMediaMeta {
   imdbRating: string = '';
   imdbVotes: string = '';
   imdbId: string = '';
+  doubanId: string = '';
+  tvmazeId: string = '';
+  shortComment: string = '';
+  releaseDate: string = '';
+  rtRating: string = '';
+  metacriticRating: string = '';
   tmdbId: string = '';
   tmdbType: string = '';
   cast: RichCast[] = [];
@@ -259,6 +267,7 @@ async function fetchDoubanInfo(title: string, year: number, key: string): Promis
   meta.imdbRating = str(item['imdb_rating']);
   meta.imdbVotes = str(item['imdb_votes']);
   meta.imdbId = str(item['imdb_id']);
+  meta.doubanId = str(item['douban_id']) || str(item['id']) || extractDoubanId(str(item['douban_url']));
   meta.tmdbId = str(item['tmdb_id']);
   meta.tmdbType = str(item['tmdb_type']);
   meta.trailerUrl = str(item['trailer_url']);
@@ -630,9 +639,312 @@ async function enrichFromTmdb(meta: RichMediaMeta, title: string, year: number, 
   if (meta.backdrop.length > 0) addUnique(meta.backdrops, meta.backdrop);
 }
 
+
+function extractDoubanId(hint: string): string {
+  const m: RegExpMatchArray | null = hint.match(/subject\/(\d{4,10})/);
+  if (m !== null && m.length > 1) return m[1];
+  const m2: RegExpMatchArray | null = hint.match(/douban[^\d]{0,12}(\d{6,10})/i);
+  if (m2 !== null && m2.length > 1) return m2[1];
+  return '';
+}
+
+function stripHtml(raw: string): string {
+  return raw.replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/\s+/g, ' ').trim();
+}
+
+function splitNames(raw: string): string[] {
+  const out: string[] = [];
+  const parts: string[] = raw.split(/[,，\/]/);
+  for (const p of parts) {
+    const v: string = p.trim();
+    if (v.length > 0) out.push(v);
+  }
+  return out;
+}
+
+async function fetchApizero(doubanId: string, key: string): Promise<RichMediaMeta | null> {
+  if (doubanId.length === 0) return null;
+  let headers: Map<string, string> = new Map();
+  if (key.trim().length > 0) {
+    headers.set('Authorization', 'Bearer ' + key.trim());
+  }
+  let body: string = '';
+  try {
+    body = await httpGet('https://v1.apizero.cn/api/douban-movie?id=' + encodeURIComponent(doubanId), headers, 10000, 1);
+  } catch (e) {
+    hilog.warn(DOMAIN, TAG, 'apizero failed: %{public}s', JSON.stringify(e) ?? '');
+    return null;
+  }
+  let raw: Object;
+  try { raw = JSON.parse(body) as Object; } catch (_e) { return null; }
+  const root: Record<string, Object> = rec(raw);
+  if (str(root['code']) !== '0') return null;
+  const data: Record<string, Object> = rec(root['data']);
+  if (str(data['douban_id']).length === 0 && str(data['name']).length === 0) return null;
+  const meta: RichMediaMeta = new RichMediaMeta();
+  meta.origin = 'apizero';
+  meta.doubanId = str(data['douban_id']) || doubanId;
+  meta.title = str(data['name']);
+  meta.year = str(data['year']);
+  meta.doubanRating = str(data['score']);
+  meta.directors = splitNames(str(data['director']));
+  const actors: string[] = splitNames(str(data['actor']));
+  for (const a of actors) {
+    const c: RichCast = new RichCast();
+    c.name = a;
+    c.role = '演员';
+    meta.cast.push(c);
+  }
+  meta.genres = splitNames(str(data['genre']));
+  meta.region = str(data['area']);
+  meta.duration = str(data['duration']);
+  meta.shortComment = str(data['short_comment']);
+  if (isTvLabel(str(data['subtype'])) || str(data['is_tv']) === 'true') {
+    meta.tmdbType = 'tv';
+    meta.duration = meta.duration.length > 0 ? meta.duration : str(data['episodes']);
+  }
+  return meta;
+}
+
+function isTvLabel(value: string): boolean {
+  return value.toLowerCase().indexOf('tv') >= 0 || value.indexOf('剧集') >= 0;
+}
+
+async function fetchOmdb(title: string, year: number, key: string): Promise<RichMediaMeta | null> {
+  if (key.trim().length === 0) return null;
+  let url: string = 'https://www.omdbapi.com/?t=' + encodeURIComponent(title) +
+    '&apikey=' + encodeURIComponent(key.trim()) + '&plot=short';
+  if (year > 0) url += '&y=' + String(year);
+  let body: string = '';
+  try {
+    body = await httpGet(url, new Map<string, string>(), 10000, 1);
+  } catch (e) {
+    hilog.warn(DOMAIN, TAG, 'omdb failed: %{public}s', JSON.stringify(e) ?? '');
+    return null;
+  }
+  let raw: Object;
+  try { raw = JSON.parse(body) as Object; } catch (_e) { return null; }
+  const d: Record<string, Object> = rec(raw);
+  if (str(d['Response']) !== 'True') return null;
+  const meta: RichMediaMeta = new RichMediaMeta();
+  meta.origin = 'omdb';
+  meta.title = str(d['Title']);
+  meta.year = str(d['Year']);
+  meta.originalTitle = str(d['Title']);
+  meta.region = str(d['Country']);
+  meta.language = str(d['Language']);
+  meta.duration = str(d['Runtime']);
+  meta.summary = str(d['Plot']);
+  meta.certification = str(d['Rated']);
+  meta.poster = str(d['Poster']) === 'N/A' ? '' : str(d['Poster']);
+  meta.imdbId = str(d['imdbID']);
+  meta.imdbRating = str(d['imdbRating']) === 'N/A' ? '' : str(d['imdbRating']);
+  meta.imdbVotes = str(d['imdbVotes']) === 'N/A' ? '' : str(d['imdbVotes']);
+  meta.genres = splitNames(str(d['Genre']));
+  meta.directors = splitNames(str(d['Director']));
+  meta.writers = splitNames(str(d['Writer']));
+  meta.releaseDate = str(d['Released']) === 'N/A' ? '' : str(d['Released']);
+  for (const a of splitNames(str(d['Actors']))) {
+    const c: RichCast = new RichCast();
+    c.name = a;
+    c.role = '演员';
+    meta.cast.push(c);
+  }
+  for (const rawR of arr(d['Ratings'])) {
+    const r: Record<string, Object> = rec(rawR);
+    const source: string = str(r['Source']);
+    const value: string = str(r['Value']);
+    if (source.indexOf('Rotten') >= 0) meta.rtRating = value;
+    if (source.indexOf('Metacritic') >= 0) meta.metacriticRating = value;
+  }
+  if (meta.certification.length > 0) {
+    const p: RichParental = new RichParental();
+    p.label = '影视分级';
+    p.level = meta.certification;
+    p.detail = 'OMDb 分级';
+    meta.parental.push(p);
+  }
+  return meta;
+}
+
+function mergeMeta(target: RichMediaMeta, src: RichMediaMeta): void {
+  if (target.title.length === 0) target.title = src.title;
+  if (target.originalTitle.length === 0) target.originalTitle = src.originalTitle;
+  if (target.year.length === 0) target.year = src.year;
+  if (target.region.length === 0) target.region = src.region;
+  if (target.language.length === 0) target.language = src.language;
+  if (target.duration.length === 0) target.duration = src.duration;
+  if (target.summary.length === 0) target.summary = src.summary;
+  if (target.poster.length === 0) target.poster = src.poster;
+  if (target.backdrop.length === 0) target.backdrop = src.backdrop;
+  if (target.genres.length === 0) target.genres = src.genres.slice();
+  if (target.doubanRating.length === 0) target.doubanRating = src.doubanRating;
+  if (target.doubanVotes.length === 0) target.doubanVotes = src.doubanVotes;
+  if (target.tmdbRating.length === 0) target.tmdbRating = src.tmdbRating;
+  if (target.tmdbVotes.length === 0) target.tmdbVotes = src.tmdbVotes;
+  if (target.imdbRating.length === 0) target.imdbRating = src.imdbRating;
+  if (target.imdbVotes.length === 0) target.imdbVotes = src.imdbVotes;
+  if (target.imdbId.length === 0) target.imdbId = src.imdbId;
+  if (target.doubanId.length === 0) target.doubanId = src.doubanId;
+  if (target.tvmazeId.length === 0) target.tvmazeId = src.tvmazeId;
+  if (target.shortComment.length === 0) target.shortComment = src.shortComment;
+  if (target.rtRating.length === 0) target.rtRating = src.rtRating;
+  if (target.metacriticRating.length === 0) target.metacriticRating = src.metacriticRating;
+  if (target.certification.length === 0) target.certification = src.certification;
+  if (target.tmdbId.length === 0) target.tmdbId = src.tmdbId;
+  if (target.tmdbType.length === 0) target.tmdbType = src.tmdbType;
+  if (target.directors.length === 0) target.directors = src.directors.slice();
+  if (target.writers.length === 0) target.writers = src.writers.slice();
+  if (target.cast.length === 0) target.cast = src.cast.slice();
+  if (target.companies.length === 0) target.companies = src.companies.slice();
+  if (target.trailerUrl.length === 0) {
+    target.trailerUrl = src.trailerUrl;
+    target.trailerCover = src.trailerCover;
+    target.trailerTitle = src.trailerTitle;
+  }
+  if (target.similar.length === 0) target.similar = src.similar.slice();
+  if (target.parental.length === 0) target.parental = src.parental.slice();
+  if (target.releaseDate.length === 0) target.releaseDate = src.releaseDate;
+  for (const b of src.backdrops) addUnique(target.backdrops, b);
+  for (const p of src.posters) addUnique(target.posters, p);
+  for (const l of src.logos) addUnique(target.logos, l);
+  if (target.poster.length > 0) addUnique(target.posters, target.poster);
+  if (target.backdrop.length > 0) addUnique(target.backdrops, target.backdrop);
+}
+
+async function enrichFanart(meta: RichMediaMeta, key: string): Promise<void> {
+  if (key.trim().length === 0) return;
+  const artId: string = meta.tmdbId.length > 0 ? meta.tmdbId : meta.imdbId;
+  if (artId.length === 0) return;
+  const resource: string = meta.tmdbType === 'tv' ? 'tv' : 'movies';
+  const source: string = meta.tmdbId.length > 0 ? 'tmdb' : 'imdb';
+  const url: string = 'https://webservice.fanart.tv/v3.2/' + resource + '/' + encodeURIComponent(artId) +
+    '?api_key=' + encodeURIComponent(key.trim()) + '&source=' + source;
+  let body: string = '';
+  try {
+    body = await httpGet(url, new Map<string, string>(), 10000, 1);
+  } catch (e) {
+    hilog.warn(DOMAIN, TAG, 'fanart failed: %{public}s', JSON.stringify(e) ?? '');
+    return;
+  }
+  let raw: Object;
+  try { raw = JSON.parse(body) as Object; } catch (_e) { return; }
+  const d: Record<string, Object> = rec(raw);
+  if (d['error'] !== undefined || d['status'] !== undefined) return;
+  for (const field of ['moviebackground', 'movie4kbackground', 'showbackground', 'showbackground4k']) {
+    for (const item of arr(d[field])) {
+      const u: string = str(rec(item)['url']);
+      if (u.length > 0) addUnique(meta.backdrops, u);
+    }
+  }
+  for (const field of ['movieposter', 'showposter', 'moviethumb']) {
+    for (const item of arr(d[field])) {
+      const u: string = str(rec(item)['url']);
+      if (u.length > 0) addUnique(meta.posters, u);
+    }
+  }
+  for (const field of ['hdmovielogo', 'movielogo', 'clearlogo', 'hdmovieclearart']) {
+    for (const item of arr(d[field])) {
+      const u: string = str(rec(item)['url']);
+      if (u.length > 0) addUnique(meta.logos, u);
+    }
+  }
+}
+
+async function fetchTvmaze(title: string, year: number): Promise<RichMediaMeta | null> {
+  let body: string = '';
+  try {
+    body = await httpGet('https://api.tvmaze.com/search/shows?q=' + encodeURIComponent(title),
+      new Map<string, string>(), 10000, 1);
+  } catch (e) {
+    hilog.warn(DOMAIN, TAG, 'tvmaze failed: %{public}s', JSON.stringify(e) ?? '');
+    return null;
+  }
+  let results: Object[] = [];
+  try { results = arr(JSON.parse(body) as Object); } catch (_e) { return null; }
+  let show: Record<string, Object> = {};
+  let fallbackShow: Record<string, Object> = {};
+  for (const rawItem of results) {
+    const item: Record<string, Object> = rec(rawItem);
+    const s: Record<string, Object> = rec(item['show']);
+    const name: string = str(s['name']);
+    const premiere: string = str(s['premiered']);
+    const showYear: number = premiere.length >= 4 ? Number(premiere.substring(0, 4)) : 0;
+    if (name.toLowerCase() === title.trim().toLowerCase() && (year === 0 || showYear === year)) {
+      show = s;
+      break;
+    }
+    if (fallbackShow['id'] === undefined) { fallbackShow = s; }
+  }
+  if (show['id'] === undefined) { show = fallbackShow; }
+  const id: string = str(show['id']);
+  if (id.length === 0) return null;
+  let detail: Record<string, Object> = show;
+  try {
+    const b: string = await httpGet('https://api.tvmaze.com/shows/' + encodeURIComponent(id),
+      new Map<string, string>(), 10000, 1);
+    detail = rec(JSON.parse(b) as Object);
+  } catch (_e) {}
+  const meta: RichMediaMeta = new RichMediaMeta();
+  meta.origin = 'tvmaze';
+  meta.tvmazeId = id;
+  meta.tmdbType = 'tv';
+  meta.title = str(detail['name']) || title;
+  meta.year = str(detail['premiered']).length >= 4 ? str(detail['premiered']).substring(0, 4) : '';
+  meta.language = str(detail['language']);
+  meta.duration = str(detail['averageRuntime']) || str(detail['runtime']);
+  if (meta.duration.length > 0) meta.duration += '分钟';
+  meta.summary = stripHtml(str(detail['summary']));
+  meta.tmdbRating = str(rec(detail['rating'])['average']);
+  meta.genres = strList(detail['genres']);
+  const image: Record<string, Object> = rec(detail['image']);
+  meta.poster = str(image['original']) || str(image['medium']);
+  meta.imdbId = str(rec(detail['externals'])['imdb']);
+  const network: string = str(rec(detail['network'])['name']);
+  if (network.length > 0) {
+    const comp: RichCompany = new RichCompany();
+    comp.name = network;
+    meta.companies.push(comp);
+  }
+  try {
+    const castBody: string = await httpGet('https://api.tvmaze.com/shows/' + encodeURIComponent(id) + '/cast',
+      new Map<string, string>(), 10000, 1);
+    for (const rawC of arr(JSON.parse(castBody) as Object)) {
+      const c: Record<string, Object> = rec(rawC);
+      const person: Record<string, Object> = rec(c['person']);
+      const name: string = str(person['name']);
+      if (name.length === 0) continue;
+      const rc: RichCast = new RichCast();
+      rc.name = name;
+      rc.character = str(rec(c['character'])['name']);
+      rc.image = str(rec(person['image'])['medium']);
+      rc.role = '演员';
+      meta.cast.push(rc);
+      if (meta.cast.length >= 24) break;
+    }
+  } catch (_e) {}
+  try {
+    const imgBody: string = await httpGet('https://api.tvmaze.com/shows/' + encodeURIComponent(id) + '/images',
+      new Map<string, string>(), 10000, 1);
+    for (const rawI of arr(JSON.parse(imgBody) as Object)) {
+      const item: Record<string, Object> = rec(rawI);
+      const type: string = str(item['type']);
+      const resolutions: Record<string, Object> = rec(item['resolutions']);
+      const original: Record<string, Object> = rec(resolutions['original']);
+      const u: string = str(original['url']);
+      if (u.length === 0) continue;
+      if (type === 'poster') addUnique(meta.posters, u);
+      else addUnique(meta.backdrops, u);
+    }
+  } catch (_e) {}
+  if (meta.poster.length > 0) addUnique(meta.posters, meta.poster);
+  return meta;
+}
+
 const metaCache: Map<string, RichMediaMeta> = new Map<string, RichMediaMeta>();
 
-export async function fetchRichMediaMeta(title: string, year: number): Promise<RichMediaMeta | null> {
+export async function fetchRichMediaMeta(title: string, year: number, hint: string = ''): Promise<RichMediaMeta | null> {
   const cleanTitle: string = title.trim();
   if (cleanTitle.length === 0) return null;
   const key: string = cacheKey(cleanTitle, year);
@@ -646,8 +958,13 @@ export async function fetchRichMediaMeta(title: string, year: number): Promise<R
 
   const doubanKey: string = (await PreferencesUtil.get(KEY_DOUBANINFO, '')).trim();
   const tmdbKey: string = (await PreferencesUtil.get(KEY_TMDB, '')).trim();
+  const apizeroKey: string = (await PreferencesUtil.get(KEY_APIZERO, '')).trim();
+  const omdbKey: string = (await PreferencesUtil.get(KEY_OMDB, '')).trim();
+  const fanartKey: string = (await PreferencesUtil.get(KEY_FANART, '')).trim();
+  let doubanId: string = extractDoubanId(hint);
   let result: RichMediaMeta | null = null;
 
+  // 1. doubaninfo（中文主源）
   if (doubanKey.length > 0) {
     try {
       result = await fetchDoubanInfo(cleanTitle, year, doubanKey);
@@ -655,14 +972,19 @@ export async function fetchRichMediaMeta(title: string, year: number): Promise<R
       hilog.warn(DOMAIN, TAG, 'doubaninfo exception: %{public}s', JSON.stringify(e) ?? '');
       result = null;
     }
-    if (result !== null && tmdbKey.length > 0) {
-      try {
-        await enrichFromTmdb(result, cleanTitle, year, tmdbKey);
-      } catch (e) {
-        hilog.warn(DOMAIN, TAG, 'tmdb enrich exception: %{public}s', JSON.stringify(e) ?? '');
-      }
+  }
+
+  // 2. apizero 豆瓣（需要豆瓣 ID；匿名或 Bearer Key 均可）
+  if (result === null && doubanId.length > 0) {
+    try {
+      result = await fetchApizero(doubanId, apizeroKey);
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, 'apizero exception: %{public}s', JSON.stringify(e) ?? '');
+      result = null;
     }
   }
+
+  // 3. TMDB（富媒体兜底）
   if (result === null && tmdbKey.length > 0) {
     try {
       result = await searchTmdb(cleanTitle, year, tmdbKey);
@@ -671,7 +993,65 @@ export async function fetchRichMediaMeta(title: string, year: number): Promise<R
       result = null;
     }
   }
+
+  // 4. OMDb（IMDb/烂番茄/Metacritic 评分兜底）
+  if (result === null && omdbKey.length > 0) {
+    try {
+      result = await fetchOmdb(cleanTitle, year, omdbKey);
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, 'omdb fallback exception: %{public}s', JSON.stringify(e) ?? '');
+      result = null;
+    }
+  }
+
+  // 5. TVMaze（仅剧集，免 Key）
+  if (result === null) {
+    try {
+      result = await fetchTvmaze(cleanTitle, year);
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, 'tvmaze fallback exception: %{public}s', JSON.stringify(e) ?? '');
+      result = null;
+    }
+  }
+
   if (result !== null) {
+    doubanId = doubanId.length > 0 ? doubanId : result.doubanId;
+    // apizero 补短评/豆瓣评分
+    if (doubanId.length > 0 && (result.shortComment.length === 0 || result.doubanRating.length === 0)) {
+      try {
+        const db: RichMediaMeta | null = await fetchApizero(doubanId, apizeroKey);
+        if (db !== null) { mergeMeta(result, db); }
+      } catch (e) {
+        hilog.warn(DOMAIN, TAG, 'apizero enrich exception: %{public}s', JSON.stringify(e) ?? '');
+      }
+    }
+    // TMDB 补图片/演员/相似/预告
+    if (tmdbKey.length > 0 && result.origin !== 'tmdb' &&
+      (result.backdrops.length === 0 || result.cast.length === 0 || result.similar.length === 0)) {
+      try {
+        await enrichFromTmdb(result, cleanTitle, year, tmdbKey);
+      } catch (e) {
+        hilog.warn(DOMAIN, TAG, 'tmdb enrich exception: %{public}s', JSON.stringify(e) ?? '');
+      }
+    }
+    // OMDb 补 IMDb/烂番茄/Metacritic 评分
+    if (omdbKey.length > 0 && (result.imdbRating.length === 0 || result.rtRating.length === 0)) {
+      try {
+        const omdb: RichMediaMeta | null = await fetchOmdb(cleanTitle, year, omdbKey);
+        if (omdb !== null) { mergeMeta(result, omdb); }
+      } catch (e) {
+        hilog.warn(DOMAIN, TAG, 'omdb enrich exception: %{public}s', JSON.stringify(e) ?? '');
+      }
+    }
+    // Fanart.tv 补剧照/海报/Logo
+    if (fanartKey.length > 0 &&
+      (result.backdrops.length === 0 || result.posters.length <= 1 || result.logos.length === 0)) {
+      try {
+        await enrichFanart(result, fanartKey);
+      } catch (e) {
+        hilog.warn(DOMAIN, TAG, 'fanart enrich exception: %{public}s', JSON.stringify(e) ?? '');
+      }
+    }
     metaCache.set(key, result);
     if (metaCache.size > 30) {
       const first: string | undefined = metaCache.keys().next().value;

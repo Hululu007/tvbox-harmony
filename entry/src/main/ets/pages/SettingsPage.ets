@@ -44,7 +44,7 @@ import { QuietStartUpdate } from '../utils/QuietStartUpdate';
 import { resetAppData } from '../utils/AppReset';
 import { PageNav } from '../components/PageNav';
 import { BottomSheet } from '../components/BottomSheet';
-import { KEY_DOUBANINFO, KEY_TMDB, clearRichMetaCache } from '../utils/RichMediaMeta';
+import { KEY_DOUBANINFO, KEY_TMDB, KEY_APIZERO, KEY_OMDB, KEY_FANART, KEY_TVMAZE, clearRichMetaCache } from '../utils/RichMediaMeta';
 interface SiteBreakerState {
   timeouts: number;
   openUntil: number;
@@ -198,6 +198,10 @@ struct SettingsPage {
   @State danmakuArea: number = 0.75;
   @State doubaninfoKey: string = '';
   @State tmdbKey: string = '';
+  @State apizeroKey: string = '';
+  @State omdbKey: string = '';
+  @State fanartKey: string = '';
+  @State tvmazeKey: string = '';
   @State showMetaKeyDialog: boolean = false;
   @State metaKeyTarget: string = 'douban';
   @State inputMetaKey: string = '';
@@ -325,6 +329,10 @@ struct SettingsPage {
     PreferencesUtil.get('danmaku_area', '0.75').then((v: string): void => { this.danmakuArea = Number(v) || 0.75; }).catch((): void => {});
     PreferencesUtil.get(KEY_DOUBANINFO, '').then((v: string): void => { this.doubaninfoKey = v; }).catch((): void => {});
     PreferencesUtil.get(KEY_TMDB, '').then((v: string): void => { this.tmdbKey = v; }).catch((): void => {});
+    PreferencesUtil.get(KEY_APIZERO, '').then((v: string): void => { this.apizeroKey = v; }).catch((): void => {});
+    PreferencesUtil.get(KEY_OMDB, '').then((v: string): void => { this.omdbKey = v; }).catch((): void => {});
+    PreferencesUtil.get(KEY_FANART, '').then((v: string): void => { this.fanartKey = v; }).catch((): void => {});
+    PreferencesUtil.get(KEY_TVMAZE, '').then((v: string): void => { this.tvmazeKey = v; }).catch((): void => {});
     BackupService.getBackupStatus().then((s: BackupStatus): void => {
       this.backupScheduleEnabled = s.scheduleEnabled;
       this.backupIntervalHours = s.intervalHours;
@@ -875,22 +883,73 @@ struct SettingsPage {
     return value.trim().length > 0 ? '已设置' : '未设置';
   }
 
+  private metaKeyPref(target: string): string {
+    switch (target) {
+      case 'douban': return KEY_DOUBANINFO;
+      case 'tmdb': return KEY_TMDB;
+      case 'apizero': return KEY_APIZERO;
+      case 'omdb': return KEY_OMDB;
+      case 'fanart': return KEY_FANART;
+      case 'tvmaze': return KEY_TVMAZE;
+      default: return KEY_DOUBANINFO;
+    }
+  }
+
+  private metaKeyTitle(target: string): string {
+    switch (target) {
+      case 'douban': return '豆瓣信息 API Key';
+      case 'tmdb': return 'TMDB API Key';
+      case 'apizero': return 'apizero API Key';
+      case 'omdb': return 'OMDb API Key';
+      case 'fanart': return 'Fanart.tv API Key';
+      case 'tvmaze': return 'TVMaze 标识（可选）';
+      default: return 'API Key';
+    }
+  }
+
+  private metaKeyHint(target: string): string {
+    switch (target) {
+      case 'douban': return '在 doubaninfo.com 用户中心申请 API Key';
+      case 'tmdb': return '在 themoviedb.org 账户设置中获取 API Key (v3 auth)';
+      case 'apizero': return 'apizero.cn 申请 Key；留空也可匿名调用（每日 30 次）';
+      case 'omdb': return '在 omdbapi.com/apikey.aspx 免费申请，每日 1000 次';
+      case 'fanart': return '在 fanart.tv/get-an-api-key 申请；仅用于补充剧照/海报/Logo';
+      case 'tvmaze': return 'TVMaze 本身免 Key；此项仅作标识记录，可留空';
+      default: return '';
+    }
+  }
+
+  private metaKeyValue(target: string): string {
+    switch (target) {
+      case 'douban': return this.doubaninfoKey;
+      case 'tmdb': return this.tmdbKey;
+      case 'apizero': return this.apizeroKey;
+      case 'omdb': return this.omdbKey;
+      case 'fanart': return this.fanartKey;
+      case 'tvmaze': return this.tvmazeKey;
+      default: return '';
+    }
+  }
+
   private openMetaKeyDialog(target: string): void {
     this.closeOtherPopups('metaKey');
     this.metaKeyTarget = target;
-    this.inputMetaKey = target === 'douban' ? this.doubaninfoKey : this.tmdbKey;
+    this.inputMetaKey = this.metaKeyValue(target);
     this.showMetaKeyDialog = true;
   }
 
   private async saveMetaKeyDialog(): Promise<void> {
     const value: string = this.inputMetaKey.trim();
-    const key: string = this.metaKeyTarget === 'douban' ? KEY_DOUBANINFO : KEY_TMDB;
-    await PreferencesUtil.put(key, value);
+    await PreferencesUtil.put(this.metaKeyPref(this.metaKeyTarget), value);
     await clearRichMetaCache();
-    if (this.metaKeyTarget === 'douban') {
-      this.doubaninfoKey = value;
-    } else {
-      this.tmdbKey = value;
+    switch (this.metaKeyTarget) {
+      case 'douban': this.doubaninfoKey = value; break;
+      case 'tmdb': this.tmdbKey = value; break;
+      case 'apizero': this.apizeroKey = value; break;
+      case 'omdb': this.omdbKey = value; break;
+      case 'fanart': this.fanartKey = value; break;
+      case 'tvmaze': this.tvmazeKey = value; break;
+      default: break;
     }
     this.showMetaKeyDialog = false;
     promptAction.showToast({ message: value.length > 0 ? 'API Key 已保存' : 'API Key 已清空' } as ToastOptions);
@@ -3329,9 +3388,23 @@ struct SettingsPage {
                   this.RowDivider()
                   this.SettingRow({ label: '解析接口', subtitle: '播放解析线路', value: this.getCurrentParseName(), isPill: false, action: (): void => { this.openParseDialog(); } })
                   this.RowDivider()
-                  this.SettingRow({ label: '豆瓣信息 API Key', subtitle: 'doubaninfo.com 元数据接口，优先使用', value: this.metaKeyDisplay(this.doubaninfoKey), isPill: false, action: (): void => { this.openMetaKeyDialog('douban'); } })
+                  Text('影片元数据接口')
+                    .fontSize(13)
+                    .fontColor(Palette.textSecondary(this.isDark))
+                    .width('100%')
+                    .padding({ left: 16, right: 16, top: 14, bottom: 6 })
                   this.RowDivider()
-                  this.SettingRow({ label: 'TMDB API Key', subtitle: 'TMDB v3 API Key，豆瓣信息失败时兜底', value: this.metaKeyDisplay(this.tmdbKey), isPill: false, action: (): void => { this.openMetaKeyDialog('tmdb'); } })
+                  this.SettingRow({ label: '豆瓣信息 API Key', subtitle: 'doubaninfo.com 中文主源', value: this.metaKeyDisplay(this.doubaninfoKey), isPill: false, action: (): void => { this.openMetaKeyDialog('douban'); } })
+                  this.RowDivider()
+                  this.SettingRow({ label: 'apizero API Key', subtitle: '豆瓣补充，需豆瓣 ID；可匿名', value: this.metaKeyDisplay(this.apizeroKey), isPill: false, action: (): void => { this.openMetaKeyDialog('apizero'); } })
+                  this.RowDivider()
+                  this.SettingRow({ label: 'TMDB API Key', subtitle: '图片/演员/预告/相似作品', value: this.metaKeyDisplay(this.tmdbKey), isPill: false, action: (): void => { this.openMetaKeyDialog('tmdb'); } })
+                  this.RowDivider()
+                  this.SettingRow({ label: 'OMDb API Key', subtitle: 'IMDb/烂番茄/Metacritic 评分兜底', value: this.metaKeyDisplay(this.omdbKey), isPill: false, action: (): void => { this.openMetaKeyDialog('omdb'); } })
+                  this.RowDivider()
+                  this.SettingRow({ label: 'Fanart.tv API Key', subtitle: '补充高清剧照/海报/Logo', value: this.metaKeyDisplay(this.fanartKey), isPill: false, action: (): void => { this.openMetaKeyDialog('fanart'); } })
+                  this.RowDivider()
+                  this.SettingRow({ label: 'TVMaze 标识', subtitle: '剧集兜底源，接口本身免 Key', value: this.metaKeyDisplay(this.tvmazeKey), isPill: false, action: (): void => { this.openMetaKeyDialog('tvmaze'); } })
                   this.RowDivider()
                   this.SettingRow({ label: '源状态', subtitle: '查看各源解析成功/失败记录', value: '', isPill: false, action: (): void => { this.openDiag(); } })
                   this.RowDivider()
@@ -3438,12 +3511,12 @@ struct SettingsPage {
           if (this.showMetaKeyDialog) {
             BottomSheet({
               show: true,
-              title: this.metaKeyTarget === 'douban' ? '豆瓣信息 API Key' : 'TMDB API Key',
+              title: this.metaKeyTitle(this.metaKeyTarget),
               sheetHeight: 300,
               onClose: () => { this.showMetaKeyDialog = false; }
             }) {
               Column({ space: 12 }) {
-                Text(this.metaKeyTarget === 'douban' ? '在 doubaninfo.com 用户中心申请 API Key' : '在 themoviedb.org 账户设置中获取 API Key (v3 auth)')
+                Text(this.metaKeyHint(this.metaKeyTarget))
                   .fontSize(12)
                   .fontColor(Palette.textSecondary(this.isDark))
                   .width('100%')

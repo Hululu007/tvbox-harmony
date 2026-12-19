@@ -360,7 +360,8 @@ struct DetailPage {
     if (title.trim().length === 0) { return; }
     this.metaLoading = true;
     try {
-      const meta: RichMediaMeta | null = await fetchRichMediaMeta(title, year);
+      const hint: string = info.des + ' ' + info.note + ' ' + info.name + ' ' + info.playNote;
+      const meta: RichMediaMeta | null = await fetchRichMediaMeta(title, year, hint);
       if (seq !== this.metaReqSeq) { return; }
       this.richMeta = meta;
     } catch (_e) {
@@ -467,6 +468,8 @@ struct DetailPage {
     if (meta.doubanVotes.length > 0) parts.push('豆瓣 ' + this.compactNumber(meta.doubanVotes) + ' 人评价');
     if (meta.tmdbVotes.length > 0) parts.push('TMDB ' + this.compactNumber(meta.tmdbVotes) + ' 票');
     if (meta.imdbVotes.length > 0) parts.push('IMDb ' + this.compactNumber(meta.imdbVotes) + ' 票');
+    if (meta.rtRating.length > 0) parts.push('烂番茄 ' + meta.rtRating);
+    if (meta.metacriticRating.length > 0) parts.push('Metacritic ' + meta.metacriticRating);
     return parts.join(' · ');
   }
 
@@ -1671,6 +1674,15 @@ struct DetailPage {
             .fontColor(Palette.textSecondary(this.isDark))
             .width('100%')
             .margin({ top: 6 })
+        }
+        if (this.richMeta !== null && this.richMeta.shortComment.length > 0) {
+          Text('“' + this.richMeta.shortComment + '”')
+            .fontSize(12)
+            .fontColor(Palette.textSecondary(this.isDark))
+            .width('100%')
+            .maxLines(2)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .margin({ top: 8 })
         }
       }
       .width('100%')
