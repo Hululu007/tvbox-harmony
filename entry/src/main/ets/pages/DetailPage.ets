@@ -1490,17 +1490,18 @@ struct DetailPage {
           Row({ space: 12 }) {
             Row({ space: 6 }) {
               Text('▶')
-                .fontSize(14)
+                .fontSize(16)
                 .fontColor($r('app.color.font_on_brand'))
               Text('播放')
-                .fontSize(15)
+                .fontSize(16)
                 .fontWeight(FontWeight.Medium)
                 .fontColor($r('app.color.font_on_brand'))
             }
-            .height(40)
-            .padding({ left: 22, right: 22 })
+            .height(44)
+            .padding({ left: 24, right: 24 })
             .backgroundColor(Palette.accent())
-            .borderRadius(20)
+            .borderRadius(22)
+            .stateStyles({ pressed: { opacity: 0.7 } })
             .onClick(() => {
               if (this.getCurrentSeries().length > 0) {
                 const ep: number = this.watchedCurrentEpIndex >= 0 && this.watchedCurrentEpIndex < this.getCurrentSeries().length
@@ -1513,35 +1514,27 @@ struct DetailPage {
 
             Row() {
               Text('🔍')
-                .fontSize(16)
+                .fontSize(21)
                 .fontColor($r('app.color.media_text'))
-                .width(36)
-                .height(40)
+                .width(48)
+                .height(44)
                 .textAlign(TextAlign.Center)
+                .stateStyles({ pressed: { opacity: 0.6 } })
                 .onClick(() => {
                   router.pushUrl({ url: 'pages/SearchPage', params: { keyword: this.metaTitle() } });
                 })
               Text(this.downloading ? '…' : '⬇')
-                .fontSize(16)
+                .fontSize(21)
                 .fontColor($r('app.color.media_text'))
-                .width(36)
-                .height(40)
+                .width(48)
+                .height(44)
                 .textAlign(TextAlign.Center)
+                .stateStyles({ pressed: { opacity: 0.6 } })
                 .onClick(() => { this.downloadCurrentVideo().catch((): void => {}); })
-              Text('☰')
-                .fontSize(16)
-                .fontColor($r('app.color.media_text'))
-                .width(36)
-                .height(40)
-                .textAlign(TextAlign.Center)
-                .onClick(() => {
-                  const seriesList: VodSeries[] = this.getCurrentSeries();
-                  if (seriesList.length > 0) { this.goPlayer(0); }
-                })
             }
-            .height(40)
+            .height(44)
             .backgroundColor($r('app.color.media_overlay_strong'))
-            .borderRadius(20)
+            .borderRadius(22)
           }
           .margin({ top: 14 })
 
