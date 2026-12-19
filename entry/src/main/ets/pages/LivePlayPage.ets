@@ -1746,7 +1746,7 @@ struct LivePlayPage {
               }
               .width(44)
               .height(44)
-              .borderRadius(22)
+              .borderRadius(999)
               .backgroundColor($r('app.color.media_overlay'))
               .justifyContent(FlexAlign.Center)
               .alignItems(VerticalAlign.Center)
@@ -1762,7 +1762,7 @@ struct LivePlayPage {
               }
               .width(44)
               .height(44)
-              .borderRadius(22)
+              .borderRadius(999)
               .backgroundColor($r('app.color.media_overlay'))
               .justifyContent(FlexAlign.Center)
               .alignItems(VerticalAlign.Center)
@@ -1779,7 +1779,7 @@ struct LivePlayPage {
               }
               .width(44)
               .height(44)
-              .borderRadius(22)
+              .borderRadius(999)
               .backgroundColor($r('app.color.media_overlay'))
               .justifyContent(FlexAlign.Center)
               .alignItems(VerticalAlign.Center)
@@ -1805,7 +1805,7 @@ struct LivePlayPage {
               }
               .width(44)
               .height(44)
-              .borderRadius(22)
+              .borderRadius(999)
               .backgroundColor($r('app.color.media_overlay'))
               .border({ width: 1, color: this.showChannelList ? Palette.accent() : $r('app.color.media_text_tertiary') })
               .justifyContent(FlexAlign.Center)
@@ -1826,7 +1826,7 @@ struct LivePlayPage {
                   .padding({ left: 12, right: 12 })
                   .backgroundColor($r('app.color.media_overlay'))
                   .border({ width: 1, color: $r('app.color.media_text_tertiary') })
-                  .borderRadius(18)
+                  .borderRadius(999)
                   .margin({ right: 8 })
                   .onClick(() => this.onScaleModeClick())
 
@@ -1837,7 +1837,7 @@ struct LivePlayPage {
                   .padding({ left: 12, right: 12 })
                   .backgroundColor($r('app.color.media_overlay'))
                   .border({ width: 1, color: this.showLinePicker ? Palette.accent() : $r('app.color.media_text_tertiary') })
-                  .borderRadius(18)
+                  .borderRadius(999)
                   .margin({ right: 8 })
                   .onClick(() => {
                     if (this.sourceNum <= 1) {
@@ -1859,7 +1859,7 @@ struct LivePlayPage {
                   .padding({ left: 12, right: 12 })
                   .backgroundColor($r('app.color.media_overlay'))
                   .border({ width: 1, color: this.showTimeoutPicker ? Palette.accent() : $r('app.color.media_text_tertiary') })
-                  .borderRadius(18)
+                  .borderRadius(999)
                   .margin({ right: 8 })
                   .onClick(() => {
                     this.getUIContext()?.animateTo({ duration: 220, curve: Curve.EaseOut }, () => {
@@ -1877,7 +1877,7 @@ struct LivePlayPage {
                   .padding({ left: 12, right: 12 })
                   .backgroundColor($r('app.color.media_overlay'))
                   .border({ width: 1, color: this.showLiveSourceDialog ? Palette.accent() : $r('app.color.media_text_tertiary') })
-                  .borderRadius(18)
+                  .borderRadius(999)
                   .margin({ right: 8 })
                   .onClick(() => {
                     if (this.liveHistoryList.length === 0) {

@@ -51,7 +51,7 @@ struct BackupFileDialog {
                   .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).margin({ top: 3 })
                 Row() {
                   Text('恢复').fontSize(14).fontColor($r('app.color.font_on_brand')).backgroundColor(Palette.accent())
-                    .padding({ left: 14, right: 14, top: 6, bottom: 6 }).borderRadius(14)
+                    .padding({ left: 14, right: 14, top: 6, bottom: 6 }).borderRadius(16)
                     .onClick(() => { this.controller.close(); this.onRestore(file); })
                   Text('下载').fontSize(14).fontColor(Palette.accent())
                     .padding({ left: 14, right: 14, top: 6, bottom: 6 })
@@ -436,7 +436,7 @@ export struct BackupRestorePanel {
         .width('100%').padding({ left: 16, right: 16, top: 12, bottom: 12 })
       }
       .width('calc(100% - 40vp)').margin({ left: 20, right: 20 })
-      .backgroundColor(Palette.surface(this.isDark)).borderRadius(14)
+      .backgroundColor(Palette.surface(this.isDark)).borderRadius(16)
 
       this.SectionTitle('本地备份')
       Column() {
@@ -472,7 +472,7 @@ export struct BackupRestorePanel {
         .onClick(() => { this.restoreFromPickedFile(); })
       }
       .width('calc(100% - 40vp)').margin({ left: 20, right: 20 })
-      .backgroundColor(Palette.surface(this.isDark)).borderRadius(14)
+      .backgroundColor(Palette.surface(this.isDark)).borderRadius(16)
 
       this.SectionTitle('备份专用 WebDAV')
       Column() {
@@ -491,12 +491,12 @@ export struct BackupRestorePanel {
           .onChange((v: string): void => { this.wdDir = v; })
         Row() {
           Text('保存设置').fontSize(14).fontColor($r('app.color.font_on_brand')).backgroundColor(Palette.accent())
-            .padding({ left: 14, right: 14, top: 7, bottom: 7 }).borderRadius(14)
+            .padding({ left: 14, right: 14, top: 7, bottom: 7 }).borderRadius(16)
             .onClick(() => { this.saveWebDavConfig().catch((): void => {}); })
         }.margin({ top: 12 })
       }
       .width('calc(100% - 40vp)').padding(16).margin({ left: 20, right: 20 })
-      .backgroundColor(Palette.surface(this.isDark)).borderRadius(14)
+      .backgroundColor(Palette.surface(this.isDark)).borderRadius(16)
 
       Column() {
         Row() {
@@ -520,7 +520,7 @@ export struct BackupRestorePanel {
         .onClick(() => { this.openWebDavDialog(); })
       }
       .width('calc(100% - 40vp)').margin({ left: 20, top: 8, right: 20, bottom: 24 })
-      .backgroundColor(Palette.surface(this.isDark)).borderRadius(14)
+      .backgroundColor(Palette.surface(this.isDark)).borderRadius(16)
 
       if (this.busy.length > 0) {
         Text(this.busy).fontSize(14).fontColor(Palette.textSecondary(this.isDark))

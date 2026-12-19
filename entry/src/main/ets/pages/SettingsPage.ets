@@ -2705,7 +2705,7 @@ struct SettingsPage {
         .width('100%')
         .padding(12)
         .backgroundColor($r('app.color.font_on_brand'))
-        .borderRadius(12)
+        .borderRadius(16)
 
         Text(this.sponsorTab === 0
           ? '支付宝扫一扫 · 长按图片可保存'
@@ -2736,7 +2736,7 @@ struct SettingsPage {
       .backgroundColor(this.sponsorTab === idx
         ? Palette.accent()
         : Palette.surface(this.isDark))
-      .borderRadius(19)
+      .borderRadius(20)
       .clickEffect({ level: ClickEffectLevel.LIGHT })
       .onClick(() => { this.sponsorTab = idx; })
   }
@@ -2765,7 +2765,7 @@ struct SettingsPage {
     .width('100%')
     .padding(12)
     .backgroundColor(this.isDark ? $r('app.color.comp_background_card') : $r('app.color.comp_background_chip'))
-    .borderRadius(12)
+    .borderRadius(16)
     .clickEffect({ level: ClickEffectLevel.LIGHT })
     .onClick(() => this.copyText(value, '已复制' + label))
   }
@@ -2796,21 +2796,21 @@ struct SettingsPage {
           .fontColor(Palette.accent())
           .padding({ left: 14, right: 14, top: 8, bottom: 8 })
           .backgroundColor(Palette.surface(this.isDark))
-          .borderRadius(12)
+          .borderRadius(16)
           .onClick(() => { showTextDialog(this.getUIContext(), '版权声明', FIRST_LICENSE_NOTICE); })
         Text('查看更新说明')
           .fontSize(DS.smallFont(this.bp))
           .fontColor(Palette.accent())
           .padding({ left: 14, right: 14, top: 8, bottom: 8 })
           .backgroundColor(Palette.surface(this.isDark))
-          .borderRadius(12)
+          .borderRadius(16)
           .onClick(() => { showTextDialog(this.getUIContext(), '版本更新', this.releaseNote); })
         Text('检查更新')
           .fontSize(DS.smallFont(this.bp))
           .fontColor(Palette.accent())
           .padding({ left: 14, right: 14, top: 8, bottom: 8 })
           .backgroundColor(Palette.surface(this.isDark))
-          .borderRadius(12)
+          .borderRadius(16)
           .onClick(() => { this.updates.check(this.getUIContext(), true); })
       }
       .width('100%')
@@ -2833,7 +2833,7 @@ struct SettingsPage {
       .width('100%')
       .padding({ left: 14, right: 14, top: 8, bottom: 8 })
       .backgroundColor(Palette.surface(this.isDark))
-      .borderRadius(12)
+      .borderRadius(16)
 
         this.GroupTitle('反馈与交流')
       Column({ space: 8 }) {
@@ -3290,7 +3290,7 @@ struct SettingsPage {
                     .fontSize(14)
                     .fontColor(Palette.accent())
                     .padding({ left: 12, right: 12, top: 8, bottom: 8 })
-                    .borderRadius(14)
+                    .borderRadius(16)
                     .backgroundColor($r('app.color.comp_background_chip'))
                     .onClick(() => this.applyDanmakuFontSize())
                 }
@@ -3429,7 +3429,7 @@ struct SettingsPage {
                 .fontSize(14)
                 .fontColor(Palette.textPrimary(this.isDark))
                 .backgroundColor($r('app.color.comp_background_chip'))
-                .borderRadius(10)
+                .borderRadius(8)
                 .layoutWeight(1)
                 .height(42)
                 .responseRegion({ x: 0, y: -1, width: '100%', height: 44 })
@@ -3441,7 +3441,7 @@ struct SettingsPage {
                 .fontWeight(FontWeight.Medium)
                 .fontColor($r('app.color.font_on_brand'))
                 .backgroundColor($r('app.color.warning'))
-                .borderRadius(10)
+                .borderRadius(8)
                 .layoutWeight(1)
                 .height(42)
                 .responseRegion({ x: 0, y: -1, width: '100%', height: 44 })
@@ -3764,7 +3764,7 @@ struct SettingsPage {
                         .fontSize(12)
                         .fontColor($r('app.color.warning'))
                         .backgroundColor($r('app.color.comp_background_elevated'))
-                        .borderRadius(6)
+                        .borderRadius(8)
                         .height(30)
                         .responseRegion({ x: 0, y: -7, width: '100%', height: 44 })
                         .padding({ left: 10, right: 10 })

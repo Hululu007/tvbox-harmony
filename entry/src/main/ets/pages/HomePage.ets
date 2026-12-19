@@ -1099,7 +1099,7 @@ struct HomePage {
         }
         .width(56)
         .height(280)
-        .borderRadius(28)
+        .borderRadius(999)
         .clip(true)
         .justifyContent(FlexAlign.Center)
         .alignItems(HorizontalAlign.Center)
@@ -1131,7 +1131,7 @@ struct HomePage {
         }
         .width(320)
         .height(56)
-        .borderRadius(28)
+        .borderRadius(999)
         .clip(true)
         .justifyContent(FlexAlign.Center)
         .alignItems(VerticalAlign.Center)

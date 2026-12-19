@@ -148,7 +148,7 @@ struct WebDavBrowsePage {
               }
               .width('100%').padding(12)
               .backgroundColor(Palette.surface(this.isDark))
-              .borderRadius(10)
+              .borderRadius(8)
               .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } }).onClick((): void => { this.open(item).catch((): void => {}); })
             }
           }, (item: WebDavFile): string => item.path)

@@ -75,7 +75,7 @@ export function NoticeDialogContent(params: NoticeDialogParams): void {
         .fontWeight(FontWeight.Medium)
         .fontColor($r('app.color.font_on_brand'))
         .backgroundColor($r('app.color.brand'))
-        .borderRadius(18)
+        .borderRadius(16)
         .padding({ left: 20, right: 20, top: 10, bottom: 10 })
         .height(44)
         .onClick(() => {
