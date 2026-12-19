@@ -39,12 +39,13 @@ export struct PageNav {
     if (!this.autoHideTopBar) { return; }
     const dy: number = this.scrollY - this.lastY;
     this.lastY = this.scrollY;
-    if (this.scrollY <= 20) {
+    // 回顶（接近 0）时恢复显示；内容少的页面滚动幅度小，不能用 20 当硬门槛
+    if (this.scrollY <= 2) {
       this.scrollAccum = 0;
       if (this.topBarHidden) { this.topBarHidden = false; }
       return;
     }
-    if (Math.abs(dy) < 1) { return; }
+    if (Math.abs(dy) < 0.5) { return; }
     if ((dy > 0 && this.scrollAccum < 0) || (dy < 0 && this.scrollAccum > 0)) {
       this.scrollAccum = 0;
     }
