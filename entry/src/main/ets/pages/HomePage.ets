@@ -1284,6 +1284,9 @@ struct HomePage {
   @Builder
   GridContent() {
     List({ space: DS.gridGap(this.bp), scroller: this.scroller }) {
+      ListItem() {
+        Row().width('100%').height(12 + this.headerHeight()).accessibilityLevel('no')
+      }
       if (this.isRecommendTab) {
         ListItem() {
           this.HomeBanner()
@@ -1329,10 +1332,13 @@ struct HomePage {
           }
         }, (rowData: RowData): string => 'row_' + rowData.rowIndex + '_c' + rowData.items.length)
       }
+      ListItem() {
+        Row().width('100%').height(80 + this.bottomInset).accessibilityLevel('no')
+      }
     }
     .width('100%')
     .layoutWeight(1)
-    .padding({ left: DS.hPadding(this.bp) + this.leftInset, right: (this.isLand ? 88 : DS.hPadding(this.bp)) + this.rightInset, top: 12 + this.headerHeight(), bottom: 80 + this.bottomInset })
+    .padding({ left: DS.hPadding(this.bp) + this.leftInset, right: (this.isLand ? 88 : DS.hPadding(this.bp)) + this.rightInset })
     .scrollBar(BarState.Off)
     .edgeEffect(EdgeEffect.Spring)
     .key('homeScroll_' + this.isLand + '_' + this.bp)
