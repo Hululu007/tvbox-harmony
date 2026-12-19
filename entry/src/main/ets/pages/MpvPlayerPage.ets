@@ -35,6 +35,7 @@ import { loadDanmakuPrefs, DanmakuPrefs } from '../utils/PlayerPreferenceLoader'
 import { PiPStopWatcher } from '../utils/PiPStopWatcher';
 import { PlayerHistorySaver } from '../utils/PlayerHistorySaver';
 import { decideSkipSeek, SkipSeekDecision } from '../utils/VideoSkipDecision';
+import { SubtitleSession } from '../utils/SubtitleSession';
 
 interface MpvXComponentContext {
   getXComponentSurfaceId(): string;
@@ -955,11 +956,15 @@ struct MpvPlayerPage {
     return ep === undefined ? '' : ep.name;
   }
 
+  private makeSubtitleSession(filesDir: string): SubtitleSession {
+    return new SubtitleSession(this.subtitleService, filesDir, this.subtitleTitle(), this.subtitleEpName());
+  }
+
   private autoLoadLocalSubtitle(): void {
     if (this.subtitleUserDisabled || this.subtitlePath.length > 0) return;
     try {
       const ctx = getContext(this) as common.UIAbilityContext;
-      const path: string = this.subtitleService.findLocal(ctx.filesDir, this.subtitleTitle(), this.subtitleEpName());
+      const path: string = this.makeSubtitleSession(ctx.filesDir).findLocal();
       if (path.length > 0) {
         this.subtitlePath = path;
         this.subtitleLabel = '字幕✓';
@@ -992,7 +997,8 @@ struct MpvPlayerPage {
     this.subtitleBusy = true;
     this.subtitleCandidates = [];
     try {
-      const list: SubtitleCandidate[] = await this.subtitleService.searchOnline(this.subtitleTitle(), this.subtitleEpName());
+      const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+      const list: SubtitleCandidate[] = await this.makeSubtitleSession(ctx.filesDir).searchOnline();
       this.subtitleCandidates = list;
       promptAction.showToast({ message: list.length > 0 ? ('找到 ' + list.length + ' 个字幕') : '未找到匹配字幕' });
     } catch (e) {
@@ -1005,9 +1011,8 @@ struct MpvPlayerPage {
   private async pickLocalSubtitle(): Promise<void> {
     try {
       const ctx = getContext(this) as common.UIAbilityContext;
-      const path: string = await this.subtitleService.pickLocal(ctx, ctx.filesDir);
+      const path: string = await this.makeSubtitleSession(ctx.filesDir).pickLocal(ctx);
       if (path.length === 0) return;
-      this.subtitleService.remember(ctx.filesDir, this.subtitleTitle(), this.subtitleEpName(), path);
       this.subtitleUserDisabled = false;
       await this.applySubtitlePath(path);
       this.showSubtitleMenu = false;
@@ -1022,8 +1027,7 @@ struct MpvPlayerPage {
     this.subtitleBusy = true;
     try {
       const ctx = getContext(this) as common.UIAbilityContext;
-      const path: string = await this.subtitleService.download(item, ctx.filesDir, this.subtitleEpName());
-      this.subtitleService.remember(ctx.filesDir, this.subtitleTitle(), this.subtitleEpName(), path);
+      const path: string = await this.makeSubtitleSession(ctx.filesDir).downloadAndRemember(item);
       this.subtitleUserDisabled = false;
       await this.applySubtitlePath(path);
       this.showSubtitleMenu = false;
