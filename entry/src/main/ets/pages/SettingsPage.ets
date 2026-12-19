@@ -44,6 +44,7 @@ import { QuietStartUpdate } from '../utils/QuietStartUpdate';
 import { resetAppData } from '../utils/AppReset';
 import { PageNav } from '../components/PageNav';
 import { BottomSheet } from '../components/BottomSheet';
+import { KEY_DOUBANINFO, KEY_TMDB, clearRichMetaCache } from '../utils/RichMediaMeta';
 interface SiteBreakerState {
   timeouts: number;
   openUntil: number;
@@ -195,6 +196,11 @@ struct SettingsPage {
   @State danmakuOpacity: number = 1;
   @State danmakuSpeed: number = 1;
   @State danmakuArea: number = 0.75;
+  @State doubaninfoKey: string = '';
+  @State tmdbKey: string = '';
+  @State showMetaKeyDialog: boolean = false;
+  @State metaKeyTarget: string = 'douban';
+  @State inputMetaKey: string = '';
   @State backupScheduleEnabled: boolean = false;
   @State backupIntervalHours: number = 24;
   @State backupExitEnabled: boolean = false;
@@ -317,6 +323,8 @@ struct SettingsPage {
     PreferencesUtil.get('danmaku_opacity', '1').then((v: string): void => { this.danmakuOpacity = Number(v) || 1; }).catch((): void => {});
     PreferencesUtil.get('danmaku_speed', '1').then((v: string): void => { this.danmakuSpeed = Number(v) || 1; }).catch((): void => {});
     PreferencesUtil.get('danmaku_area', '0.75').then((v: string): void => { this.danmakuArea = Number(v) || 0.75; }).catch((): void => {});
+    PreferencesUtil.get(KEY_DOUBANINFO, '').then((v: string): void => { this.doubaninfoKey = v; }).catch((): void => {});
+    PreferencesUtil.get(KEY_TMDB, '').then((v: string): void => { this.tmdbKey = v; }).catch((): void => {});
     BackupService.getBackupStatus().then((s: BackupStatus): void => {
       this.backupScheduleEnabled = s.scheduleEnabled;
       this.backupIntervalHours = s.intervalHours;
@@ -812,6 +820,7 @@ struct SettingsPage {
     if (keep !== 'live' && this.showLiveDialog) this.showLiveDialog = false;
     if (keep !== 'parse' && this.showParseDialog) this.showParseDialog = false;
     if (keep !== 'sort' && this.showSortDialog) this.showSortDialog = false;
+    if (keep !== 'metaKey' && this.showMetaKeyDialog) this.showMetaKeyDialog = false;
   }
 
   /** 启动局域网配置服务，返回二维码地址（失败返回空串） */
@@ -860,6 +869,31 @@ struct SettingsPage {
     } catch (e) {
       promptAction.showToast({ message: '导入本地包失败：' + formatError(e as Object) });
     }
+  }
+
+  private metaKeyDisplay(value: string): string {
+    return value.trim().length > 0 ? '已设置' : '未设置';
+  }
+
+  private openMetaKeyDialog(target: string): void {
+    this.closeOtherPopups('metaKey');
+    this.metaKeyTarget = target;
+    this.inputMetaKey = target === 'douban' ? this.doubaninfoKey : this.tmdbKey;
+    this.showMetaKeyDialog = true;
+  }
+
+  private async saveMetaKeyDialog(): Promise<void> {
+    const value: string = this.inputMetaKey.trim();
+    const key: string = this.metaKeyTarget === 'douban' ? KEY_DOUBANINFO : KEY_TMDB;
+    await PreferencesUtil.put(key, value);
+    await clearRichMetaCache();
+    if (this.metaKeyTarget === 'douban') {
+      this.doubaninfoKey = value;
+    } else {
+      this.tmdbKey = value;
+    }
+    this.showMetaKeyDialog = false;
+    promptAction.showToast({ message: value.length > 0 ? 'API Key 已保存' : 'API Key 已清空' } as ToastOptions);
   }
 
   openConfigUrlDialog(): void {
@@ -3295,6 +3329,10 @@ struct SettingsPage {
                   this.RowDivider()
                   this.SettingRow({ label: '解析接口', subtitle: '播放解析线路', value: this.getCurrentParseName(), isPill: false, action: (): void => { this.openParseDialog(); } })
                   this.RowDivider()
+                  this.SettingRow({ label: '豆瓣信息 API Key', subtitle: 'doubaninfo.com 元数据接口，优先使用', value: this.metaKeyDisplay(this.doubaninfoKey), isPill: false, action: (): void => { this.openMetaKeyDialog('douban'); } })
+                  this.RowDivider()
+                  this.SettingRow({ label: 'TMDB API Key', subtitle: 'TMDB v3 API Key，豆瓣信息失败时兜底', value: this.metaKeyDisplay(this.tmdbKey), isPill: false, action: (): void => { this.openMetaKeyDialog('tmdb'); } })
+                  this.RowDivider()
                   this.SettingRow({ label: '源状态', subtitle: '查看各源解析成功/失败记录', value: '', isPill: false, action: (): void => { this.openDiag(); } })
                   this.RowDivider()
                   this.SettingRow({ label: '全源状态', subtitle: '列出每个源的解析结果与错误', value: '进入', isPill: false, action: (): void => { this.openStatus(); } })
@@ -3392,6 +3430,52 @@ struct SettingsPage {
                 }
                 .width('100%')
                 .margin({ top: 18 })
+              }
+              .width('100%')
+            }
+          }
+
+          if (this.showMetaKeyDialog) {
+            BottomSheet({
+              show: true,
+              title: this.metaKeyTarget === 'douban' ? '豆瓣信息 API Key' : 'TMDB API Key',
+              sheetHeight: 300,
+              onClose: () => { this.showMetaKeyDialog = false; }
+            }) {
+              Column({ space: 12 }) {
+                Text(this.metaKeyTarget === 'douban' ? '在 doubaninfo.com 用户中心申请 API Key' : '在 themoviedb.org 账户设置中获取 API Key (v3 auth)')
+                  .fontSize(12)
+                  .fontColor(Palette.textSecondary(this.isDark))
+                  .width('100%')
+                TextInput({ text: this.inputMetaKey, placeholder: '粘贴 API Key' })
+                  .type(InputType.Password)
+                  .width('100%')
+                  .height(44)
+                  .fontSize(14)
+                  .fontColor(Palette.textPrimary(this.isDark))
+                  .backgroundColor($r('app.color.comp_background_chip'))
+                  .borderRadius(8)
+                  .onChange((v: string): void => { this.inputMetaKey = v; })
+                Row({ space: 10 }) {
+                  Button('取消')
+                    .fontSize(14)
+                    .fontColor(Palette.textPrimary(this.isDark))
+                    .backgroundColor($r('app.color.comp_background_chip'))
+                    .borderRadius(8)
+                    .height(40)
+                    .layoutWeight(1)
+                    .onClick(() => { this.showMetaKeyDialog = false; })
+                  Button('保存')
+                    .fontSize(14)
+                    .fontColor($r('app.color.font_on_brand'))
+                    .backgroundColor(Palette.accent())
+                    .borderRadius(8)
+                    .height(40)
+                    .layoutWeight(1)
+                    .onClick(() => { this.saveMetaKeyDialog().catch((): void => {}); })
+                }
+                .width('100%')
+                .margin({ top: 6 })
               }
               .width('100%')
             }
