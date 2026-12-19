@@ -1353,6 +1353,26 @@ struct MpvPlayerPage {
         .alignItems(HorizontalAlign.Center)
       }
 
+      if (this.buffering && this.url.length > 0 && this.error.length === 0) {
+        Column({ space: 10 }) {
+          LoadingProgress()
+            .width(44)
+            .height(44)
+            .color('#FFFFFFFF')
+          Text('缓存中…')
+            .fontSize(14)
+            .fontColor('#FFFFFFFF')
+            .fontWeight(FontWeight.Medium)
+        }
+        .padding({ left: 28, right: 28, top: 20, bottom: 20 })
+        .borderRadius(16)
+        .backgroundColor('#99000000')
+        .justifyContent(FlexAlign.Center)
+        .alignItems(HorizontalAlign.Center)
+        .hitTestBehavior(HitTestMode.None)
+        .zIndex(5)
+      }
+
       if (this.showControls && !this.screenLocked && !this.showSkipSettings && this.url.length > 0 && this.error.length === 0) {
         Column() {
           Row() {
@@ -1431,13 +1451,6 @@ struct MpvPlayerPage {
               .height(128)
               .width('100%')
               .margin({ bottom: 6 })
-            }
-
-            if (this.buffering) {
-              Text('缓冲中…')
-                .fontSize(12)
-                .fontColor('#FFB4B4B4')
-                .margin({ bottom: 6 })
             }
 
             Row() {
