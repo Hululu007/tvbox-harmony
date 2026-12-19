@@ -26,7 +26,38 @@ function attempt(ctx: common.UIAbilityContext, want: Want, retry: number): Promi
   });
 }
 
-/** 启动独立的 mpv 播放 Ability；瞬时启动错误内部重试，避免误弹“启动 mpv 失败” */
+let pendingKey: string = '';
+let pendingPromise: Promise<boolean> | null = null;
+let lastKey: string = '';
+let lastAt: number = 0;
+
+/** 启动独立的 mpv 播放 Ability；瞬时启动错误内部重试，合并重复点击请求 */
 export function launchMpvPlayer(ctx: common.UIAbilityContext, want: Want): Promise<boolean> {
-  return attempt(ctx, want, 0);
+  let key: string = '';
+  try { key = JSON.stringify(want.parameters ?? {}); } catch (_e) { key = ''; }
+  const now: number = Date.now();
+  if (pendingPromise !== null && key.length > 0 && key === pendingKey) {
+    return pendingPromise;
+  }
+  if (key.length > 0 && key === lastKey && now - lastAt < 700) {
+    return Promise.resolve(true);
+  }
+  lastKey = key;
+  lastAt = now;
+  pendingKey = key;
+  const p: Promise<boolean> = attempt(ctx, want, 0);
+  pendingPromise = p;
+  p.then((_ok: boolean): void => {
+    if (pendingPromise === p) {
+      pendingPromise = null;
+      pendingKey = '';
+    }
+    lastAt = Date.now();
+  }).catch((): void => {
+    if (pendingPromise === p) {
+      pendingPromise = null;
+      pendingKey = '';
+    }
+  });
+  return p;
 }

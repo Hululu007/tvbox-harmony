@@ -111,6 +111,7 @@ struct DetailPage {
   private avoidCb: ((data: window.AvoidAreaOptions) => void) | null = null;
   /** 注册监听时用的窗口实例，供 aboutToDisappear 里 off 用 */
   private avoidWin: window.Window | null = null;
+  private mpvLaunching: boolean = false;
 
 
   aboutToAppear() {
@@ -128,6 +129,7 @@ struct DetailPage {
   }
 
   async onPageShow(): Promise<void> {
+    this.mpvLaunching = false;
     // 从播放器返回时恢复跟随系统，强制方向只作用于播放页
     try {
       const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
@@ -673,16 +675,16 @@ struct DetailPage {
     const series = info.seriesMap.get(flag.name);
     if (!series || epIndex >= series.length) return;
 
-    const engine: string = await PreferencesUtil.get('player_engine', '系统内核');
+    const engine: string = PreferencesUtil.getSync('player_engine', '系统内核');
     const episodes: MpvEpisodeParam[] = series.map((s: VodSeries): MpvEpisodeParam => ({ name: s.name, url: s.url }));
 
     if (engine === 'mpv 内核') {
-      const playInfo = await SourceViewModel.getPlayContentWithPrefetch(this.sourceKey, flag.name, series[epIndex].url);
-      const playUrl: string = playInfo !== null && playInfo.url.length > 0 ? playInfo.url : series[epIndex].url;
-      const headers: Record<string, string> = {};
-      if (playInfo !== null) {
-        playInfo.header.forEach((v: string, k: string): void => { headers[k] = v; });
-      }
+      if (this.mpvLaunching) return;
+      this.mpvLaunching = true;
+      const ep: VodSeries = series[epIndex];
+      promptAction.showToast({ message: '正在启动 mpv…', duration: 1000 });
+      // 不在详情页等待网络解析：先立刻拉起 mpv，解析交给 MpvPlayerPage（预取仍在后台预热）
+      SourceViewModel.prefetchPlayContent(this.sourceKey, flag.name, ep.url);
       try {
         const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
         launchMpvPlayer(ctx, {
@@ -690,10 +692,10 @@ struct DetailPage {
           abilityName: 'MpvPlayerAbility',
           parameters: {
             returnToApp: true,
-            url: playUrl,
-            title: info.name + ' · ' + series[epIndex].name,
-            headers: headers,
-            resolved: true,
+            url: ep.url,
+            title: info.name + ' · ' + ep.name,
+            headers: {},
+            resolved: false,
             epIndex: epIndex,
             episodes: episodes,
             sourceKey: this.sourceKey,
@@ -704,9 +706,18 @@ struct DetailPage {
             speed: Number(PreferencesUtil.getSync('default_play_speed', '1')) || 1
           }
         }).then((ok: boolean): void => {
-          if (!ok) { promptAction.showToast({ message: '启动 mpv 失败，请重试' }); }
+          if (!ok) {
+            this.mpvLaunching = false;
+            promptAction.showToast({ message: '启动 mpv 失败，请重试' });
+          } else {
+            setTimeout((): void => { this.mpvLaunching = false; }, 1500);
+          }
+        }).catch((): void => {
+          this.mpvLaunching = false;
+          promptAction.showToast({ message: '启动 mpv 失败，请重试' });
         });
       } catch (e) {
+        this.mpvLaunching = false;
         promptAction.showToast({ message: '启动 mpv 失败，请重试' });
       }
       return;
