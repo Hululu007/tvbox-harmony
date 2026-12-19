@@ -30,6 +30,7 @@ import { OrientationManager } from '../utils/OrientationManager';
 import { DoubanRating } from '../utils/DoubanRating';
 import { GlassScene, blurStyleFor, blurOptions, tintFor } from '../utils/MaterialSpec';
 import { PageNav } from '../components/PageNav';
+import { BottomSheet } from '../components/BottomSheet';
 
 const AGG_ALL_SOURCES: string = '__ALL__';
 
@@ -1166,64 +1167,6 @@ struct DetailPage {
   }
 
   @Builder
-  private DownloadChoiceOverlay() {
-    Stack({ alignContent: Alignment.Center }) {
-      Column() {}
-        .width('100%')
-        .height('100%')
-        .backgroundColor($r('app.color.media_overlay'))
-        .onClick(() => {
-          if (!this.downloading) { this.cancelDownloadChoice(); }
-        })
-      Column({ space: 14 }) {
-        Text('下载视频')
-          .fontSize(20)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(Palette.textPrimary(this.isDark))
-        Text('当前线路共 ' + String(this.pendingDownloadSeries.length) + ' 集，选择下载范围')
-          .fontSize(14)
-          .fontColor(Palette.textSecondary(this.isDark))
-          .textAlign(TextAlign.Center)
-        Button('当前集')
-          .width('100%')
-          .height(44)
-          .fontSize(16)
-          .fontColor($r('app.color.font_on_brand'))
-          .backgroundColor(Palette.accent())
-          .borderRadius(8)
-          .onClick(() => { this.chooseCurrentEpisode(); })
-        Button('全部 ' + String(this.pendingDownloadSeries.length) + ' 集')
-          .width('100%')
-          .height(44)
-          .fontSize(16)
-          .fontColor(Palette.textPrimary(this.isDark))
-          .backgroundColor($r('app.color.comp_background_chip'))
-          .borderRadius(8)
-          .onClick(() => { this.chooseAllEpisodes(); })
-        Button('取消')
-          .width('100%')
-          .height(40)
-          .responseRegion({ x: 0, y: -2, width: '100%', height: 44 })
-          .fontSize(16)
-          .fontColor(Palette.textSecondary(this.isDark))
-          .backgroundColor(Color.Transparent)
-          .borderRadius(8)
-          .onClick(() => { this.cancelDownloadChoice(); })
-      }
-      .width('82%')
-      .constraintSize({ maxWidth: 420 })
-      .padding(20)
-      .backgroundColor(Palette.surface(this.isDark))
-      .borderRadius(16)
-      .border({ width: 1, color: Palette.border(this.isDark) })
-      .shadow({ radius: 24, color: $r('app.color.media_overlay'), offsetX: 0, offsetY: 8 })
-    }
-    .width('100%')
-    .height('100%')
-    .zIndex(100)
-  }
-
-  @Builder
   private DownloadParsingOverlay() {
     Stack({ alignContent: Alignment.Center }) {
       Column() {}
@@ -1450,7 +1393,48 @@ struct DetailPage {
         .padding({ left: this.leftInset, right: this.rightInset })
         .backgroundColor(Palette.bg(this.isDark))
         if (this.showDownloadChoice) {
-          this.DownloadChoiceOverlay()
+          BottomSheet({
+            show: true,
+            title: '下载视频',
+            sheetHeight: 360,
+            onClose: () => { if (!this.downloading) { this.cancelDownloadChoice(); } }
+          }) {
+            Column({ space: 14 }) {
+              Text('当前线路共 ' + String(this.pendingDownloadSeries.length) + ' 集，选择下载范围')
+                .fontSize(14)
+                .fontColor(Palette.textSecondary(this.isDark))
+                .textAlign(TextAlign.Center)
+                .width('100%')
+              Button('当前集')
+                .width('100%')
+                .height(44)
+                .fontSize(16)
+                .fontColor($r('app.color.font_on_brand'))
+                .backgroundColor(Palette.accent())
+                .borderRadius(8)
+                .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
+                .onClick(() => { this.chooseCurrentEpisode(); })
+              Button('全部 ' + String(this.pendingDownloadSeries.length) + ' 集')
+                .width('100%')
+                .height(44)
+                .fontSize(16)
+                .fontColor(Palette.textPrimary(this.isDark))
+                .backgroundColor($r('app.color.comp_background_chip'))
+                .borderRadius(8)
+                .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
+                .onClick(() => { this.chooseAllEpisodes(); })
+              Button('取消')
+                .width('100%')
+                .height(44)
+                .fontSize(16)
+                .fontColor(Palette.textSecondary(this.isDark))
+                .backgroundColor(Color.Transparent)
+                .borderRadius(8)
+                .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
+                .onClick(() => { this.cancelDownloadChoice(); })
+            }
+            .width('100%')
+          }
         }
         if (this.downloading) {
           this.DownloadParsingOverlay()

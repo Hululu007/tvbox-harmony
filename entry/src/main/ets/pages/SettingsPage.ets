@@ -43,6 +43,7 @@ import { showTextDialog } from '../utils/LaunchNotice';
 import { QuietStartUpdate } from '../utils/QuietStartUpdate';
 import { resetAppData } from '../utils/AppReset';
 import { PageNav } from '../components/PageNav';
+import { BottomSheet } from '../components/BottomSheet';
 interface SiteBreakerState {
   timeouts: number;
   openUntil: number;
@@ -3368,27 +3369,23 @@ struct SettingsPage {
 
           // ========== 清除缓存与数据确认对话框 ==========
           if (this.showClearDataDialog) {
-            Stack() {
-              this.DialogMask((): void => { if (!this.clearingData) this.showClearDataDialog = false; })
+            BottomSheet({
+              show: true,
+              title: '清除缓存与数据',
+              sheetHeight: 380,
+              onClose: () => { if (!this.clearingData) { this.showClearDataDialog = false; } }
+            }) {
               Column() {
-                Text('清除缓存与数据')
-                  .fontSize(18)
-                  .fontColor(Palette.textPrimary(this.isDark))
-                  .fontWeight(FontWeight.Bold)
-                  .margin({ bottom: 14 })
-
                 Text('将清除订阅配置、筛选与播放设置、观看与搜索历史、收藏、本地包、弹幕与字幕、缓存及应用内下载文件，恢复为刚安装时的初始状态。')
                   .fontSize(14)
                   .fontColor(Palette.textSecondary(this.isDark))
                   .width('100%')
                   .lineHeight(22)
-
                 Text('此操作不可撤销；已下载到公共目录的文件不受影响。')
                   .fontSize(12)
                   .fontColor($r('app.color.warning'))
                   .width('100%')
                   .margin({ top: 10 })
-
                 Row({ space: 12 }) {
                   Button('取消')
                     .fontSize(14)
@@ -3396,11 +3393,10 @@ struct SettingsPage {
                     .backgroundColor($r('app.color.comp_background_chip'))
                     .borderRadius(8)
                     .layoutWeight(1)
-                    .height(42)
-                    .responseRegion({ x: 0, y: -1, width: '100%', height: 44 })
+                    .height(44)
                     .enabled(!this.clearingData)
+                    .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
                     .onClick(() => { if (!this.clearingData) this.showClearDataDialog = false; })
-
                   Button(this.clearingData ? '清除中…' : '确认清除')
                     .fontSize(14)
                     .fontWeight(FontWeight.Medium)
@@ -3408,24 +3404,16 @@ struct SettingsPage {
                     .backgroundColor($r('app.color.warning'))
                     .borderRadius(8)
                     .layoutWeight(1)
-                    .height(42)
-                    .responseRegion({ x: 0, y: -1, width: '100%', height: 44 })
+                    .height(44)
                     .enabled(!this.clearingData)
+                    .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
                     .onClick(() => { this.confirmClearData().catch((): void => {}); })
                 }
                 .width('100%')
                 .margin({ top: 18 })
               }
-              .width('82%')
-              .constraintSize({ maxWidth: DS.dialogMaxWidth(this.bp) })
-              .padding(20)
-              .backgroundColor(tintFor(GlassScene.MODAL_SHEET))
-              .backgroundBlurStyle(blurStyleFor(GlassScene.MODAL_SHEET), blurOptions(this.isDark))
-              .borderRadius(20)
+              .width('100%')
             }
-            .width('100%')
-            .height('100%')
-            .transition(TransitionEffect.OPACITY.combine(TransitionEffect.scale({ x: 0.94, y: 0.94 })).animation({ duration: 220, curve: Curve.EaseOut }))
           }
 
           // ========== 配置地址对话框 ==========
