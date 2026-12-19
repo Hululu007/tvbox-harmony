@@ -50,6 +50,11 @@
 - `MpvPlayerPage` 裁剪检测不再在 `videoParams` 阶段无条件执行截图落盘：改为首次真正播放后且启用 PiP + 浮窗开关时执行一次，并检查 disposed/actualPlaying，减少无谓的 PNG 写入与 RGBA 缓冲分配。
 - `isNonFatalAvError` / `isTerminalAvError` 有错误码时优先按错误码判断，仅在 `code == 0` 时回退英文 message 子串。
 
+## 第三轮继续优化（同日）
+- **下一集预取**：`PlayerPage` 与 `MpvPlayerPage` 在进度距结尾 30 秒内时通过 `SourceViewModel.prefetchPlayContent()` 预解析下一集地址（按 flag+集号去重，只触发一次），缩短切集等待；与已有预取 key 校验配合，消费失败自动回落正式解析。
+- **MPV 错误自动重试一次**：流错误且尚未真正起播、错误属于网络/超时类（DNS、连接拒绝、超时等）时，自动调用一次 `retryMpvPlayback()`；同 URL/集再次失败则展示错误，不循环重试。
+- **MPV 错误文案本地化**：新增 `utils/PlayerErrorUtil.ets`，按网络/DNS/超时/403/404/格式/服务端错误映射中文提示，未知错误保留原文；`pendingError` 展示与 `openMedia` 打开失败统一走 `describeMpvError()`。
+
 ## 仍保留的已知优化项（未在本轮改动）
 - P2-1/旧 P2-10：两个页面仍各自维护弹幕/字幕/片头片尾/PiP/历史等逻辑，且进度条、时间文本未拆子组件；大页面重建问题只做了节流缓解。后续可抽公共控制器并拆分播放控制栏。
 - P2-4：错误码表目前覆盖 5400101–5400107 的常用映射；遇到新系统版本新增码时需要继续补全。

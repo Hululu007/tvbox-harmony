@@ -127,6 +127,7 @@ struct PlayerPage {
   @State restartFromZero: boolean = false;
   private progressSaveTimerId: number = -1;
   private lastSavedProgressMs: number = -1;
+  private prefetchedNextKey: string = '';
   private loadingWatchdogId: number = -1;
   private restartRevertTimerId: number = -1;
   @State playbackSpeed: number = 1.0;
@@ -992,6 +993,7 @@ struct PlayerPage {
       if (this.disposed) { return; }
       if (!this.isSeeking) {
         this.applySkipIntroOutro(time);
+        this.maybePrefetchNextEpisode(time);
         const now: number = Date.now();
         if (now - this.lastUiTickAt >= 250) {
           this.lastUiTickAt = now;
@@ -1653,6 +1655,20 @@ struct PlayerPage {
     } catch (e) {
       hilog.warn(0x0001, 'YSC', 'saveHistory failed: %{public}s', String(e));
     }
+  }
+
+  /** 临近当前集结尾时预取下一集播放地址，缩短切集等待 */
+  private maybePrefetchNextEpisode(timeMs: number): void {
+    if (this.duration <= 0 || timeMs < this.duration - 30000) { return; }
+    const nextIdx: number = this.epIndex + 1;
+    const series: VodSeries[] = this.getCurrentSeries();
+    if (nextIdx >= series.length || nextIdx < 0) { return; }
+    const key: string = this.flag + '|' + String(nextIdx);
+    if (this.prefetchedNextKey === key) { return; }
+    const url: string = series[nextIdx].url;
+    if (this.sourceKey.length === 0 || url.length === 0) { return; }
+    this.prefetchedNextKey = key;
+    SourceViewModel.prefetchPlayContent(this.sourceKey, this.flag, url);
   }
 
   private startProgressSaveTimer(): void {

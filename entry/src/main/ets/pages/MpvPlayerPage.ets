@@ -28,6 +28,7 @@ import { PlaybackTimerBag } from '../utils/PlaybackTimerBag';
 import fs from '@ohos.file.fs';
 import { PageNav } from '../components/PageNav';
 import { BottomSheet } from '../components/BottomSheet';
+import { describeMpvError, isTransientMpvError } from '../utils/PlayerErrorUtil';
 
 interface MpvXComponentContext {
   getXComponentSurfaceId(): string;
@@ -195,6 +196,8 @@ struct MpvPlayerPage {
   private lastHistorySave: number = 0;
   private lastSavedPositionMs: number = -1;
   private lastSavedEpIndex: number = -1;
+  private prefetchedNextKey: string = '';
+  private autoRetryKey: string = '';
   private currentPositionSec: number = 0;
   private currentDurationSec: number = 0;
   private resumeSec: number = 0;
@@ -312,6 +315,7 @@ struct MpvPlayerPage {
       if (value) {
         this.error = '';
         this.pendingError = '';
+        this.autoRetryKey = '';
         this.clearErrorTimer();
         if (!this.pipCropDetected) {
           this.pipCropDetected = true;
@@ -328,6 +332,7 @@ struct MpvPlayerPage {
       if (this.disposed) { return; }
       this.currentPositionSec = value;
       this.applySkipIntroOutro(value);
+      this.maybePrefetchNextEpisode(value);
       const now: number = Date.now();
       if (now - this.lastUiTickAt >= 250) {
         this.lastUiTickAt = now;
@@ -363,9 +368,15 @@ struct MpvPlayerPage {
         // 延迟确认，期间真正开始播放则忽略，避免“已播放成功却闪现失败”。
         this.errorTimerId = this.scheduleTimer((): void => {
           this.errorTimerId = -1;
-          if (!this.disposed && !this.actualPlaying && this.pendingError.length > 0) {
-            this.error = this.pendingError;
+          if (this.disposed || this.actualPlaying || this.pendingError.length === 0) { return; }
+          const retryKey: string = this.url + '|' + String(this.epIndex);
+          if (isTransientMpvError(this.pendingError) && this.autoRetryKey !== retryKey) {
+            this.autoRetryKey = retryKey;
+            hilog.warn(0x0001, 'MpvPlayerPage', 'transient error, auto retry once: %{public}s', this.pendingError);
+            this.retryMpvPlayback().catch((): void => {});
+            return;
           }
+          this.error = describeMpvError(this.pendingError);
         }, 1200);
       }
     };
@@ -597,11 +608,24 @@ struct MpvPlayerPage {
     try {
       this.player.open(new Media(url, { httpHeaders: headers }));
     } catch (e) {
-      this.error = '打开播放地址失败：' + String(e);
+      this.error = '打开播放地址失败：' + describeMpvError(String(e));
       return;
     }
     this.ensureMpvPiP();
     this.scheduleTimer((): void => { this.autoLoadLocalSubtitle(); }, 300);
+  }
+
+  /** 临近当前集结尾时预取下一集播放地址，缩短切集等待 */
+  private maybePrefetchNextEpisode(valueSec: number): void {
+    if (this.currentDurationSec <= 0 || valueSec < this.currentDurationSec - 30) { return; }
+    const nextIdx: number = this.epIndex + 1;
+    if (nextIdx >= this.episodes.length || nextIdx < 0) { return; }
+    const key: string = this.flag + '|' + String(nextIdx);
+    if (this.prefetchedNextKey === key) { return; }
+    const url: string = this.episodes[nextIdx].url;
+    if (this.sourceKey.length === 0 || this.flag.length === 0 || url.length === 0) { return; }
+    this.prefetchedNextKey = key;
+    SourceViewModel.prefetchPlayContent(this.sourceKey, this.flag, url);
   }
 
   private saveHistory(force: boolean = false): void {
