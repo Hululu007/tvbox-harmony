@@ -172,12 +172,12 @@ export class LocalPackageManager {
     for (let i: number = 0; i < names.length; i++) {
       const rel: string = names[i].replace(/^\/+/, '');
       const lower: string = rel.toLowerCase();
-      if (!lower.endsWith('.json') && !lower.endsWith('.txt')) continue;
       const full: string = dir + '/' + rel;
       const text: string = this.readTextByPath(full);
-      if (text.length === 0) continue;
+      if (text.length < 20) continue;
       let score: number = 0;
       const base: string = rel.substring(rel.lastIndexOf('/') + 1);
+      if (lower.endsWith('.txt') || lower.endsWith('.json')) score += 5;
       if (base === '本地仓.txt' || base === '本地仓库.json') score += 100;
       if (base === 'config.json') score += 90;
       if (base === 'api.json') score += 70;
@@ -185,14 +185,15 @@ export class LocalPackageManager {
       if (text.includes('storeHouse') || text.includes('"urls"') ||
           text.includes('"sources"') || text.includes('"warehouse"')) score += 40;
       if (text.startsWith('{') || text.startsWith('[')) score += 20;
-      if (text.includes('http://') || text.includes('https://')) score += 10;
-      if (score > bestScore) {
+      if (text.includes('http://') || text.includes('https://') || text.includes('./')) score += 10;
+      if (score >= 10 && score > bestScore) {
         bestScore = score;
         bestPath = full;
       }
     }
     if (bestPath.length === 0) {
-      throw new Error('本地包里没有找到 config.json / 本地仓.txt 等配置文件');
+      const sample: string = names.slice(0, 12).join(', ');
+      throw new Error('本地包里没有找到配置文件（共 ' + String(names.length) + ' 个文件：' + sample + '）');
     }
     return bestPath;
   }
