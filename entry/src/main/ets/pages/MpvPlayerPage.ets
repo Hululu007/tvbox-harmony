@@ -203,6 +203,8 @@ struct MpvPlayerPage {
   private lastHistorySave: number = 0;
   private historySaver: PlayerHistorySaver = new PlayerHistorySaver();
   private prefetchedNextKey: string = '';
+  private isSeeking: boolean = false;
+  private resumePlayAfterSeek: boolean = false;
   private autoRetryKey: string = '';
   private currentPositionSec: number = 0;
   private currentDurationSec: number = 0;
@@ -338,6 +340,7 @@ struct MpvPlayerPage {
     sink.onPosition = (value: number): void => {
       if (this.disposed) { return; }
       this.currentPositionSec = value;
+      if (this.isSeeking) { return; }
       PlaybackClock.setPosition(value);
       this.applySkipIntroOutro(value);
       this.maybePrefetchNextEpisode(value);
@@ -597,6 +600,8 @@ struct MpvPlayerPage {
   }
 
   private openMedia(url: string, headers: Map<string, string>): void {
+    this.isSeeking = false;
+    this.resumePlayAfterSeek = false;
     try { this.player.stop(); } catch (_e) {}
     this.historySaver.reset();
     this.error = '';
@@ -1225,6 +1230,34 @@ struct MpvPlayerPage {
     }
   }
 
+  private handleSeek(value: number, mode: SliderChangeMode): void {
+    if (mode === SliderChangeMode.Begin) {
+      this.isSeeking = true;
+      this.resumePlayAfterSeek = this.playing;
+      this.progress.sliderSec = value;
+      return;
+    }
+    if (mode === SliderChangeMode.Moving) {
+      this.progress.currentSec = value;
+      this.progress.sliderSec = value;
+      PlaybackClock.setPosition(value);
+      return;
+    }
+    // End / Click：拖动中只更新 UI，松手后再真正 seek，避免高频 seek 导致播放停住
+    this.isSeeking = false;
+    this.progress.currentSec = value;
+    this.progress.sliderSec = value;
+    PlaybackClock.setPosition(value);
+    if (this.url.length > 0) {
+      try { this.player.seek(value); } catch (_e) {}
+    }
+    if (this.resumePlayAfterSeek) {
+      try { this.player.play(); } catch (_e) {}
+      this.playing = true;
+    }
+    this.resumePlayAfterSeek = false;
+  }
+
   private togglePlay(): void {
     if (this.error.length > 0) { return; }
     try {
@@ -1567,13 +1600,8 @@ struct MpvPlayerPage {
                 MpvProgressControl({
                   progress: this.progress,
                   durationSec: this.duration,
-                  onSeek: (value: number): void => {
-                    this.progress.currentSec = value;
-                    this.progress.sliderSec = value;
-                    PlaybackClock.setPosition(value);
-                    if (this.url.length > 0) {
-                      try { this.player.seek(value); } catch (_e) {}
-                    }
+                  onSeek: (value: number, mode: SliderChangeMode): void => {
+                    this.handleSeek(value, mode);
                   }
                 })
 

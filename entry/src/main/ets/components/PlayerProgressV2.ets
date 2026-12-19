@@ -12,7 +12,8 @@ export class PlaybackProgressV2 {
 export struct MpvProgressControl {
   @Param progress: PlaybackProgressV2 = new PlaybackProgressV2();
   @Param durationSec: number = 0;
-  @Event onSeek: (value: number) => void = (_value: number): void => {};
+  @Event onSeek: (value: number, mode: SliderChangeMode) => void =
+    (_value: number, _mode: SliderChangeMode): void => {};
 
   private formatTime(seconds: number): string {
     if (seconds <= 0) { return '00:00'; }
@@ -45,7 +46,7 @@ export struct MpvProgressControl {
         .blockColor($r('app.color.media_text'))
         .trackColor($r('app.color.media_track'))
         .selectedColor(Palette.accent())
-        .onChange((value: number): void => this.onSeek(value))
+        .onChange((value: number, mode: SliderChangeMode): void => this.onSeek(value, mode))
       Text(this.formatTime(this.durationSec))
         .fontSize(12)
         .fontColor($r('app.color.media_text_secondary'))
