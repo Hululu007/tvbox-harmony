@@ -3327,30 +3327,21 @@ struct PlayerPage {
               mediaStyle: true,
               onClose: () => { this.showSpeedMenu = false; }
             }) {
-              Column() {
-                Scroll() {
-                  Row({ space: 8 }) {
-                    ForEach(SPEED_OPTIONS, (speed: number, index: number) => {
-                      Text('x' + speed.toFixed(1))
-                        .fontSize(14)
-                        .fontColor(speed === this.playbackSpeed ? Palette.accent() : $r('app.color.media_text'))
-                        .padding({ left: 12, right: 12, top: 8, bottom: 8 })
-                        .borderRadius(16)
-                        .backgroundColor($r('app.color.media_overlay'))
-                        .border({ width: 1, color: speed === this.playbackSpeed ? Palette.accent() : $r('app.color.media_border') })
-                        .maxLines(1)
-                        .stateStyles({
-                          pressed: { opacity: 0.6 },
-                          disabled: { opacity: 0.4 }
-                        })
-                        .onClick(() => this.onSpeedSelect(speed))
-                    }, (speed: number, index: number): string => 'speed' + index + speed.toFixed(1))
-                  }
-                  .padding({ left: 2, right: 2, top: 2, bottom: 2 })
-                }
-                .scrollable(ScrollDirection.Horizontal)
-                .scrollBar(BarState.Off)
-                .width('100%')
+              Column({ space: 8 }) {
+                ForEach(SPEED_OPTIONS, (speed: number, index: number) => {
+                  Text('x' + speed.toFixed(1))
+                    .fontSize(16)
+                    .fontColor(speed === this.playbackSpeed ? Palette.accent() : $r('app.color.media_text'))
+                    .width('100%')
+                    .height(44)
+                    .textAlign(TextAlign.Center)
+                    .borderRadius(16)
+                    .backgroundColor($r('app.color.media_overlay'))
+                    .border({ width: 1, color: speed === this.playbackSpeed ? Palette.accent() : $r('app.color.media_border') })
+                    .maxLines(1)
+                    .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
+                    .onClick(() => this.onSpeedSelect(speed))
+                }, (speed: number, index: number): string => 'speed' + index + speed.toFixed(1))
               }
               .width('100%')
             }
