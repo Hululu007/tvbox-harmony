@@ -97,7 +97,7 @@ struct WebDavBrowsePage {
       Row() {
         Text('‹').fontSize(30).fontColor(Palette.textPrimary(this.isDark))
           .width(56).textAlign(TextAlign.Center)
-          .onClick((): void => { router.back(); })
+          .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } }).onClick((): void => { router.back(); })
         Text('WebDAV 网盘').fontSize(20).fontWeight(FontWeight.Bold).fontColor(Palette.textPrimary(this.isDark))
         Blank()
       }
@@ -118,7 +118,7 @@ struct WebDavBrowsePage {
           TextInput({ text: this.path, placeholder: '路径，如 /video' })
             .onChange((v: string): void => { this.path = v; })
             .layoutWeight(1)
-          Button('浏览').margin({ left: 8 }).onClick((): void => {
+          Button('浏览').margin({ left: 8 }).stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } }).onClick((): void => {
             this.browse().catch((): void => {});
           })
         }.width('100%').margin({ top: 8 })
@@ -149,7 +149,7 @@ struct WebDavBrowsePage {
               .width('100%').padding(12)
               .backgroundColor(Palette.surface(this.isDark))
               .borderRadius(10)
-              .onClick((): void => { this.open(item).catch((): void => {}); })
+              .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } }).onClick((): void => { this.open(item).catch((): void => {}); })
             }
           }, (item: WebDavFile): string => item.path)
         }

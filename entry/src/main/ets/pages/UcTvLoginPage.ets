@@ -144,7 +144,7 @@ struct UcTvLoginPage {
         .width(44).height(44)
         .justifyContent(FlexAlign.Center)
         .accessibilityDescription('返回上一页')
-        .onClick(() => { router.back(); })
+        .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } }).onClick(() => { router.back(); })
 
         Text('UC TV Token 登录')
           .fontSize(18)
@@ -207,7 +207,7 @@ struct UcTvLoginPage {
             .height(42)
             .layoutWeight(1)
             .enabled(!this.busy)
-            .onClick(() => { this.startQr().catch((): void => {}); })
+            .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } }).onClick(() => { this.startQr().catch((): void => {}); })
 
           Button('返回')
             .fontSize(14)
@@ -216,7 +216,7 @@ struct UcTvLoginPage {
             .borderRadius(10)
             .height(42)
             .layoutWeight(1)
-            .onClick(() => { router.back(); })
+            .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } }).onClick(() => { router.back(); })
         }
         .width('100%')
         .margin({ top: 8 })

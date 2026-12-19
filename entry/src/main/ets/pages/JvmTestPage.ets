@@ -183,36 +183,36 @@ struct JvmTestPage {
 
       Button('⓪ 探测 RWX 内存权限（先测这个）')
         .width('100%').height(44).margin({ bottom: 12 })
-        .onClick(() => {
+        .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } }).onClick(() => {
           try { this.result = 'RWX 探测（仅证明可 mmap RWX，不代表 JIT 一定成功）:\n' + jvm.probeExecMem(); }
           catch (e) { this.result = 'RWX 探测异常: ' + JSON.stringify(e); }
         })
 
       Button('① 启动 JVM + 跑花卷 home (JIT)')
         .width('100%').height(44).margin({ bottom: 12 })
-        .onClick(() => this.runTest(0))
+        .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } }).onClick(() => this.runTest(0))
 
       Button('② 纯解释模式 -Xint (绕开JIT权限)')
         .width('100%').height(44).margin({ bottom: 12 })
-        .onClick(() => this.runTest(1))
+        .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } }).onClick(() => this.runTest(1))
 
       Button('③ 读 JVM 启动/致命日志 (vfprintf/hs_err)')
         .width('100%').height(44).margin({ bottom: 12 })
-        .onClick(() => {
+        .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } }).onClick(() => {
           try { this.result = 'JVM 致命/启动日志（读取 jvm_vfprintf.log，回退 jvm_boot.log；非 hs_err_pid 文件）:\n' + jvm.readCrashLog(); }
           catch (e) { this.result = '读日志异常: ' + JSON.stringify(e); }
         })
 
       Button('④ 列出已加载 .so (诊断依赖)')
         .width('100%').height(44).margin({ bottom: 12 })
-        .onClick(() => {
+        .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } }).onClick(() => {
           try { this.result = '已加载 .so: ' + jvm.diagSoList(); }
           catch (e) { this.result = '列so异常: ' + JSON.stringify(e); }
         })
 
       Button('⑤ 探测 JRE 文件可读性 (modules/libjvm)')
         .width('100%').height(44).margin({ bottom: 12 })
-        .onClick(() => {
+        .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } }).onClick(() => {
           this.result = 'JRE 真实路径探测:\n' + this.probeRealJre();
         })
 
@@ -233,14 +233,14 @@ struct JvmTestPage {
         Button(this.lightMode ? '🌙 深色' : '☀️ 浅色')
           .fontSize(12).height(36).layoutWeight(1)
           .margin({ right: 6 })
-          .onClick(() => { this.lightMode = !this.lightMode; })
+          .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } }).onClick(() => { this.lightMode = !this.lightMode; })
         Button('📋 复制结果')
           .fontSize(12).height(36).layoutWeight(1)
           .margin({ right: 6 })
-          .onClick(() => this.copyResult())
+          .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } }).onClick(() => this.copyResult())
         Button('📤 导出诊断')
           .fontSize(12).height(36).layoutWeight(1)
-          .onClick(() => this.exportDiag())
+          .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } }).onClick(() => this.exportDiag())
       }
       .width('100%').margin({ top: 8 })
       Text(this.copyHint).fontSize(11).fontColor('#4caf50').height(16)
