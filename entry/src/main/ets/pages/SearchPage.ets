@@ -405,20 +405,25 @@ struct SearchPage {
                   .width('100%')
                   .padding({ left: 12, right: 12, top: 8, bottom: 4 })
 
-                  GridRow({
-                    columns: { xs: 2, sm: 3, md: this.vbp === VB_MD ? 3 : 4, lg: this.vbp === VB_SM ? 6 : 5, xl: 6 },
-                    breakpoints: { value: ['320vp', '600vp', '840vp', '1440vp'], reference: BreakpointsReference.WindowSize },
-                    gutter: { x: 10, y: 12 }
-                  }) {
-                    LazyForEach(this.filteredDS, (item: VodItem, index: number) => {
-                      GridCol({ span: 1 }) {
-                        VodCard({ item: item, pic: item.pic, note: item.note, title: item.name, bp: this.bp, onItemClick: (vod: VodItem): void => { this.goDetail(vod) } })
-                      }
-                    }, (item: VodItem, index: number): string => item.sourceKey + '_' + item.id + '_' + index)
+                  Scroll() {
+                    GridRow({
+                      columns: { xs: 2, sm: 3, md: this.vbp === VB_MD ? 3 : 4, lg: this.vbp === VB_SM ? 6 : 5, xl: 6 },
+                      breakpoints: { value: ['320vp', '600vp', '840vp', '1440vp'], reference: BreakpointsReference.WindowSize },
+                      gutter: { x: 10, y: 12 }
+                    }) {
+                      LazyForEach(this.filteredDS, (item: VodItem, index: number) => {
+                        GridCol({ span: 1 }) {
+                          VodCard({ item: item, pic: item.pic, note: item.note, title: item.name, bp: this.bp, onItemClick: (vod: VodItem): void => { this.goDetail(vod) } })
+                        }
+                      }, (item: VodItem, index: number): string => item.sourceKey + '_' + item.id + '_' + index)
+                    }
+                    .padding(12)
+                    .width('100%')
                   }
-                  .padding(12)
                   .width('100%')
                   .layoutWeight(1)
+                  .scrollBar(BarState.Off)
+                  .edgeEffect(EdgeEffect.Spring)
                 }
                 .layoutWeight(1)
               } else {
