@@ -3340,7 +3340,7 @@ struct SettingsPage {
               this.RowDivider()
               this.SettingRow({ label: '首页排序', subtitle: '自定义首页分类顺序', value: '点击配置', isPill: false, action: (): void => { this.openSortDialog(); } })
               this.RowDivider()
-              this.SettingRow({ label: 'Cookie 配置', subtitle: '阿里 / 夸克 / UC / 115 / 百度 / AList / WebDAV / 哔哩', value: '进入配置', isPill: false, action: (): void => { router.pushUrl({ url: 'pages/PanConfigPage' }); } })
+              this.SettingRow({ label: 'Cookie 配置', subtitle: '阿里 / 夸克 / UC / 115 / 百度 / 光鸭 / 联通 / AList / WebDAV / 哔哩', value: '进入配置', isPill: false, action: (): void => { router.pushUrl({ url: 'pages/PanConfigPage' }); } })
               this.RowDivider()
               this.SettingRow({ label: '解析接口', subtitle: '播放解析线路', value: this.getCurrentParseName(), isPill: false, action: (): void => { this.openParseDialog(); } })
               this.RowDivider()

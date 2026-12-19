@@ -108,6 +108,8 @@ export async function panRequest(url: string, opts: PanHttpOptions): Promise<Pan
     // 兼容不同 SDK 版本：followRedirects 字段可能不存在，做防御性赋值
     (options as Record<string, Object>)['followRedirect'] = false;
     (options as Record<string, Object>)['followRedirects'] = false;
+    // HarmonyOS http 实际用 maxRedirects 控制重定向；0 表示禁止跟随，便于读取 Location
+    (options as Record<string, Object>)['maxRedirects'] = 0;
   }
 
   const httpReq = http.createHttp();

@@ -19,7 +19,9 @@ const JVM_PREF_KEYS: Record<PanKind, string> = {
   'quark': 'Wex_quark_cookie',
   'uc': 'Wex_ucpan_cookie',
   's115': 'Wex_pan115_cookie',
-  'baidu': 'Wex_baidu_cookie'
+  'baidu': 'Wex_baidu_cookie',
+  'guangya': 'Wex_guangya_cookie',
+  'wopan': 'Wex_wopan_cookie'
 };
 
 let lastSynced: string = '';

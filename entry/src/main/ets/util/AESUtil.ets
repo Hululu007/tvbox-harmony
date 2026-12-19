@@ -103,6 +103,40 @@ export async function aesCBCDecrypt(hexData: string, key: string, iv: string): P
   return buffer.from(result.data).toString('utf-8');
 }
 
+/** AES/CBC/PKCS7Padding 加密，返回 Base64（Wopan 等接口用） */
+export async function aesCBCEncryptBase64(plain: string, key: string, iv: string): Promise<string> {
+  const keyStr: string = key.length > 16 ? key.substring(0, 16) : rightPadding(key, '0', 16);
+  const ivStr: string = iv.length > 16 ? iv.substring(0, 16) : rightPadding(iv, '0', 16);
+  const keyBytes = new Uint8Array(buffer.from(keyStr, 'utf-8').buffer);
+  const ivBytes = new Uint8Array(buffer.from(ivStr, 'utf-8').buffer);
+  const symKey = await createSymKey('AES128', keyBytes);
+  const cipher = cryptoFramework.createCipher('AES128|CBC|PKCS7');
+  const ivSpec: cryptoFramework.IvParamsSpec = {
+    algName: 'IvParamsSpec',
+    iv: { data: ivBytes }
+  };
+  await cipher.init(cryptoFramework.CryptoMode.ENCRYPT_MODE, symKey, ivSpec);
+  const result = await cipher.doFinal({ data: new Uint8Array(buffer.from(plain, 'utf-8').buffer) });
+  return base64Encode(result.data);
+}
+
+/** AES/CBC/PKCS7Padding 解密 Base64 密文（Wopan 等接口用） */
+export async function aesCBCDecryptBase64(cipherB64: string, key: string, iv: string): Promise<string> {
+  const keyStr: string = key.length > 16 ? key.substring(0, 16) : rightPadding(key, '0', 16);
+  const ivStr: string = iv.length > 16 ? iv.substring(0, 16) : rightPadding(iv, '0', 16);
+  const keyBytes = new Uint8Array(buffer.from(keyStr, 'utf-8').buffer);
+  const ivBytes = new Uint8Array(buffer.from(ivStr, 'utf-8').buffer);
+  const symKey = await createSymKey('AES128', keyBytes);
+  const cipher = cryptoFramework.createCipher('AES128|CBC|PKCS7');
+  const ivSpec: cryptoFramework.IvParamsSpec = {
+    algName: 'IvParamsSpec',
+    iv: { data: ivBytes }
+  };
+  await cipher.init(cryptoFramework.CryptoMode.DECRYPT_MODE, symKey, ivSpec);
+  const result = await cipher.doFinal({ data: base64Decode(cipherB64) });
+  return buffer.from(result.data).toString('utf-8');
+}
+
 async function createSymKey(algName: string, keyBytes: Uint8Array): Promise<cryptoFramework.SymKey> {
   const keyGen = cryptoFramework.createSymKeyGenerator(algName);
   const keyBlob: cryptoFramework.DataBlob = { data: keyBytes };

@@ -10,12 +10,16 @@
  *   uc://   / drive.uc.cn/s                  -> QuarkClient(uc)
  *   115://  / 115.com/s                      -> S115Client
  *   baidu:// / pan.baidu.com/s               -> BaiduClient
+ *   guangyapan.com/s / guangya://            -> GuangYaClient
+ *   pan.wo.cn/s / wopan://                   -> WopanClient
  */
 import { PanClient, PanResolveResult, emptyResolveResult } from './PanTypes';
 import { AliClient } from './AliClient';
 import { QuarkClient } from './QuarkClient';
 import { S115Client } from './S115Client';
 import { BaiduClient } from './BaiduClient';
+import { GuangYaClient } from './GuangYaClient';
+import { WopanClient } from './WopanClient';
 import { AListClient } from './AListClient';
 import { WebDavClient } from './WebDavClient';
 
@@ -29,6 +33,8 @@ function getClients(): PanClient[] {
   list.push(new QuarkClient('uc'));
   list.push(new S115Client());
   list.push(new BaiduClient());
+  list.push(new GuangYaClient());
+  list.push(new WopanClient());
   list.push(new AListClient());
   list.push(new WebDavClient());
   clientsCache = list;

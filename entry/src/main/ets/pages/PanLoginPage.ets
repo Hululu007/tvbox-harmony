@@ -59,6 +59,18 @@ const META: Record<string, KindMeta> = {
     cookieDomains: ['https://pan.baidu.com', 'https://passport.baidu.com'],
     ua: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36',
     finishHints: ['/disk/home', '/disk/main']
+  },
+  'guangya': {
+    loginUrl: 'https://www.guangyapan.com/',
+    cookieDomains: ['https://www.guangyapan.com', 'https://api.guangyapan.com', 'https://account.guangyapan.com'],
+    ua: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+    finishHints: ['/drive', '/home', 'index']
+  },
+  'wopan': {
+    loginUrl: 'https://pan.wo.cn/',
+    cookieDomains: ['https://pan.wo.cn', 'https://panservice.mail.wo.cn'],
+    ua: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+    finishHints: ['/home', '/disk', 'index']
   }
 };
 
@@ -97,7 +109,7 @@ struct PanLoginPage {
   aboutToAppear(): void {
     const p = router.getParams() as RouteParams;
     const raw: string = p && typeof p.kind === 'string' ? p.kind : 'ali';
-    if (raw === 'ali' || raw === 'quark' || raw === 'uc' || raw === 's115' || raw === 'baidu') {
+    if (raw === 'ali' || raw === 'quark' || raw === 'uc' || raw === 's115' || raw === 'baidu' || raw === 'guangya' || raw === 'wopan') {
       this.kind = raw as PanKind;
     }
     this.initSafeArea();
@@ -176,6 +188,73 @@ struct PanLoginPage {
       return '';
     }
   }
+  /** runJavaScript 返回的 JSON 字符串可能带外层引号 */
+  private normalizeJsString(raw: string): string {
+    let s: string = raw.trim();
+    if (s.length >= 2 && s.startsWith('"') && s.endsWith('"')) {
+      try { return String(JSON.parse(s)); } catch (_e) { return s.substring(1, s.length - 1); }
+    }
+    if (s === 'null' || s === 'undefined') return '';
+    return s;
+  }
+
+  private extractTokenValue(v: string): string {
+    const s: string = v.trim();
+    if (s.length === 0) return '';
+    if (s.startsWith('{')) {
+      try {
+        const obj = JSON.parse(s) as Record<string, Object>;
+        const keys: string[] = Object.keys(obj);
+        for (let i: number = 0; i < keys.length; i++) {
+          const k: string = keys[i].toLowerCase();
+          if (k.indexOf('accesstoken') >= 0 || k.indexOf('access_token') >= 0 || k === 'token') {
+            const val: string = String(obj[keys[i]]).trim();
+            if (val.length > 0) return val;
+          }
+        }
+      } catch (_e) {}
+    }
+    return s;
+  }
+
+  /** 从 WebView localStorage 抓取 token（光鸭/联通登录后 token 存在 localStorage） */
+  private async fetchStorageCredential(kind: PanKind): Promise<string> {
+    const keyList: string[] = kind === 'wopan'
+      ? ['WoCloud-Web-Token', 'WoCloud-Web-Refresh-Token']
+      : ['access_token', 'accessToken', 'refresh_token', 'token'];
+    const js: string = '(function(){try{var keys=' + JSON.stringify(keyList)
+      + ';var out={};for(var i=0;i<keys.length;i++){var v=localStorage.getItem(keys[i]);if(v)out[keys[i]]=v;}var all=Object.keys(localStorage);for(var j=0;j<all.length;j++){var k=all[j];if(!out[k]&&/token/i.test(k)){var v2=localStorage.getItem(k);if(v2)out[k]=v2;}}return JSON.stringify(out);}catch(e){return \'{}\';}})();';
+    let raw: string = '';
+    try {
+      const r: string = await this.controller.runJavaScript(js);
+      raw = this.normalizeJsString(r ?? '');
+    } catch (_e) {
+      return '';
+    }
+    if (raw.length === 0) return '';
+    try {
+      const obj = JSON.parse(raw) as Record<string, Object>;
+      let access: string = '';
+      let refresh: string = '';
+      const keys: string[] = Object.keys(obj);
+      for (let i: number = 0; i < keys.length; i++) {
+        const k: string = keys[i];
+        const lower: string = k.toLowerCase();
+        const val: string = String(obj[k] ?? '');
+        if (val.length === 0) continue;
+        if (lower.indexOf('refresh') >= 0) {
+          if (refresh.length === 0) refresh = this.extractTokenValue(val);
+        } else if (lower.indexOf('accesstoken') >= 0 || lower.indexOf('access_token') >= 0 || lower === 'token' || lower.indexOf('wocloud-web-token') >= 0) {
+          if (access.length === 0) access = this.extractTokenValue(val);
+        }
+      }
+      if (access.length > 0) {
+        return JSON.stringify({ 'accessToken': access, 'refreshToken': refresh });
+      }
+    } catch (_e) {}
+    return '';
+  }
+
   private async doCapture(): Promise<void> {
     if (this.busy) return;
     this.busy = true;
@@ -202,21 +281,26 @@ struct PanLoginPage {
         return;
       }
       const cookie: string = await this.collectCookies();
-      if (cookie.length === 0) {
+      let value: string = cookie;
+      if (this.kind === 'guangya' || this.kind === 'wopan') {
+        const storage: string = await this.fetchStorageCredential(this.kind);
+        if (storage.length > 0) value = storage;
+      }
+      if (value.length === 0) {
         this.toast('未抓到 Cookie，请确认已完成登录');
         return;
       }
       const cred: PanCredential = await PanConfig.get(this.kind);
-      cred.cookie = cookie;
+      cred.cookie = value;
       cred.ua = this.meta().ua;
       await PanConfig.set(cred);
       this.captured = true;
       const source: PanCredentialSource = await PanConfig.getCredentialSource(this.kind);
       if (source === 'app') {
-        const synced: boolean = await syncCredentialToBackend(this.kind, cookie);
-        this.toast(PanConfig.kindLabel(this.kind) + ' Cookie 已保存' + (synced ? '并同步后端' : ''));
+        const synced: boolean = await syncCredentialToBackend(this.kind, value);
+        this.toast(PanConfig.kindLabel(this.kind) + ' 凭证已保存' + (synced ? '并同步后端' : ''));
       } else {
-        this.toast(PanConfig.kindLabel(this.kind) + ' Cookie 已保存（后端优先，不覆盖后端配置）');
+        this.toast(PanConfig.kindLabel(this.kind) + ' 凭证已保存（后端优先，不覆盖后端配置）');
       }
     } finally {
       this.busy = false;

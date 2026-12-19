@@ -37,6 +37,8 @@ struct PanConfigPage {
   @State uc: PanCredential = emptyCredential('uc');
   @State s115: PanCredential = emptyCredential('s115');
   @State baidu: PanCredential = emptyCredential('baidu');
+  @State guangya: PanCredential = emptyCredential('guangya');
+  @State wopan: PanCredential = emptyCredential('wopan');
   @State alistBase: string = '';
   @State alistToken: string = '';
   @State alistPassword: string = '';
@@ -52,11 +54,15 @@ struct PanConfigPage {
   @State showRawUc: boolean = false;
   @State showRawS115: boolean = false;
   @State showRawBaidu: boolean = false;
+  @State showRawGuangya: boolean = false;
+  @State showRawWopan: boolean = false;
   @State sourceAli: PanCredentialSource = 'app';
   @State sourceQuark: PanCredentialSource = 'app';
   @State sourceUc: PanCredentialSource = 'app';
   @State sourceS115: PanCredentialSource = 'app';
   @State sourceBaidu: PanCredentialSource = 'app';
+  @State sourceGuangya: PanCredentialSource = 'app';
+  @State sourceWopan: PanCredentialSource = 'app';
   /** avoidAreaChange 回调引用：匿名回调无法 off，会导致监听随进出页面累积并钉住整个页面实例 */
   private avoidCb: ((data: window.AvoidAreaOptions) => void) | null = null;
   /** 注册监听时用的窗口实例，供 aboutToDisappear 里 off 用 */
@@ -138,6 +144,8 @@ struct PanConfigPage {
     this.uc = await PanConfig.get('uc');
     this.s115 = await PanConfig.get('s115');
     this.baidu = await PanConfig.get('baidu');
+    this.guangya = await PanConfig.get('guangya');
+    this.wopan = await PanConfig.get('wopan');
     const netDrive: NetDriveConfigData = await NetDriveConfig.get();
     this.alistBase = netDrive.alistBase;
     this.alistToken = netDrive.alistToken;
@@ -152,6 +160,8 @@ struct PanConfigPage {
     this.sourceUc = await PanConfig.getCredentialSource('uc');
     this.sourceS115 = await PanConfig.getCredentialSource('s115');
     this.sourceBaidu = await PanConfig.getCredentialSource('baidu');
+    this.sourceGuangya = await PanConfig.getCredentialSource('guangya');
+    this.sourceWopan = await PanConfig.getCredentialSource('wopan');
   }
 
   private toast(msg: string): void {
@@ -164,7 +174,9 @@ struct PanConfigPage {
     if (kind === 'quark') return this.sourceQuark;
     if (kind === 'uc') return this.sourceUc;
     if (kind === 's115') return this.sourceS115;
-    return this.sourceBaidu;
+    if (kind === 'baidu') return this.sourceBaidu;
+    if (kind === 'guangya') return this.sourceGuangya;
+    return this.sourceWopan;
   }
 
   private setSourceByKind(kind: PanKind, source: PanCredentialSource): void {
@@ -172,7 +184,9 @@ struct PanConfigPage {
     else if (kind === 'quark') this.sourceQuark = source;
     else if (kind === 'uc') this.sourceUc = source;
     else if (kind === 's115') this.sourceS115 = source;
-    else this.sourceBaidu = source;
+    else if (kind === 'baidu') this.sourceBaidu = source;
+    else if (kind === 'guangya') this.sourceGuangya = source;
+    else this.sourceWopan = source;
   }
 
   private async changeSource(kind: PanKind, source: PanCredentialSource): Promise<void> {
@@ -187,7 +201,9 @@ struct PanConfigPage {
     if (kind === 'quark') return this.quark;
     if (kind === 'uc') return this.uc;
     if (kind === 's115') return this.s115;
-    return this.baidu;
+    if (kind === 'baidu') return this.baidu;
+    if (kind === 'guangya') return this.guangya;
+    return this.wopan;
   }
 
   private setStateByKind(kind: PanKind, cred: PanCredential): void {
@@ -195,7 +211,9 @@ struct PanConfigPage {
     else if (kind === 'quark') this.quark = cred;
     else if (kind === 'uc') this.uc = cred;
     else if (kind === 's115') this.s115 = cred;
-    else this.baidu = cred;
+    else if (kind === 'baidu') this.baidu = cred;
+    else if (kind === 'guangya') this.guangya = cred;
+    else this.wopan = cred;
   }
 
   private async saveAlistConfig(): Promise<void> {
@@ -299,7 +317,9 @@ struct PanConfigPage {
     if (kind === 'quark') return this.showRawQuark;
     if (kind === 'uc') return this.showRawUc;
     if (kind === 's115') return this.showRawS115;
-    return this.showRawBaidu;
+    if (kind === 'baidu') return this.showRawBaidu;
+    if (kind === 'guangya') return this.showRawGuangya;
+    return this.showRawWopan;
   }
 
   private toggleShowRaw(kind: PanKind): void {
@@ -307,7 +327,9 @@ struct PanConfigPage {
     else if (kind === 'quark') this.showRawQuark = !this.showRawQuark;
     else if (kind === 'uc') this.showRawUc = !this.showRawUc;
     else if (kind === 's115') this.showRawS115 = !this.showRawS115;
-    else this.showRawBaidu = !this.showRawBaidu;
+    else if (kind === 'baidu') this.showRawBaidu = !this.showRawBaidu;
+    else if (kind === 'guangya') this.showRawGuangya = !this.showRawGuangya;
+    else this.showRawWopan = !this.showRawWopan;
   }
 
   private goBack(): void {
@@ -348,6 +370,8 @@ struct PanConfigPage {
           this.CookieSection('uc', 'UC 网盘', '在浏览器登录 drive.uc.cn 后复制完整 Cookie')
           this.CookieSection('s115', '115 网盘', '登录 115.com 后复制含 UID/CID/SEID 的 Cookie')
           this.CookieSection('baidu', '百度网盘', '登录 pan.baidu.com 后复制含 BDUSS/STOKEN 的 Cookie')
+          this.CookieSection('guangya', '光鸭云盘', '登录 guangyapan.com 后复制 Cookie 或 accessToken（支持分享解析）')
+          this.CookieSection('wopan', '联通云盘', '登录 pan.wo.cn 后复制 Cookie 或 accessToken（分享直链需登录态）')
           this.AListSection()
           this.WebDavSection()
           this.BiliSection()
