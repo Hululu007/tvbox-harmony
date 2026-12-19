@@ -6,7 +6,7 @@
  * 触压手感与光感对齐 legado-harmony/ui/BottomNav.ets：
  *  - 光感：自绘胶囊不在 systemMaterial 生效范围（会被静默忽略），改用
  *    backgroundColor 深浅区分的半透明实色 + backgroundBlurStyle + 1vp 描边 + 阴影。
- *  - 触压：clickEffect(LIGHT, 0.9) + stateStyles pressed 透明 + 选中态高亮背景 + FastOutSlowIn 动画。
+ *  - 触压：clickEffect(LIGHT, 0.9) + stateStyles pressed 透明 + 选中态 12% 高亮（官方 select 色）+ 150ms 标准曲线。
  */
 import { router } from '@kit.ArkUI';
 import { Palette } from '../utils/ThemeManager';
@@ -34,7 +34,7 @@ export struct FloatingTabBar {
 
   private tabHighlight(isActive: boolean): ResourceColor {
     if (!isActive) { return Color.Transparent; }
-    return this.isDark ? '#26317AF7' : '#260A59F7';
+    return this.isDark ? '#1F317AF7' : '#1F0A59F7';
   }
 
   @Builder
@@ -61,7 +61,7 @@ export struct FloatingTabBar {
     // 触压：按下轻微透明 + 缩放，松手回弹（对齐 legado stateStyles + clickEffect）
     .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
     .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.9 })
-    .animation({ duration: 200, curve: Curve.FastOutSlowIn })
+    .animation({ duration: 150, curve: Curve.FastOutSlowIn })
     .onClick(() => action())
   }
 

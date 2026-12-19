@@ -1087,11 +1087,11 @@ struct HomePage {
     .borderRadius(14)
     .justifyContent(FlexAlign.Center)
     .alignItems(HorizontalAlign.Center)
-    .backgroundColor(active ? (this.isDark ? '#26317AF7' : '#260A59F7') : Color.Transparent)
+    .backgroundColor(active ? (this.isDark ? '#1F317AF7' : '#1F0A59F7') : Color.Transparent)
     .accessibilityDescription(label)
     .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
     .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.9 })
-    .animation({ duration: 200, curve: Curve.FastOutSlowIn })
+    .animation({ duration: 150, curve: Curve.FastOutSlowIn })
     .onClick(() => action())
   }
 
