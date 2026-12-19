@@ -2,10 +2,15 @@
  * 悬浮胶囊底部导航（共享组件）。
  * 历史 / 收藏 / 设置页叠加此组件，保持底部导航常驻（不随滚动隐藏）。
  * 竖屏底部横排胶囊，横屏右侧竖排胶囊。
+ *
+ * 触压手感与光感对齐 legado-harmony/ui/BottomNav.ets：
+ *  - 光感：自绘胶囊不在 systemMaterial 生效范围（会被静默忽略），改用
+ *    backgroundColor 深浅区分的半透明实色 + backgroundBlurStyle + 1vp 描边 + 阴影。
+ *  - 触压：clickEffect(LIGHT, 0.9) + stateStyles pressed 透明 + 选中态高亮背景 + FastOutSlowIn 动画。
  */
 import { router } from '@kit.ArkUI';
 import { Palette } from '../utils/ThemeManager';
-import { GlassScene, blurStyleFor, blurOptions, tintFor, materialFor } from '../utils/MaterialSpec';
+import { GlassScene, blurStyleFor, blurOptions } from '../utils/MaterialSpec';
 import { Motion } from '../utils/DesignSystem';
 
 @Component
@@ -16,6 +21,21 @@ export struct FloatingTabBar {
   @Prop rightInset: number = 0;
   @Prop bottomInset: number = 0;
   @Prop show: boolean = true;
+
+  /** 胶囊底色：深色接近不透明压住模糊后的浅灰，浅色保留玻璃感（对齐 legado navBackgroundAlpha） */
+  private barBackground(): ResourceColor {
+    return this.isDark ? '#F01C1C1E' : '#9FFFFFFF';
+  }
+
+  /** 1vp 细描边：用 onSurface 的低透明色，浅色下也能立起轮廓 */
+  private barBorder(): ResourceColor {
+    return this.isDark ? '#33FFFFFF' : '#33000000';
+  }
+
+  private tabHighlight(isActive: boolean): ResourceColor {
+    if (!isActive) { return Color.Transparent; }
+    return this.isDark ? '#26317AF7' : '#260A59F7';
+  }
 
   @Builder
   TabItem(label: string, icon: Resource, active: boolean, itemWidth: number, action: () => void) {
@@ -33,18 +53,20 @@ export struct FloatingTabBar {
     }
     .width(itemWidth)
     .height(56)
+    .borderRadius(14)
     .justifyContent(FlexAlign.Center)
     .alignItems(HorizontalAlign.Center)
+    .backgroundColor(this.tabHighlight(active))
     .accessibilityDescription(label)
+    // 触压：按下轻微透明 + 缩放，松手回弹（对齐 legado stateStyles + clickEffect）
     .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
-    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.9 })
     .animation({ duration: 200, curve: Curve.FastOutSlowIn })
     .onClick(() => action())
   }
 
   private go(tab: string): void {
     if (tab === this.active) return;
-    // 从历史/收藏/设置切到主页时用 clear，避免栈无限增长
     let url: string = '';
     if (tab === 'home') { url = 'pages/HomePage'; }
     else if (tab === 'live') { url = 'pages/LivePlayPage'; }
@@ -80,11 +102,10 @@ export struct FloatingTabBar {
         .clip(true)
         .justifyContent(FlexAlign.Center)
         .alignItems(HorizontalAlign.Center)
-        .backgroundColor(tintFor(GlassScene.BOTTOM_TAB_BAR))
+        .backgroundColor(this.barBackground())
         .backgroundBlurStyle(blurStyleFor(GlassScene.BOTTOM_TAB_BAR), blurOptions(this.isDark))
-        .systemMaterial(materialFor(GlassScene.BOTTOM_TAB_BAR))
-        .border({ width: 1, color: $r('app.color.glass_border_bright') })
-        .shadow({ radius: 24, color: $r('app.color.glass_border'), offsetX: 0, offsetY: 8 })
+        .border({ width: 1, color: this.barBorder() })
+        .shadow({ radius: 24, color: this.barBorder(), offsetX: 0, offsetY: 8 })
         .opacity(this.show ? 1 : 0)
         .translate({ x: this.show ? 0 : 120 })
         .animation({ duration: Motion.DUR_BASE, curve: Motion.spring() })
@@ -111,11 +132,10 @@ export struct FloatingTabBar {
         .clip(true)
         .justifyContent(FlexAlign.Center)
         .alignItems(VerticalAlign.Center)
-        .backgroundColor(tintFor(GlassScene.BOTTOM_TAB_BAR))
+        .backgroundColor(this.barBackground())
         .backgroundBlurStyle(blurStyleFor(GlassScene.BOTTOM_TAB_BAR), blurOptions(this.isDark))
-        .systemMaterial(materialFor(GlassScene.BOTTOM_TAB_BAR))
-        .border({ width: 1, color: $r('app.color.glass_border_bright') })
-        .shadow({ radius: 24, color: $r('app.color.glass_border'), offsetX: 0, offsetY: 8 })
+        .border({ width: 1, color: this.barBorder() })
+        .shadow({ radius: 24, color: this.barBorder(), offsetX: 0, offsetY: 8 })
         .opacity(this.show ? 1 : 0)
         .translate({ y: this.show ? 0 : 120 })
         .animation({ duration: Motion.DUR_BASE, curve: Motion.spring() })
