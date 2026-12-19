@@ -14,6 +14,13 @@ export const KEY_APIZERO: string = 'apizero_api_key';
 export const KEY_OMDB: string = 'omdb_api_key';
 export const KEY_FANART: string = 'fanart_api_key';
 export const KEY_TVMAZE: string = 'tvmaze_api_key';
+export const KEY_META_FETCH: string = 'meta_fetch_enabled';
+export const KEY_SRC_DOUBANINFO: string = 'meta_src_doubaninfo_enabled';
+export const KEY_SRC_APIZERO: string = 'meta_src_apizero_enabled';
+export const KEY_SRC_TMDB: string = 'meta_src_tmdb_enabled';
+export const KEY_SRC_OMDB: string = 'meta_src_omdb_enabled';
+export const KEY_SRC_FANART: string = 'meta_src_fanart_enabled';
+export const KEY_SRC_TVMAZE: string = 'meta_src_tvmaze_enabled';
 const IMG_BASE: string = 'https://image.tmdb.org/t/p/';
 const TMDB_HOSTS: string[] = ['https://api.themoviedb.org/3/', 'https://api.tmdb.org/3/'];
 const CACHE_PREFIX: string = 'rich_meta_cache_';
@@ -947,6 +954,8 @@ const metaCache: Map<string, RichMediaMeta> = new Map<string, RichMediaMeta>();
 export async function fetchRichMediaMeta(title: string, year: number, hint: string = ''): Promise<RichMediaMeta | null> {
   const cleanTitle: string = title.trim();
   if (cleanTitle.length === 0) return null;
+  const masterEnabled: boolean = await PreferencesUtil.getBool(KEY_META_FETCH, true);
+  if (!masterEnabled) { return null; }
   const key: string = cacheKey(cleanTitle, year);
   const cached: RichMediaMeta | undefined = metaCache.get(key);
   if (cached !== undefined) return cached;
@@ -961,11 +970,17 @@ export async function fetchRichMediaMeta(title: string, year: number, hint: stri
   const apizeroKey: string = (await PreferencesUtil.get(KEY_APIZERO, '')).trim();
   const omdbKey: string = (await PreferencesUtil.get(KEY_OMDB, '')).trim();
   const fanartKey: string = (await PreferencesUtil.get(KEY_FANART, '')).trim();
+  const doubanEnabled: boolean = await PreferencesUtil.getBool(KEY_SRC_DOUBANINFO, true);
+  const apizeroEnabled: boolean = await PreferencesUtil.getBool(KEY_SRC_APIZERO, true);
+  const tmdbEnabled: boolean = await PreferencesUtil.getBool(KEY_SRC_TMDB, true);
+  const omdbEnabled: boolean = await PreferencesUtil.getBool(KEY_SRC_OMDB, true);
+  const fanartEnabled: boolean = await PreferencesUtil.getBool(KEY_SRC_FANART, true);
+  const tvmazeEnabled: boolean = await PreferencesUtil.getBool(KEY_SRC_TVMAZE, true);
   let doubanId: string = extractDoubanId(hint);
   let result: RichMediaMeta | null = null;
 
   // 1. doubaninfo（中文主源）
-  if (doubanKey.length > 0) {
+  if (doubanEnabled && doubanKey.length > 0) {
     try {
       result = await fetchDoubanInfo(cleanTitle, year, doubanKey);
     } catch (e) {
@@ -975,7 +990,7 @@ export async function fetchRichMediaMeta(title: string, year: number, hint: stri
   }
 
   // 2. apizero 豆瓣（需要豆瓣 ID；匿名或 Bearer Key 均可）
-  if (result === null && doubanId.length > 0) {
+  if (apizeroEnabled && result === null && doubanId.length > 0) {
     try {
       result = await fetchApizero(doubanId, apizeroKey);
     } catch (e) {
@@ -985,7 +1000,7 @@ export async function fetchRichMediaMeta(title: string, year: number, hint: stri
   }
 
   // 3. TMDB（富媒体兜底）
-  if (result === null && tmdbKey.length > 0) {
+  if (tmdbEnabled && result === null && tmdbKey.length > 0) {
     try {
       result = await searchTmdb(cleanTitle, year, tmdbKey);
     } catch (e) {
@@ -995,7 +1010,7 @@ export async function fetchRichMediaMeta(title: string, year: number, hint: stri
   }
 
   // 4. OMDb（IMDb/烂番茄/Metacritic 评分兜底）
-  if (result === null && omdbKey.length > 0) {
+  if (omdbEnabled && result === null && omdbKey.length > 0) {
     try {
       result = await fetchOmdb(cleanTitle, year, omdbKey);
     } catch (e) {
@@ -1005,7 +1020,7 @@ export async function fetchRichMediaMeta(title: string, year: number, hint: stri
   }
 
   // 5. TVMaze（仅剧集，免 Key）
-  if (result === null) {
+  if (tvmazeEnabled && result === null) {
     try {
       result = await fetchTvmaze(cleanTitle, year);
     } catch (e) {
@@ -1017,7 +1032,7 @@ export async function fetchRichMediaMeta(title: string, year: number, hint: stri
   if (result !== null) {
     doubanId = doubanId.length > 0 ? doubanId : result.doubanId;
     // apizero 补短评/豆瓣评分
-    if (doubanId.length > 0 && (result.shortComment.length === 0 || result.doubanRating.length === 0)) {
+    if (apizeroEnabled && doubanId.length > 0 && (result.shortComment.length === 0 || result.doubanRating.length === 0)) {
       try {
         const db: RichMediaMeta | null = await fetchApizero(doubanId, apizeroKey);
         if (db !== null) { mergeMeta(result, db); }
@@ -1026,7 +1041,7 @@ export async function fetchRichMediaMeta(title: string, year: number, hint: stri
       }
     }
     // TMDB 补图片/演员/相似/预告
-    if (tmdbKey.length > 0 && result.origin !== 'tmdb' &&
+    if (tmdbEnabled && tmdbKey.length > 0 && result.origin !== 'tmdb' &&
       (result.backdrops.length === 0 || result.cast.length === 0 || result.similar.length === 0)) {
       try {
         await enrichFromTmdb(result, cleanTitle, year, tmdbKey);
@@ -1035,7 +1050,7 @@ export async function fetchRichMediaMeta(title: string, year: number, hint: stri
       }
     }
     // OMDb 补 IMDb/烂番茄/Metacritic 评分
-    if (omdbKey.length > 0 && (result.imdbRating.length === 0 || result.rtRating.length === 0)) {
+    if (omdbEnabled && omdbKey.length > 0 && (result.imdbRating.length === 0 || result.rtRating.length === 0)) {
       try {
         const omdb: RichMediaMeta | null = await fetchOmdb(cleanTitle, year, omdbKey);
         if (omdb !== null) { mergeMeta(result, omdb); }
@@ -1044,7 +1059,7 @@ export async function fetchRichMediaMeta(title: string, year: number, hint: stri
       }
     }
     // Fanart.tv 补剧照/海报/Logo
-    if (fanartKey.length > 0 &&
+    if (fanartEnabled && fanartKey.length > 0 &&
       (result.backdrops.length === 0 || result.posters.length <= 1 || result.logos.length === 0)) {
       try {
         await enrichFanart(result, fanartKey);

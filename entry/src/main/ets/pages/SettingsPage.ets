@@ -44,7 +44,11 @@ import { QuietStartUpdate } from '../utils/QuietStartUpdate';
 import { resetAppData } from '../utils/AppReset';
 import { PageNav } from '../components/PageNav';
 import { BottomSheet } from '../components/BottomSheet';
-import { KEY_DOUBANINFO, KEY_TMDB, KEY_APIZERO, KEY_OMDB, KEY_FANART, KEY_TVMAZE, clearRichMetaCache } from '../utils/RichMediaMeta';
+import {
+  KEY_DOUBANINFO, KEY_TMDB, KEY_APIZERO, KEY_OMDB, KEY_FANART, KEY_TVMAZE,
+  KEY_META_FETCH, KEY_SRC_DOUBANINFO, KEY_SRC_APIZERO, KEY_SRC_TMDB,
+  KEY_SRC_OMDB, KEY_SRC_FANART, KEY_SRC_TVMAZE, clearRichMetaCache
+} from '../utils/RichMediaMeta';
 interface SiteBreakerState {
   timeouts: number;
   openUntil: number;
@@ -202,6 +206,13 @@ struct SettingsPage {
   @State omdbKey: string = '';
   @State fanartKey: string = '';
   @State tvmazeKey: string = '';
+  @State metaFetchEnabled: boolean = true;
+  @State srcDoubaninfoEnabled: boolean = true;
+  @State srcApizeroEnabled: boolean = true;
+  @State srcTmdbEnabled: boolean = true;
+  @State srcOmdbEnabled: boolean = true;
+  @State srcFanartEnabled: boolean = true;
+  @State srcTvmazeEnabled: boolean = true;
   @State showMetaKeyDialog: boolean = false;
   @State metaKeyTarget: string = 'douban';
   @State inputMetaKey: string = '';
@@ -333,6 +344,13 @@ struct SettingsPage {
     PreferencesUtil.get(KEY_OMDB, '').then((v: string): void => { this.omdbKey = v; }).catch((): void => {});
     PreferencesUtil.get(KEY_FANART, '').then((v: string): void => { this.fanartKey = v; }).catch((): void => {});
     PreferencesUtil.get(KEY_TVMAZE, '').then((v: string): void => { this.tvmazeKey = v; }).catch((): void => {});
+    PreferencesUtil.getBool(KEY_META_FETCH, true).then((v: boolean): void => { this.metaFetchEnabled = v; }).catch((): void => {});
+    PreferencesUtil.getBool(KEY_SRC_DOUBANINFO, true).then((v: boolean): void => { this.srcDoubaninfoEnabled = v; }).catch((): void => {});
+    PreferencesUtil.getBool(KEY_SRC_APIZERO, true).then((v: boolean): void => { this.srcApizeroEnabled = v; }).catch((): void => {});
+    PreferencesUtil.getBool(KEY_SRC_TMDB, true).then((v: boolean): void => { this.srcTmdbEnabled = v; }).catch((): void => {});
+    PreferencesUtil.getBool(KEY_SRC_OMDB, true).then((v: boolean): void => { this.srcOmdbEnabled = v; }).catch((): void => {});
+    PreferencesUtil.getBool(KEY_SRC_FANART, true).then((v: boolean): void => { this.srcFanartEnabled = v; }).catch((): void => {});
+    PreferencesUtil.getBool(KEY_SRC_TVMAZE, true).then((v: boolean): void => { this.srcTvmazeEnabled = v; }).catch((): void => {});
     BackupService.getBackupStatus().then((s: BackupStatus): void => {
       this.backupScheduleEnabled = s.scheduleEnabled;
       this.backupIntervalHours = s.intervalHours;
@@ -877,6 +895,11 @@ struct SettingsPage {
     } catch (e) {
       promptAction.showToast({ message: '导入本地包失败：' + formatError(e as Object) });
     }
+  }
+
+  private saveMetaToggle(key: string, value: boolean): void {
+    PreferencesUtil.putBool(key, value).catch((): void => {});
+    clearRichMetaCache().catch((): void => {});
   }
 
   private metaKeyDisplay(value: string): string {
@@ -3393,6 +3416,26 @@ struct SettingsPage {
                     .fontColor(Palette.textSecondary(this.isDark))
                     .width('100%')
                     .padding({ left: 16, right: 16, top: 14, bottom: 6 })
+                  this.SettingToggleRow({ label: '联网获取扩展信息', subtitle: '关闭后只显示解析到的内容', isOn: this.metaFetchEnabled,
+                    onChange: (v: boolean): void => { this.metaFetchEnabled = v; this.saveMetaToggle(KEY_META_FETCH, v); } })
+                  this.RowDivider()
+                  this.SettingToggleRow({ label: '豆瓣信息', subtitle: 'doubaninfo.com 中文主源', isOn: this.srcDoubaninfoEnabled,
+                    onChange: (v: boolean): void => { this.srcDoubaninfoEnabled = v; this.saveMetaToggle(KEY_SRC_DOUBANINFO, v); } })
+                  this.RowDivider()
+                  this.SettingToggleRow({ label: 'apizero 豆瓣', subtitle: '豆瓣评分/短评补充', isOn: this.srcApizeroEnabled,
+                    onChange: (v: boolean): void => { this.srcApizeroEnabled = v; this.saveMetaToggle(KEY_SRC_APIZERO, v); } })
+                  this.RowDivider()
+                  this.SettingToggleRow({ label: 'TMDB', subtitle: '图片/演员/预告/相似作品', isOn: this.srcTmdbEnabled,
+                    onChange: (v: boolean): void => { this.srcTmdbEnabled = v; this.saveMetaToggle(KEY_SRC_TMDB, v); } })
+                  this.RowDivider()
+                  this.SettingToggleRow({ label: 'OMDb', subtitle: 'IMDb/烂番茄/Metacritic 评分', isOn: this.srcOmdbEnabled,
+                    onChange: (v: boolean): void => { this.srcOmdbEnabled = v; this.saveMetaToggle(KEY_SRC_OMDB, v); } })
+                  this.RowDivider()
+                  this.SettingToggleRow({ label: 'Fanart.tv', subtitle: '高清剧照/海报/Logo', isOn: this.srcFanartEnabled,
+                    onChange: (v: boolean): void => { this.srcFanartEnabled = v; this.saveMetaToggle(KEY_SRC_FANART, v); } })
+                  this.RowDivider()
+                  this.SettingToggleRow({ label: 'TVMaze', subtitle: '剧集兜底源', isOn: this.srcTvmazeEnabled,
+                    onChange: (v: boolean): void => { this.srcTvmazeEnabled = v; this.saveMetaToggle(KEY_SRC_TVMAZE, v); } })
                   this.RowDivider()
                   this.SettingRow({ label: '豆瓣信息 API Key', subtitle: 'doubaninfo.com 中文主源', value: this.metaKeyDisplay(this.doubaninfoKey), isPill: false, action: (): void => { this.openMetaKeyDialog('douban'); } })
                   this.RowDivider()
