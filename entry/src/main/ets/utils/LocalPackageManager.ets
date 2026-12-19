@@ -64,12 +64,21 @@ export class LocalPackageManager {
     let out: string = '';
     let absolute: boolean = false;
     for (let i: number = 0; i < parts.length; i++) {
-      const raw: string = parts[i];
+      const raw: string = parts[i].replace(/\\/g, '/');
       if (out.length === 0 && raw.startsWith('/')) absolute = true;
-      let p: string = raw.replace(/^\/+|\/+$/g, '');
-      while (p.startsWith('./')) p = p.substring(2);
-      if (p.length === 0 || p === '.' || p === '..') continue;
-      out = out.length === 0 ? p : out + '/' + p;
+      const segs: string[] = raw.split('/');
+      for (let j: number = 0; j < segs.length; j++) {
+        const seg: string = segs[j];
+        if (seg.length === 0 || seg === '.') continue;
+        if (seg === '..') {
+          if (out.length > 0) {
+            const cut: number = out.lastIndexOf('/');
+            out = cut >= 0 ? out.substring(0, cut) : '';
+          }
+          continue;
+        }
+        out = out.length === 0 ? seg : out + '/' + seg;
+      }
     }
     return (absolute ? '/' : '') + out;
   }
@@ -256,26 +265,35 @@ export class LocalPackageManager {
 
   private resolveLegacy(loc: LocalLocation, raw: string): string {
     let rest: string = '';
-    if (raw.startsWith('clan://localhost/')) rest = raw.substring('clan://localhost/'.length);
-    else if (raw.startsWith('file://')) rest = raw.substring('file://'.length).replace(/^\/+/, '');
-    else return '';
-    rest = rest.replace(/\\/g, '/');
+    const s: string = raw.replace(/\\/g, '/');
+    if (s.startsWith('clan://') || s.startsWith('assets://')) {
+      const idx: number = s.indexOf('://');
+      const after: string = s.substring(idx + 3);
+      const slash: number = after.indexOf('/');
+      rest = slash >= 0 ? after.substring(slash + 1) : after;
+    } else if (s.startsWith('file://')) {
+      rest = s.substring('file://'.length).replace(/^\/+/, '');
+    } else {
+      return '';
+    }
     while (rest.startsWith('./')) rest = rest.substring(2);
+    if (rest.startsWith('file/')) rest = rest.substring(5);
     const candidates: string[] = [
       this.joinPath(loc.packageRoot, rest),
       this.joinPath(loc.packageRoot, rest.replace(/^[^/]+\//, '')),
-      this.joinPath(loc.baseDir, rest)
+      this.joinPath(loc.baseDir, rest),
+      this.joinPath(loc.baseDir, rest.replace(/^[^/]+\//, ''))
     ];
     return this.firstExisting(candidates);
   }
 
   private localizeJson(text: string, loc: LocalLocation): string {
-    const re: RegExp = /"(\s*(?:\.\.?\/|clan:\/\/localhost\/|file:\/\/)[^"]*)"/g;
+    const re: RegExp = /"(\s*(?:\.\.?[\\/]|(?:clan|file|assets):\/\/)[^"]*)"/g;
     let out: string = '';
     let last: number = 0;
     let match: RegExpExecArray | null = re.exec(text);
     while (match !== null) {
-      const raw: string = match[1].trim();
+      const raw: string = match[1].trim().replace(/\\/g, '/');
       out += text.substring(last, match.index);
       let resolved: string = '';
       if (raw.startsWith('./') || raw.startsWith('../')) {
@@ -302,14 +320,27 @@ export class LocalPackageManager {
         continue;
       }
       let resolved: string = '';
-      if (raw.startsWith('./') || raw.startsWith('../')) {
-        resolved = this.firstExisting([this.resolveRelative(loc.baseDir, raw)]);
+      const norm: string = raw.replace(/\\/g, '/');
+      if (norm.startsWith('./') || norm.startsWith('../')) {
+        resolved = this.firstExisting([this.resolveRelative(loc.baseDir, norm)]);
       } else {
-        resolved = this.resolveLegacy(loc, raw);
+        resolved = this.resolveLegacy(loc, norm);
       }
       out.push(resolved.length > 0 ? resolved : lines[i]);
     }
     return out.join('\n');
+  }
+
+  /** 从任意包内路径反推包根目录（/localpkg/pkgs/<id>/） */
+  private packageRootForPath(path: string): string {
+    const marker: string = '/localpkg/pkgs/';
+    const idx: number = path.indexOf(marker);
+    if (idx >= 0) {
+      const rest: string = path.substring(idx + marker.length);
+      const slash: number = rest.indexOf('/');
+      if (slash > 0) return path.substring(0, idx + marker.length + slash);
+    }
+    return path.substring(0, path.lastIndexOf('/'));
   }
 
   /** 读取沙箱绝对路径上的配置（多仓线路里直接写本地文件时使用） */
@@ -319,7 +350,7 @@ export class LocalPackageManager {
       throw new Error('本地配置读取失败: ' + path);
     }
     const dir: string = path.substring(0, path.lastIndexOf('/'));
-    const loc: LocalLocation = { filePath: path, baseDir: dir, packageRoot: dir, packageId: '' };
+    const loc: LocalLocation = { filePath: path, baseDir: dir, packageRoot: this.packageRootForPath(path), packageId: '' };
     const trimmed: string = text.trim();
     if (trimmed.startsWith('{') || trimmed.startsWith('[')) return this.localizeJson(text, loc);
     return this.localizeText(text, loc);

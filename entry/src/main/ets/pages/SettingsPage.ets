@@ -237,6 +237,7 @@ struct SettingsPage {
   @State inputLiveUrl: string = '';
   @State liveHistoryList: string[] = [];
   @State historyList: string[] = [];
+  @State lineNameMap: Record<string, string> = {};
   @State historyEditList: string[] = [];
   @State editingHistoryIndex: number = -1;
   @State editingLiveIndex: number = -1;
@@ -445,6 +446,16 @@ struct SettingsPage {
       this.historyList = [];
     }
     this.historyEditList = this.historyList.slice();
+    const namesRaw: string = await PreferencesUtil.get('config_history_names', '');
+    if (namesRaw.length > 0) {
+      try {
+        this.lineNameMap = JSON.parse(namesRaw) as Record<string, string>;
+      } catch (_e) {
+        this.lineNameMap = {};
+      }
+    } else {
+      this.lineNameMap = {};
+    }
     this.historyAutoSwitch = await PreferencesUtil.getBool('history_auto_switch', false);
   }
 
@@ -575,15 +586,51 @@ struct SettingsPage {
     await this.persistHistoryList(arr);
   }
 
-  /** 多仓源：把全部线路一次性写入「线路切换」；检测只针对用户选中的那条 */
+  /** 多仓源：把全部线路一次性写入「线路切换」并记录线路名称；检测只针对用户选中的那条 */
   async persistWarehouseLines(lines: Object[]): Promise<void> {
     const arr: string[] = this.historyList.slice();
+    const names: Record<string, string> = {};
+    for (const k of Object.keys(this.lineNameMap)) names[k] = this.lineNameMap[k];
     for (const item of lines) {
-      const u: string = String((item as Record<string, Object>)['url'] || '').trim();
+      const rec: Record<string, Object> = item as Record<string, Object>;
+      const u: string = String(rec['url'] || '').trim();
+      const nm: string = String(rec['name'] || '').trim();
       if (u.length > 0 && arr.indexOf(u) < 0) arr.push(u);
+      if (u.length > 0 && nm.length > 0) names[u] = nm;
     }
-    this.historyList = arr;
+    this.lineNameMap = names;
+    await PreferencesUtil.put('config_history_names', JSON.stringify(names));
     await this.persistHistoryList(arr);
+  }
+
+  /** 从「线路切换」删除一条线路（只删历史，不影响已加载的配置和本地包文件） */
+  async removeHistoryLine(line: string): Promise<void> {
+    const arr: string[] = this.historyList.filter((x: string): boolean => x !== line);
+    const names: Record<string, string> = {};
+    for (const k of Object.keys(this.lineNameMap)) {
+      if (k !== line) names[k] = this.lineNameMap[k];
+    }
+    this.lineNameMap = names;
+    await PreferencesUtil.put('config_history_names', JSON.stringify(names));
+    await this.persistHistoryList(arr);
+    promptAction.showToast({ message: '已删除线路' } as ToastOptions);
+  }
+
+  private lineDisplayName(line: string): string {
+    const nm: string | undefined = this.lineNameMap[line];
+    if (nm !== undefined && nm.length > 0) return nm;
+    let s: string = line;
+    const q: number = s.indexOf('?');
+    if (q >= 0) s = s.substring(0, q);
+    const parts: string[] = s.split('/');
+    let last: string = parts.length > 0 ? parts[parts.length - 1] : s;
+    try { last = decodeURIComponent(last); } catch (_e) { /* keep raw */ }
+    if (last === 'api.json' && parts.length >= 2) {
+      let parent: string = parts[parts.length - 2];
+      try { parent = decodeURIComponent(parent); } catch (_e) { /* keep raw */ }
+      return parent + '/api.json';
+    }
+    return last.length > 0 ? last : line;
   }
 
   async saveHistory(url: string): Promise<void> {
@@ -1082,13 +1129,22 @@ struct SettingsPage {
     // 多仓配置：先把所有线路列出来让用户选，选中后只解析那一条，不合并全部源。
     if (urls.length === 1) {
       const lines: Object[] = await getApiConfig().getWarehouseLines(urls[0]);
-      if (lines.length > 1) {
-        // 多仓的所有线路一次性存入「线路切换」；下面只解析用户选中的那条
+      if (lines.length > 0) {
+        // 多仓/单线路容器：所有线路一次性存入「线路切换」；多线路让用户选一条
         await this.persistWarehouseLines(lines);
-        this.warehouseLines = lines;
-        this.loadHint = '检测到多仓配置，请选择一条线路';
-        this.openWarehouseDialog();
-        return;
+        if (lines.length > 1) {
+          this.warehouseLines = lines;
+          this.loadHint = '检测到多仓配置，请选择一条线路';
+          this.openWarehouseDialog();
+          return;
+        }
+        const oneRec: Record<string, Object> = lines[0] as Record<string, Object>;
+        const oneUrl: string = String(oneRec['url'] || '').trim();
+        if (oneUrl.length > 0 && oneUrl !== urls[0]) {
+          this.inputConfigUrl = oneUrl;
+          this.configUrl = oneUrl;
+          return await this.loadConfig(oneUrl);
+        }
       }
     }
     this.loading = true;
@@ -3555,7 +3611,7 @@ struct SettingsPage {
               .fontColor(Palette.textPrimary(this.isDark))
               .fontWeight(FontWeight.Bold)
               .margin({ bottom: 6 })
-            Text('点击线路即加载该线路并开始检测')
+            Text('共 ' + this.historyList.length + ' 条线路，点击加载并检测，点删除可移除')
               .fontSize(12)
               .fontColor(Palette.textSecondary(this.isDark))
               .margin({ bottom: 12 })
@@ -3565,26 +3621,52 @@ struct SettingsPage {
                 Column() {
                   ForEach(this.historyList, (line: string, index: number) => {
                     Row() {
-                      Text((line === this.configUrl ? '● ' : '○ ') + (line.length > 48 ? line.substring(0, 48) + '…' : line))
-                        .fontSize(13)
-                        .fontColor(line === this.configUrl ? Palette.accent() : Palette.textPrimary(this.isDark))
-                        .maxLines(1)
-                        .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      Row() {
+                        Column() {
+                          Text((line === this.configUrl ? '● ' : '○ ') + this.lineDisplayName(line))
+                            .fontSize(13)
+                            .fontColor(line === this.configUrl ? Palette.accent() : Palette.textPrimary(this.isDark))
+                            .maxLines(1)
+                            .textOverflow({ overflow: TextOverflow.Ellipsis })
+                            .width('100%')
+                          Text(line.length > 64 ? line.substring(0, 64) + '…' : line)
+                            .fontSize(10)
+                            .fontColor(Palette.textTertiary(this.isDark))
+                            .maxLines(1)
+                            .textOverflow({ overflow: TextOverflow.Ellipsis })
+                            .width('100%')
+                            .margin({ top: 2 })
+                        }
+                        .alignItems(HorizontalAlign.Start)
                         .layoutWeight(1)
+                      }
+                      .layoutWeight(1)
+                      .padding({ left: 4, right: 8, top: 2, bottom: 2 })
+                      .onClick(() => {
+                        this.showHistoryDialog = false;
+                        this.selectHistoryUrl(line);
+                      })
+                      Button('删除')
+                        .fontSize(12)
+                        .fontColor($r('app.color.warning'))
+                        .backgroundColor($r('app.color.comp_background_elevated'))
+                        .borderRadius(6)
+                        .height(30)
+                        .padding({ left: 10, right: 10 })
+                        .onClick(() => {
+                          this.removeHistoryLine(line);
+                        })
                     }
                     .width('100%')
-                    .padding({ left: 12, right: 12, top: 10, bottom: 10 })
+                    .alignItems(VerticalAlign.Center)
+                    .padding({ left: 8, right: 8, top: 8, bottom: 8 })
                     .margin({ bottom: 6 })
                     .borderRadius(8)
                     .backgroundColor($r('app.color.comp_background_chip'))
-                    .onClick(() => {
-                      this.showHistoryDialog = false;
-                      this.selectHistoryUrl(line);
-                    })
                   }, (line: string, index: number): string => 'line_switch_' + index + '_' + line)
                 }
               }
-              .height(140)
+              .height(280)
               .margin({ bottom: 12 })
             }
 
