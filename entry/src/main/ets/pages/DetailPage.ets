@@ -466,7 +466,7 @@ struct DetailPage {
     const parts: string[] = [];
     if (meta.doubanVotes.length > 0) parts.push('豆瓣 ' + this.compactNumber(meta.doubanVotes) + ' 人评价');
     if (meta.tmdbVotes.length > 0) parts.push('TMDB ' + this.compactNumber(meta.tmdbVotes) + ' 票');
-    if (meta.imdbRating.length > 0) parts.push('IMDb ' + meta.imdbRating);
+    if (meta.imdbVotes.length > 0) parts.push('IMDb ' + this.compactNumber(meta.imdbVotes) + ' 票');
     return parts.join(' · ');
   }
 
@@ -1637,6 +1637,27 @@ struct DetailPage {
                 .fontWeight(FontWeight.Bold)
                 .fontColor(Palette.textPrimary(this.isDark))
               Text('TMDB')
+                .fontSize(12)
+                .fontColor(Palette.textSecondary(this.isDark))
+            }
+            .alignItems(VerticalAlign.Center)
+          }
+          if (this.richMeta !== null && this.richMeta.imdbRating.length > 0) {
+            Row({ space: 6 }) {
+              Text('IM')
+                .fontSize(11)
+                .fontWeight(FontWeight.Bold)
+                .fontColor('#1A1A1A')
+                .width(24)
+                .height(24)
+                .textAlign(TextAlign.Center)
+                .backgroundColor('#F5C518')
+                .borderRadius(6)
+              Text(this.richMeta.imdbRating)
+                .fontSize(20)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(Palette.textPrimary(this.isDark))
+              Text('IMDb')
                 .fontSize(12)
                 .fontColor(Palette.textSecondary(this.isDark))
             }

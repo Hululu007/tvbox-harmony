@@ -11,6 +11,8 @@
 import { http } from '@kit.NetworkKit';
 import { image } from '@kit.ImageKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import { common } from '@kit.AbilityKit';
+import fs from '@ohos.file.fs';
 
 const DOMAIN_IMG: number = 0x00A2;
 const TAG_IMG: string = 'NetImg';
@@ -27,6 +29,64 @@ const pendingRelease: Set<image.PixelMap> = new Set();
 const inflight: Map<string, Promise<image.PixelMap | null>> = new Map();
 // 同一 URL 只让第一个失败的组件尝试原生 Image 兜底，避免重复请求慢 CDN
 const nativeFailed: Set<string> = new Set();
+const DISK_CACHE_DIR: string = 'network_image_cache';
+const MAX_DISK_IMAGES: number = 300;
+
+function hashKey(raw: string): string {
+  let h1: number = 0x811c9dc5;
+  let h2: number = 0x01000193;
+  for (let i: number = 0; i < raw.length; i++) {
+    const c: number = raw.charCodeAt(i);
+    h1 = ((h1 ^ c) * 0x01000193) >>> 0;
+    h2 = ((h2 + c) * 0x85ebca6b) >>> 0;
+  }
+  return ('00000000' + h1.toString(16)).slice(-8) + ('00000000' + h2.toString(16)).slice(-8);
+}
+
+function diskImagePath(dir: string, key: string): string {
+  return dir + '/' + hashKey(key) + '.img';
+}
+
+function ensureDiskDir(dir: string): boolean {
+  try {
+    if (!fs.accessSync(dir)) { fs.mkdirSync(dir, true); }
+    return true;
+  } catch (_e) { return false; }
+}
+
+async function loadDiskPixel(key: string, dir: string): Promise<image.PixelMap | null> {
+  const path: string = diskImagePath(dir, key);
+  try {
+    if (!fs.accessSync(path)) return null;
+    const file = fs.openSync(path, fs.OpenMode.READ_ONLY);
+    try {
+      const stat = fs.statSync(path);
+      if (stat.size <= 0) return null;
+      const buf: ArrayBuffer = new ArrayBuffer(stat.size);
+      fs.readSync(file.fd, buf);
+      return await decodeScaled(buf);
+    } finally {
+      fs.closeSync(file);
+    }
+  } catch (_e) { return null; }
+}
+
+function saveDiskPixel(key: string, dir: string, buf: ArrayBuffer): void {
+  try {
+    if (!ensureDiskDir(dir)) return;
+    const path: string = diskImagePath(dir, key);
+    if (fs.accessSync(path)) return;
+    let count: number = 0;
+    try { count = fs.listFileSync(dir).length; } catch (_e) {}
+    if (count >= MAX_DISK_IMAGES) return;
+    const file = fs.openSync(path, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC);
+    try {
+      fs.writeSync(file.fd, buf);
+    } finally {
+      fs.closeSync(file);
+    }
+  } catch (_e) {} // 磁盘缓存失败不影响内存缓存与显示
+}
 
 function safeRelease(pm: image.PixelMap): void {
   try { pm.release(); } catch (_eRel) {}
@@ -176,6 +236,13 @@ export struct NetworkImage {
   private lastLoadedUrl: string = '';
   private heldPm: image.PixelMap | null = null;
 
+  private imageCacheDir(): string {
+    try {
+      const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+      return ctx.cacheDir + '/' + DISK_CACHE_DIR;
+    } catch (_e) { return ''; }
+  }
+
   private releaseHeld(): void {
     if (this.heldPm) {
       releasePixel(this.heldPm);
@@ -217,21 +284,37 @@ export struct NetworkImage {
     return false;
   }
 
-  private decideLoadStrategy(): void {
-    const raw = this.imageUrl;
+  private async decideLoadStrategy(): Promise<void> {
+    const raw: string = this.imageUrl;
     if (!raw || raw.length === 0) { this.failed = true; return; }
-    const url = this.realUrl(raw);
+    const url: string = this.realUrl(raw);
     if (!url.startsWith('http')) { this.failed = true; return; }
 
-    const cached = acquirePixel(raw);
+    const cached: image.PixelMap | null = acquirePixel(raw);
     if (cached) {
       this.releaseHeld();
       this.heldPm = cached;
       this.pixel = cached;
-      hilog.info(DOMAIN_IMG, TAG_IMG, 'cache hit: %{public}s', url);
+      hilog.info(DOMAIN_IMG, TAG_IMG, 'memory cache hit: %{public}s', url);
       return;
     }
 
+    const dir: string = this.imageCacheDir();
+    if (dir.length > 0) {
+      const diskPm: image.PixelMap | null = await loadDiskPixel(raw, dir);
+      if (raw !== this.imageUrl) {
+        if (diskPm !== null) { releasePixel(diskPm); }
+        return;
+      }
+      if (diskPm !== null) {
+        this.releaseHeld();
+        bindPixel(raw, diskPm);
+        this.heldPm = diskPm;
+        this.pixel = diskPm;
+        hilog.info(DOMAIN_IMG, TAG_IMG, 'disk cache hit: %{public}s', url);
+        return;
+      }
+    }
     this.loadImageWithHeaders(raw, url);
   }
 
@@ -307,6 +390,8 @@ export struct NetworkImage {
       if ((resp.responseCode === 200 || resp.responseCode === 206) && resp.result instanceof ArrayBuffer) {
         const buf = resp.result as ArrayBuffer;
         if (buf.byteLength > 0) {
+          const dir: string = this.imageCacheDir();
+          if (dir.length > 0) { saveDiskPixel(raw, dir, buf); }
           const pm = await decodeScaled(buf);
           putCache(raw, pm);
           return pm;
