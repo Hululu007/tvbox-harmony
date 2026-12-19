@@ -8,6 +8,7 @@ import { PanClient, PanResolveResult, singleResolveResult, emptyResolveResult } 
 import { PanConfig, PanCredential, PanKind } from '../../utils/PanConfig';
 import { panRequest, panPostJson, PanHttpResponse } from './PanHttp';
 import { md5, sha256Hex } from '../../util/AESUtil';
+import { refreshUcTvToken, UcTvTokenResult } from './UcTvAuth';
 
 const REFERER_QUARK: string = 'https://pan.quark.cn/';
 const REFERER_UC: string = 'https://drive.uc.cn/';
@@ -59,6 +60,7 @@ export class QuarkClient implements PanClient {
       let usedTv: boolean = false;
       if (this.kind === 'uc' && cred.token.trim().length > 0) {
         try {
+          await this.ensureUcTvToken(cred);
           url = await this.getUcTvUrl(cred, parsed.shareId, stoken, fileInfo);
           if (url.length > 0) usedTv = true;
         } catch (_eTv) {
@@ -310,6 +312,39 @@ export class QuarkClient implements PanClient {
       }
     }
     throw new Error('UC TV 未返回可用视频地址');
+  }
+
+  private async ensureUcTvToken(cred: PanCredential): Promise<void> {
+    if (cred.token.trim().length === 0) return;
+    const expireAt: number = cred.accessExpireAt;
+    if (expireAt > 0 && Date.now() < expireAt - 60000) return;
+    let refresh: string = '';
+    let deviceId: string = '';
+    try {
+      const extra = JSON.parse(cred.extra) as Record<string, Object>;
+      refresh = extra['tvRefreshToken'] !== undefined ? String(extra['tvRefreshToken']) : '';
+      deviceId = extra['tvDeviceId'] !== undefined ? String(extra['tvDeviceId']) : '';
+    } catch (_e) {
+      return;
+    }
+    if (refresh.length === 0 || deviceId.length === 0) return;
+    try {
+      const res: UcTvTokenResult = await refreshUcTvToken(refresh, deviceId);
+      cred.token = res.accessToken;
+      const extraObj: Record<string, Object> = {};
+      try {
+        const oldExtra = JSON.parse(cred.extra) as Record<string, Object>;
+        const keys: string[] = Object.keys(oldExtra);
+        for (let i: number = 0; i < keys.length; i++) extraObj[keys[i]] = oldExtra[keys[i]];
+      } catch (_e2) {}
+      if (res.refreshToken.length > 0) extraObj['tvRefreshToken'] = res.refreshToken;
+      extraObj['tvDeviceId'] = deviceId;
+      cred.extra = JSON.stringify(extraObj);
+      cred.accessExpireAt = res.expiresIn > 0 ? Date.now() + res.expiresIn * 1000 : 0;
+      await PanConfig.set(cred);
+    } catch (_eRefresh) {
+      // 刷新失败时继续用旧 token 尝试一次
+    }
   }
 
   private async getUcTvUrl(cred: PanCredential, shareId: string, stoken: string, file: QuarkFileInfo): Promise<string> {

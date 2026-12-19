@@ -424,6 +424,24 @@ struct PanConfigPage {
         Column({ space: 10 }) {
           this.CredentialSourceRow(kind)
           this.StatusRow(kind)
+          if (kind === 'uc') {
+            Row() {
+              Text('扫码自动获取 TV Token')
+                .fontSize(12)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(Palette.textPrimary(this.isDark))
+                .backgroundColor(Palette.accent())
+                .borderRadius(8)
+                .padding({ left: 12, right: 12, top: 7, bottom: 7 })
+                .clickEffect({ level: ClickEffectLevel.LIGHT })
+                .onClick(() => {
+                  router.pushUrl({ url: 'pages/UcTvLoginPage' }).catch((e: Error): void => {
+                    this.toast('打开失败：' + e.message);
+                  });
+                })
+            }
+            .width('100%')
+          }
           if (this.getShowRaw(kind) || !this.isLogged(kind)) {
             this.LabeledInput('Cookie', this.getStateByKind(kind).cookie, (v: string): void => {
               const cred: PanCredential = this.getStateByKind(kind);
