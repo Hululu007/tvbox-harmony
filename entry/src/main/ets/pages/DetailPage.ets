@@ -1031,6 +1031,10 @@ struct DetailPage {
   @Builder
   AggregateSearchView() {
     Column() {
+      // 顶部占位：PageNav 标题栏绝对定位在 y=0，高度 topInset+56，
+      // 内容必须从标题栏下方开始，否则"搜索来源/进度条"被顶栏遮住
+      Column().width('100%').height(Math.max(this.topInset, 38) + 56)
+
       Row() {
         // 左侧搜索来源（与搜索页一致）
         if (this.searchTotalCount > 0) {
@@ -1124,6 +1128,9 @@ struct DetailPage {
       .width('100%')
       .layoutWeight(1)
       .alignItems(VerticalAlign.Top)
+      // PageNav 标题栏绝对定位在 y=0（高 topInset+56），内容必须避开它，
+      // 否则"搜索来源/进度条"被顶栏遮住。与 History/Favorite/Settings 同款处理。
+      .padding({ top: Math.max(this.topInset, 38) + 56 })
     }
     .width('100%')
     .layoutWeight(1)

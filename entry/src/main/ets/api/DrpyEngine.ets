@@ -439,7 +439,7 @@ export async function initSite(key: string, siteCode: string): Promise<DrpyCallR
       ' JSON.stringify({ok:1,title:E.getRule("title")||"",host:E.getRule("host")||""}); }' +
       ' catch (e) { JSON.stringify({ok:0,error:String(e)}); }');
   } catch (e) {
-    destroy(key);
+    destroyHandleNoLock(key);
     r.error = 'QuickJS init 异常: ' + String(e);
     return r;
   }
@@ -497,7 +497,7 @@ async function callInner(key: string, method: string, args: Object[]): Promise<D
       ' JSON.stringify({ok:1,v: __r === undefined ? null : __r}); }' +
       ' catch (e) { JSON.stringify({ok:0,error:String(e)}); }');
   } catch (e) {
-    destroy(key);
+    destroyHandleNoLock(key);
     console.error('[DrpyEngine] call exception key=' + key + ' method=' + method + ' ms=' + (Date.now() - callStart) + ' ' + String(e));
     r.error = 'QuickJS 调用异常: ' + String(e);
     return r;
@@ -520,11 +520,26 @@ export function isLoaded(key: string): boolean {
   return engines.get(key) !== undefined;
 }
 
-export function destroy(key: string): void {
+/** 内部无锁释放：调用方已持有 KeyedMutex 锁（如 initSiteInner/callInner 的异常路径） */
+function destroyHandleNoLock(key: string): void {
   const h: number | undefined = engines.get(key);
+  engines.delete(key);
   if (h !== undefined) {
     try { qjs.destroy(h); } catch (_e) {}
+  }
+}
+
+export async function destroyAsync(key: string): Promise<void> {
+  const unlock: () => void = await KeyedMutex.acquire('drpy:' + key);
+  try {
+    // 先摘 map 再 destroy，杜绝异步 destroy 误删 load 新建的 handle
+    const h: number | undefined = engines.get(key);
     engines.delete(key);
+    if (h !== undefined) {
+      try { qjs.destroy(h); } catch (_e) {}
+    }
+  } finally {
+    unlock();
   }
 }
 

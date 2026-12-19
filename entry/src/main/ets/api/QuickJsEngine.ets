@@ -207,6 +207,17 @@ function preprocessSpiderCode(raw: string): string {
 
 /** 创建上下文并加载 spider 源码（同步） */
 export async function loadSpider(key: string, jsCode: string): Promise<boolean> {
+  // 与 call/destroy 共用同一把 per-key 锁：避免异步 destroy 排队期间
+  // load 已创建新 context，destroy 拿到锁后误删新 handle（多轮搜索越搜越慢的根因）
+  const unlock: () => void = await KeyedMutex.acquire('qjs:' + key);
+  try {
+    return await loadSpiderInner(key, jsCode);
+  } finally {
+    unlock();
+  }
+}
+
+async function loadSpiderInner(key: string, jsCode: string): Promise<boolean> {
   const unsafe: string = unsafeScriptReason(jsCode);
   if (unsafe.length > 0) {
     console.error('[QuickJsEngine] 跳过高风险脚本 ' + key + ': ' + unsafe);
@@ -281,10 +292,12 @@ export function isLoaded(key: string): boolean {
 export async function destroySpiderAsync(key: string): Promise<void> {
   const unlock: () => void = await KeyedMutex.acquire('qjs:' + key);
   try {
+    // 先 delete 再 destroy：锁内先摘掉 map 项，后续 load 若要新建必须等本锁释放，
+    // 杜绝"destroy 拿到锁时 map 里已是新 handle"把他误删的竞态。
     const h = contexts.get(key);
+    contexts.delete(key);
     if (h !== undefined) {
       try { qjs.destroy(h); } catch (_e) {}
-      contexts.delete(key);
     }
   } finally {
     unlock();
