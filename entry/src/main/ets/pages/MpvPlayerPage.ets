@@ -29,6 +29,8 @@ import fs from '@ohos.file.fs';
 import { PageNav } from '../components/PageNav';
 import { BottomSheet } from '../components/BottomSheet';
 import { describeMpvError, isTransientMpvError } from '../utils/PlayerErrorUtil';
+import { MpvProgressControl, PlaybackProgressV2 } from '../components/PlayerProgressV2';
+import { PlaybackClock } from '../utils/PlaybackClock';
 
 interface MpvXComponentContext {
   getXComponentSurfaceId(): string;
@@ -129,10 +131,10 @@ struct MpvPlayerPage {
   @Local isDark: boolean = false;
   @Local url: string = '';
   @Local playing: boolean = true;
-  @Local playbackPosition: number = 0;
+  @Local progress: PlaybackProgressV2 = new PlaybackProgressV2();
   @Local danmakuItems: DanmakuItem[] = [];
   private danmakuLoading: boolean = false;
-  @Local danmakuPosition: number = 0;
+
   @Local danmakuPlaying: boolean = true;
   @Local danmakuEnabled: boolean = false;
   @Local danmakuOpacity: number = 1;
@@ -251,6 +253,7 @@ struct MpvPlayerPage {
 
   aboutToAppear(): void {
     this.disposed = false;
+    PlaybackClock.reset();
     const darkVal: boolean | undefined = AppStorage.get<boolean>('isDarkMode');
     this.isDark = darkVal === undefined ? false : darkVal;
     this.timerBag.reset();
@@ -331,13 +334,14 @@ struct MpvPlayerPage {
     sink.onPosition = (value: number): void => {
       if (this.disposed) { return; }
       this.currentPositionSec = value;
+      PlaybackClock.setPosition(value);
       this.applySkipIntroOutro(value);
       this.maybePrefetchNextEpisode(value);
       const now: number = Date.now();
       if (now - this.lastUiTickAt >= 250) {
         this.lastUiTickAt = now;
-        this.playbackPosition = value;
-        this.danmakuPosition = value;
+        this.progress.currentSec = value;
+        this.progress.sliderSec = value;
       }
     };
     sink.onDuration = (value: number): void => {
@@ -434,7 +438,8 @@ struct MpvPlayerPage {
       this.actualPlaying = false;
       this.pendingError = '';
       this.clearErrorTimer();
-      this.playbackPosition = 0;
+      this.progress.currentSec = 0;
+      this.progress.sliderSec = 0;
       this.currentPositionSec = 0;
       this.resetSkipFlags();
       this.duration = 0;
@@ -600,7 +605,8 @@ struct MpvPlayerPage {
     this.actualPlaying = false;
     this.pendingError = '';
     this.clearErrorTimer();
-    this.playbackPosition = 0;
+    this.progress.currentSec = 0;
+    this.progress.sliderSec = 0;
     this.duration = 0;
     this.currentPositionSec = 0;
     this.currentDurationSec = 0;
@@ -1440,7 +1446,8 @@ struct MpvPlayerPage {
             if (this.danmakuEnabled && this.danmakuItems.length > 0) {
               DanmakuView({
                 items: this.danmakuItems,
-                mediaPosition: this.danmakuPosition,
+                mediaPosition: 0,
+                usePlayerClock: true,
                 playing: this.danmakuPlaying,
                 visible: true,
                 dmOpacity: this.danmakuOpacity,
@@ -1585,29 +1592,18 @@ struct MpvPlayerPage {
               Blank()
 
               Column() {
-                Row() {
-                  Text(this.formatTime(this.playbackPosition))
-                    .fontSize(12)
-                    .fontColor($r('app.color.media_text'))
-                    .width(52)
-                    .textAlign(TextAlign.End)
-                  Slider({
-                    value: this.playbackPosition,
-                    min: 0,
-                    max: Math.max(this.duration, 1),
-                    step: 1,
-                    style: SliderStyle.OutSet
-                  })
-                    .layoutWeight(1)
-                    .margin({ left: 10, right: 10 })
-                    .onChange((value: number): void => { this.player.seek(value); })
-                  Text(this.formatTime(this.duration))
-                    .fontSize(12)
-                    .fontColor($r('app.color.media_text_secondary'))
-                    .width(52)
-                    .textAlign(TextAlign.Start)
-                }
-                .width('100%')
+                MpvProgressControl({
+                  progress: this.progress,
+                  durationSec: this.duration,
+                  onSeek: (value: number): void => {
+                    this.progress.currentSec = value;
+                    this.progress.sliderSec = value;
+                    PlaybackClock.setPosition(value);
+                    if (this.url.length > 0) {
+                      try { this.player.seek(value); } catch (_e) {}
+                    }
+                  }
+                })
 
                 Row() {
                   Scroll() {
