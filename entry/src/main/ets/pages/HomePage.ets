@@ -1713,12 +1713,7 @@ struct HomePage {
             // 分类横向滚动条
             this.CategoryBar()
 
-            // 沉浸光感（指南）：顶栏 ULTRA_THIN 自身的渐变模糊层，限制在菜单范围内、向下渐隐
-            Row()
-              .width('100%').height(20)
-              .position({ x: 0, y: Math.max(0, this.headerHeight() - 20) })
-              .linearGradient({ angle: 180, colors: [[$r('app.color.glass_top_fade'), 0], [Color.Transparent, 1]] })
-              .hitTestBehavior(HitTestMode.None)
+
           }
           .width('100%')
           .align(Alignment.Top)
@@ -1728,6 +1723,8 @@ struct HomePage {
           .animation({ duration: Motion.DUR_BASE, curve: Motion.spring() })
           .hitTestBehavior(this.headerHidden ? HitTestMode.None : HitTestMode.Default)
           .backgroundColor(tintFor(GlassScene.APP_TOP_BAR))
+          // 沉浸光感（指南）：顶栏 ULTRA_THIN 渐变模糊——渐变直接作用于顶栏自身背景，无独立矩形条
+          .linearGradient({ angle: 180, colors: [[Color.Transparent, 0.5], [$r('app.color.glass_top_fade'), 1]] })
           .backgroundBlurStyle(blurStyleFor(GlassScene.APP_TOP_BAR), blurOptions(this.isDark))
           .systemMaterial(materialFor(GlassScene.APP_TOP_BAR))
 
