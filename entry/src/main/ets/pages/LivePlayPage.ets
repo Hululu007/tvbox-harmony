@@ -1561,7 +1561,7 @@ struct LivePlayPage {
               Column() {
                 Text('频道分类')
                   .fontSize(16)
-                  .fontColor(Palette.textPrimary(this.isDark))
+                  .fontColor($r('app.color.media_text'))
                   .fontWeight(FontWeight.Bold)
                   .height(44)
                   .textAlign(TextAlign.Center)
@@ -1571,9 +1571,9 @@ struct LivePlayPage {
                     ListItem() {
                       Text(group.groupName)
                         .fontSize(14)
-                        .fontColor(gIndex === this.browsingGroupIndex ? Palette.textPrimary(this.isDark) : Palette.textSecondary(this.isDark))
+                        .fontColor(gIndex === this.browsingGroupIndex ? Palette.accent() : $r('app.color.media_text_secondary'))
                         .fontWeight(gIndex === this.browsingGroupIndex ? FontWeight.Bold : FontWeight.Normal)
-                        .backgroundColor(gIndex === this.browsingGroupIndex ? ($r('app.color.overlay_subtle')) : $r('app.color.transparent'))
+                        .backgroundColor($r('app.color.transparent'))
                         .height(48)
                         .width('100%')
                         .textAlign(TextAlign.Center)
@@ -1587,21 +1587,19 @@ struct LivePlayPage {
                 .width('100%')
                 .layoutWeight(1)
                 .scrollBar(BarState.Off)
-                .divider({ strokeWidth: 0.5, color: Palette.border(this.isDark), startMargin: 8, endMargin: 8 })
+                .divider({ strokeWidth: 0.5, color: $r('app.color.media_border'), startMargin: 8, endMargin: 8 })
                 .edgeEffect(EdgeEffect.Spring)
               }
               .width(this.isNarrowScreen() ? 108 : 220)
               .height('100%')
-              .backgroundColor(tintFor(GlassScene.PANEL))
-              .backgroundBlurStyle(blurStyleFor(GlassScene.PANEL), blurOptions(this.isDark))
-              .border({ width: 1, color: Palette.glassBorder(this.isDark) })
+              .backgroundColor($r('app.color.media_background'))
               .padding({ left: 8 + this.leftSafe, right: 8 + this.rightSafe, top: 56 + this.topSafe, bottom: 12 + this.bottomSafe })
 
               // Channel list within selected group - width ~300vp
               Column() {
                 Text(this.getBrowsingGroup()?.groupName ?? '')
                   .fontSize(16)
-                  .fontColor(Palette.textPrimary(this.isDark))
+                  .fontColor($r('app.color.media_text'))
                   .fontWeight(FontWeight.Bold)
                   .height(44)
                   .textAlign(TextAlign.Center)
@@ -1613,7 +1611,7 @@ struct LivePlayPage {
                       Row() {
                         Text(item.channelName)
                           .fontSize(14)
-                          .fontColor((this.browsingGroupIndex === this.currentGroupIndex && idx === this.currentChannelIndex) ? Palette.textPrimary(this.isDark) : Palette.textSecondary(this.isDark))
+                          .fontColor((this.browsingGroupIndex === this.currentGroupIndex && idx === this.currentChannelIndex) ? Palette.accent() : $r('app.color.media_text_secondary'))
                           .fontWeight((this.browsingGroupIndex === this.currentGroupIndex && idx === this.currentChannelIndex) ? FontWeight.Bold : FontWeight.Normal)
                           .maxLines(1)
                           .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -1621,7 +1619,7 @@ struct LivePlayPage {
                         if (item.sourceNum > 1) {
                           Text(String(item.sourceNum))
                             .fontSize(12)
-                            .fontColor(Palette.textSecondary(this.isDark))
+                            .fontColor($r('app.color.media_text_secondary'))
                             .backgroundColor($r('app.color.overlay_subtle'))
                             .borderRadius(4)
                             .padding({ left: 4, right: 4, top: 1, bottom: 1 })
@@ -1629,7 +1627,7 @@ struct LivePlayPage {
                       }
                       .width('100%')
                       .height(48)
-                      .backgroundColor((this.browsingGroupIndex === this.currentGroupIndex && idx === this.currentChannelIndex) ? ($r('app.color.overlay_subtle')) : $r('app.color.transparent'))
+                      .backgroundColor($r('app.color.transparent'))
                       .borderRadius(8)
                       .padding({ left: 8, right: 8 })
                       .alignItems(VerticalAlign.Center)
@@ -1643,14 +1641,12 @@ struct LivePlayPage {
                 .width('100%')
                 .layoutWeight(1)
                 .scrollBar(BarState.Off)
-                .divider({ strokeWidth: 0.5, color: Palette.border(this.isDark), startMargin: 8, endMargin: 8 })
+                .divider({ strokeWidth: 0.5, color: $r('app.color.media_border'), startMargin: 8, endMargin: 8 })
                 .edgeEffect(EdgeEffect.Spring)
               }
               .width(this.isNarrowScreen() ? (this.containerW > 0 ? this.containerW - 108 : 252) : 300)
               .height('100%')
-              .backgroundColor(tintFor(GlassScene.PANEL))
-              .backgroundBlurStyle(blurStyleFor(GlassScene.PANEL), blurOptions(this.isDark))
-              .border({ width: 1, color: Palette.glassBorder(this.isDark) })
+              .backgroundColor($r('app.color.media_background'))
               .borderRadius({ topRight: 20, bottomRight: 20 })
               .padding({ left: 8 + this.leftSafe, right: 8 + this.rightSafe, top: 56 + this.topSafe, bottom: 12 + this.bottomSafe })
 
