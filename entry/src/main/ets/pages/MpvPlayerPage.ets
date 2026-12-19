@@ -247,6 +247,7 @@ struct MpvPlayerPage {
   private timerBag: PlaybackTimerBag = new PlaybackTimerBag();
   private lastUiTickAt: number = 0;
   private stablePlaySince: number = 0;
+  private seekDebounceTimerId: number = -1;
 
   private applyDanmakuPrefs(p: DanmakuPrefs): void {
     this.danmakuEnabled = p.enabled;
@@ -612,6 +613,7 @@ struct MpvPlayerPage {
   }
 
   private openMedia(url: string, headers: Map<string, string>): void {
+    this.clearSeekDebounce();
     this.isSeeking = false;
     this.resumePlayAfterSeek = false;
     try { this.player.stop(); } catch (_e) {}
@@ -769,6 +771,7 @@ struct MpvPlayerPage {
 
   aboutToDisappear(): void {
     this.disposed = true;
+    this.clearSeekDebounce();
     this.playRequestSeq++;
     this.timerBag.dispose();
     if (this.eventSink !== null) {
@@ -1264,21 +1267,16 @@ struct MpvPlayerPage {
     try { this.player.seek(target); } catch (_e) {}
   }
 
-  private handleSeek(value: number, mode: SliderChangeMode): void {
-    if (mode === SliderChangeMode.Begin) {
-      this.isSeeking = true;
-      this.resumePlayAfterSeek = !this.isPlayerPaused();
-      this.progress.sliderSec = value;
-      return;
+  private clearSeekDebounce(): void {
+    if (this.seekDebounceTimerId !== -1) {
+      clearTimeout(this.seekDebounceTimerId);
+      this.seekDebounceTimerId = -1;
     }
-    if (mode === SliderChangeMode.Moving) {
-      this.progress.currentSec = value;
-      this.progress.sliderSec = value;
-      PlaybackClock.setPosition(value);
-      return;
-    }
-    // End / Click：拖动中只更新 UI，松手后单次绝对定位并恢复播放
-    const shouldResume: boolean = this.isSeeking ? this.resumePlayAfterSeek : !this.isPlayerPaused();
+  }
+
+  private commitSeek(value: number, shouldResume: boolean): void {
+    if (this.disposed) { return; }
+    hilog.info(0x0001, 'MpvPlayerPage', 'commitSeek value=%{public}s resume=%{public}s', String(value), String(shouldResume));
     this.isSeeking = false;
     this.progress.currentSec = value;
     this.progress.sliderSec = value;
@@ -1301,6 +1299,34 @@ struct MpvPlayerPage {
       }, 220);
     }
     this.resumePlayAfterSeek = false;
+  }
+
+  private handleSeek(value: number, mode: SliderChangeMode): void {
+    if (mode === SliderChangeMode.Begin) {
+      this.clearSeekDebounce();
+      this.isSeeking = true;
+      this.resumePlayAfterSeek = !this.isPlayerPaused();
+      this.progress.sliderSec = value;
+      return;
+    }
+    if (mode === SliderChangeMode.Moving) {
+      this.progress.currentSec = value;
+      this.progress.sliderSec = value;
+      PlaybackClock.setPosition(value);
+      // 不依赖 End 一定回调：拖动停顿 220ms 后自动提交一次定位，End 到达则立即提交并取消兜底
+      this.clearSeekDebounce();
+      this.seekDebounceTimerId = setTimeout((): void => {
+        this.seekDebounceTimerId = -1;
+        if (this.disposed) { return; }
+        const resume: boolean = this.isSeeking ? this.resumePlayAfterSeek : !this.isPlayerPaused();
+        this.commitSeek(value, resume);
+      }, 220);
+      return;
+    }
+    // End / Click：立即提交最后一次拖动值
+    this.clearSeekDebounce();
+    const shouldResume: boolean = this.isSeeking ? this.resumePlayAfterSeek : !this.isPlayerPaused();
+    this.commitSeek(value, shouldResume);
   }
 
   private togglePlay(): void {
