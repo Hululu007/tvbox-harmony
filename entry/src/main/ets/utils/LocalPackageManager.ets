@@ -148,8 +148,9 @@ export class LocalPackageManager {
     const tmpZip: string = ctx.cacheDir + '/localpkg_import_' + Date.now() + '.zip';
     try {
       this.copyUriToSandbox(uri, tmpZip);
-      const options: zlib.Options = { keepTopLevelFolder: false };
-      zlib.decompressFile(tmpZip, staging, options);
+      // 不指定 keepTopLevelFolder：本地包 ZIP 常有多个顶层文件/目录，
+      // 指定 false 时真机会解出 0 个文件；保留顶层结构后递归扫描即可。
+      zlib.decompressFile(tmpZip, staging, {});
       const entry: string = this.findConfigEntry(staging);
       const rel: string = entry.substring(staging.length).replace(/^\/+/, '');
       return {
@@ -197,6 +198,9 @@ export class LocalPackageManager {
     }
     if (bestPath.length === 0) {
       const sample: string = names.slice(0, 12).join(', ');
+      if (names.length === 0) {
+        throw new Error('本地包解压后没有文件，请确认 ZIP 格式正确');
+      }
       throw new Error('本地包里没有找到配置文件（共 ' + String(names.length) + ' 个文件：' + sample + '）');
     }
     return bestPath;
