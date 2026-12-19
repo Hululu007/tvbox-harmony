@@ -969,8 +969,24 @@ static napi_value queueJsWork(napi_env env, napi_callback_info info, bool isCall
     }
     napi_value resource = nullptr;
     napi_create_string_utf8(env, isCall ? "QjsCallAsync" : "QjsEvalAsync", NAPI_AUTO_LENGTH, &resource);
-    napi_create_async_work(env, nullptr, resource, JsWorkExecute, JsWorkComplete, d, &d->work);
-    napi_queue_async_work(env, d->work);
+    // P1-6：检查异步工作创建/入队返回值，失败时 reject 并释放，避免 Promise 永不兑现 + 内存泄漏
+    napi_status st = napi_create_async_work(env, nullptr, resource, JsWorkExecute, JsWorkComplete, d, &d->work);
+    if (st != napi_ok) {
+        napi_value err = nullptr;
+        napi_create_string_utf8(env, "{\"error\":\"create async work failed\"}", NAPI_AUTO_LENGTH, &err);
+        napi_reject_deferred(env, deferred, err);
+        delete d;
+        return promise;
+    }
+    st = napi_queue_async_work(env, d->work);
+    if (st != napi_ok) {
+        napi_value err = nullptr;
+        napi_create_string_utf8(env, "{\"error\":\"queue async work failed\"}", NAPI_AUTO_LENGTH, &err);
+        napi_reject_deferred(env, deferred, err);
+        d->work = nullptr;  // complete 不会执行，避免重复 delete
+        delete d;
+        return promise;
+    }
     return promise;
 }
 
