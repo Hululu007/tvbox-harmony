@@ -21,13 +21,13 @@ export struct EpisodeSidePanel {
         Text(this.title.length > 0 ? this.title : '选集')
           .fontSize(20)
           .fontWeight(FontWeight.Bold)
-          .fontColor('#FFFFFFFF')
+          .fontColor($r('app.color.media_text'))
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .layoutWeight(1)
         Text('×')
           .fontSize(24)
-          .fontColor('#CCFFFFFF')
+          .fontColor($r('app.color.media_text_tertiary'))
           .width(44)
           .height(44)
           .textAlign(TextAlign.Center)
@@ -40,7 +40,7 @@ export struct EpisodeSidePanel {
       if (this.subtitle.length > 0) {
         Text(this.subtitle)
           .fontSize(12)
-          .fontColor('#B3FFFFFF')
+          .fontColor($r('app.color.media_text_muted'))
           .width('100%')
           .maxLines(2)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -56,17 +56,17 @@ export struct EpisodeSidePanel {
               Text(this.shortName(name))
                 .fontSize(16)
                 .fontWeight(index === this.selectedIndex ? FontWeight.Bold : FontWeight.Medium)
-                .fontColor(index === this.selectedIndex ? '#FFFFAA33' : '#FFFFFFFF')
+                .fontColor(index === this.selectedIndex ? $r('app.color.media_selected') : $r('app.color.media_text'))
                 .width('100%')
                 .height(52)
                 .textAlign(TextAlign.Center)
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
-                .backgroundColor('#33FFFFFF')
+                .backgroundColor($r('app.color.media_border'))
                 .borderRadius(16)
                 .border({
                   width: index === this.selectedIndex ? 1.5 : 0,
-                  color: index === this.selectedIndex ? '#FFFFAA33' : '#00000000'
+                  color: index === this.selectedIndex ? $r('app.color.media_selected') : $r('app.color.transparent')
                 })
 
             }
@@ -90,7 +90,7 @@ export struct EpisodeSidePanel {
     .padding({ left: 12, right: 16, top: 16, bottom: 16 })
     .linearGradient({
       angle: 90,
-      colors: [['#00000000', 0.0], ['#99000000', 0.45], ['#E6000000', 0.85], ['#F2000000', 1.0]]
+      colors: [[$r('app.color.transparent'), 0.0], [$r('app.color.media_gradient_start'), 0.45], [$r('app.color.media_side_scrim_2'), 0.85], [$r('app.color.media_side_scrim_3'), 1.0]]
     })
     .hitTestBehavior(HitTestMode.Default)
   }

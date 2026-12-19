@@ -243,6 +243,22 @@
     {
       "name": "diagnostic_panel",
       "value": "#FFE9EAEE"
+    },
+    {
+      "name": "media_text_muted",
+      "value": "#B3FFFFFF"
+    },
+    {
+      "name": "media_selected",
+      "value": "#FFFFAA33"
+    },
+    {
+      "name": "media_side_scrim_2",
+      "value": "#E6000000"
+    },
+    {
+      "name": "media_side_scrim_3",
+      "value": "#F2000000"
     }
   ]
 }

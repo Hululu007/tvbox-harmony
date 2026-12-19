@@ -20,6 +20,7 @@ import { DanmakuService, DanmakuItem, DEFAULT_DANMAKU_API } from '../utils/Danma
 import { DanmakuView } from '../components/DanmakuView';
 import { VerticalBreakpoint, Breakpoint, BP_SM, getBreakpoint, isLandscape, isWide } from '../utils/ScreenAdapter';
 import { EpisodeSidePanel } from '../components/EpisodeSidePanel';
+import { ArrayDataSource } from '../components/ListDataSource';
 import { ResponsiveWindowObserver } from '../utils/ResponsiveWindowObserver';
 import { SafeAreaBinding } from '../utils/SafeAreaHelper';
 import { ColorHex } from '../utils/ColorHex';
@@ -161,6 +162,7 @@ struct MpvPlayerPage {
   @Local showSpeedMenu: boolean = false;
   @Local buffering: boolean = false;
   @Local episodes: MpvEpisode[] = [];
+  private episodeDS: ArrayDataSource<MpvEpisode> = new ArrayDataSource<MpvEpisode>((): MpvEpisode => ({ name: '', url: '' }));
   @Local epIndex: number = 0;
   @Local showEpisodes: boolean = false;
   @Local showSkipSettings: boolean = false;
@@ -397,6 +399,7 @@ struct MpvPlayerPage {
       this.hasResume = this.resumeSec > 0;
       this.resumeApplied = false;
       this.episodes = p.episodes !== undefined ? p.episodes : [];
+      this.episodeDS.setData(this.episodes);
       this.epIndex = p.epIndex !== undefined ? p.epIndex : 0;
       this.sourceKey = p.sourceKey !== undefined ? p.sourceKey : '';
       this.flag = p.flag !== undefined ? p.flag : '';
@@ -1663,7 +1666,7 @@ struct MpvPlayerPage {
             }) {
               Column() {
                 Grid() {
-                  ForEach(this.episodes, (ep: MpvEpisode, index: number): void => {
+                  LazyForEach(this.episodeDS, (ep: MpvEpisode, index: number): void => {
                     GridItem() {
                       Text(ep.name)
                         .fontSize(12)

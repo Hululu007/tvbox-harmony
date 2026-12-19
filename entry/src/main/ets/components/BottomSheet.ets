@@ -172,7 +172,7 @@ export struct BottomSheet {
         .backgroundColor(this.mediaStyle ? $r('app.color.media_panel') : Palette.surface(this.isDark))
         .linearGradient({
           angle: 90,
-          colors: [['#00000000', 0.0], ['#99000000', 0.45], ['#E6000000', 0.85], ['#F2000000', 1.0]]
+          colors: [[$r('app.color.transparent'), 0.0], [$r('app.color.media_gradient_start'), 0.45], [$r('app.color.media_side_scrim_2'), 0.85], [$r('app.color.media_side_scrim_3'), 1.0]]
         })
         .hitTestBehavior(HitTestMode.Default)
       }
