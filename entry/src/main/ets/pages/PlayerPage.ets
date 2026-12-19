@@ -37,6 +37,7 @@ import { DanmakuService, DanmakuItem, DEFAULT_DANMAKU_API } from '../utils/Danma
 import { DanmakuView } from '../components/DanmakuView';
 import { PlaybackManager } from '../utils/PlaybackManager';
 import { SeriesDataSource } from '../components/SeriesDataSource';
+import { EpisodeSidePanel } from '../components/EpisodeSidePanel';
 import { appendCrashLog } from '../utils/CrashLog';
 import { PreferencesUtil } from '../utils/PreferencesUtil';
 import { VideoSkipConfig, loadVideoSkipConfig as loadSkipCfg, saveVideoSkipConfig as saveSkipCfg } from '../utils/VideoSkipConfig';
@@ -1661,6 +1662,19 @@ struct PlayerPage {
     }
   }
 
+  episodeNames(): string[] {
+    const list: VodSeries[] = this.getCurrentSeries();
+    return list.map((s: VodSeries): string => s.name);
+  }
+
+  episodeSubtitle(): string {
+    const info: VodInfo | null = this.vodInfo;
+    if (info !== null && info.note.length > 0) {
+      return info.note;
+    }
+    return '共' + this.getCurrentSeries().length + '集';
+  }
+
   getCurrentSeries(): VodSeries[] {
     const info = this.vodInfo;
     if (!info || info.seriesFlags.length === 0) return [];
@@ -3183,7 +3197,28 @@ struct PlayerPage {
           }
 
           // 选集悬浮弹框：从底部控制栏正上方弹出，无遮罩，保留播放器 UI（适配深/浅色）
-          if (this.showEpisodes) {
+          if (this.isLand && this.showEpisodes) {
+            Row() {
+              EpisodeSidePanel({
+                title: this.vodInfo ? this.vodInfo.name : this.epName,
+                subtitle: this.episodeSubtitle(),
+                names: this.episodeNames(),
+                selectedIndex: this.epIndex,
+                onSelect: (index: number): void => {
+                  this.showEpisodes = false;
+                  this.playEpisode(index);
+                },
+                onClose: (): void => { this.showEpisodes = false; }
+              })
+            }
+            .width('100%')
+            .height('100%')
+            .justifyContent(FlexAlign.End)
+            .hitTestBehavior(HitTestMode.Transparent)
+            .zIndex(60)
+          }
+
+          if (this.showEpisodes && !this.isLand) {
             BottomSheet({
               show: true,
               title: '选集',

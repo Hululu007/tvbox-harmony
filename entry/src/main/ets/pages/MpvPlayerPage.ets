@@ -19,6 +19,7 @@ import { SubtitleService, SubtitleCandidate } from '../utils/SubtitleService';
 import { DanmakuService, DanmakuItem, DEFAULT_DANMAKU_API } from '../utils/DanmakuService';
 import { DanmakuView } from '../components/DanmakuView';
 import { VerticalBreakpoint, Breakpoint, BP_SM, getBreakpoint, isLandscape, isWide } from '../utils/ScreenAdapter';
+import { EpisodeSidePanel } from '../components/EpisodeSidePanel';
 import { ResponsiveWindowObserver } from '../utils/ResponsiveWindowObserver';
 import { SafeAreaBinding } from '../utils/SafeAreaHelper';
 import { ColorHex } from '../utils/ColorHex';
@@ -1234,6 +1235,14 @@ struct MpvPlayerPage {
     } catch (_e) {}
   }
 
+  episodeNames(): string[] {
+    return this.episodes.map((ep: MpvEpisode): string => ep.name);
+  }
+
+  episodesSubtitle(): string {
+    return '共' + this.episodes.length + '集';
+  }
+
   private landscapeLayout(): boolean {
     if (this.containerW > 0 && this.containerH > 0) {
       return this.containerW > this.containerH;
@@ -1381,7 +1390,7 @@ struct MpvPlayerPage {
             .zIndex(5)
           }
 
-          if (this.showControls && !this.screenLocked && !this.showSubtitleMenu && !this.showSkipSettings && this.url.length > 0 && this.error.length === 0) {
+          if (this.showControls && !this.screenLocked && !this.showSubtitleMenu && !this.showSkipSettings && !(this.isLand && this.showEpisodes) && this.url.length > 0 && this.error.length === 0) {
             Column() {
               Row() {
                 Text('‹')
@@ -1440,7 +1449,7 @@ struct MpvPlayerPage {
               Blank()
 
               Column() {
-                if (this.showEpisodes && this.episodes.length > 0) {
+                if (this.showEpisodes && this.episodes.length > 0 && !this.isLand) {
                   Scroll() {
                     Flex({ wrap: FlexWrap.Wrap }) {
                       ForEach(this.episodes, (ep: MpvEpisode, index: number): void => {
@@ -1861,6 +1870,26 @@ struct MpvPlayerPage {
               }
               .width('100%')
             }
+          }
+          if (this.isLand && this.showEpisodes && this.episodes.length > 0) {
+            Row() {
+              EpisodeSidePanel({
+                title: this.title,
+                subtitle: this.episodesSubtitle(),
+                names: this.episodeNames(),
+                selectedIndex: this.epIndex,
+                onSelect: (index: number): void => {
+                  this.showEpisodes = false;
+                  this.openEpisode(index);
+                },
+                onClose: (): void => { this.showEpisodes = false; }
+              })
+            }
+            .width('100%')
+            .height('100%')
+            .justifyContent(FlexAlign.End)
+            .hitTestBehavior(HitTestMode.Transparent)
+            .zIndex(60)
           }
         }
         .width('100%')
