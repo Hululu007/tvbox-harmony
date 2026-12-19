@@ -59,3 +59,35 @@ export class ObjectDataSource implements IDataSource {
     for (const listener of this.listeners) listener.onDataChange(index);
   }
 }
+
+/** 泛型 LazyForEach 数据源：按类型提供越界兜底工厂，所有条目变化用 setData 整体通知。 */
+export class ArrayDataSource<T> implements IDataSource {
+  private items: T[] = [];
+  private listeners: DataChangeListener[] = [];
+  private fallback: () => T;
+
+  constructor(fallback: () => T) {
+    this.fallback = fallback;
+  }
+
+  totalCount(): number { return this.items.length; }
+  getData(index: number): T {
+    return index >= 0 && index < this.items.length ? this.items[index] : this.fallback();
+  }
+  registerDataChangeListener(listener: DataChangeListener): void {
+    if (this.listeners.indexOf(listener) < 0) this.listeners.push(listener);
+  }
+  unregisterDataChangeListener(listener: DataChangeListener): void {
+    const idx: number = this.listeners.indexOf(listener);
+    if (idx >= 0) this.listeners.splice(idx, 1);
+  }
+  setData(items: T[]): void {
+    this.items = items;
+    for (const listener of this.listeners) listener.onDataReloaded();
+  }
+  update(index: number, item: T): void {
+    if (index < 0 || index >= this.items.length) return;
+    this.items[index] = item;
+    for (const listener of this.listeners) listener.onDataChange(index);
+  }
+}

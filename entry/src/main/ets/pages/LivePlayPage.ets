@@ -26,6 +26,7 @@ import { AVCastPicker } from '@kit.AVSessionKit';
 import { AVCastPickerState } from '@ohos.multimedia.avCastPickerParam';
 import { CastSessionHelper } from '../utils/CastSessionHelper';
 import { PageNav } from '../components/PageNav';
+import { ArrayDataSource } from '../components/ListDataSource';
 
 const PREF_KEY_LIVE_URL: string = 'live_url';
 const PREF_KEY_LIVE_GROUP_INDEX: string = 'live_group_index';
@@ -56,9 +57,9 @@ interface LiveSizeResult {
 @Entry
 @Component
 struct LivePlayPage {
-  @State groupList: LiveChannelGroup[] = [];
+  @State @Watch('onGroupListChange') groupList: LiveChannelGroup[] = [];
   @State currentGroupIndex: number = 0;
-  @State browsingGroupIndex: number = 0;
+  @State @Watch('onBrowsingGroupChange') browsingGroupIndex: number = 0;
   @State currentChannelIndex: number = 0;
   @State loading: boolean = false;
   @State hasError: boolean = false;
@@ -68,7 +69,7 @@ struct LivePlayPage {
   @State sourceNum: number = 0;
   @StorageProp('isDarkMode') isDark: boolean = true;
   @State showChannelList: boolean = false;
-  @State showLinePicker: boolean = false;
+  @State @Watch('onLinePickerChange') showLinePicker: boolean = false;
   @State showTimeoutPicker: boolean = false;
   @State liveUrl: string = '';
   @State channelNum: number = 0;
@@ -81,7 +82,7 @@ struct LivePlayPage {
   @State showChannelNumInput: boolean = false;
   @State showLiveSourceDialog: boolean = false;
   @State castPickerOpen: boolean = false;
-  @State liveHistoryList: string[] = [];
+  @State @Watch('onHistoryChange') liveHistoryList: string[] = [];
   @State errorSourceCount: number = 0;
   @State topSafe: number = 0;
   @State bottomSafe: number = 0;
@@ -118,6 +119,29 @@ struct LivePlayPage {
   private surfaceTimerId: number = -1;
   @State private channelWindowStart: number = 0;
   @State private channelWindowEnd: number = 40;
+  private groupDS: ArrayDataSource<LiveChannelGroup> =
+    new ArrayDataSource<LiveChannelGroup>((): LiveChannelGroup => new LiveChannelGroup());
+  private channelDS: ArrayDataSource<LiveChannelItem> =
+    new ArrayDataSource<LiveChannelItem>((): LiveChannelItem => new LiveChannelItem());
+  private lineDS: ArrayDataSource<string> = new ArrayDataSource<string>((): string => '');
+  private historyDS: ArrayDataSource<string> = new ArrayDataSource<string>((): string => '');
+
+  onGroupListChange(): void {
+    this.groupDS.setData(this.groupList);
+    this.channelDS.setData(this.getBrowsingGroup()?.liveChannelItems ?? []);
+  }
+
+  onBrowsingGroupChange(): void {
+    this.channelDS.setData(this.getBrowsingGroup()?.liveChannelItems ?? []);
+  }
+
+  onHistoryChange(): void {
+    this.historyDS.setData(this.liveHistoryList);
+  }
+
+  onLinePickerChange(): void {
+    if (this.showLinePicker) { this.lineDS.setData(this.getLineUrls()); }
+  }
   @State containerW: number = 0;
   @State containerH: number = 0;
   private avPlayer: media.AVPlayer | null = null;
@@ -1542,7 +1566,7 @@ struct LivePlayPage {
                   .textAlign(TextAlign.Center)
                   .width('100%')
                 List() {
-                  ForEach(this.groupList, (group: LiveChannelGroup, gIndex: number) => {
+                  LazyForEach(this.groupDS, (group: LiveChannelGroup, gIndex: number) => {
                     ListItem() {
                       Text(group.groupName)
                         .fontSize(14)
@@ -1582,17 +1606,14 @@ struct LivePlayPage {
                   .textAlign(TextAlign.Center)
                   .width('100%')
                 List() {
-                  if (this.channelWindowStart > 0) {
-                    ListItem() { Column().height(this.channelWindowStart * 48).width('100%') }
-                  }
-                  ForEach((this.getBrowsingGroup()?.liveChannelItems ?? []).slice(this.channelWindowStart, this.channelWindowEnd),
+                  LazyForEach(this.channelDS,
                     (item: LiveChannelItem, idx: number) => {
                     ListItem() {
                       Row() {
                         Text(item.channelName)
                           .fontSize(14)
-                          .fontColor((this.browsingGroupIndex === this.currentGroupIndex && (this.channelWindowStart + idx) === this.currentChannelIndex) ? Palette.textPrimary(this.isDark) : Palette.textSecondary(this.isDark))
-                          .fontWeight((this.browsingGroupIndex === this.currentGroupIndex && (this.channelWindowStart + idx) === this.currentChannelIndex) ? FontWeight.Bold : FontWeight.Normal)
+                          .fontColor((this.browsingGroupIndex === this.currentGroupIndex && idx === this.currentChannelIndex) ? Palette.textPrimary(this.isDark) : Palette.textSecondary(this.isDark))
+                          .fontWeight((this.browsingGroupIndex === this.currentGroupIndex && idx === this.currentChannelIndex) ? FontWeight.Bold : FontWeight.Normal)
                           .maxLines(1)
                           .textOverflow({ overflow: TextOverflow.Ellipsis })
                           .layoutWeight(1)
@@ -1607,18 +1628,15 @@ struct LivePlayPage {
                       }
                       .width('100%')
                       .height(48)
-                      .backgroundColor((this.browsingGroupIndex === this.currentGroupIndex && (this.channelWindowStart + idx) === this.currentChannelIndex) ? ($r('app.color.overlay_subtle')) : $r('app.color.transparent'))
+                      .backgroundColor((this.browsingGroupIndex === this.currentGroupIndex && idx === this.currentChannelIndex) ? ($r('app.color.overlay_subtle')) : $r('app.color.transparent'))
                       .borderRadius(8)
                       .padding({ left: 8, right: 8 })
                       .alignItems(VerticalAlign.Center)
                       .animation({ duration: 180, curve: Curve.EaseOut })
                       .clickEffect({ level: ClickEffectLevel.LIGHT })
-                      .onClick(() => this.onChannelClick((this.channelWindowStart + idx)))
+                      .onClick(() => this.onChannelClick(idx))
                     }
-                  }, (item: LiveChannelItem, idx: number) => this.browsingGroupIndex + '_' + (this.channelWindowStart + idx) + '_' + item.channelName)
-                  if (this.channelWindowEnd < (this.getBrowsingGroup()?.liveChannelItems.length ?? 0)) {
-                    ListItem() { Column().height(((this.getBrowsingGroup()?.liveChannelItems.length ?? 0) - this.channelWindowEnd) * 48).width('100%') }
-                  }
+                  }, (item: LiveChannelItem, idx: number) => this.browsingGroupIndex + '_' + idx + '_' + item.channelName)
                 }
                 .width('100%')
                 .width('100%')
@@ -1626,16 +1644,6 @@ struct LivePlayPage {
                 .scrollBar(BarState.Off)
                 .divider({ strokeWidth: 0.5, color: Palette.border(this.isDark), startMargin: 8, endMargin: 8 })
                 .edgeEffect(EdgeEffect.Spring)
-                .onScrollIndex((first: number): void => {
-                  const g: LiveChannelGroup | null = this.getBrowsingGroup();
-                  const total: number = g === null ? 0 : g.liveChannelItems.length;
-                  const st: number = Math.max(0, first - 6);
-                  const en: number = Math.min(total, first + 30);
-                  if (st !== this.channelWindowStart || en !== this.channelWindowEnd) {
-                    this.channelWindowStart = st;
-                    this.channelWindowEnd = en;
-                  }
-                })
               }
               .width(this.isNarrowScreen() ? (this.containerW > 0 ? this.containerW - 108 : 252) : 300)
               .height('100%')
@@ -1939,7 +1947,7 @@ struct LivePlayPage {
                   .textAlign(TextAlign.Center)
                   .width('100%')
                 List() {
-                  ForEach(this.getLineUrls(), (url: string, idx: number) => {
+                  LazyForEach(this.lineDS, (url: string, idx: number) => {
                     ListItem() {
                       Row() {
                         SymbolGlyph($r(idx === this.sourceIndex ? 'sys.symbol.checkmark_circle_fill' : 'sys.symbol.circle'))
@@ -2059,7 +2067,7 @@ struct LivePlayPage {
                   .textAlign(TextAlign.Center)
                   .width('100%')
                 List() {
-                  ForEach(this.liveHistoryList, (url: string, index: number) => {
+                  LazyForEach(this.historyDS, (url: string, index: number) => {
                     ListItem() {
                       Row() {
                         SymbolGlyph($r(url === this.liveUrl ? 'sys.symbol.checkmark_circle_fill' : 'sys.symbol.circle'))

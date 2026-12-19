@@ -10,7 +10,7 @@ import { waitJvmBoot } from '../api/JvmBoot';
 import { DoubanRecommend, DoubanCategory, DOUBAN_SOURCE_KEY } from '../utils/DoubanRecommend';
 import { SourceViewModel } from '../viewmodel/SourceViewModel';
 import { AbsXml, VodItem, emptyAbsXml, HomeResult } from '../model/Movie';
-import { MovieSort, SortData, SortFilter, applyCustomOrder } from '../model/MovieSort';
+import { MovieSort, SortData, SortFilter, applyCustomOrder, createSortData } from '../model/MovieSort';
 import { PreferencesUtil } from '../utils/PreferencesUtil';
 import { BackupService } from '../utils/BackupService';
 import { showLaunchNotices } from '../utils/LaunchNotice';
@@ -29,6 +29,7 @@ import { Palette } from '../utils/ThemeManager';
 import { GlassScene, blurStyleFor, blurOptions, tintFor, materialFor } from '../utils/MaterialSpec';
 import { display } from '@kit.ArkUI';
 import { PageNav } from '../components/PageNav';
+import { ArrayDataSource } from '../components/ListDataSource';
 const WEEK_DAYS: string[] = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
 
 interface RowData {
@@ -39,7 +40,7 @@ interface RowData {
 @Entry
 @Component
 struct HomePage {
-  @State sortList: SortData[] = [];
+  @State @Watch('onSortListChange') sortList: SortData[] = [];
   @State currentTid: string = '';
   @State currentTidIndex: number = 0;
   /** 独立「推荐」页：不占用 sortList 的任何原分类 */
@@ -521,10 +522,19 @@ struct HomePage {
 
   /** 首页虚拟化前的全量行缓存 */
   private cachedRows: RowData[] = [];
+  private rowDS: ArrayDataSource<RowData> =
+    new ArrayDataSource<RowData>((): RowData => ({ rowIndex: 0, items: [] }));
+  private sortDS: ArrayDataSource<SortData> =
+    new ArrayDataSource<SortData>((): SortData => createSortData('', ''));
+
+  onSortListChange(): void {
+    this.sortDS.setData(this.sortList);
+  }
 
   /** videoList 变化后必须调这个刷新行缓存 */
   private refreshRows(): void {
     this.cachedRows = this.getRows();
+    this.rowDS.setData(this.cachedRows);
   }
 
   private getRows(): RowData[] {
@@ -1005,7 +1015,7 @@ struct HomePage {
           .onClick(() => this.onRecommendTab())
         }
 
-        ForEach(this.sortList, (item: SortData, index: number) => {
+        LazyForEach(this.sortDS, (item: SortData, index: number) => {
           ListItem() {
             Column() {
               Row() {
@@ -1273,27 +1283,33 @@ struct HomePage {
 
   @Builder
   GridContent() {
-    Scroll(this.scroller) {
-      Column({ space: DS.gridGap(this.bp) }) {
-        if (this.isRecommendTab) {
+    List({ space: DS.gridGap(this.bp), scroller: this.scroller }) {
+      if (this.isRecommendTab) {
+        ListItem() {
           this.HomeBanner()
         }
-        if (this.isRecommendTab && this.doubanCategories.length > 0) {
-          // 推荐页按豆瓣类别分组展示，每类 10 条；与用户选择的源无关
-          ForEach(this.doubanCategories, (cat: DoubanCategory) => {
+      }
+      if (this.isRecommendTab && this.doubanCategories.length > 0) {
+        // 推荐页按豆瓣类别分组展示，每类 10 条；与用户选择的源无关
+        ForEach(this.doubanCategories, (cat: DoubanCategory) => {
+          ListItem() {
             Column({ space: DS.gridGap(this.bp) }) {
               this.SectionTitle(cat.name, cat.items.length + ' 部')
               this.ItemRows(cat.items)
             }
             .width('100%')
-          }, (cat: DoubanCategory): string => cat.name)
-        } else {
+          }
+        }, (cat: DoubanCategory): string => cat.name)
+      } else {
+        ListItem() {
           if (this.isRecommendTab) {
             this.SectionTitle('为你推荐', this.videoList.length + ' 部')
           } else {
             this.SectionTitle(this.currentTidName(), this.videoList.length + ' 部')
           }
-          ForEach(this.cachedRows, (rowData: RowData) => {
+        }
+        LazyForEach(this.rowDS, (rowData: RowData) => {
+          ListItem() {
             Row() {
               ForEach(rowData.items, (item: VodItem) => {
                 Column() {
@@ -1310,29 +1326,25 @@ struct HomePage {
             }
             .width('100%')
             .margin({ left: -(DS.gridGap(this.bp) / 2), right: -(DS.gridGap(this.bp) / 2) })
-          }, (rowData: RowData): string => 'row_' + rowData.rowIndex + '_c' + rowData.items.length)
-        }
+          }
+        }, (rowData: RowData): string => 'row_' + rowData.rowIndex + '_c' + rowData.items.length)
       }
-      .width('100%')
-      .padding({ left: DS.hPadding(this.bp) + this.leftInset, right: (this.isLand ? 88 : DS.hPadding(this.bp)) + this.rightInset, top: 12 + this.headerHeight(), bottom: 80 + this.bottomInset })
-      .onAreaChange((_: Area, newArea: Area): void => {
-        this.scrollContentHeight = newArea.height as number;
-        this.checkReachEnd();
-      })
     }
     .width('100%')
     .layoutWeight(1)
+    .padding({ left: DS.hPadding(this.bp) + this.leftInset, right: (this.isLand ? 88 : DS.hPadding(this.bp)) + this.rightInset, top: 12 + this.headerHeight(), bottom: 80 + this.bottomInset })
     .scrollBar(BarState.Off)
     .edgeEffect(EdgeEffect.Spring)
     .key('homeScroll_' + this.isLand + '_' + this.bp)
+    .onReachEnd(() => {
+      this.loadMore();
+    })
     .onAreaChange((_: Area, newArea: Area): void => {
       this.scrollViewportHeight = newArea.height as number;
-      this.checkReachEnd();
     })
     .onDidScroll((xOffset: number, yOffset: number): void => {
       this.onContentScroll(yOffset);
       this.onHeaderScroll(yOffset);
-      this.checkReachEnd(yOffset);
     })
   }
 

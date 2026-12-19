@@ -11,6 +11,7 @@ import { Palette } from '../utils/ThemeManager';
 import { formatError } from '../utils/HttpUtil';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { GlassScene, materialFor } from '../utils/MaterialSpec';
+import { ArrayDataSource } from './ListDataSource';
 
 function pad2(n: number): string { return n < 10 ? '0' + n : String(n); }
 
@@ -29,6 +30,12 @@ struct BackupFileDialog {
   onRestore: (file: BackupFileInfo) => void = (): void => {};
   onDelete: (file: BackupFileInfo) => void = (): void => {};
   onDownload: (file: BackupFileInfo) => void = (): void => {};
+  private fileDS: ArrayDataSource<BackupFileInfo> =
+    new ArrayDataSource<BackupFileInfo>((): BackupFileInfo => ({ name: '', path: '', size: 0, createdAt: 0 }));
+
+  aboutToAppear(): void {
+    this.fileDS.setData(this.files);
+  }
 
   build() {
     Column() {
@@ -43,7 +50,7 @@ struct BackupFileDialog {
         Text('暂无备份文件').fontSize(14).fontColor(Palette.textSecondary(true)).padding(24)
       } else {
         List() {
-          ForEach(this.files, (file: BackupFileInfo): void => {
+          LazyForEach(this.fileDS, (file: BackupFileInfo): void => {
             ListItem() {
               Column() {
                 Text(formatBackupTime(file.createdAt)).fontSize(16).fontColor(Palette.textPrimary(true))
