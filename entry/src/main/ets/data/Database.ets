@@ -314,7 +314,12 @@ export class CollectRepository {
     predicates.equalTo('sourceKey', record.sourceKey);
     const rows = await store.update(values, predicates);
     if (rows === 0) {
-      await store.insert('collect', values);
+      // 并发收藏同源时第二路会撞 UNIQUE(vodId,sourceKey)，照 HistoryRepository.save 兜底
+      try {
+        await store.insert('collect', values);
+      } catch (_eIns) {
+        try { await store.update(values, predicates); } catch (_eUpd) {}
+      }
     }
   }
 

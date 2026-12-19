@@ -119,12 +119,15 @@ function readText(path: string): string {
 
 function writeText(path: string, text: string): boolean {
   try {
-    const f = fs.openSync(path, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC);
+    // 原子写：先写 .tmp 再 rename，避免进程被杀留下半截 JSON 让用户规则全丢
+    const tmp: string = path + '.tmp';
+    const f = fs.openSync(tmp, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC);
     try {
       fs.writeSync(f.fd, text);
     } finally {
       fs.closeSync(f);
     }
+    fs.renameSync(tmp, path);
     return true;
   } catch (_e) {
     return false;

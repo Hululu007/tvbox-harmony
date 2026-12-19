@@ -295,24 +295,35 @@ export class SourceViewModel {
       if (doneCount >= total) { try { onDone(); } catch (_e) {} }
     };
     const worker = async (): Promise<void> => {
-      while (true) {
-        if (shouldCancel !== undefined && shouldCancel()) break; // 退页后不再发起新源请求
-        const i: number = cursor++;
-        if (i >= sourceKeys.length) break;
-        const key: string = sourceKeys[i];
-        try {
-          const xml: AbsXml = await SourceViewModel.searchWithTimeout(key, keyword, timeoutMs);
-          if (shouldCancel !== undefined && shouldCancel()) { config.clearSpider(key); break; }
-          try { onEach(key, xml, ''); } catch (_e) {}
-        } catch (e) {
-          try { onEach(key, emptyAbsXml(), formatError(e as Object)); } catch (_e) {}
+      // 整体 try/catch：worker 是 async 且 fire-and-forget，任何逃逸异常都会
+      // 变成 unhandled rejection 直接杀进程；这里兜住并保证 finishOne 一定执行。
+      try {
+        while (true) {
+          if (shouldCancel !== undefined && shouldCancel()) break; // 退页后不再发起新源请求
+          const i: number = cursor++;
+          if (i >= sourceKeys.length) break;
+          const key: string = sourceKeys[i];
+          try {
+            const xml: AbsXml = await SourceViewModel.searchWithTimeout(key, keyword, timeoutMs);
+            if (shouldCancel !== undefined && shouldCancel()) break;
+            try { onEach(key, xml, ''); } catch (_e) {}
+          } catch (e) {
+            try { onEach(key, emptyAbsXml(), formatError(e as Object)); } catch (_e) {}
+          } finally {
+            // clearSpider 移进 finally：即使它抛异常也被外层 try 兜住
+            try { config.clearSpider(key); } catch (_e) {}
+          }
+          finishOne();
         }
-        config.clearSpider(key);
+      } catch (_e) {
+        // 兜底：异常也要推进进度，避免 onDone 永不触发
         finishOne();
       }
     };
     const workers: number = Math.min(concurrency, total);
-    for (let i: number = 0; i < workers; i++) { void worker(); }
+    for (let i: number = 0; i < workers; i++) {
+      void worker().catch((): void => { finishOne(); });
+    }
     // 不阻塞调用方（fire-and-forget），结果通过 onEach/onDone 回调流式返回
   }
 
