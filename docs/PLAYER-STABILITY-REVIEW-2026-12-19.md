@@ -44,11 +44,17 @@
 - 位置：`PlayerPage.ets:990-1003`
 - 修复：`currentTime` 与 `danmakuPosition/sliderValue` 一起做 250ms 节流写入；`applySkipIntroOutro` 继续使用原始时间保证跳片逻辑实时。大页面每秒重建次数下降。
 
+## 第二轮继续优化（同日）
+- `PlayerPage.saveHistory()` 增加 try/catch，避免数据库写入失败产生未处理 Promise rejection；进度保存定时器 5s → 10s，并仅在进度变化 ≥2s 时落库，暂停/缓冲期间不再重复写。
+- `MpvPlayerPage.saveHistory()` 增加位置/集数变化判断（变化 ≥2s 才写定时快照），退出与暂停路径强制保存，避免重复写入历史库。
+- `MpvPlayerPage` 裁剪检测不再在 `videoParams` 阶段无条件执行截图落盘：改为首次真正播放后且启用 PiP + 浮窗开关时执行一次，并检查 disposed/actualPlaying，减少无谓的 PNG 写入与 RGBA 缓冲分配。
+- `isNonFatalAvError` / `isTerminalAvError` 有错误码时优先按错误码判断，仅在 `code == 0` 时回退英文 message 子串。
+
 ## 仍保留的已知优化项（未在本轮改动）
 - P2-1/旧 P2-10：两个页面仍各自维护弹幕/字幕/片头片尾/PiP/历史等逻辑，且进度条、时间文本未拆子组件；大页面重建问题只做了节流缓解。后续可抽公共控制器并拆分播放控制栏。
-- P2-4：`isNonFatalAvError`/`isTerminalAvError` 仍部分依赖英文 message 子串（已补错误码 5400102/5400106 主要分支）；建议后续继续补全错误码表。
+- P2-4：错误码表目前覆盖 5400101–5400107 的常用映射；遇到新系统版本新增码时需要继续补全。
 - P2-9：`keepScreenOn(false)`/`restoreSystemBars()` 在 `aboutToDisappear` 中未 await。
-- 旧 P1-10 残留：mpv 首次播放仍通过 `screenshot-to-file` 落盘 `pip_frame.png` 做裁剪检测，资源已释放但存在 UI 线程/磁盘开销；可改为仅启用 PiP 时执行或换内存截图方案。
+- 旧 P1-10 残留：mpv 裁剪检测已改为按需执行且仅一次，但实现仍走 `screenshot-to-file` 落盘 `pip_frame.png` 再读取；后续可评估内存截图方案。
 
 ## 验证
 - `hvigorw assembleHap --no-daemon`：`BUILD SUCCESSFUL`

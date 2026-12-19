@@ -193,6 +193,8 @@ struct MpvPlayerPage {
   private pic: string = '';
   private historyTimer: number = -1;
   private lastHistorySave: number = 0;
+  private lastSavedPositionMs: number = -1;
+  private lastSavedEpIndex: number = -1;
   private currentPositionSec: number = 0;
   private currentDurationSec: number = 0;
   private resumeSec: number = 0;
@@ -311,8 +313,15 @@ struct MpvPlayerPage {
         this.error = '';
         this.pendingError = '';
         this.clearErrorTimer();
+        if (!this.pipCropDetected) {
+          this.pipCropDetected = true;
+          const pipEligible: boolean = PiPWindow.isPiPEnabled() && PreferencesUtil.getBoolSync('float_play_enabled', true);
+          if (pipEligible) {
+            this.scheduleTimer((): void => { this.captureAndDetectCrop(); }, 800);
+          }
+        }
       } else {
-        this.saveHistory();
+        this.saveHistory(true);
       }
     };
     sink.onPosition = (value: number): void => {
@@ -373,10 +382,6 @@ struct MpvPlayerPage {
       }
       if (asp > 0) { this.videoDisplayAspect = asp; }
       hilog.info(0x0001, 'MpvPlayerPage', 'videoParams w=%{public}d h=%{public}d dw=%{public}d dh=%{public}d aspect=%{public}s', vp.w, vp.h, vp.dw, vp.dh, `${asp}`);
-      if (!this.pipCropDetected) {
-        this.pipCropDetected = true;
-        this.scheduleTimer((): void => { this.captureAndDetectCrop(); }, 800);
-      }
       const c: PiPWindow.PiPController | null = this.pipController;
       if (c !== null) {
         try { c.updateContentSize(vp.w, vp.h); } catch (_e) {}
@@ -578,6 +583,8 @@ struct MpvPlayerPage {
 
   private openMedia(url: string, headers: Map<string, string>): void {
     try { this.player.stop(); } catch (_e) {}
+    this.lastSavedPositionMs = -1;
+    this.lastSavedEpIndex = -1;
     this.error = '';
     this.actualPlaying = false;
     this.pendingError = '';
@@ -597,9 +604,15 @@ struct MpvPlayerPage {
     this.scheduleTimer((): void => { this.autoLoadLocalSubtitle(); }, 300);
   }
 
-  private saveHistory(): void {
+  private saveHistory(force: boolean = false): void {
     if (this.vodId.length === 0 || this.sourceKey.length === 0) { return; }
     const ep: MpvEpisode | undefined = this.episodes[this.epIndex];
+    const posMs: number = Math.round(this.currentPositionSec * 1000);
+    if (!force && this.lastSavedEpIndex === this.epIndex && Math.abs(posMs - this.lastSavedPositionMs) < 2000) {
+      return;
+    }
+    this.lastSavedEpIndex = this.epIndex;
+    this.lastSavedPositionMs = posMs;
     HistoryRepository.save({
       vodId: this.vodId,
       sourceKey: this.sourceKey,
@@ -610,7 +623,7 @@ struct MpvPlayerPage {
       flag: this.flag,
       updateTime: Date.now(),
       duration: Math.round(this.currentDurationSec * 1000),
-      position: Math.round(this.currentPositionSec * 1000),
+      position: posMs,
       epUrl: ep !== undefined ? ep.url : this.url,
       episodes: JSON.stringify(this.episodes),
       playerEngine: 'mpv 内核'
@@ -620,6 +633,7 @@ struct MpvPlayerPage {
   }
 
   private captureAndDetectCrop(): void {
+    if (this.disposed || !this.actualPlaying) { return; }
     try {
       const ctx: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
       const path: string = `${ctx.filesDir}/pip_frame.png`;
@@ -741,7 +755,7 @@ struct MpvPlayerPage {
       this.pipInited = false;
     }
     // 单例播放器不销毁，避免下次进入时 JVM 已加载导致 mpv_create() 失败；但退出页面必须停止播放
-    this.saveHistory();
+    this.saveHistory(true);
     if (!this.pipActive) {
       try { this.player.stop(); } catch (_e) {}
     }

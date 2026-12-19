@@ -126,6 +126,7 @@ struct PlayerPage {
   @State savedResumeEpIndex: number = -1;
   @State restartFromZero: boolean = false;
   private progressSaveTimerId: number = -1;
+  private lastSavedProgressMs: number = -1;
   private loadingWatchdogId: number = -1;
   private restartRevertTimerId: number = -1;
   @State playbackSpeed: number = 1.0;
@@ -1630,33 +1631,39 @@ struct PlayerPage {
 
   async saveHistory(position: number = 0, duration: number = 0) {
     if (this.vodId.length === 0 || this.sourceKey.length === 0) return;
-    await HistoryRepository.save({
-      vodId: this.vodId,
-      sourceKey: this.sourceKey,
-      name: this.name,
-      pic: this.vodInfo ? this.vodInfo.pic : '',
-      epName: this.epName,
-      epIndex: this.epIndex,
-      flag: this.flag,
-      updateTime: Date.now(),
-      duration: duration,
-      position: position,
-      watchedEps: this.serializeWatchedEps(),
-      epProgress: this.serializeEpProgress(),
-      epUrl: this.epUrl,
-      episodes: JSON.stringify(this.getCurrentSeries().map((s: VodSeries): MpvEpisodeParam => ({ name: s.name, url: s.url }))),
-      playerEngine: '系统内核'
-    });
+    try {
+      await HistoryRepository.save({
+        vodId: this.vodId,
+        sourceKey: this.sourceKey,
+        name: this.name,
+        pic: this.vodInfo ? this.vodInfo.pic : '',
+        epName: this.epName,
+        epIndex: this.epIndex,
+        flag: this.flag,
+        updateTime: Date.now(),
+        duration: duration,
+        position: position,
+        watchedEps: this.serializeWatchedEps(),
+        epProgress: this.serializeEpProgress(),
+        epUrl: this.epUrl,
+        episodes: JSON.stringify(this.getCurrentSeries().map((s: VodSeries): MpvEpisodeParam => ({ name: s.name, url: s.url }))),
+        playerEngine: '系统内核'
+      });
+      this.lastSavedProgressMs = position;
+    } catch (e) {
+      hilog.warn(0x0001, 'YSC', 'saveHistory failed: %{public}s', String(e));
+    }
   }
 
   private startProgressSaveTimer(): void {
     if (this.progressSaveTimerId !== -1) return;
     this.progressSaveTimerId = setInterval((): void => {
       if (this.avPlayer && this.hasActuallyPlayed && this.currentTime > 3000) {
+        if (Math.abs(this.currentTime - this.lastSavedProgressMs) < 2000) { return; }
         this.updateCurrentEpProgress(this.currentTime, this.duration);
         this.saveHistory(this.currentTime, this.duration);
       }
-    }, 5000);
+    }, 10000);
   }
 
   private stopProgressSaveTimer(): void {
@@ -1713,6 +1720,7 @@ struct PlayerPage {
     this.restartFromZero = false;
     this.mpvFallbackTried = false;
     this.currentTime = 0;
+    this.lastSavedProgressMs = -1;
     this.resetSkipFlags();
     this.epIndex = index;
     this.epName = series[index].name;
@@ -2610,6 +2618,7 @@ struct PlayerPage {
 
   private isNonFatalAvError(msg: string, code: number): boolean {
     if (code === 5400102) { return true; }
+    if (code > 0) { return false; }
     return msg.indexOf('Operate Not Permit') >= 0
       || msg.indexOf('operation not allowed') >= 0
       || msg.indexOf('unsupport video scale operation') >= 0
@@ -2618,6 +2627,7 @@ struct PlayerPage {
 
   private isTerminalAvError(msg: string, code: number): boolean {
     if (code === 5400106) { return true; }
+    if (code > 0) { return false; }
     return msg.indexOf('unsupport video decoder') >= 0
       || msg.indexOf('DEM_FMT_ERR') >= 0
       || msg.indexOf('Unsupported Format') >= 0
