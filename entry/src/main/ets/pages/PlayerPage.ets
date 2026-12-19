@@ -101,6 +101,7 @@ struct PlayerPage {
   private floatEnterTriggered: boolean = false;
   private pipController: PiPWindow.PiPController | null = null;
   private pipInited: boolean = false;
+  private pipInitializing: boolean = false;
   private pipActive: boolean = false;
   private pipVideoWidth: number = 0;
   private pipVideoHeight: number = 0;
@@ -931,6 +932,8 @@ struct PlayerPage {
           this.isPlaying = true;
           this.hasActuallyPlayed = true;
           this.loading = false;
+          this.errorRetryCount = 0;
+          this.lastRetryAt = 0;
           // 起播成功：清掉加载/重试阶段留下的错误态，否则平板等慢启动场景会一直挂着“播放失败”。
           this.hasError = false;
           this.errorMsg = '';
@@ -978,7 +981,8 @@ struct PlayerPage {
       const code: number = (err as BusinessError).code ?? 0;
       console.error('[Player] AVPlayer error: ' + msg + ' code=' + String(code) + ' hasActuallyPlayed=' + this.hasActuallyPlayed);
       if (this.isNonFatalAvError(msg, code)) { return; }
-      if (!this.hasActuallyPlayed) {
+      const midPlayRecoverable: boolean = this.isTerminalAvError(msg, code) || code === 5400103 || code === 5400104;
+      if (!this.hasActuallyPlayed || midPlayRecoverable) {
         this.handlePlaybackError(msg, code);
       }
     });
@@ -986,11 +990,11 @@ struct PlayerPage {
     player.on('timeUpdate', (time: number) => {
       if (this.disposed) { return; }
       if (!this.isSeeking) {
-        this.currentTime = time;
         this.applySkipIntroOutro(time);
         const now: number = Date.now();
         if (now - this.lastUiTickAt >= 250) {
           this.lastUiTickAt = now;
+          this.currentTime = time;
           this.danmakuPosition = time / 1000;
           this.sliderValue = time;
         }
@@ -2293,12 +2297,12 @@ struct PlayerPage {
   }
 
   private async ensurePiP(): Promise<void> {
-    if (this.pipInited || this.mpvBridge || !PiPWindow.isPiPEnabled()) return;
+    if (this.pipInited || this.pipInitializing || this.mpvBridge || !PiPWindow.isPiPEnabled()) return;
     if (AppStorage.get<boolean>('pipSuppressed') === true) return;
-    const pipEnabled: boolean = await PreferencesUtil.getBool('float_play_enabled', true);
-    if (!pipEnabled) return;
-    this.pipInited = true;
+    this.pipInitializing = true;
     try {
+      const pipEnabled: boolean = await PreferencesUtil.getBool('float_play_enabled', true);
+      if (!pipEnabled) return;
       const config: PiPWindow.PiPConfiguration = {
         context: this.getUIContext().getHostContext() as common.UIAbilityContext,
         componentController: this.xComponentController,
@@ -2308,6 +2312,7 @@ struct PlayerPage {
       };
       const controller: PiPWindow.PiPController = await PiPWindow.create(config);
       this.pipController = controller;
+      this.pipInited = true;
       if (this.pipVideoWidth > 0 && this.pipVideoHeight > 0) {
         try { controller.updateContentSize(this.pipVideoWidth, this.pipVideoHeight); } catch (_e) {}
       }
@@ -2354,6 +2359,8 @@ struct PlayerPage {
     } catch (e) {
       this.pipInited = false;
       console.error('[Player] pip init failed: ' + String(e));
+    } finally {
+      this.pipInitializing = false;
     }
   }
 

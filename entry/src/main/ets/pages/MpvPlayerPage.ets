@@ -231,6 +231,8 @@ struct MpvPlayerPage {
   private errorTimerId: number = -1;
   private eventSink: MpvEventSink | null = null;
   private playRequestSeq: number = 0;
+  private lastParams: MpvPlayerParams | undefined = undefined;
+  private retrying: boolean = false;
   private timerBag: PlaybackTimerBag = new PlaybackTimerBag();
   private lastUiTickAt: number = 0;
 
@@ -387,6 +389,7 @@ struct MpvPlayerPage {
 
   private async applyParams(params: MpvPlayerParams | undefined): Promise<void> {
     if (params !== undefined) {
+      this.lastParams = params;
       const seq: number = ++this.playRequestSeq;
       const p: MpvPlayerParams = params;
       this.returnToApp = p.returnToApp === true;
@@ -528,6 +531,48 @@ struct MpvPlayerPage {
       hilog.warn(0x0001, 'MpvPlayerPage', 'danmaku load failed: %{public}s', String(e));
     } finally {
       this.danmakuLoading = false;
+    }
+  }
+
+  private async retryMpvPlayback(): Promise<void> {
+    if (this.retrying || this.disposed) { return; }
+    this.retrying = true;
+    this.error = '';
+    this.pendingError = '';
+    this.clearErrorTimer();
+    try {
+      const seq: number = ++this.playRequestSeq;
+      let originalUrl: string = this.url;
+      if (this.episodes.length > 0 && this.epIndex >= 0 && this.epIndex < this.episodes.length) {
+        originalUrl = this.episodes[this.epIndex].url;
+      } else if (this.lastParams !== undefined) {
+        originalUrl = this.lastParams.url;
+      }
+      let targetUrl: string = originalUrl;
+      let targetHeaders: Map<string, string> = this.headers;
+      if (this.sourceKey.length > 0 && this.flag.length > 0 && originalUrl.length > 0) {
+        try {
+          const info = await SourceViewModel.getPlayContentWithPrefetch(this.sourceKey, this.flag, originalUrl);
+          if (seq !== this.playRequestSeq || this.disposed) { return; }
+          if (info !== null && info.url.length > 0) {
+            targetUrl = info.url;
+            targetHeaders = new Map<string, string>();
+            info.header.forEach((v: string, k: string): void => { targetHeaders.set(k, v); });
+          }
+        } catch (e) {
+          if (seq !== this.playRequestSeq || this.disposed) { return; }
+          this.error = '解析播放地址失败：' + (e as Error).message;
+          return;
+        }
+      }
+      if (seq !== this.playRequestSeq || this.disposed) { return; }
+      this.url = targetUrl;
+      this.headers = targetHeaders;
+      this.openMedia(this.url, this.headers);
+    } catch (e) {
+      this.error = '重试失败：' + (e as Error).message;
+    } finally {
+      this.retrying = false;
     }
   }
 
@@ -828,7 +873,23 @@ struct MpvPlayerPage {
 
   private startMpvPiP(): void {
     const c: PiPWindow.PiPController | null = this.pipController;
-    if (c === null) { this.ensureMpvPiP().then((): void => this.startMpvPiP()); return; }
+    if (c === null) {
+      if (this.disposed || this.pipInited) { return; }
+      this.ensureMpvPiP().then((): void => {
+        if (this.disposed) { return; }
+        const created: PiPWindow.PiPController | null = this.pipController;
+        if (created !== null) {
+          this.startMpvPiPWith(created);
+        } else {
+          hilog.warn(0x0001, 'MpvPlayerPage', 'pip unavailable, skip auto start');
+        }
+      }).catch((): void => {});
+      return;
+    }
+    this.startMpvPiPWith(c);
+  }
+
+  private startMpvPiPWith(c: PiPWindow.PiPController): void {
     try { c.startPiP().catch((_e: Object): void => {}); } catch (_e) {}
     this.setMpvPiPAutoStart(true);
     if (!this.playing) { this.player.play(); this.playing = true; }
@@ -1363,6 +1424,19 @@ struct MpvPlayerPage {
                 .fontSize(14)
                 .fontColor($r('app.color.media_text_secondary'))
                 .margin({ top: 8 })
+                .textAlign(TextAlign.Center)
+              Text('重试')
+                .fontSize(14)
+                .fontColor($r('app.color.media_text'))
+                .backgroundColor($r('app.color.brand'))
+                .borderRadius(8)
+                .padding({ left: 20, right: 20, top: 8, bottom: 8 })
+                .margin({ top: 16 })
+                .stateStyles({
+                  pressed: { opacity: 0.6 },
+                  disabled: { opacity: 0.4 }
+                })
+                .onClick(() => { this.retryMpvPlayback().catch((): void => {}); })
             }
             .width('100%')
             .height('100%')

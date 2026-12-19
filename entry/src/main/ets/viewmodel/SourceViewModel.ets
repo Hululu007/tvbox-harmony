@@ -356,6 +356,24 @@ export class SourceViewModel {
     flag: string,
     id: string
   ): Promise<PlayInfo | null> {
+    let timer: number = -1;
+    const timeoutTask: Promise<PlayInfo | null> = new Promise<PlayInfo | null>((_resolve, reject): void => {
+      timer = setTimeout((): void => {
+        reject(new Error('解析播放地址超时，请重试或切换线路'));
+      }, 12000);
+    });
+    try {
+      return await Promise.race([SourceViewModel.getPlayContentRaw(sourceKey, flag, id), timeoutTask]);
+    } finally {
+      if (timer !== -1) { clearTimeout(timer); }
+    }
+  }
+
+  private static async getPlayContentRaw(
+    sourceKey: string,
+    flag: string,
+    id: string
+  ): Promise<PlayInfo | null> {
     await SourceViewModel.ensurePanCredential(flag);
     await syncPanCredentialsToJvm();
     const config = getApiConfig();
@@ -373,15 +391,23 @@ export class SourceViewModel {
   }
 
   private static pendingPlayPromise: Promise<PlayInfo | null> | null = null;
+  private static pendingPlayKey: string = '';
+
+  private static playPrefetchKey(sourceKey: string, flag: string, id: string): string {
+    return sourceKey + '\n' + flag + '\n' + id;
+  }
 
   static prefetchPlayContent(sourceKey: string, flag: string, id: string): void {
     // 必须挂 catch：预取的 Promise 若用户没进播放页就没人 await，
     // reject 会变成 unhandled rejection，在 WebView/CEF 里可能直接崩 app。
-    SourceViewModel.pendingPlayPromise = SourceViewModel.getPlayContent(sourceKey, flag, id)
-      .catch((e: Error): PlayInfo | null => {
-        console.error('[Play] prefetch failed source=' + sourceKey + ' flag=' + flag + ' err=' + formatError(e));
-        return null;
-      });
+    // 但这里不能把 catch 后的 Promise 存起来——否则解析失败会被当成成功拿到 null，
+    // 调用方就不会再发起正式解析。保留原始 Promise，另挂一个处理器防 unhandled。
+    const task: Promise<PlayInfo | null> = SourceViewModel.getPlayContent(sourceKey, flag, id);
+    task.catch((e: Error): void => {
+      console.error('[Play] prefetch failed source=' + sourceKey + ' flag=' + flag + ' err=' + formatError(e));
+    });
+    SourceViewModel.pendingPlayKey = SourceViewModel.playPrefetchKey(sourceKey, flag, id);
+    SourceViewModel.pendingPlayPromise = task;
   }
 
   static async getPlayContentWithPrefetch(
@@ -389,13 +415,15 @@ export class SourceViewModel {
     flag: string,
     id: string
   ): Promise<PlayInfo | null> {
-    if (SourceViewModel.pendingPlayPromise) {
+    const wantKey: string = SourceViewModel.playPrefetchKey(sourceKey, flag, id);
+    if (SourceViewModel.pendingPlayPromise !== null && SourceViewModel.pendingPlayKey === wantKey) {
       const promise = SourceViewModel.pendingPlayPromise;
       SourceViewModel.pendingPlayPromise = null;
+      SourceViewModel.pendingPlayKey = '';
       try {
         return await promise;
       } catch (_e) {
-        // Fall through to fresh request
+        // 预取失败：落到下面重新发起一次正式解析，而不是把 null 当成功结果。
       }
     }
     return await SourceViewModel.getPlayContent(sourceKey, flag, id);
