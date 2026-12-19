@@ -28,7 +28,9 @@ import { CastSessionHelper } from '../utils/CastSessionHelper';
 import { PageNav } from '../components/PageNav';
 import { BottomSheet } from '../components/BottomSheet';
 import { ArrayDataSource } from '../components/ListDataSource';
-import { launchMpvPlayer } from '../utils/MpvLaunchHelper';
+import { MpvPlayerHolder } from '../utils/MpvPlayerHolder';
+import { MpvPlayerEventHub, MpvEventSink, MpvVideoParams } from '../utils/MpvEventHub';
+import { Media, Player } from '@mpv-ohos/mpv-arkts';
 
 const PREF_KEY_LIVE_URL: string = 'live_url';
 const PREF_KEY_LIVE_GROUP_INDEX: string = 'live_group_index';
@@ -120,6 +122,11 @@ struct LivePlayPage {
   private gestureStartVolume: number = 0;
   private gestureHudTimer: number = -1;
   private surfaceTimerId: number = -1;
+  /** 是否使用 mpv 内核（跟随系统默认播放器设置） */
+  private useMpv: boolean = false;
+  private mpvPlayer: Player = MpvPlayerHolder.ensure();
+  private mpvSink: MpvEventSink | null = null;
+  private mpvSurfaceAttached: boolean = false;
   @State private channelWindowStart: number = 0;
   @State private channelWindowEnd: number = 40;
   private groupDS: ArrayDataSource<LiveChannelGroup> =
@@ -178,7 +185,13 @@ struct LivePlayPage {
     this.loadTimeoutPref();
     this.showNetSpeed = PreferencesUtil.getBoolSync('show_net_speed', true);
     this.loadLiveHistory();
-    this.initAVPlayer();
+    this.useMpv = PreferencesUtil.getSync('player_engine', '系统内核') === 'mpv 内核';
+    if (this.useMpv) {
+      // mpv 内核：绑定事件 hub，不创建 AVPlayer
+      this.initMpvEvents();
+    } else {
+      this.initAVPlayer();
+    }
     this.castHelper.ensure(this.getUIContext().getHostContext() as common.UIAbilityContext).then((): void => { this.updateCastMetadata(); });
     this.initLive();
     this.initSafeArea();
@@ -322,6 +335,7 @@ struct LivePlayPage {
     this.restoreSystemBars();
     this.clearAllTimers();
     if (this.pendingClickTimerId !== -1) { clearTimeout(this.pendingClickTimerId); this.pendingClickTimerId = -1; }
+    if (this.useMpv && this.mpvSink) { MpvPlayerEventHub.clearSink(this.mpvSink); this.mpvSink = null; }
     this.releaseAVPlayer();
     if (!this.castHelper.isCasting) {
       this.castHelper.release();
@@ -329,7 +343,7 @@ struct LivePlayPage {
   }
 
   onPageHide() {
-    if (this.avPlayer) {
+    if (this.avPlayer || this.useMpv) {
       if (this.reloadTimerId !== -1) { clearTimeout(this.reloadTimerId); this.reloadTimerId = -1; }
       if (this.netTimerId !== -1) { clearInterval(this.netTimerId); this.netTimerId = -1; }
       this.hasStartedPlaying = false;
@@ -339,7 +353,7 @@ struct LivePlayPage {
         this.castHelper.release();
       }
       this.pausedForBackground = true;
-      hilog.info(DOMAIN, TAG, 'onPageHide: AVPlayer released for background');
+      hilog.info(DOMAIN, TAG, 'onPageHide: player released for background');
     }
   }
 
@@ -349,11 +363,68 @@ struct LivePlayPage {
       this.loading = true;
       this.hasStartedPlaying = false;
       this.startNetSpeedTimer();
-      this.initAVPlayer().then((): void => {
-        this.startPlayback();
-      });
+      if (this.useMpv) {
+        this.initMpvEvents();
+        this.startMpvPlayback();
+      } else {
+        this.initAVPlayer().then((): void => {
+          this.startPlayback();
+        });
+      }
       hilog.info(DOMAIN, TAG, 'onPageShow: resuming after background');
       this.castHelper.ensure(this.getUIContext().getHostContext() as common.UIAbilityContext).then((): void => { this.updateCastMetadata(); });
+    }
+  }
+
+  /** 注册 mpv 事件槽（ Playing / Buffering / Error / VideoParams 驱动直播页状态与菜单） */
+  private initMpvEvents(): void {
+    const sink: MpvEventSink = new MpvEventSink();
+    sink.onPlaying = (value: boolean): void => {
+      if (this.aborting) { return; }
+      if (value) {
+        this.hasStartedPlaying = true;
+        this.loading = false;
+        this.clearLoadTimeout();
+        hilog.info(DOMAIN, TAG, 'mpv playing');
+      }
+    };
+    sink.onBuffering = (value: boolean): void => {
+      if (this.aborting) { return; }
+      if (this.hasStartedPlaying) { this.loading = value; }
+    };
+    sink.onError = (value: string): void => {
+      hilog.error(DOMAIN, TAG, 'mpv error: %{public}s', value);
+      this.loading = false;
+      this.onPlayError();
+    };
+    sink.onVideoParams = (vp: MpvVideoParams): void => {
+      if (vp.w > 0 && vp.h > 0) {
+        this.videoWidth = vp.w;
+        this.videoHeight = vp.h;
+      }
+    };
+    this.mpvSink = sink;
+    MpvPlayerEventHub.bind(this.mpvPlayer);
+    MpvPlayerEventHub.setSink(sink);
+  }
+
+  /** mpv 内核起播：直链播放当前频道（禁用 ytdl，无需 .m3u8 后缀） */
+  private startMpvPlayback(): void {
+    if (this.playUrl.length === 0) { return; }
+    this.preparing = false;
+    this.hasStartedPlaying = false;
+    this.loading = true;
+    const ch: LiveChannelItem | null = this.getCurrentChannel();
+    const headers: Map<string, string> = ch ? ch.channelHeader : new Map<string, string>();
+    try {
+      try { this.mpvPlayer.stop(); } catch (_e) {}
+      this.mpvPlayer.open(new Media(this.playUrl, { httpHeaders: headers }));
+      this.startLoadTimeout();
+      hilog.info(DOMAIN, TAG, 'mpv open: %{public}s', this.playUrl);
+    } catch (e) {
+      hilog.error(DOMAIN, TAG, 'mpv open failed: %{public}s', JSON.stringify(e));
+      this.loading = false;
+      this.onPlayError();
     }
   }
 
@@ -375,6 +446,12 @@ struct LivePlayPage {
   }
 
   releaseAVPlayer(): void {
+    if (this.useMpv) {
+      this.mpvSurfaceAttached = false;
+      try { this.mpvPlayer.stop(); } catch (_e) {}
+      if (this.mpvSink) { MpvPlayerEventHub.clearSink(this.mpvSink); }
+      return;
+    }
     if (this.avPlayer) {
       try { this.avPlayer.release(); } catch (_e) {}
       this.avPlayer = null;
@@ -504,6 +581,10 @@ struct LivePlayPage {
   }
 
   async startPlayback(): Promise<void> {
+    if (this.useMpv) {
+      this.startMpvPlayback();
+      return;
+    }
     const player = this.avPlayer;
     if (!player || this.playUrl.length === 0) return;
     this.preparing = false;
@@ -810,36 +891,6 @@ struct LivePlayPage {
     return null;
   }
 
-  /** 按系统默认播放器设置，在 mpv 独立窗口播放直播频道（直链，跳过解析） */
-  private launchLiveInMpv(ch: LiveChannelItem, url: string): void {
-    const headerObj: Record<string, string> = {};
-    ch.channelHeader.forEach((v: string, k: string): void => { headerObj[k] = v; });
-    hilog.info(DOMAIN, TAG, 'launch live in mpv: %{public}s url=%{public}s', ch.channelName, url);
-    try {
-      const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
-      launchMpvPlayer(ctx, {
-        bundleName: 'com.wyf.tvbox',
-        abilityName: 'MpvPlayerAbility',
-        parameters: {
-          returnToApp: true,
-          url: url,
-          title: ch.channelName,
-          headers: headerObj,
-          resolved: true,
-          speed: Number(PreferencesUtil.getSync('default_play_speed', '1')) || 1
-        }
-      }).then((ok: boolean): void => {
-        if (!ok) {
-          promptAction.showToast({ message: '启动 mpv 失败，请重试' });
-        }
-      }).catch((): void => {
-        promptAction.showToast({ message: '启动 mpv 失败，请重试' });
-      });
-    } catch (e) {
-      promptAction.showToast({ message: '启动 mpv 失败，请重试' });
-    }
-  }
-
   playCurrentChannel() {
     // 关闭其它悬浮弹框（保留频道列表以便继续换台）
     this.getUIContext()?.animateTo({ duration: 200, curve: Curve.EaseOut }, () => { this.closeOtherPopups('channel'); });
@@ -859,15 +910,6 @@ struct LivePlayPage {
     const newUrl: string = ch.getUrl();
     this.playUrl = newUrl;
     this.loading = true;
-
-    const engine: string = PreferencesUtil.getSync('player_engine', '系统内核');
-    if (engine === 'mpv 内核') {
-      // mpv 内核：用独立 Ability 直链播放（resolved:true 跳过网络解析），与点播页一致
-      this.launchLiveInMpv(ch, newUrl);
-      // 隐藏本页 loading，避免停在加载态（mpv 在独立窗口播放）
-      this.loading = false;
-      return;
-    }
 
     if (this.reloadTimerId !== -1) {
       clearTimeout(this.reloadTimerId);
@@ -1530,7 +1572,17 @@ struct LivePlayPage {
                   try {
                     this.surfaceId = this.xComponentController.getXComponentSurfaceId();
                     hilog.info(DOMAIN, TAG, 'XComponent surfaceId: %{public}s', this.surfaceId);
-                    if (this.avPlayer && this.surfaceId.length > 0) {
+                    if (this.useMpv) {
+                      if (this.surfaceId.length > 0) {
+                        try {
+                          this.mpvPlayer.native.attachSurface(this.surfaceId);
+                          this.mpvSurfaceAttached = true;
+                          hilog.info(DOMAIN, TAG, 'mpv attached live surface');
+                        } catch (e) {
+                          hilog.error(DOMAIN, TAG, 'mpv attachSurface failed: %{public}s', JSON.stringify(e));
+                        }
+                      }
+                    } else if (this.avPlayer && this.surfaceId.length > 0) {
                       const state: string = this.avPlayer.state;
                       if (state === 'initialized') {
                         this.avPlayer.surfaceId = this.surfaceId;
@@ -1552,7 +1604,17 @@ struct LivePlayPage {
           .height('100%')
           .clip(true)
           .backgroundColor($r('app.color.media_background'))
-          .onAreaChange((_o: Area, n: Area) => { this.containerW = n.width as number; this.containerH = n.height as number; })
+          .onAreaChange((_o: Area, n: Area) => {
+            this.containerW = n.width as number;
+            this.containerH = n.height as number;
+            if (this.useMpv && this.mpvSurfaceAttached) {
+              try {
+                const wPx: number = Math.round(vp2px(n.width as number));
+                const hPx: number = Math.round(vp2px(n.height as number));
+                if (wPx > 0 && hPx > 0) { this.mpvPlayer.native.setProperty('ohos-surface-size', `${wPx}x${hPx}`); }
+              } catch (_e) {}
+            }
+          })
           .gesture(
             GestureGroup(GestureMode.Parallel,
               TapGesture({ count: 2 })
