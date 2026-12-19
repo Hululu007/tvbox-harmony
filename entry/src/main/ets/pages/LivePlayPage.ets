@@ -169,6 +169,8 @@ struct LivePlayPage {
   private brightWin: window.Window | null = null;
   /** 是否动过亮度（动过才需要在退出时复位，否则会把用户原设置改成 -1 语义） */
   private brightTouched: boolean = false;
+  /** AVPlayer 失败时是否已尝试 mpv 兜底（每个频道只尝试一次，避免循环） */
+  private mpvFallbackTried: boolean = false;
 
 
 
@@ -810,6 +812,7 @@ struct LivePlayPage {
   }
 
   playCurrentChannel() {
+    this.mpvFallbackTried = false;
     // 关闭其它悬浮弹框（保留频道列表以便继续换台）
     this.getUIContext()?.animateTo({ duration: 200, curve: Curve.EaseOut }, () => { this.closeOtherPopups('channel'); });
     const ch: LiveChannelItem | null = this.getCurrentChannel();
@@ -1460,6 +1463,28 @@ struct LivePlayPage {
     // 只有开启了超时切换的分支才会走 switchSource（那部分逻辑在上面的 timeoutEnabled 分支里已处理）
     this.hasError = true;
     this.errorMsg = '播放失败: ' + this.channelName;
+    // AVPlayer/HiStreamer 对部分无扩展名 HLS 源（分片经代理路径）会解析失败，
+    // 兜底用 mpv 直链播放（mpv 用独立网络栈，已禁用 ytdl），每个频道只尝试一次。
+    if (!this.mpvFallbackTried && this.playUrl.length > 0) {
+      this.mpvFallbackTried = true;
+      const ch: LiveChannelItem | null = this.getCurrentChannel();
+      const headerObj: Record<string, string> = {};
+      if (ch) {
+        ch.channelHeader.forEach((v: string, k: string): void => { headerObj[k] = v; });
+      }
+      hilog.info(DOMAIN, TAG, 'fallback to mpv: %{public}s', this.playUrl);
+      try {
+        router.pushUrl({
+          url: 'pages/MpvPlayerPage',
+          params: {
+            url: this.playUrl,
+            title: this.channelName,
+            headers: headerObj,
+            resolved: true
+          }
+        }).catch((_e: Error): void => {});
+      } catch (_e2) {}
+    }
   }
 
 
