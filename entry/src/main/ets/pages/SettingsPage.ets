@@ -799,7 +799,7 @@ struct SettingsPage {
       const uris: string[] = await dp.select(opt);
       if (uris.length === 0) return;
       const manager = getLocalPackageManager();
-      const ref = zip ? manager.importPackageZip(uris[0]) : manager.importConfigFile(uris[0]);
+      const ref = zip ? await manager.importPackageZip(uris[0]) : manager.importConfigFile(uris[0]);
       this.inputConfigUrl = ref.address;
       this.inputUrlHint = '';
       this.localImportHint = '已导入：' + ref.name + (zip ? '（本地包已解压到应用私有目录）' : '（本地配置文件）');
