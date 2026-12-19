@@ -250,6 +250,7 @@ struct MpvPlayerPage {
   private stablePlaySince: number = 0;
   private seekDebounceTimerId: number = -1;
   private seekBufferingTimerId: number = -1;
+  private seekBufferingShownAt: number = 0;
   private seekBufferTargetSec: number = -1;
 
   private applyDanmakuPrefs(p: DanmakuPrefs): void {
@@ -346,7 +347,10 @@ struct MpvPlayerPage {
     sink.onPosition = (value: number): void => {
       if (this.disposed) { return; }
       this.currentPositionSec = value;
-      if (this.seekBuffering && !this.isSeeking && this.seekBufferTargetSec >= 0 && Math.abs(value - this.seekBufferTargetSec) <= 1.5) {
+      // 至少显示 600ms，避免 seek 过快时提示一闪而过根本看不见
+      if (this.seekBuffering && !this.isSeeking && this.seekBufferTargetSec >= 0
+        && Math.abs(value - this.seekBufferTargetSec) <= 1.5
+        && Date.now() - this.seekBufferingShownAt >= 600) {
         this.clearSeekBuffering();
       }
       if (this.autoRetryKey.length > 0 && this.stablePlaySince > 0 && Date.now() - this.stablePlaySince >= 10000) {
@@ -1281,6 +1285,7 @@ struct MpvPlayerPage {
   private clearSeekBuffering(): void {
     this.seekBuffering = false;
     this.seekBufferTargetSec = -1;
+    this.seekBufferingShownAt = 0;
     if (this.seekBufferingTimerId !== -1) {
       clearTimeout(this.seekBufferingTimerId);
       this.seekBufferingTimerId = -1;
@@ -1288,14 +1293,18 @@ struct MpvPlayerPage {
   }
 
   private beginSeekBuffering(targetSec: number): void {
+    if (!this.seekBuffering) { this.seekBufferingShownAt = Date.now(); }
     this.seekBuffering = true;
     this.seekBufferTargetSec = targetSec;
-    if (this.seekBufferingTimerId !== -1) { clearTimeout(this.seekBufferingTimerId); }
+    if (this.seekBufferingTimerId !== -1) { return; }
     this.seekBufferingTimerId = setTimeout((): void => {
       this.seekBufferingTimerId = -1;
-      this.seekBuffering = false;
-      this.seekBufferTargetSec = -1;
+      this.clearSeekBuffering();
     }, 15000);
+  }
+
+  private updateSeekBufferingTarget(targetSec: number): void {
+    this.seekBufferTargetSec = targetSec;
   }
 
   private clearSeekDebounce(): void {
@@ -1315,8 +1324,12 @@ struct MpvPlayerPage {
     if (this.url.length > 0) {
       this.seekAbsolute(value);
     }
-    if (shouldResume) {
+    if (this.seekBuffering) {
+      this.updateSeekBufferingTarget(value);
+    } else {
       this.beginSeekBuffering(value);
+    }
+    if (shouldResume) {
       try { this.player.play(); } catch (_e) {}
       this.playing = true;
       // seek 是异步命令，延迟再确认一次暂停状态，确保松手后一定继续播放
@@ -1330,19 +1343,20 @@ struct MpvPlayerPage {
         } catch (_e) {}
       }, 220);
     }
-    if (!shouldResume) { this.clearSeekBuffering(); }
     this.resumePlayAfterSeek = false;
   }
 
   private handleSeek(value: number, mode: SliderChangeMode): void {
     if (mode === SliderChangeMode.Begin) {
       this.clearSeekDebounce();
+      this.beginSeekBuffering(this.currentPositionSec);
       this.isSeeking = true;
       this.resumePlayAfterSeek = !this.isPlayerPaused();
       this.progress.sliderSec = value;
       return;
     }
     if (mode === SliderChangeMode.Moving) {
+      this.updateSeekBufferingTarget(value);
       this.progress.currentSec = value;
       this.progress.sliderSec = value;
       PlaybackClock.setPosition(value);
