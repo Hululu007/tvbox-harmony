@@ -175,7 +175,7 @@ struct PlayerPage {
   @State duration: number = 0;
 
   @State isSeeking: boolean = false;
-  @State netSpeed: string = '0kb/s';
+  @State netSpeed: string = '0KB/s';
   @State showNetSpeed: boolean = true;
   @State videoWidth: number = 0;
   @State videoHeight: number = 0;
@@ -607,7 +607,7 @@ struct PlayerPage {
     } else if (bytesPerSec >= 1024) {
       return (bytesPerSec / 1024).toFixed(0) + 'KB/s';
     }
-    return bytesPerSec + 'B/s';
+    return Math.round(bytesPerSec) + 'B/s';
   }
 
   aboutToDisappear() {

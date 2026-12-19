@@ -593,7 +593,7 @@ struct LivePlayPage {
     } else if (bytesPerSec >= 1024) {
       return (bytesPerSec / 1024).toFixed(0) + 'KB/s';
     }
-    return bytesPerSec + 'B/s';
+    return Math.round(bytesPerSec) + 'B/s';
   }
 
   // ==================== 画面比例 ====================
