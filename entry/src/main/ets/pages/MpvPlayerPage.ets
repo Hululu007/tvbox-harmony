@@ -158,6 +158,7 @@ struct MpvPlayerPage {
 
   @Local isLand: boolean = false;
   @Local orientationMode: 'system' | 'landscape' | 'portrait' = 'system';
+  @Local showSpeedMenu: boolean = false;
   @Local buffering: boolean = false;
   @Local episodes: MpvEpisode[] = [];
   @Local epIndex: number = 0;
@@ -1219,6 +1220,12 @@ struct MpvPlayerPage {
     try { this.player.setSpeed(next); } catch (_e) {}
   }
 
+  private setSpeed(value: number): void {
+    this.speed = value;
+    this.showSpeedMenu = false;
+    try { this.player.setSpeed(value); } catch (_e) {}
+  }
+
   private cycleScale(): void {
     this.scaleMode = (this.scaleMode + 1) % this.scaleNames.length;
     try {
@@ -1390,7 +1397,7 @@ struct MpvPlayerPage {
             .zIndex(5)
           }
 
-          if (this.showControls && !this.screenLocked && !this.showSubtitleMenu && !this.showSkipSettings && !(this.isLand && this.showEpisodes) && this.url.length > 0 && this.error.length === 0) {
+          if (this.showControls && !this.screenLocked && !this.showSpeedMenu && !this.showSubtitleMenu && !this.showSkipSettings && !(this.isLand && this.showEpisodes) && this.url.length > 0 && this.error.length === 0) {
             Column() {
               Row() {
                 Text('‹')
@@ -1449,27 +1456,6 @@ struct MpvPlayerPage {
               Blank()
 
               Column() {
-                if (this.showEpisodes && this.episodes.length > 0 && !this.isLand) {
-                  Scroll() {
-                    Flex({ wrap: FlexWrap.Wrap }) {
-                      ForEach(this.episodes, (ep: MpvEpisode, index: number): void => {
-                        Text(ep.name)
-                          .fontSize(14)
-                          .fontColor(index === this.epIndex ? $r('app.color.media_focus') : $r('app.color.media_text'))
-                          .padding({ left: 10, right: 10, top: 7, bottom: 7 })
-                          .margin({ right: 6, bottom: 6 })
-                          .borderRadius(16)
-                          .backgroundColor($r('app.color.media_border'))
-                          .border({ width: 1, color: index === this.epIndex ? $r('app.color.media_focus') : $r('app.color.media_border_light') })
-                          .onClick(() => this.openEpisode(index))
-                      }, (ep: MpvEpisode, index: number): string => ep.name + index)
-                    }
-                  }
-                  .height(128)
-                  .width('100%')
-                  .margin({ bottom: 6 })
-                }
-
                 Row() {
                   Scroll() {
                     Row() {
@@ -1507,7 +1493,7 @@ struct MpvPlayerPage {
                         .border({ width: 1, color: $r('app.color.media_text_tertiary') })
                         .margin({ left: 8 })
                         .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
-                        .onClick(() => this.cycleSpeed())
+                        .onClick(() => { this.showSpeedMenu = true; })
 
                       if (isWide(this.bp)) {
                       Text(this.scaleNames[this.scaleMode])
@@ -1592,7 +1578,7 @@ struct MpvPlayerPage {
           }
 
           // 屏幕中央悬浮播控：播放/暂停、上一集、下一集（仅图标，跟随控制栏显隐，锁屏时隐藏）
-          if (this.showControls && !this.screenLocked && !this.showEpisodes && !this.showSubtitleMenu && !this.showSkipSettings && this.url.length > 0 && this.error.length === 0) {
+          if (this.showControls && !this.screenLocked && !this.showEpisodes && !this.showSpeedMenu && !this.showSubtitleMenu && !this.showSkipSettings && this.url.length > 0 && this.error.length === 0) {
             Row({ space: 24 }) {
               Button() {
                 SymbolGlyph($r('sys.symbol.backward_end_fill'))
@@ -1651,6 +1637,80 @@ struct MpvPlayerPage {
           .hitTestBehavior(HitTestMode.Transparent)
           .zIndex(30)
 
+          if (this.showEpisodes && !this.isLand && this.episodes.length > 0) {
+            BottomSheet({
+              show: true,
+              title: '选集',
+              sheetHeight: 0,
+              mediaStyle: true,
+              onClose: () => { this.showEpisodes = false; }
+            }) {
+              Column() {
+                Grid() {
+                  ForEach(this.episodes, (ep: MpvEpisode, index: number): void => {
+                    GridItem() {
+                      Text(ep.name)
+                        .fontSize(12)
+                        .fontColor(index === this.epIndex ? Palette.accent() : $r('app.color.media_text'))
+                        .backgroundColor($r('app.color.media_overlay'))
+                        .borderRadius(4)
+                        .border({ width: 1, color: index === this.epIndex ? Palette.accent() : $r('app.color.media_overlay') })
+                        .padding({ top: 6, bottom: 6, left: 4, right: 4 })
+                        .width('100%')
+                        .textAlign(TextAlign.Center)
+                        .maxLines(1)
+                        .textOverflow({ overflow: TextOverflow.Ellipsis })
+                        .stateStyles({ pressed: { opacity: 0.6 } })
+                        .onClick(() => {
+                          this.showEpisodes = false;
+                          this.openEpisode(index);
+                        })
+                    }
+                  }, (ep: MpvEpisode, index: number): string => 'ep' + ep.name + index)
+                }
+                .columnsTemplate('1fr 1fr 1fr 1fr')
+                .columnsGap(6)
+                .rowsGap(6)
+                .width('100%')
+                .constraintSize({ maxHeight: 320 })
+                .scrollBar(BarState.Off)
+              }
+              .width('100%')
+            }
+          }
+          if (this.showSpeedMenu) {
+            BottomSheet({
+              show: true,
+              title: '播放速度',
+              sheetHeight: 0,
+              mediaStyle: true,
+              onClose: () => { this.showSpeedMenu = false; }
+            }) {
+              Column() {
+                Scroll() {
+                  Row({ space: 8 }) {
+                    ForEach(this.speedOptions, (speed: number): void => {
+                      Text('x' + speed.toFixed(1))
+                        .fontSize(14)
+                        .fontColor(Math.abs(speed - this.speed) < 0.01 ? Palette.accent() : $r('app.color.media_text'))
+                        .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+                        .borderRadius(16)
+                        .backgroundColor($r('app.color.media_overlay'))
+                        .border({ width: 1, color: Math.abs(speed - this.speed) < 0.01 ? Palette.accent() : $r('app.color.media_border') })
+                        .maxLines(1)
+                        .stateStyles({ pressed: { opacity: 0.6 } })
+                        .onClick(() => this.setSpeed(speed))
+                    }, (speed: number): string => 'mpv-speed' + speed)
+                  }
+                  .padding({ left: 2, right: 2, top: 2, bottom: 2 })
+                }
+                .scrollable(ScrollDirection.Horizontal)
+                .scrollBar(BarState.Off)
+                .width('100%')
+              }
+              .width('100%')
+            }
+          }
           if (this.showSubtitleMenu) {
             BottomSheet({
               show: true,
@@ -1910,6 +1970,7 @@ struct MpvPlayerPage {
           }
         })
         .onClick(() => {
+          if (this.showSpeedMenu) { this.showSpeedMenu = false; return; }
           if (this.showSubtitleMenu) { this.showSubtitleMenu = false; return; }
           if (this.showSkipSettings) { this.showSkipSettings = false; return; }
           if (this.screenLocked) { return; }

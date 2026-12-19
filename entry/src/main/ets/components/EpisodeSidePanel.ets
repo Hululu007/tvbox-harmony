@@ -93,5 +93,6 @@ export struct EpisodeSidePanel {
       colors: [['#00000000', 0.0], ['#99000000', 0.45], ['#E6000000', 0.85], ['#F2000000', 1.0]]
     })
     .hitTestBehavior(HitTestMode.Default)
+    .transition(TransitionEffect.translate({ x: 300 }).animation({ duration: 220, curve: Curve.EaseOut }))
   }
 }

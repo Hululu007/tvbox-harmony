@@ -18,8 +18,23 @@ export struct BottomSheet {
   onClose: () => void = (): void => {};
   @BuilderParam content: () => void;
 
+  private showTimer: number = -1;
+
   aboutToAppear(): void {
-    this.sheetVisible = this.show;
+    // 延后一帧再弹出，确保 bindSheet 走系统弹出动画
+    this.showTimer = setTimeout(() => {
+      this.showTimer = -1;
+      if (this.show) {
+        this.sheetVisible = true;
+      }
+    }, 16);
+  }
+
+  aboutToDisappear(): void {
+    if (this.showTimer !== -1) {
+      clearTimeout(this.showTimer);
+      this.showTimer = -1;
+    }
   }
 
   onShowChange(): void {
