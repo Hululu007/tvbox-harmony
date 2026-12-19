@@ -260,9 +260,7 @@ struct MpvPlayerPage {
     try { display.on('change', this.displayListener); } catch (_e) {}
     this.orientationMode = mode;
     this.applyOrientation(mode).catch((): void => {});
-    PreferencesUtil.get('default_play_speed', '1').then((v: string): void => {
-      this.defaultSpeed = Number(v) || 1;
-    }).catch((): void => {});
+    this.defaultSpeed = Number(PreferencesUtil.getSync('default_play_speed', '1')) || 1;
     this.setupEventSink();
 
     if (this.historyTimer === -1) {
@@ -412,7 +410,9 @@ struct MpvPlayerPage {
       this.resetSkipFlags();
       this.duration = 0;
       this.showEpisodes = false;
-      const initialSpeed: number = p.speed !== undefined ? p.speed : this.defaultSpeed;
+      const fallbackSpeed: number = Number(PreferencesUtil.getSync('default_play_speed', '1')) || 1;
+      this.defaultSpeed = fallbackSpeed;
+      const initialSpeed: number = p.speed !== undefined ? p.speed : fallbackSpeed;
       this.speed = initialSpeed;
       try { this.player.setSpeed(initialSpeed); } catch (_e) {}
       this.playing = true;

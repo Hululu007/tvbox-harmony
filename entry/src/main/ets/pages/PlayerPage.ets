@@ -325,11 +325,9 @@ struct PlayerPage {
     PreferencesUtil.getBool('danmaku_random_color', false).then((v: boolean): void => { this.danmakuRandomColor = v; }).catch((): void => {});
     PreferencesUtil.get('danmaku_speed', '1').then((v: string): void => { this.danmakuSpeed = Number(v) || 1; }).catch((): void => {});
     PreferencesUtil.get('danmaku_area', '0.75').then((v: string): void => { this.danmakuArea = Number(v) || 0.75; }).catch((): void => {});
-    PreferencesUtil.get('default_play_speed', '1').then((v: string): void => {
-      const speed: number = Number(v) || 1;
-      this.playbackSpeed = speed;
-      this.setPlayerSpeed(speed);
-    }).catch((): void => {});
+    const savedSpeed: number = Number(PreferencesUtil.getSync('default_play_speed', '1')) || 1;
+    this.playbackSpeed = savedSpeed;
+    this.setPlayerSpeed(savedSpeed);
     this.castHelper.ensure(this.getUIContext().getHostContext() as common.UIAbilityContext).then((): void => { this.updateCastMetadata(); });
     this.loadDetail();
     // 先恢复历史进度再解析/起播，避免 onPrepared 早于 checkResume 导致续播位置丢失

@@ -700,7 +700,8 @@ struct DetailPage {
             flag: flag.name,
             vodId: this.vodId,
             name: info.name,
-            pic: info.pic
+            pic: info.pic,
+            speed: Number(PreferencesUtil.getSync('default_play_speed', '1')) || 1
           }
         }).then((ok: boolean): void => {
           if (!ok) { promptAction.showToast({ message: '启动 mpv 失败，请重试' }); }

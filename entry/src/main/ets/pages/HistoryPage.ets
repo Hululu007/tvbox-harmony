@@ -165,7 +165,8 @@ struct HistoryPage {
             flag: rec.flag,
             vodId: rec.vodId,
             name: rec.name,
-            pic: rec.pic
+            pic: rec.pic,
+            speed: Number(PreferencesUtil.getSync('default_play_speed', '1')) || 1
           }
         }).then((ok: boolean): void => {
           if (!ok) { promptAction.showToast({ message: '续播失败，请重试' }); }
