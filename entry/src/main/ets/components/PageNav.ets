@@ -118,6 +118,8 @@ export struct PageNav {
     .animation({ duration: Motion.DUR_BASE, curve: Motion.spring() })
     .hitTestBehavior(this.topBarHidden ? HitTestMode.None : HitTestMode.Default)
     .backgroundColor(tintFor(GlassScene.APP_TOP_BAR))
+    // 沉浸光感（指南）：顶栏 ULTRA_THIN 渐变模糊——渐变直接作用于顶栏自身背景
+    .linearGradient({ angle: 180, colors: [[Color.Transparent, 0.5], [$r('app.color.glass_top_fade'), 1]] })
     .backgroundBlurStyle(blurStyleFor(GlassScene.APP_TOP_BAR), blurOptions(this.isDark))
     .systemMaterial(materialFor(GlassScene.APP_TOP_BAR))
   }

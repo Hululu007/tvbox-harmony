@@ -22,6 +22,9 @@ export struct FloatingTabBar {
   @Prop bottomInset: number = 0;
   @Prop show: boolean = true;
 
+  /** 底部导航项按压态：用于弹性回弹（scale 0.84 -> 1） */
+  @State private pressedTab: string = '';
+
   /** 胶囊底色：深色接近不透明压住模糊后的浅灰，浅色保留玻璃感（对齐 legado navBackgroundAlpha） */
   private barBackground(): ResourceColor {
     return $r('app.color.glass_floating');
@@ -58,11 +61,23 @@ export struct FloatingTabBar {
     .alignItems(HorizontalAlign.Center)
     .backgroundColor(this.tabHighlight(active))
     .accessibilityDescription(label)
-    // 触压：按下轻微透明 + 缩放，松手回弹（对齐 legado stateStyles + clickEffect）
-    .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
+    // 触压：按下轻微透明 + 缩放，松手弹性回弹
+    .stateStyles({ pressed: { opacity: 0.85 }, disabled: { opacity: 0.4 } })
     .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.9 })
-    .animation({ duration: 150, curve: Curve.FastOutSlowIn })
-    .onClick(() => action())
+    .scale({ x: this.pressedTab === label ? 0.84 : 1.0, y: this.pressedTab === label ? 0.84 : 1.0 })
+    .shadow({ radius: active ? 14 : 0, color: $r('app.color.glass_sheen'), offsetX: 0, offsetY: 0 })
+    .animation({ duration: 260, curve: Motion.springSoft() })
+    .onTouch((event: TouchEvent): void => {
+      if (event.type === TouchType.Down || event.type === TouchType.Move) {
+        if (this.pressedTab !== label) { this.pressedTab = label; }
+      } else if (this.pressedTab === label) {
+        this.pressedTab = '';
+      }
+    })
+    .onClick(() => {
+      if (this.pressedTab === label) { this.pressedTab = ''; }
+      action();
+    })
   }
 
   private go(tab: string): void {
@@ -105,7 +120,7 @@ export struct FloatingTabBar {
         .backgroundColor(this.barBackground())
         .backgroundBlurStyle(blurStyleFor(GlassScene.BOTTOM_TAB_BAR), blurOptions(this.isDark))
         .border({ width: 1, color: this.barBorder() })
-        .shadow({ radius: 24, color: this.barBorder(), offsetX: 0, offsetY: 8 })
+        .shadow({ radius: 28, color: $r('app.color.glass_shadow'), offsetX: 0, offsetY: 10 })
         .opacity(this.show ? 1 : 0)
         .translate({ x: this.show ? 0 : 120 })
         .animation({ duration: Motion.DUR_BASE, curve: Motion.spring() })
@@ -116,10 +131,23 @@ export struct FloatingTabBar {
       .justifyContent(FlexAlign.Center)
       .alignItems(HorizontalAlign.End)
       .padding({ right: 16 + this.rightInset })
+      // 沉浸光感（指南）：宽屏底部胶囊右侧渐变蒙层
+      .linearGradient({ angle: 90, colors: [[Color.Transparent, 0.86], [$r('app.color.glass_bottom_mask'), 1]] })
       .hitTestBehavior(this.show ? HitTestMode.Transparent : HitTestMode.None)
     } else {
       Column() {
         Row() {
+          // 沉浸光感：胶囊内部斜向冷色辉光 + 顶部细高光接缝
+          Row()
+            .width('100%').height('100%')
+            .position({ x: 0, y: 0 })
+            .linearGradient({ angle: 135, colors: [[$r('app.color.glass_sheen'), 0], [Color.Transparent, 0.6]] })
+            .hitTestBehavior(HitTestMode.None)
+          Row()
+            .width('100%').height(1)
+            .position({ x: 0, y: 0 })
+            .linearGradient({ angle: 90, colors: [[Color.Transparent, 0], [$r('app.color.glow_seam'), 0.5], [Color.Transparent, 1]] })
+            .hitTestBehavior(HitTestMode.None)
           this.TabItem('主页', $r('sys.symbol.house'), this.active === 'home', 64, (): void => { this.go('home'); })
           this.TabItem('直播', $r('sys.symbol.video'), this.active === 'live', 64, (): void => { this.go('live'); })
           this.TabItem('历史', $r('sys.symbol.clock'), this.active === 'history', 64, (): void => { this.go('history'); })
@@ -135,7 +163,7 @@ export struct FloatingTabBar {
         .backgroundColor(this.barBackground())
         .backgroundBlurStyle(blurStyleFor(GlassScene.BOTTOM_TAB_BAR), blurOptions(this.isDark))
         .border({ width: 1, color: this.barBorder() })
-        .shadow({ radius: 24, color: this.barBorder(), offsetX: 0, offsetY: 8 })
+        .shadow({ radius: 28, color: $r('app.color.glass_shadow'), offsetX: 0, offsetY: 10 })
         .opacity(this.show ? 1 : 0)
         .translate({ y: this.show ? 0 : 120 })
         .animation({ duration: Motion.DUR_BASE, curve: Motion.spring() })
@@ -146,6 +174,8 @@ export struct FloatingTabBar {
       .justifyContent(FlexAlign.End)
       .alignItems(HorizontalAlign.Center)
       .padding({ bottom: 10 + Math.min(this.bottomInset, 8) })
+      // 沉浸光感（指南）：底部 THIN + 渐变颜色蒙层，向下延展内容空间
+      .linearGradient({ angle: 180, colors: [[Color.Transparent, 0.82], [$r('app.color.glass_bottom_mask'), 1]] })
       .hitTestBehavior(this.show ? HitTestMode.Transparent : HitTestMode.None)
     }
   }
