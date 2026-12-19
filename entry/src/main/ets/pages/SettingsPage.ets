@@ -16,6 +16,7 @@ import { SourceBean } from '../model/SourceBean';
 import { HomeResult } from '../model/Movie';
 import { ParseBean } from '../model/ParseBean';
 import { formatError } from '../utils/HttpUtil';
+import { clearEngineCaches, collectEngineDiagnostics } from '../utils/EngineCacheUtil';
 import { PreferencesUtil } from '../utils/PreferencesUtil';
 import { DanmakuService, DEFAULT_DANMAKU_API } from '../utils/DanmakuService';
 import { BackupService, BackupStatus, BackupTarget } from '../utils/BackupService';
@@ -1787,6 +1788,30 @@ struct SettingsPage {
     this.diagSummary = summarize(this.diagSourceKey);
   }
 
+  /** 精准清除引擎派生产物（保留配置/历史/收藏），清完提示重启 */
+  private confirmClearEngineCaches(): void {
+    promptAction.showDialog({
+      title: '重置引擎缓存',
+      message: '清除 JVM 日志、Guard 规则与中间产物（不删除配置、历史、收藏）。\n清完后请重启应用生效。',
+      buttons: [{ text: '取消', color: '#888888' }, { text: '清除', color: '#3370FF' }]
+    }).then((r): void => {
+      if (r.index !== 1) return;
+      const res = clearEngineCaches();
+      promptAction.showToast({ message: res.ok ? '已清除 ' + res.removed + ' 项，请重启应用' : '清除失败：未获取到应用目录' });
+    }).catch((_e: Error): void => {});
+  }
+
+  /** 导出引擎诊断（文件大小 + JVM 日志尾部） */
+  private showEngineDiagnostics(): void {
+    let text: string = collectEngineDiagnostics();
+    if (text.length > 3000) text = text.slice(0, 3000) + '\n…（已截断）';
+    promptAction.showDialog({
+      title: '引擎诊断',
+      message: text,
+      buttons: [{ text: '关闭', color: '#3370FF' }]
+    }).catch((_e: Error): void => {});
+  }
+
   private openDiag(sourceKey?: string): void {
     const bean = (sourceKey !== undefined && sourceKey.length > 0)
       ? getApiConfig().getSource(sourceKey)
@@ -3438,6 +3463,10 @@ struct SettingsPage {
                   this.SettingRow({ label: '全源状态', subtitle: '列出每个源的解析结果与错误', value: '进入', isPill: false, action: (): void => { this.openStatus(); } })
                   this.RowDivider()
                   this.SettingRow({ label: '源检测', subtitle: '跑一遍 home/category/detail/search', value: '开始', isPill: false, action: (): void => { this.openDiag(); this.runDiag(); } })
+                  this.RowDivider()
+                  this.SettingRow({ label: '重置引擎缓存', subtitle: '解析全失败时清除 JVM 日志/规则缓存，需重启应用', value: '清除', isPill: false, action: (): void => { this.confirmClearEngineCaches(); } })
+                  this.RowDivider()
+                  this.SettingRow({ label: '引擎诊断', subtitle: '查看缓存文件大小与 JVM 日志尾部', value: '查看', isPill: false, action: (): void => { this.showEngineDiagnostics(); } })
                 }
                 .backgroundColor(Palette.surface(this.isDark))
                 .borderRadius(16)
