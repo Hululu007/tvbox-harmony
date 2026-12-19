@@ -64,6 +64,8 @@ interface PlayerParams {
   epName: string;
   epUrl: string;
   resumeMs?: number;
+  directUrl?: string;
+  directTitle?: string;
 }
 
 interface MpvEpisodeParam {
@@ -132,6 +134,7 @@ struct PlayerPage {
   @State savedResumeMs: number = 0;
   @State savedResumeEpIndex: number = -1;
   private incomingResumeMs: number = 0;
+  private directUrl: string = '';
   @State restartFromZero: boolean = false;
   private progressSaveTimerId: number = -1;
   private historySaver: PlayerHistorySaver = new PlayerHistorySaver();
@@ -315,6 +318,12 @@ struct PlayerPage {
       this.epName = params.epName;
       this.epUrl = params.epUrl;
       this.incomingResumeMs = params.resumeMs !== undefined ? params.resumeMs : 0;
+      this.directUrl = params.directUrl !== undefined ? params.directUrl : '';
+      if (this.directUrl.length > 0) {
+        this.name = params.directTitle !== undefined ? params.directTitle : this.name;
+        this.playUrl = this.directUrl;
+        this.epName = this.epName.length > 0 ? this.epName : '预告片';
+      }
     }
     const engine: string = await PreferencesUtil.get('player_engine', '系统内核');
     this.mpvBridge = engine === 'mpv 内核';
@@ -1300,6 +1309,15 @@ struct PlayerPage {
     this.hasActuallyPlayed = false;
     this.startLoadingWatchdog();
     try {
+      // 预告片等外部直链：不解析源、不套网盘代理，直接起播
+      if (this.directUrl.length > 0) {
+        this.playUrl = this.directUrl;
+        this.playHeaders = new Map<string, string>();
+        this.basePlayHeaders = new Map<string, string>();
+        this.updateCastMetadata();
+        if (this.mpvBridge) { this.openMpvPage(true); } else { this.startPlayback(); }
+        return;
+      }
       const playInfo = await SourceViewModel.getPlayContentWithPrefetch(this.sourceKey, this.flag, this.epUrl);
       if (seq !== this.playRequestSeq || this.disposed) { return; }
       if (playInfo && playInfo.url.length > 0) {

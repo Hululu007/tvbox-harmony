@@ -391,6 +391,28 @@ struct DetailPage {
     if (info !== null) { await this.loadRichMeta(info); }
   }
 
+  private playTrailer(): void {
+    const meta: RichMediaMeta | null = this.richMeta;
+    if (meta === null || meta.trailerUrl.length === 0) { return; }
+    const title: string = (this.metaTitle().length > 0 ? this.metaTitle() : '影片') + ' · 预告片';
+    router.pushUrl({
+      url: 'pages/PlayerPage',
+      params: {
+        vodId: '',
+        sourceKey: '',
+        name: title,
+        flag: '',
+        epIndex: 0,
+        epName: '预告片',
+        epUrl: meta.trailerUrl,
+        directUrl: meta.trailerUrl,
+        directTitle: title
+      }
+    }).catch((): void => {
+      this.openExternalUrl(meta.trailerUrl);
+    });
+  }
+
   private openExternalUrl(url: string): void {
     if (url.length === 0) { return; }
     try {
@@ -1895,7 +1917,7 @@ struct DetailPage {
           .width(250)
           .height(140)
           .borderRadius(10)
-          .onClick(() => { this.openExternalUrl(this.richMeta !== null ? this.richMeta.trailerUrl : ''); })
+          .onClick(() => { this.playTrailer(); })
         }
         .padding({ left: 16, right: 16 })
       }
