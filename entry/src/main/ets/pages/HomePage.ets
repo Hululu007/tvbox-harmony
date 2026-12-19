@@ -1375,11 +1375,13 @@ struct HomePage {
     .onAreaChange((_: Area, newArea: Area): void => {
       this.scrollViewportHeight = newArea.height as number;
     })
-    .onDidScroll((xOffset: number, yOffset: number): void => {
-      // yOffset 是相对上一帧的增量（正=内容上滑、向下滚），累计成本地滚动位置
-      this.scrollPos = Math.max(0, this.scrollPos + yOffset);
-      this.onContentScroll(yOffset, this.scrollPos);
-      this.onHeaderScroll(yOffset, this.scrollPos);
+    // List 的 onDidScroll 回调签名是 (scrollOffset, scrollState) 两参，
+    // 第一参才是每帧滚动增量，第二参是 ScrollState（0/1/2）不能当增量用
+    .onDidScroll((scrollOffset: number, scrollState: ScrollState): void => {
+      // scrollOffset 是相对上一帧的增量（正=内容上滑、向下滚），累计成本地滚动位置
+      this.scrollPos = Math.max(0, this.scrollPos + scrollOffset);
+      this.onContentScroll(scrollOffset, this.scrollPos);
+      this.onHeaderScroll(scrollOffset, this.scrollPos);
     })
     .onScrollStop((): void => {
       // 停止后用真实总偏移校准一次（每手势一次查询，非每帧）
