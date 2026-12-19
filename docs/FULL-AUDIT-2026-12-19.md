@@ -106,3 +106,30 @@
 3. P1-3/P1-4（引擎串行化）——需要设计 per-key 队列，单独一次提交。
 4. P1-8（顶栏门控漏改）——照抄现成模式，几分钟。
 5. P1-9/P1-10/P1-11 + P2 按批走。
+
+
+---
+
+## 修复状态（2026-12-20）
+
+| 项 | 状态 | commit |
+|---|---|---|
+| P0-1 QuickJS 异步桥跨线程 env | 已修（threadsafe_function + 条件变量） | 9ab7e6d |
+| P0-2 搜索 worker unhandled rejection | 已修 | b77afd0 |
+| P1-1 收藏并发唯一键 | 已修 | b77afd0 |
+| P1-2 用户规则非原子写 | 已修（.tmp + rename） | b77afd0 |
+| P1-3/P1-4 引擎同 handle 无锁重入 | 已修（KeyedMutex） | 49a78fb |
+| P1-5 共享 spider 字段覆盖 | 核实为虚报（JS 单线程同步读字段） | — |
+| P1-6 async_work 返回值未检 | 已修 | 2b726d1 |
+| P1-7 jreStart 同步阻塞主线程 | 暂缓（异步化 JVM 启动风险过高） | — |
+| P1-8 PanConfig/Backup 顶栏门控漏改 | 已修 | 946c227 |
+| P1-9 首页每帧同步 currentOffset | 已修 | 946c227 |
+| P1-10 长列表懒加载 | 部分修（网盘目录 2 页 LazyForEach；收藏/历史量小保留） | a3f9150 |
+| P1-11 底栏硬编码色 | 已修（token） | 946c227 |
+| P2 缓存上限/JSON转义/锁/JIT降级 | 已修 | ee61aba / c774116 / ab672fd |
+
+后续追加修复：
+- `c774116` md5/sha1/sha256 桥调用改 native(mbedtls) 本地计算，绕过 tsfn 往返（恢复搜索速度）
+- `eadf33c` 多轮搜索越搜越慢：load/call/destroy 三路径同锁串行化，杜绝异步 destroy 误删新 handle；综合搜索页顶部避开标题栏 56vp 遮挡
+- `a3f9150` BridgeRegistry.localStore 加 500 上限；PanBrowse/WebDavBrowse 目录列表改 LazyForEach
+- `ab672fd` JNI 异常真实消息回传（err 转义 + takeJniException）；g_caBundlePath 加锁；星级/豆瓣绿/对话框按钮色改达标对比度 token
