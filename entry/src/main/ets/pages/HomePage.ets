@@ -1184,7 +1184,7 @@ struct HomePage {
   HomeBanner() {
     if (this.videoList.length >= 3) {
       Swiper(this.bannerController) {
-        ForEach(this.videoList.slice(0, 8), (item: VodItem, index: number) => {
+        ForEach(this.videoList.slice(0, 5), (item: VodItem, index: number) => {
           Stack({ alignContent: Alignment.BottomStart }) {
             NetworkImage({ imageUrl: item.pic, imageFit: ImageFit.Cover })
             // 底部渐变遮罩：透明 → 黑，保证标题可读
@@ -1222,6 +1222,7 @@ struct HomePage {
           .clip(true)
           .scale({ x: this.bannerScale(index), y: this.bannerScale(index) })
           .opacity(this.bannerOpacity(index))
+          .animation({ duration: 320, curve: Curve.EaseOut })
           .accessibilityDescription('轮播推荐：' + item.name)
           .onClick(() => {
             if (index === this.bannerIndex) {
@@ -1235,10 +1236,10 @@ struct HomePage {
         }, (item: VodItem): string => 'banner_' + item.id + '_' + item.sourceKey)
       }
       .autoPlay(true)
-      .interval(4000)
+      .interval(4500)
       .loop(true)
-      .duration(400)
-      .curve(Curve.FastOutSlowIn)
+      .duration(320)
+      .curve(Curve.EaseOut)
       .indicator(true)
       .itemSpace(10)
       .prevMargin(isWide(this.bp) ? 72 : 30)
