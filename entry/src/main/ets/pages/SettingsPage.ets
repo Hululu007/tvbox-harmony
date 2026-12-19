@@ -1019,7 +1019,8 @@ struct SettingsPage {
     for (let i = 0; i < parts.length; i++) {
       const u: string = parts[i];
       const isUrl: boolean = u.startsWith('http://') || u.startsWith('https://');
-      const isLocal: boolean = u.startsWith('localpkg://');
+      const isLocal: boolean = u.startsWith('localpkg://') ||
+        u.startsWith('/data/storage/') || u.startsWith('/data/app/');
       const isJson: boolean = u.startsWith('{') || u.startsWith('[');
       if (!isUrl && !isLocal && !isJson) {
         return '第 ' + (i + 1) + ' 行不像地址（应以 http://、localpkg:// 开头，或直接粘贴 JSON）';

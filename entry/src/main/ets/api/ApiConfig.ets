@@ -296,7 +296,8 @@ export class ApiConfig {
   private configUrl(apiUrl: string): string {
     this.tempKey = null;
     const trimmed: string = apiUrl.trim();
-    if (trimmed.startsWith('localpkg://') || trimmed.startsWith('/data/app/')) {
+    if (trimmed.startsWith('localpkg://') || trimmed.startsWith('/data/app/') ||
+        trimmed.startsWith('/data/storage/')) {
       return trimmed;
     }
     let url = this.normalizeUrl(apiUrl).replace('file://', 'clan://localhost/');
@@ -318,7 +319,8 @@ export class ApiConfig {
 
   /** 统一配置文本读取：http(s) 走网络，本地包走沙箱文件（并改寫相对路径） */
   private async fetchConfigText(url: string): Promise<string> {
-    if (url.startsWith('localpkg://') || url.startsWith('/data/app/')) {
+    if (url.startsWith('localpkg://') || url.startsWith('/data/app/') ||
+        url.startsWith('/data/storage/')) {
       this.tempKey = null;
       if (url.startsWith('localpkg://')) {
         return getLocalPackageManager().readConfigText(url);
