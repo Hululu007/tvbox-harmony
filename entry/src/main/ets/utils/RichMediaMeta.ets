@@ -22,7 +22,10 @@ export const KEY_SRC_OMDB: string = 'meta_src_omdb_enabled';
 export const KEY_SRC_FANART: string = 'meta_src_fanart_enabled';
 export const KEY_SRC_TVMAZE: string = 'meta_src_tvmaze_enabled';
 const IMG_BASE: string = 'https://image.tmdb.org/t/p/';
-const TMDB_HOSTS: string[] = ['https://api.themoviedb.org/3/', 'https://api.tmdb.org/3/'];
+// api.tmdb.org 国内可达（实测 ~1s）；api.themoviedb.org 常超时（实测 20s+），放后面兜底。
+const TMDB_HOSTS: string[] = ['https://api.tmdb.org/3/', 'https://api.themoviedb.org/3/'];
+/** 上次成功的 TMDB 域名，下次直接用，避免每次都撞死域名等超时 */
+let tmdbLastGoodHost: string = '';
 const CACHE_PREFIX: string = 'rich_meta_cache_';
 const CACHE_INDEX: string = 'rich_meta_cache_index';
 const CACHE_TTL_MS: number = 7 * 24 * 60 * 60 * 1000;
@@ -162,11 +165,17 @@ function tmdbHeaders(): Map<string, string> {
 }
 
 async function tmdbGet(pathWithQuery: string, key: string, timeout: number): Promise<string> {
-  for (const host of TMDB_HOSTS) {
+  // 按上次成功域名优先排序，避免每次都先撞不通的域名白等超时
+  const hosts: string[] = tmdbLastGoodHost.length > 0
+    ? [tmdbLastGoodHost].concat(TMDB_HOSTS.filter((h: string): boolean => h !== tmdbLastGoodHost))
+    : TMDB_HOSTS;
+  for (const host of hosts) {
     const url: string = host + pathWithQuery + (pathWithQuery.indexOf('?') >= 0 ? '&' : '?') +
       'api_key=' + encodeURIComponent(key.trim());
     try {
-      return await httpGet(url, tmdbHeaders(), timeout, 1);
+      const body: string = await httpGet(url, tmdbHeaders(), timeout, 1);
+      tmdbLastGoodHost = host;  // 记住可用域名
+      return body;
     } catch (_e) {
       // 下一个域名继续尝试
     }
