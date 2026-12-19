@@ -170,9 +170,13 @@ export class LocalPackageManager {
     let bestPath: string = '';
     let bestScore: number = -1;
     for (let i: number = 0; i < names.length; i++) {
-      const rel: string = names[i].replace(/^\/+/, '');
+      // listFileSync(recursion:true) 在不同 API 上可能返回「相对路径」或「绝对路径」，两种都兼容
+      let full: string = names[i];
+      if (!full.startsWith(dir)) {
+        full = dir + (full.startsWith('/') ? full : '/' + full);
+      }
+      const rel: string = full.substring(dir.length).replace(/^\/+/, '');
       const lower: string = rel.toLowerCase();
-      const full: string = dir + '/' + rel;
       const text: string = this.readTextByPath(full);
       if (text.length < 20) continue;
       let score: number = 0;
