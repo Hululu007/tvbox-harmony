@@ -30,11 +30,11 @@
     },
     {
       "name": "font_tertiary",
-      "value": "#66FFFFFF"
+      "value": "#B3FFFFFF"
     },
     {
       "name": "font_fourth",
-      "value": "#33FFFFFF"
+      "value": "#99FFFFFF"
     },
     {
       "name": "background_primary",
@@ -62,7 +62,7 @@
     },
     {
       "name": "warning",
-      "value": "#FFD94838"
+      "value": "#FFFFB74D"
     },
     {
       "name": "alert",
@@ -199,6 +199,50 @@
     {
       "name": "glass_border_bright",
       "value": "#66FFFFFF"
+    },
+    {
+      "name": "media_focus",
+      "value": "#FF8AB4F8"
+    },
+    {
+      "name": "media_control_bg",
+      "value": "#44FFFFFF"
+    },
+    {
+      "name": "media_error_text",
+      "value": "#FFFFB4B4"
+    },
+    {
+      "name": "media_highlight",
+      "value": "#FFC000"
+    },
+    {
+      "name": "media_scrim_light",
+      "value": "#77000000"
+    },
+    {
+      "name": "danger",
+      "value": "#FFFF6B6B"
+    },
+    {
+      "name": "danger_control",
+      "value": "#44FF5252"
+    },
+    {
+      "name": "diagnostic_text_primary",
+      "value": "#FFE8E8E8"
+    },
+    {
+      "name": "diagnostic_bg",
+      "value": "#FF1A1A2E"
+    },
+    {
+      "name": "diagnostic_border",
+      "value": "#FF2A2A40"
+    },
+    {
+      "name": "diagnostic_panel",
+      "value": "#FF1A2233"
     }
   ]
 }

@@ -182,7 +182,7 @@ struct UcTvLoginPage {
         }
         .width(284)
         .height(284)
-        .backgroundColor('#FFFFFFFF')
+        .backgroundColor($r('app.color.font_on_brand'))
         .borderRadius(16)
         .alignContent(Alignment.Center)
 

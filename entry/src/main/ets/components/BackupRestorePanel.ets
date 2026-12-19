@@ -50,27 +50,27 @@ struct BackupFileDialog {
                 Text(file.name).fontSize(12).fontColor(Palette.textSecondary(true))
                   .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).margin({ top: 3 })
                 Row() {
-                  Text('恢复').fontSize(13).fontColor('#FFFFFF').backgroundColor(Palette.accent())
+                  Text('恢复').fontSize(13).fontColor($r('app.color.font_on_brand')).backgroundColor(Palette.accent())
                     .padding({ left: 14, right: 14, top: 6, bottom: 6 }).borderRadius(14)
                     .onClick(() => { this.controller.close(); this.onRestore(file); })
                   Text('下载').fontSize(13).fontColor(Palette.accent())
                     .padding({ left: 14, right: 14, top: 6, bottom: 6 })
                     .onClick(() => { this.onDownload(file); })
-                  Text('删除').fontSize(13).fontColor('#E53935')
+                  Text('删除').fontSize(13).fontColor($r('app.color.danger'))
                     .padding({ left: 14, right: 14, top: 6, bottom: 6 })
                     .onClick(() => { this.onDelete(file); this.controller.close(); })
                 }.margin({ top: 8 })
               }
               .width('100%').alignItems(HorizontalAlign.Start)
               .padding({ left: 16, right: 16, top: 10, bottom: 10 })
-              .border({ width: { bottom: 0.5 }, color: '#33000000' })
+              .border({ width: { bottom: 0.5 }, color: $r('app.color.glass_border') })
             }
           }, (file: BackupFileInfo): string => file.name)
         }.height('60%')
       }
     }
     .width('100%')
-    .backgroundColor('#FFFFFF')
+    .backgroundColor($r('app.color.font_on_brand'))
     .borderRadius(16)
     .padding({ bottom: 12 })
   }
@@ -490,7 +490,7 @@ export struct BackupRestorePanel {
           .fontSize(14).fontColor(Palette.textPrimary(this.isDark)).margin({ top: 8 })
           .onChange((v: string): void => { this.wdDir = v; })
         Row() {
-          Text('保存设置').fontSize(13).fontColor('#FFFFFF').backgroundColor(Palette.accent())
+          Text('保存设置').fontSize(13).fontColor($r('app.color.font_on_brand')).backgroundColor(Palette.accent())
             .padding({ left: 14, right: 14, top: 7, bottom: 7 }).borderRadius(14)
             .onClick(() => { this.saveWebDavConfig().catch((): void => {}); })
         }.margin({ top: 12 })

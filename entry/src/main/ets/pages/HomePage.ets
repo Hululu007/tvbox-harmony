@@ -1684,7 +1684,7 @@ struct HomePage {
         }
         .width('100%')
         .height('100%')
-        .backgroundColor('#99000000')
+        .backgroundColor($r('app.color.media_gradient_start'))
         .justifyContent(FlexAlign.Center)
         .alignItems(HorizontalAlign.Center)
         .zIndex(1000)

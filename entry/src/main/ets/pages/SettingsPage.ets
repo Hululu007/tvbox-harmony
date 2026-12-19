@@ -2704,7 +2704,7 @@ struct SettingsPage {
         }
         .width('100%')
         .padding(12)
-        .backgroundColor('#FFFFFF')
+        .backgroundColor($r('app.color.font_on_brand'))
         .borderRadius(12)
 
         Text(this.sponsorTab === 0
@@ -2764,7 +2764,7 @@ struct SettingsPage {
     }
     .width('100%')
     .padding(12)
-    .backgroundColor(Palette.pick(this.isDark, '#1C1C1E', '#F2F2F7'))
+    .backgroundColor(this.isDark ? $r('app.color.comp_background_card') : $r('app.color.comp_background_chip'))
     .borderRadius(12)
     .clickEffect({ level: ClickEffectLevel.LIGHT })
     .onClick(() => this.copyText(value, '已复制' + label))
@@ -3438,7 +3438,7 @@ struct SettingsPage {
               Button(this.clearingData ? '清除中…' : '确认清除')
                 .fontSize(14)
                 .fontWeight(FontWeight.Medium)
-                .fontColor('#FFFFFFFF')
+                .fontColor($r('app.color.font_on_brand'))
                 .backgroundColor($r('app.color.warning'))
                 .borderRadius(10)
                 .layoutWeight(1)
@@ -3596,8 +3596,8 @@ struct SettingsPage {
             } else {
               Column() {
                 QRCode(this.lanIp.length > 0 ? ('http://' + this.lanIp + ':9978/') : '')
-                  .width(140).height(140).color('#1a2233')
-                  .backgroundColor('#ffffff').padding(8).borderRadius(8)
+                  .width(140).height(140).color($r('app.color.diagnostic_panel'))
+                  .backgroundColor($r('app.color.font_on_brand')).padding(8).borderRadius(8)
                 Text(this.lanIp.length > 0 ? ('手机扫码或访问 http://' + this.lanIp + ':9978/') : '未获取到局域网 IP，请确认已连 Wi-Fi')
                   .fontSize(12).fontColor(Palette.textSecondary(this.isDark)).margin({ top: 8 })
                 Button('关闭扫码')

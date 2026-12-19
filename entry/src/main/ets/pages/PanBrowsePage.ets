@@ -123,7 +123,7 @@ struct PanBrowsePage {
           })
         }.width('100%').margin({ top: 8 })
         if (this.error.length > 0) {
-          Text(this.error).fontSize(13).fontColor('#E5484D').margin({ top: 8 })
+          Text(this.error).fontSize(13).fontColor($r('app.color.danger')).margin({ top: 8 })
         }
       }
       .width('100%').padding(16)

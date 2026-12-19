@@ -164,8 +164,8 @@ export class QuietStartUpdate {
         message: '版本 ' + version + (notes ? '\n\n' + notes : ''),
         alignment: DialogAlignment.Center,
         buttons: [
-          { text: '取消', color: '#909090' },
-          { text: '去更新', color: '#0A59F7' }
+          { text: '取消', color: $r('app.color.font_secondary') },
+          { text: '去更新', color: $r('app.color.brand') }
         ]
       }).catch((): undefined => undefined);
       if (choice?.index !== 1) return;

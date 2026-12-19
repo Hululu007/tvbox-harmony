@@ -1,3 +1,4 @@
+import { ColorHex } from '../utils/ColorHex';
 /**
  * DanmakuView - ArkUI Canvas 弹幕渲染层
  * 参考 danmaku-lite (MIT) 的数据模型与轨道思路，独立实现 ArkTS 版本。
@@ -218,7 +219,7 @@ export struct DanmakuView {
       ctx.globalAlpha = Math.max(0, Math.min(1, this.dmOpacity));
       ctx.textBaseline = 'top';
       ctx.lineWidth = 2;
-      ctx.strokeStyle = '#000000';
+      ctx.strokeStyle = ColorHex.black;
       ctx.font = Math.round(Math.max(12, this.dmFontSize)) + 'px sans-serif';
       for (let i: number = 0; i < this.active.length; i++) {
         const a: DanmakuActive = this.active[i];

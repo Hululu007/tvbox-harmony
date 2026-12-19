@@ -1056,7 +1056,7 @@ struct DetailPage {
       Text(this.doubanRating.length > 0 ? this.doubanRating : '无评分')
         .fontSize(this.breakpoint === BP_SM ? 14 : 16)
         .fontWeight(this.doubanRating.length > 0 ? FontWeight.Bold : FontWeight.Normal)
-        .fontColor(this.doubanRating.length > 0 ? '#FFC000' : Palette.textSecondary(this.isDark))
+        .fontColor(this.doubanRating.length > 0 ? $r('app.color.media_highlight') : Palette.textSecondary(this.isDark))
     }
     .width('100%')
     .margin({ top: 6 })
@@ -1170,7 +1170,7 @@ struct DetailPage {
       Column() {}
         .width('100%')
         .height('100%')
-        .backgroundColor('#80000000')
+        .backgroundColor($r('app.color.media_overlay'))
         .onClick(() => {
           if (!this.downloading) { this.cancelDownloadChoice(); }
         })
@@ -1214,7 +1214,7 @@ struct DetailPage {
       .backgroundColor(Palette.surface(this.isDark))
       .borderRadius(18)
       .border({ width: 1, color: Palette.border(this.isDark) })
-      .shadow({ radius: 24, color: '#66000000', offsetX: 0, offsetY: 8 })
+      .shadow({ radius: 24, color: $r('app.color.media_overlay'), offsetX: 0, offsetY: 8 })
     }
     .width('100%')
     .height('100%')
@@ -1227,7 +1227,7 @@ struct DetailPage {
       Column() {}
         .width('100%')
         .height('100%')
-        .backgroundColor('#80000000')
+        .backgroundColor($r('app.color.media_overlay'))
       Column({ space: 14 }) {
         LoadingProgress()
           .width(42)
@@ -1250,7 +1250,7 @@ struct DetailPage {
       .backgroundColor(Palette.surface(this.isDark))
       .borderRadius(18)
       .border({ width: 1, color: Palette.border(this.isDark) })
-      .shadow({ radius: 24, color: '#66000000', offsetX: 0, offsetY: 8 })
+      .shadow({ radius: 24, color: $r('app.color.media_overlay'), offsetX: 0, offsetY: 8 })
     }
     .width('100%')
     .height('100%')
