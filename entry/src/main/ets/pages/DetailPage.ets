@@ -1487,20 +1487,20 @@ struct DetailPage {
           .margin({ top: 8 })
           .alignItems(VerticalAlign.Center)
 
-          Row({ space: 12 }) {
+          Row({ space: 10 }) {
             Row({ space: 6 }) {
               Text('▶')
-                .fontSize(16)
+                .fontSize(15)
                 .fontColor($r('app.color.font_on_brand'))
               Text('播放')
-                .fontSize(16)
+                .fontSize(15)
                 .fontWeight(FontWeight.Medium)
                 .fontColor($r('app.color.font_on_brand'))
             }
-            .height(44)
-            .padding({ left: 24, right: 24 })
+            .height(42)
+            .padding({ left: 18, right: 18 })
             .backgroundColor(Palette.accent())
-            .borderRadius(22)
+            .borderRadius(21)
             .stateStyles({ pressed: { opacity: 0.7 } })
             .onClick(() => {
               if (this.getCurrentSeries().length > 0) {
@@ -1512,30 +1512,42 @@ struct DetailPage {
               }
             })
 
-            Row() {
+            Row({ space: 6 }) {
               Text('🔍')
-                .fontSize(21)
-                .fontColor($r('app.color.media_text'))
-                .width(48)
-                .height(44)
-                .textAlign(TextAlign.Center)
-                .stateStyles({ pressed: { opacity: 0.6 } })
-                .onClick(() => {
-                  router.pushUrl({ url: 'pages/SearchPage', params: { keyword: this.metaTitle() } });
-                })
-              Text(this.downloading ? '…' : '⬇')
-                .fontSize(21)
-                .fontColor($r('app.color.media_text'))
-                .width(48)
-                .height(44)
-                .textAlign(TextAlign.Center)
-                .stateStyles({ pressed: { opacity: 0.6 } })
-                .onClick(() => { this.downloadCurrentVideo().catch((): void => {}); })
+                .fontSize(14)
+                .fontColor($r('app.color.font_on_brand'))
+              Text('搜索')
+                .fontSize(15)
+                .fontWeight(FontWeight.Medium)
+                .fontColor($r('app.color.font_on_brand'))
             }
-            .height(44)
-            .backgroundColor($r('app.color.media_overlay_strong'))
-            .borderRadius(22)
+            .height(42)
+            .padding({ left: 18, right: 18 })
+            .backgroundColor(Palette.accent())
+            .borderRadius(21)
+            .stateStyles({ pressed: { opacity: 0.7 } })
+            .onClick(() => {
+              router.pushUrl({ url: 'pages/SearchPage', params: { keyword: this.metaTitle() } });
+            })
+
+            Row({ space: 6 }) {
+              Text(this.downloading ? '…' : '⬇')
+                .fontSize(14)
+                .fontColor($r('app.color.font_on_brand'))
+              Text('下载')
+                .fontSize(15)
+                .fontWeight(FontWeight.Medium)
+                .fontColor($r('app.color.font_on_brand'))
+            }
+            .height(42)
+            .padding({ left: 18, right: 18 })
+            .backgroundColor(Palette.accent())
+            .borderRadius(21)
+            .stateStyles({ pressed: { opacity: 0.7 } })
+            .onClick(() => { this.downloadCurrentVideo().catch((): void => {}); })
           }
+          .width('100%')
+          .justifyContent(FlexAlign.Start)
           .margin({ top: 14 })
 
           Row({ space: 10 }) {
@@ -1985,13 +1997,6 @@ struct DetailPage {
               .fontColor(Palette.textSecondary(this.isDark))
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .width('100%')
-              .margin({ top: 6 })
-          }
-          if (this.metaDoubanRating().length > 0) {
-            Text('豆瓣评分：' + this.metaDoubanRating())
-              .fontSize(13)
-              .fontColor($r('app.color.media_highlight'))
               .width('100%')
               .margin({ top: 6 })
           }
