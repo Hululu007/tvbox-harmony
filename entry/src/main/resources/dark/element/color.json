@@ -275,6 +275,26 @@
     {
       "name": "dialog_action_primary",
       "value": "#6BA0FF"
+    },
+    {
+      "name": "glass_shadow",
+      "value": "#7F000000"
+    },
+    {
+      "name": "glass_sheen",
+      "value": "#3839A7FF"
+    },
+    {
+      "name": "glow_seam",
+      "value": "#8839A7FF"
+    },
+    {
+      "name": "glass_top_fade",
+      "value": "#3D000000"
+    },
+    {
+      "name": "glass_bottom_mask",
+      "value": "#BF111318"
     }
   ]
 }

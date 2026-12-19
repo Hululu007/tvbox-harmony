@@ -115,7 +115,7 @@ export class ImmersiveMaterialConfig {
 
     const pill: MaterialSceneConfig = new MaterialSceneConfig(
       GlassScene.FLOATING_PILL, 'floating_pill', '悬浮胶囊',
-      MaterialTone.ULTRA_THICK, 0x33FFFFFF, 0x591A1A1A, false);
+      MaterialTone.THICK, 0x33FFFFFF, 0x591A1A1A, false);
     pill.manualTintColor = 0x1AFFFFFF;
     pill.manualDarkTintColor = 0x1FFFFFFF;
     pill.interactive = true;

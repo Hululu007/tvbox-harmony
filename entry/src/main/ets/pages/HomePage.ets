@@ -76,6 +76,8 @@ struct HomePage {
   @State rightInset: number = AppStorage.get<number>('SAFE_RIGHT') ?? 0;
   @State showTabBar: boolean = true;
   @State headerHidden: boolean = false;
+  /** 底部导航项按压态：用于弹性回弹（scale 0.84 -> 1） */
+  @State pressedTab: string = '';
   @State showFilter: boolean = false;
   @State filterVersion: number = 0;
   // 面板内暂存的筛选选择，点击 完成 后才会提交到 sd.filterSelect 并触发拉取
@@ -1089,10 +1091,23 @@ struct HomePage {
     .alignItems(HorizontalAlign.Center)
     .backgroundColor(active ? $r('app.color.interactive_select') : Color.Transparent)
     .accessibilityDescription(label)
-    .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
+    .stateStyles({ pressed: { opacity: 0.85 }, disabled: { opacity: 0.4 } })
     .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.9 })
-    .animation({ duration: 150, curve: Curve.FastOutSlowIn })
-    .onClick(() => action())
+    // 显式弹性回弹：按下缩到 0.84，松开用 responsiveSpringMotion 弹回 1
+    .scale({ x: this.pressedTab === label ? 0.84 : 1.0, y: this.pressedTab === label ? 0.84 : 1.0 })
+    .shadow({ radius: active ? 14 : 0, color: $r('app.color.glass_sheen'), offsetX: 0, offsetY: 0 })
+    .animation({ duration: 260, curve: Motion.springSoft() })
+    .onTouch((event: TouchEvent): void => {
+      if (event.type === TouchType.Down || event.type === TouchType.Move) {
+        if (this.pressedTab !== label) { this.pressedTab = label; }
+      } else if (this.pressedTab === label) {
+        this.pressedTab = '';
+      }
+    })
+    .onClick(() => {
+      if (this.pressedTab === label) { this.pressedTab = ''; }
+      action();
+    })
   }
 
   /**
@@ -1121,7 +1136,7 @@ struct HomePage {
         .backgroundColor($r('app.color.glass_floating'))
         .backgroundBlurStyle(blurStyleFor(GlassScene.BOTTOM_TAB_BAR), blurOptions(this.isDark))
         .border({ width: 1, color: $r('app.color.glass_border') })
-        .shadow({ radius: 24, color: $r('app.color.glass_border'), offsetX: 0, offsetY: 8 })
+        .shadow({ radius: 28, color: $r('app.color.glass_shadow'), offsetX: 0, offsetY: 10 })
         .opacity(this.showTabBar ? 1 : 0)
         .translate({ x: this.showTabBar ? 0 : 120 })
         .animation({ duration: Motion.DUR_BASE, curve: Motion.spring() })
@@ -1132,11 +1147,24 @@ struct HomePage {
       .justifyContent(FlexAlign.Center)
       .alignItems(HorizontalAlign.End)
       .padding({ right: 16 + this.rightInset })
+      // 沉浸光感（指南）：宽屏底部胶囊右侧渐变蒙层
+      .linearGradient({ angle: 90, colors: [[Color.Transparent, 0.86], [$r('app.color.glass_bottom_mask'), 1]] })
       .hitTestBehavior(this.showTabBar ? HitTestMode.Transparent : HitTestMode.None)
     } else {
       // 竖屏：底部横排悬浮胶囊（外层全屏容器负责水平居中）
       Column() {
         Row() {
+          // 沉浸光感：胶囊内部斜向冷色辉光 + 顶部细高光接缝
+          Row()
+            .width('100%').height('100%')
+            .position({ x: 0, y: 0 })
+            .linearGradient({ angle: 135, colors: [[$r('app.color.glass_sheen'), 0], [Color.Transparent, 0.6]] })
+            .hitTestBehavior(HitTestMode.None)
+          Row()
+            .width('100%').height(1)
+            .position({ x: 0, y: 0 })
+            .linearGradient({ angle: 90, colors: [[Color.Transparent, 0], [$r('app.color.glow_seam'), 0.5], [Color.Transparent, 1]] })
+            .hitTestBehavior(HitTestMode.None)
           this.TabItem('主页', $r('sys.symbol.house'), true, 64, (): void => { this.goHomeTab() })
           this.TabItem('直播', $r('sys.symbol.video'), false, 64, (): void => { this.goLive() })
           this.TabItem('历史', $r('sys.symbol.clock'), false, 64, (): void => { this.goHistory() })
@@ -1152,7 +1180,7 @@ struct HomePage {
         .backgroundColor($r('app.color.glass_floating'))
         .backgroundBlurStyle(blurStyleFor(GlassScene.BOTTOM_TAB_BAR), blurOptions(this.isDark))
         .border({ width: 1, color: $r('app.color.glass_border') })
-        .shadow({ radius: 24, color: $r('app.color.glass_border'), offsetX: 0, offsetY: 8 })
+        .shadow({ radius: 28, color: $r('app.color.glass_shadow'), offsetX: 0, offsetY: 10 })
         .opacity(this.showTabBar ? 1 : 0)
         .translate({ y: this.showTabBar ? 0 : 120 })
         .animation({ duration: Motion.DUR_BASE, curve: Motion.spring() })
@@ -1163,6 +1191,8 @@ struct HomePage {
       .justifyContent(FlexAlign.End)
       .alignItems(HorizontalAlign.Center)
       .padding({ bottom: 10 + Math.min(this.bottomInset, 8) })
+      // 沉浸光感（指南）：底部 THIN + 渐变颜色蒙层，向下延展内容空间
+      .linearGradient({ angle: 180, colors: [[Color.Transparent, 0.82], [$r('app.color.glass_bottom_mask'), 1]] })
       .hitTestBehavior(this.showTabBar ? HitTestMode.Transparent : HitTestMode.None)
     }
   }
@@ -1683,6 +1713,10 @@ struct HomePage {
             // 分类横向滚动条
             this.CategoryBar()
 
+            // 沉浸光感：顶栏底部一道冷色高光接缝
+            Row()
+              .width('100%').height(1)
+              .linearGradient({ angle: 90, colors: [[Color.Transparent, 0], [$r('app.color.glow_seam'), 0.5], [Color.Transparent, 1]] })
           }
           .width('100%')
           .align(Alignment.Top)
@@ -1694,6 +1728,16 @@ struct HomePage {
           .backgroundColor(tintFor(GlassScene.APP_TOP_BAR))
           .backgroundBlurStyle(blurStyleFor(GlassScene.APP_TOP_BAR), blurOptions(this.isDark))
           .systemMaterial(materialFor(GlassScene.APP_TOP_BAR))
+
+          // 沉浸光感（指南）：顶栏 ULTRA_THIN + 渐变模糊延展，模糊向下渐隐
+          Column()
+            .width('100%').height(40)
+            .position({ x: 0, y: this.headerHeight() })
+            .backgroundBlurStyle(blurStyleFor(GlassScene.APP_TOP_BAR), blurOptions(this.isDark))
+            .linearGradient({ angle: 180, colors: [[$r('app.color.glass_top_fade'), 0], [Color.Transparent, 1]] })
+            .opacity(this.headerHidden ? 0 : 0.75)
+            .hitTestBehavior(HitTestMode.None)
+            .animation({ duration: Motion.DUR_BASE, curve: Motion.spring() })
 
           // 首页内容加载指示（无内容时中央显示 spinner）
           if (this.configLoaded && this.hasHomeSource && this.loading
