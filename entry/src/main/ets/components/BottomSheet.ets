@@ -116,6 +116,8 @@ export struct BottomSheet {
         Row()
           .layoutWeight(1)
           .height('100%')
+          .enabled(this.show)
+          .hitTestBehavior(this.show ? HitTestMode.Default : HitTestMode.None)
           .onClick(() => { this.onClose(); })
         Column() {
           Row() {
@@ -177,9 +179,11 @@ export struct BottomSheet {
       .width('100%')
       .height('100%')
       .justifyContent(FlexAlign.End)
-      .hitTestBehavior(HitTestMode.Transparent)
+      .translate({ x: this.show ? 0 : this.panelWidth + 40 })
+      .opacity(this.show ? 1 : 0)
+      .animation({ duration: 220, curve: Curve.EaseInOut })
+      .hitTestBehavior(this.show ? HitTestMode.Transparent : HitTestMode.None)
       .zIndex(60)
-      .transition(TransitionEffect.translate({ x: this.panelWidth + 40 }).animation({ duration: 220, curve: Curve.EaseInOut }))
     } else {
       Column() {
       }

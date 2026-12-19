@@ -3234,12 +3234,12 @@ struct PlayerPage {
             .height('100%')
             .justifyContent(FlexAlign.End)
             .hitTestBehavior(HitTestMode.Transparent)
+            .transition(TransitionEffect.translate({ x: 480 }).animation({ duration: 220, curve: Curve.EaseInOut }))
             .zIndex(60)
           }
 
-          if (this.showEpisodes && !this.useSidePanel()) {
             BottomSheet({
-              show: true,
+              show: this.showEpisodes && !this.useSidePanel(),
               sidePanel: this.useSidePanel(),
               panelWidth: this.rightDockWidth(),
               title: '选集',
@@ -3320,11 +3320,9 @@ struct PlayerPage {
               }
               .width('100%')
             }
-          }
           // 鍊嶉€熸偓娴姘綔锛氬彸涓婃偓娴紝鏃犻伄缃╋紝淇濈暀鎾斁鍣?UI
-          if (this.showSpeedMenu) {
             BottomSheet({
-              show: true,
+              show: this.showSpeedMenu,
               sidePanel: this.useSidePanel(),
               panelWidth: this.rightDockWidth(),
               title: '播放速度',
@@ -3350,10 +3348,8 @@ struct PlayerPage {
               }
               .width('100%')
             }
-          }
-          if (this.showSubtitleMenu) {
             BottomSheet({
-              show: true,
+              show: this.showSubtitleMenu,
               sidePanel: this.useSidePanel(),
               panelWidth: this.rightDockWidth(),
               title: '字幕',
@@ -3403,10 +3399,8 @@ struct PlayerPage {
               }
               .width('100%')
             }
-          }
-          if (this.showSkipSettings) {
             BottomSheet({
-              show: true,
+              show: this.showSkipSettings,
               sidePanel: this.useSidePanel(),
               panelWidth: this.skipDockWidth(),
               title: '片头片尾',
@@ -3574,10 +3568,8 @@ struct PlayerPage {
               }
               .width('100%')
             }
-          }
-          if (this.showResumeDialog) {
             BottomSheet({
-              show: true,
+              show: this.showResumeDialog,
               sidePanel: this.useSidePanel(),
               panelWidth: this.rightDockWidth(),
               title: '继续观看',
@@ -3619,7 +3611,6 @@ struct PlayerPage {
               }
               .width('100%')
             }
-          }
           }
         }
         .width('100%')

@@ -1652,9 +1652,8 @@ struct MpvPlayerPage {
           .hitTestBehavior(HitTestMode.Transparent)
           .zIndex(30)
 
-          if (this.showEpisodes && !this.useSidePanel() && this.episodes.length > 0) {
             BottomSheet({
-              show: true,
+              show: this.showEpisodes && !this.useSidePanel() && this.episodes.length > 0,
               sidePanel: this.useSidePanel(),
               panelWidth: this.rightDockWidth(),
               title: '选集',
@@ -1694,10 +1693,8 @@ struct MpvPlayerPage {
               }
               .width('100%')
             }
-          }
-          if (this.showSpeedMenu) {
             BottomSheet({
-              show: true,
+              show: this.showSpeedMenu,
               sidePanel: this.useSidePanel(),
               panelWidth: this.rightDockWidth(),
               title: '播放速度',
@@ -1723,10 +1720,8 @@ struct MpvPlayerPage {
               }
               .width('100%')
             }
-          }
-          if (this.showSubtitleMenu) {
             BottomSheet({
-              show: true,
+              show: this.showSubtitleMenu,
               sidePanel: this.useSidePanel(),
               panelWidth: this.rightDockWidth(),
               title: '字幕',
@@ -1776,10 +1771,8 @@ struct MpvPlayerPage {
               }
               .width('100%')
             }
-          }
-          if (this.showSkipSettings) {
             BottomSheet({
-              show: true,
+              show: this.showSkipSettings,
               sidePanel: this.useSidePanel(),
               panelWidth: this.skipDockWidth(),
               title: '片头片尾',
@@ -1947,7 +1940,6 @@ struct MpvPlayerPage {
               }
               .width('100%')
             }
-          }
           if (this.useSidePanel() && this.showEpisodes && this.episodes.length > 0) {
             Row() {
               Row()
@@ -1970,6 +1962,7 @@ struct MpvPlayerPage {
             .height('100%')
             .justifyContent(FlexAlign.End)
             .hitTestBehavior(HitTestMode.Transparent)
+            .transition(TransitionEffect.translate({ x: 480 }).animation({ duration: 220, curve: Curve.EaseInOut }))
             .zIndex(60)
           }
         }
