@@ -49,7 +49,7 @@ export struct PageNav {
       this.scrollAccum = 0;
     }
     this.scrollAccum += dy;
-    const threshold: number = 24;
+    const threshold: number = 10;
     if (this.scrollAccum > threshold && !this.topBarHidden) {
       this.topBarHidden = true;
       this.scrollAccum = 0;
@@ -133,7 +133,6 @@ export struct PageNav {
         }
         .width('100%')
         .height('100%')
-        .padding({ top: this.hideTitleBar ? 0 : this.topInset + 56 })
 
         // 顶栏叠在内容之上，随滚动自动隐藏（首页同款）
         if (!this.hideTitleBar) {
