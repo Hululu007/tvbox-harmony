@@ -274,6 +274,7 @@ struct PanConfigPage {
     const cred: PanCredential = await PanConfig.get(kind);
     const src: PanCredential = this.getStateByKind(kind);
     cred.cookie = src.cookie.trim();
+    if (kind === 'uc') cred.token = src.token.trim();
     cred.ua = src.ua.trim();
     if (!(await PanConfig.set(cred))) { this.toast('保存失败（存储写入失败，请缩短 Cookie 后重试）'); return; }
     this.setStateByKind(kind, cred);
@@ -367,7 +368,7 @@ struct PanConfigPage {
         Column({ space: 12 }) {
           this.AliSection()
           this.CookieSection('quark', '夸克网盘', '在浏览器登录 pan.quark.cn 后复制完整 Cookie')
-          this.CookieSection('uc', 'UC 网盘', '在浏览器登录 drive.uc.cn 后复制完整 Cookie')
+          this.CookieSection('uc', 'UC 网盘', '登录 drive.uc.cn 后复制完整 Cookie；TV Token 可选（UC TV 版 access_token）')
           this.CookieSection('s115', '115 网盘', '登录 115.com 后复制含 UID/CID/SEID 的 Cookie')
           this.CookieSection('baidu', '百度网盘', '登录 pan.baidu.com 后复制含 BDUSS/STOKEN 的 Cookie')
           this.CookieSection('guangya', '光鸭云盘', '登录 guangyapan.com 后复制 Cookie 或 accessToken（支持分享解析）')
@@ -428,6 +429,12 @@ struct PanConfigPage {
               const cred: PanCredential = this.getStateByKind(kind);
               cred.cookie = v; // 直接改对象草稿，不重赋 @State：避免每次击键整页重建
             })
+            if (kind === 'uc') {
+              this.LabeledInput('TV Token（可选）', this.getStateByKind(kind).token, (v: string): void => {
+                const cred: PanCredential = this.getStateByKind(kind);
+                cred.token = v;
+              })
+            }
             this.LabeledInput('User-Agent（可选）', this.getStateByKind(kind).ua, (v: string): void => {
               const cred: PanCredential = this.getStateByKind(kind);
               cred.ua = v;

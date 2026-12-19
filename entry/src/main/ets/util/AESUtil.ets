@@ -205,3 +205,11 @@ export async function md5(input: string): Promise<string> {
   const result = await md5Gen.digest();
   return bytesToHex(result.data);
 }
+
+/** SHA-256 哈希（UC TV open API 签名用） */
+export async function sha256Hex(input: string): Promise<string> {
+  const gen = cryptoFramework.createMd('SHA256');
+  await gen.update({ data: new Uint8Array(buffer.from(input, 'utf-8').buffer) });
+  const result = await gen.digest();
+  return bytesToHex(result.data);
+}
