@@ -15,6 +15,7 @@ import { display } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
 import { window } from '@kit.ArkUI';
 import { PageNav } from '../components/PageNav';
+import { FloatingTabBar } from '../components/FloatingTabBar';
 
 interface ToastOptions {
   message: string;
@@ -31,9 +32,11 @@ struct FavoritePage {
   @State leftSafe: number = AppStorage.get<number>('SAFE_LEFT') ?? 0;
   @State rightSafe: number = AppStorage.get<number>('SAFE_RIGHT') ?? 0;
   @State bp: Breakpoint = BP_SM;
+  @State isLand: boolean = false;
   @State vbp: VerticalBreakpoint = VB_LG;
-  private responsiveObserver = new ResponsiveWindowObserver((bp: Breakpoint, _isLand: boolean, vbp: VerticalBreakpoint): void => {
+  private responsiveObserver = new ResponsiveWindowObserver((bp: Breakpoint, isLand: boolean, vbp: VerticalBreakpoint): void => {
     this.bp = bp;
+    this.isLand = isLand;
     this.vbp = vbp;
 });
 
@@ -225,6 +228,14 @@ struct FavoritePage {
         .padding({ left: this.leftSafe, right: this.rightSafe })
         .backgroundColor(Palette.bg(this.isDark))
       }
+      FloatingTabBar({
+        active: 'favorite',
+        isLand: this.isLand,
+        isDark: this.isDark,
+        rightInset: this.rightSafe,
+        bottomInset: this.bottomSafe,
+        show: true
+      })
     }
     .width('100%')
     .height('100%')

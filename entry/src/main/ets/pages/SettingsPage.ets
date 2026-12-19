@@ -43,6 +43,7 @@ import { showTextDialog } from '../utils/LaunchNotice';
 import { QuietStartUpdate } from '../utils/QuietStartUpdate';
 import { resetAppData } from '../utils/AppReset';
 import { PageNav } from '../components/PageNav';
+import { FloatingTabBar } from '../components/FloatingTabBar';
 import { BottomSheet } from '../components/BottomSheet';
 import {
   KEY_DOUBANINFO, KEY_TMDB, KEY_APIZERO, KEY_OMDB, KEY_FANART, KEY_TVMAZE,
@@ -158,8 +159,10 @@ struct SettingsPage {
   @State leftSafe: number = AppStorage.get<number>('SAFE_LEFT') ?? 0;
   @State rightSafe: number = AppStorage.get<number>('SAFE_RIGHT') ?? 0;
   @State bp: Breakpoint = BP_SM;
-  private responsiveObserver = new ResponsiveWindowObserver((bp: Breakpoint, _isLand: boolean, _vbp: VerticalBreakpoint): void => {
+  @State isLand: boolean = false;
+  private responsiveObserver = new ResponsiveWindowObserver((bp: Breakpoint, isLand: boolean, _vbp: VerticalBreakpoint): void => {
     this.bp = bp;
+    this.isLand = isLand;
 });
 
     private foldListener: (s: display.FoldStatus) => void = (_s: display.FoldStatus): void => { this.displayListener(0); };
@@ -4481,6 +4484,14 @@ struct SettingsPage {
         .width('100%')
         .height('100%')
       }
+      FloatingTabBar({
+        active: 'settings',
+        isLand: this.isLand,
+        isDark: this.isDark,
+        rightInset: this.rightSafe,
+        bottomInset: this.bottomSafe,
+        show: true
+      })
     }
     .width('100%')
     .height('100%')
