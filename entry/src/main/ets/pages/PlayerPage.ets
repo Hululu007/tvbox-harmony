@@ -63,6 +63,7 @@ interface PlayerParams {
   epIndex: number;
   epName: string;
   epUrl: string;
+  resumeMs?: number;
 }
 
 interface MpvEpisodeParam {
@@ -130,6 +131,7 @@ struct PlayerPage {
   // 起播时自动跳转的记忆位置(ms)；用户点�?从头播放'后清 0；点�?恢复播放'再恢�?
   @State savedResumeMs: number = 0;
   @State savedResumeEpIndex: number = -1;
+  private incomingResumeMs: number = 0;
   @State restartFromZero: boolean = false;
   private progressSaveTimerId: number = -1;
   private historySaver: PlayerHistorySaver = new PlayerHistorySaver();
@@ -312,6 +314,7 @@ struct PlayerPage {
       this.epIndex = params.epIndex;
       this.epName = params.epName;
       this.epUrl = params.epUrl;
+      this.incomingResumeMs = params.resumeMs !== undefined ? params.resumeMs : 0;
     }
     const engine: string = await PreferencesUtil.get('player_engine', '系统内核');
     this.mpvBridge = engine === 'mpv 内核';
@@ -1446,6 +1449,11 @@ struct PlayerPage {
         this.savedResumeMs = record.position;
         this.savedResumeEpIndex = record.epIndex;
       }
+    }
+    // 详情页按剧名跨源/跨线路恢复：直接用传入的该集时间点兜底
+    if (this.savedResumeMs <= 0 && this.incomingResumeMs > 10000) {
+      this.savedResumeMs = this.incomingResumeMs;
+      this.savedResumeEpIndex = this.epIndex;
     }
   }
 

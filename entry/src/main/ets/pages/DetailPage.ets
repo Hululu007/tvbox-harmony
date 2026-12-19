@@ -78,6 +78,7 @@ struct DetailPage {
   private pendingDownloadTargetIndex: number = 0;
   @State watchedEps: Set<string> = new Set<string>();
   @State watchedCurrentEpIndex: number = -1;
+  @State seriesResumeMs: number = 0;
   @State epProgress: Map<string, string> = new Map<string, string>();
   @State reverseSort: boolean = false;
   // 聚合搜索（豆瓣等推荐源无播放源时，按片名跨源搜索可播放结果）
@@ -150,10 +151,23 @@ struct DetailPage {
   async loadWatched(): Promise<void> {
     try {
       const rec: HistoryRecord | null = await HistoryRepository.get(this.vodId, this.sourceKey);
+      let resolved: HistoryRecord | null = rec;
+      let byName: boolean = false;
+      if (resolved === null && this.vodInfo !== null) {
+        resolved = await HistoryRepository.getLatestByName(this.vodInfo.name);
+        byName = resolved !== null;
+      }
+      // 记住剧名对应的最近播放集数与时间点；同剧名换源/换线路也能接着看
+      this.seriesResumeMs = resolved !== null && resolved.position > 10000 ? resolved.position : 0;
       const set: Set<string> = new Set<string>();
-      if (rec) {
-        this.watchedCurrentEpIndex = rec.epIndex;
-        const raw: string = rec.watchedEps ?? '';
+      if (resolved) {
+        this.watchedCurrentEpIndex = resolved.epIndex;
+        if (byName && resolved.flag.length > 0 && this.vodInfo !== null) {
+          const wantedFlag: string = resolved.flag;
+          const idx: number = this.vodInfo.seriesFlags.findIndex((f: VodSeriesFlag): boolean => f.name === wantedFlag);
+          if (idx >= 0) { this.currentFlagIndex = idx; }
+        }
+        const raw: string = resolved.watchedEps ?? '';
         if (raw.length > 0) {
           try {
             const arr: Object = JSON.parse(raw) as Object;
@@ -169,8 +183,8 @@ struct DetailPage {
       this.watchedEps = set;
       // 解析每集播放进度
       const pmap: Map<string, string> = new Map<string, string>();
-      if (rec) {
-        const rawP: string = rec.epProgress ?? '';
+      if (resolved) {
+        const rawP: string = resolved.epProgress ?? '';
         if (rawP.length > 0) {
           try {
             const obj: Object = JSON.parse(rawP) as Object;
@@ -828,7 +842,7 @@ struct DetailPage {
     await this.startDownloadChoice(flag, series, false, targetIndex);
   }
 
-  async goPlayer(epIndex: number) {
+  async goPlayer(epIndex: number, resumeMs: number = 0) {
     const info = this.vodInfo;
     if (!info) return;
     const flag = info.seriesFlags[this.currentFlagIndex];
@@ -858,6 +872,7 @@ struct DetailPage {
             headers: {},
             resolved: false,
             epIndex: epIndex,
+            resumeMs: resumeMs,
             episodes: episodes,
             sourceKey: this.sourceKey,
             flag: flag.name,
@@ -894,7 +909,8 @@ struct DetailPage {
         flag: flag.name,
         epIndex: epIndex,
         epName: series[epIndex].name,
-        epUrl: series[epIndex].url
+        epUrl: series[epIndex].url,
+        resumeMs: resumeMs
       }
     });
   }
@@ -1509,7 +1525,7 @@ struct DetailPage {
               if (this.getCurrentSeries().length > 0) {
                 const ep: number = this.watchedCurrentEpIndex >= 0 && this.watchedCurrentEpIndex < this.getCurrentSeries().length
                   ? this.watchedCurrentEpIndex : 0;
-                this.goPlayer(ep);
+                this.goPlayer(ep, ep === this.watchedCurrentEpIndex ? this.seriesResumeMs : 0);
               } else {
                 this.startAggregateSearch();
               }

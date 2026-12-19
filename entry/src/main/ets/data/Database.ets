@@ -187,6 +187,43 @@ export class HistoryRepository {
     }
   }
 
+  /** 按剧名找最近一次播放记录（跨源/跨线路也命中） */
+  static async getLatestByName(name: string): Promise<HistoryRecord | null> {
+    const clean: string = name.trim();
+    if (clean.length === 0) return null;
+    const store = await getStore();
+    const predicates = new relationalStore.RdbPredicates('history');
+    predicates.equalTo('name', clean);
+    predicates.orderByDesc('updateTime');
+    predicates.limitAs(1);
+    const resultSet = await store.query(predicates, [
+      'id', 'vodId', 'sourceKey', 'name', 'pic', 'epName', 'epIndex', 'flag', 'updateTime', 'duration', 'position', 'watchedEps', 'epProgress', 'epUrl', 'episodes', 'playerEngine'
+    ]);
+    let record: HistoryRecord | null = null;
+    if (resultSet.goToNextRow()) {
+      record = {
+        id: resultSet.getLong(resultSet.getColumnIndex('id')),
+        vodId: resultSet.getString(resultSet.getColumnIndex('vodId')),
+        sourceKey: resultSet.getString(resultSet.getColumnIndex('sourceKey')),
+        name: resultSet.getString(resultSet.getColumnIndex('name')),
+        pic: resultSet.getString(resultSet.getColumnIndex('pic')),
+        epName: resultSet.getString(resultSet.getColumnIndex('epName')),
+        epIndex: resultSet.getLong(resultSet.getColumnIndex('epIndex')),
+        flag: resultSet.getString(resultSet.getColumnIndex('flag')),
+        updateTime: resultSet.getLong(resultSet.getColumnIndex('updateTime')),
+        duration: resultSet.getLong(resultSet.getColumnIndex('duration')),
+        position: resultSet.getLong(resultSet.getColumnIndex('position')),
+        watchedEps: resultSet.getString(resultSet.getColumnIndex('watchedEps')),
+        epProgress: resultSet.getString(resultSet.getColumnIndex('epProgress')),
+        epUrl: resultSet.getString(resultSet.getColumnIndex('epUrl')),
+        episodes: resultSet.getString(resultSet.getColumnIndex('episodes')),
+        playerEngine: resultSet.getString(resultSet.getColumnIndex('playerEngine'))
+      };
+    }
+    resultSet.close();
+    return record;
+  }
+
   static async get(vodId: string, sourceKey: string): Promise<HistoryRecord | null> {
     const store = await getStore();
     const predicates = new relationalStore.RdbPredicates('history');
