@@ -287,6 +287,7 @@ struct HistoryPage {
               .width('100%')
               .justifyContent(FlexAlign.Center)
             }
+            .padding({ top: this.topSafe + 56 })
             .layoutWeight(1)
             .width('100%')
             .scrollBar(BarState.Off)

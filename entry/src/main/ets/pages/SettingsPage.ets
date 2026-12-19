@@ -3510,6 +3510,7 @@ struct SettingsPage {
               .padding({ top: 12, bottom: 20 + this.bottomSafe })
               .constraintSize({ maxWidth: isWide(this.bp) ? 680 : 10000 })
             }
+            .padding({ top: this.topSafe + 56 })
             .width('100%')
             .layoutWeight(1)
             .align(Alignment.Top)
