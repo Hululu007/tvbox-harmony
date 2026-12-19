@@ -3178,6 +3178,15 @@ struct SettingsPage {
       .margin({ bottom: 8, top: 4 })
   }
 
+  @Builder
+  SectionTitle(t: string) {
+    Text(t)
+      .fontSize(14)
+      .fontColor(Palette.textSecondary(this.isDark))
+      .fontWeight(FontWeight.Medium)
+      .margin({ left: 20, top: 14, bottom: 6 })
+  }
+
   /** 清除全部应用数据并重启到初始状态 */
   async confirmClearData(): Promise<void> {
     if (this.clearingData) return;
@@ -3381,19 +3390,16 @@ struct SettingsPage {
                 .borderRadius(16)
                 .margin({ left: 20, right: 20, bottom: 18 })
 
-                  this.GroupTitle('画中画与代理')
+                  this.GroupTitle('画中画')
                 Column() {
                   this.SettingToggleRow({ label: '画中画播放', subtitle: '系统播放器退出播放页或回桌面时自动转为 PiP 继续播放', isOn: this.floatPlayEnabled, onChange: (v: boolean): void => { this.floatPlayEnabled = v; PreferencesUtil.putBool('float_play_enabled', v).catch((): void => {}); } })
-                  this.RowDivider()
-                  this.SettingToggleRow({ label: '网盘本地代理', subtitle: '本机 127.0.0.1 注入 Cookie/Referer/UA 并透传 Range，兼容不支持 header 的播放器', isOn: this.panLocalProxy, onChange: (v: boolean): void => { this.panLocalProxy = v; PreferencesUtil.putBool('pan_local_proxy', v).catch((): void => {}); } })
                 }
                 .backgroundColor(Palette.surface(this.isDark))
                 .borderRadius(16)
                 .margin({ left: 20, right: 20, bottom: 18 })
 
                 } else if (this.settingsTab === 2) {
-                  this.GroupTitle('数据')
-                  this.GroupTitle('数据源')
+                  this.SectionTitle('数据源')
                 Column() {
                   this.SettingRow({ label: '配置地址', subtitle: '订阅配置的URL', value: this.getConfigUrlDisplay(), isPill: false, action: (): void => { this.openConfigUrlDialog(); } })
                   this.RowDivider()
@@ -3407,15 +3413,20 @@ struct SettingsPage {
                   this.RowDivider()
                   this.SettingRow({ label: '首页排序', subtitle: '自定义首页分类顺序', value: '点击配置', isPill: false, action: (): void => { this.openSortDialog(); } })
                   this.RowDivider()
-                  this.SettingRow({ label: 'Cookie 配置', subtitle: '阿里 / 夸克 / UC / 115 / 百度 / 光鸭 / 联通 / AList / WebDAV / 哔哩', value: '进入配置', isPill: false, action: (): void => { router.pushUrl({ url: 'pages/PanConfigPage' }); } })
-                  this.RowDivider()
                   this.SettingRow({ label: '解析接口', subtitle: '播放解析线路', value: this.getCurrentParseName(), isPill: false, action: (): void => { this.openParseDialog(); } })
                   this.RowDivider()
-                  Text('影片元数据接口')
-                    .fontSize(13)
-                    .fontColor(Palette.textSecondary(this.isDark))
-                    .width('100%')
-                    .padding({ left: 16, right: 16, top: 14, bottom: 6 })
+                  this.SettingRow({ label: '源状态', subtitle: '查看各源解析成功/失败记录', value: '', isPill: false, action: (): void => { this.openDiag(); } })
+                  this.RowDivider()
+                  this.SettingRow({ label: '全源状态', subtitle: '列出每个源的解析结果与错误', value: '进入', isPill: false, action: (): void => { this.openStatus(); } })
+                  this.RowDivider()
+                  this.SettingRow({ label: '源检测', subtitle: '跑一遍 home/category/detail/search', value: '开始', isPill: false, action: (): void => { this.openDiag(); this.runDiag(); } })
+                }
+                .backgroundColor(Palette.surface(this.isDark))
+                .borderRadius(16)
+                .margin({ left: 20, right: 20, bottom: 18 })
+
+                  this.SectionTitle('影片信息')
+                Column() {
                   this.SettingToggleRow({ label: '联网获取扩展信息', subtitle: '关闭后只显示解析到的内容', isOn: this.metaFetchEnabled,
                     onChange: (v: boolean): void => { this.metaFetchEnabled = v; this.saveMetaToggle(KEY_META_FETCH, v); } })
                   this.RowDivider()
@@ -3448,12 +3459,16 @@ struct SettingsPage {
                   this.SettingRow({ label: 'Fanart.tv API Key', subtitle: '补充高清剧照/海报/Logo', value: this.metaKeyDisplay(this.fanartKey), isPill: false, action: (): void => { this.openMetaKeyDialog('fanart'); } })
                   this.RowDivider()
                   this.SettingRow({ label: 'TVMaze 标识', subtitle: '剧集兜底源，接口本身免 Key', value: this.metaKeyDisplay(this.tvmazeKey), isPill: false, action: (): void => { this.openMetaKeyDialog('tvmaze'); } })
+                }
+                .backgroundColor(Palette.surface(this.isDark))
+                .borderRadius(16)
+                .margin({ left: 20, right: 20, bottom: 18 })
+
+                  this.SectionTitle('网盘')
+                Column() {
+                  this.SettingRow({ label: 'Cookie 配置', subtitle: '阿里 / 夸克 / UC / 115 / 百度 / 光鸭 / 联通 / AList / WebDAV / 哔哩', value: '进入配置', isPill: false, action: (): void => { router.pushUrl({ url: 'pages/PanConfigPage' }); } })
                   this.RowDivider()
-                  this.SettingRow({ label: '源状态', subtitle: '查看各源解析成功/失败记录', value: '', isPill: false, action: (): void => { this.openDiag(); } })
-                  this.RowDivider()
-                  this.SettingRow({ label: '全源状态', subtitle: '列出每个源的解析结果与错误', value: '进入', isPill: false, action: (): void => { this.openStatus(); } })
-                  this.RowDivider()
-                  this.SettingRow({ label: '源检测', subtitle: '跑一遍 home/category/detail/search', value: '开始', isPill: false, action: (): void => { this.openDiag(); this.runDiag(); } })
+                  this.SettingToggleRow({ label: '网盘本地代理', subtitle: '本机 127.0.0.1 注入 Cookie/Referer/UA 并透传 Range，兼容不支持 header 的播放器', isOn: this.panLocalProxy, onChange: (v: boolean): void => { this.panLocalProxy = v; PreferencesUtil.putBool('pan_local_proxy', v).catch((): void => {}); } })
                 }
                 .backgroundColor(Palette.surface(this.isDark))
                 .borderRadius(16)
