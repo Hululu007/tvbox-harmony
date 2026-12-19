@@ -69,16 +69,6 @@ export struct EpisodeSidePanel {
                   color: index === this.selectedIndex ? '#FFFFAA33' : '#00000000'
                 })
 
-              if (index >= 5) {
-                Text('VIP')
-                  .fontSize(10)
-                  .fontWeight(FontWeight.Bold)
-                  .fontColor('#FF2A1A00')
-                  .backgroundColor('#FFE8D6B0')
-                  .borderRadius(8)
-                  .padding({ left: 4, right: 4, top: 1, bottom: 1 })
-                  .margin({ top: 5, right: 5 })
-              }
             }
             .width('100%')
             .height(52)
@@ -102,6 +92,6 @@ export struct EpisodeSidePanel {
       angle: 90,
       colors: [['#00000000', 0.0], ['#99000000', 0.45], ['#E6000000', 0.85], ['#F2000000', 1.0]]
     })
-    .hitTestBehavior(HitTestMode.Block)
+    .hitTestBehavior(HitTestMode.Default)
   }
 }
