@@ -26,6 +26,7 @@ import { AVCastPicker } from '@kit.AVSessionKit';
 import { AVCastPickerState } from '@ohos.multimedia.avCastPickerParam';
 import { CastSessionHelper } from '../utils/CastSessionHelper';
 import { PageNav } from '../components/PageNav';
+import { BottomSheet } from '../components/BottomSheet';
 import { ArrayDataSource } from '../components/ListDataSource';
 
 const PREF_KEY_LIVE_URL: string = 'live_url';
@@ -1937,180 +1938,130 @@ struct LivePlayPage {
 
           // 选择线路悬浮弹框：从底部控制栏上方弹出，不遮掩画面也不隐藏播放器UI
           if (this.showLinePicker) {
-            Column() {
+            BottomSheet({
+              show: true,
+              title: '选择线路',
+              sheetHeight: 340,
+              onClose: () => { this.showLinePicker = false; }
+            }) {
               Column() {
-                Text('选择线路')
-                  .fontSize(14)
-                  .fontColor(Palette.textSecondary(this.isDark))
-                  .fontWeight(FontWeight.Medium)
-                  .height(32)
-                  .textAlign(TextAlign.Center)
-                  .width('100%')
-                List() {
-                  LazyForEach(this.lineDS, (url: string, idx: number) => {
-                    ListItem() {
-                      Row() {
-                        SymbolGlyph($r(idx === this.sourceIndex ? 'sys.symbol.checkmark_circle_fill' : 'sys.symbol.circle'))
-                          .fontSize(18)
-                          .fontColor([idx === this.sourceIndex ? Palette.accent() : Palette.textSecondary(this.isDark)])
-                          .renderingStrategy(SymbolRenderingStrategy.SINGLE)
-                          .margin({ right: 10 })
-                        Text(this.getLineName(idx))
-                          .fontSize(14)
-                          .fontColor(idx === this.sourceIndex ? Palette.accent() : Palette.textPrimary(this.isDark))
-                          .maxLines(1)
-                          .textOverflow({ overflow: TextOverflow.Ellipsis })
-                          .layoutWeight(1)
-                      }
-                      .width('100%')
-                      .padding({ left: 12, right: 12, top: 8, bottom: 8 })
-                      .onClick(() => this.selectSource(idx))
+                    List() {
+                      LazyForEach(this.lineDS, (url: string, idx: number) => {
+                        ListItem() {
+                          Row() {
+                            SymbolGlyph($r(idx === this.sourceIndex ? 'sys.symbol.checkmark_circle_fill' : 'sys.symbol.circle'))
+                              .fontSize(18)
+                              .fontColor([idx === this.sourceIndex ? Palette.accent() : Palette.textSecondary(this.isDark)])
+                              .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+                              .margin({ right: 10 })
+                            Text(this.getLineName(idx))
+                              .fontSize(14)
+                              .fontColor(idx === this.sourceIndex ? Palette.accent() : Palette.textPrimary(this.isDark))
+                              .maxLines(1)
+                              .textOverflow({ overflow: TextOverflow.Ellipsis })
+                              .layoutWeight(1)
+                          }
+                          .width('100%')
+                          .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+                          .onClick(() => this.selectSource(idx))
+                        }
+                      }, (url: string, idx: number): string => 'lp_' + idx)
                     }
-                  }, (url: string, idx: number): string => 'lp_' + idx)
-                }
-                .width('100%')
-                .scrollBar(BarState.Off)
-                .divider({ strokeWidth: 0.5, color: Palette.border(this.isDark), startMargin: 12, endMargin: 12 })
-                .constraintSize({ maxHeight: 220 })
-                .edgeEffect(EdgeEffect.Spring)
+                    .width('100%')
+                    .scrollBar(BarState.Off)
+                    .divider({ strokeWidth: 0.5, color: Palette.border(this.isDark), startMargin: 12, endMargin: 12 })
+                    .constraintSize({ maxHeight: 220 })
+                    .edgeEffect(EdgeEffect.Spring)
               }
-              .width(280)
-              .backgroundColor(tintFor(GlassScene.PANEL))
-              .backgroundBlurStyle(blurStyleFor(GlassScene.PANEL), blurOptions(this.isDark))
-              .border({ width: 1, color: Palette.glassBorder(this.isDark) })
-              .borderRadius(16)
-              .shadow({ radius: 16, color: $r('app.color.shadow_medium'), offsetX: 0, offsetY: 4 })
-              .padding({ top: 4, bottom: 6 })
-              // 锚在底部控制栏正上方
-              .margin({ bottom: 60 + this.bottomSafe, right: 16 + this.rightSafe })
-              .onClick(() => {})
+              .width('100%')
             }
-            .width('100%')
-            .height('100%')
-            .justifyContent(FlexAlign.End)
-            .alignItems(HorizontalAlign.End)
-            .hitTestBehavior(HitTestMode.Transparent)
-            .transition(TransitionEffect.OPACITY.combine(TransitionEffect.translate({ y: 16 })).animation({ duration: 220, curve: Curve.EaseOut }))
           }
 
           // 超时换线路悬浮弹框：从母菜单上方弹出，无遮罩，保留播放器UI
           if (this.showTimeoutPicker) {
-            Column() {
-              Column({ space: 8 }) {
-                Text('超时换线路')
-                  .fontSize(14)
-                  .fontColor(Palette.textSecondary(this.isDark))
-                  .fontWeight(FontWeight.Medium)
-                  .height(32)
-                  .textAlign(TextAlign.Center)
-                  .width('100%')
-                Row() {
-                  Text('启用超时换线路')
-                    .fontSize(14)
-                    .fontColor(Palette.textPrimary(this.isDark))
-                    .layoutWeight(1)
-                  Toggle({ type: ToggleType.Switch, isOn: this.timeoutEnabled })
-                    .systemMaterial(materialFor(GlassScene.FLOATING_PILL))
-                    .selectedColor(Palette.accent())
-                    .onChange((isOn: boolean): void => { this.setTimeoutEnabled(isOn); })
-                }
-                .width('100%')
-                .padding({ left: 12, right: 12, top: 2, bottom: 2 })
-                .alignItems(VerticalAlign.Center)
-
-                if (this.timeoutEnabled) {
-                  Row() {
-                    ForEach(LIVE_TIMEOUT_OPTIONS, (sec: number, index: number) => {
-                      Text(sec + 's')
+            BottomSheet({
+              show: true,
+              title: '超时换线路',
+              sheetHeight: 300,
+              onClose: () => { this.showTimeoutPicker = false; }
+            }) {
+              Column() {
+                    Row() {
+                      Text('启用超时换线路')
                         .fontSize(14)
-                        .fontColor(sec === this.timeoutSec ? Palette.accent() : Palette.textSecondary(this.isDark))
-                        .fontWeight(sec === this.timeoutSec ? FontWeight.Bold : FontWeight.Normal)
-                        .backgroundColor(sec === this.timeoutSec ? ($r('app.color.glass_border')) : ($r('app.color.overlay_subtle')))
-                        .borderRadius(8)
-                        .padding({ left: 8, right: 8, top: 5, bottom: 5 })
-                        .margin({ right: 4 })
-                        .onClick(() => this.setTimeoutSec(sec))
-                    }, (sec: number, index: number): string => 'tp_' + sec)
-                  }
-                  .width('100%')
-                  .padding({ left: 12, right: 12, bottom: 8 })
-                  .justifyContent(FlexAlign.Center)
-                }
+                        .fontColor(Palette.textPrimary(this.isDark))
+                        .layoutWeight(1)
+                      Toggle({ type: ToggleType.Switch, isOn: this.timeoutEnabled })
+                        .systemMaterial(materialFor(GlassScene.FLOATING_PILL))
+                        .selectedColor(Palette.accent())
+                        .onChange((isOn: boolean): void => { this.setTimeoutEnabled(isOn); })
+                    }
+                    .width('100%')
+                    .padding({ left: 12, right: 12, top: 2, bottom: 2 })
+                    .alignItems(VerticalAlign.Center)
+
+                    if (this.timeoutEnabled) {
+                      Row() {
+                        ForEach(LIVE_TIMEOUT_OPTIONS, (sec: number, index: number) => {
+                          Text(sec + 's')
+                            .fontSize(14)
+                            .fontColor(sec === this.timeoutSec ? Palette.accent() : Palette.textSecondary(this.isDark))
+                            .fontWeight(sec === this.timeoutSec ? FontWeight.Bold : FontWeight.Normal)
+                            .backgroundColor(sec === this.timeoutSec ? ($r('app.color.glass_border')) : ($r('app.color.overlay_subtle')))
+                            .borderRadius(8)
+                            .padding({ left: 8, right: 8, top: 5, bottom: 5 })
+                            .margin({ right: 4 })
+                            .onClick(() => this.setTimeoutSec(sec))
+                        }, (sec: number, index: number): string => 'tp_' + sec)
+                      }
+                      .width('100%')
+                      .padding({ left: 12, right: 12, bottom: 8 })
+                      .justifyContent(FlexAlign.Center)
+                    }
               }
-              .width(240)
-              .backgroundColor(tintFor(GlassScene.PANEL))
-              .backgroundBlurStyle(blurStyleFor(GlassScene.PANEL), blurOptions(this.isDark))
-              .border({ width: 1, color: Palette.glassBorder(this.isDark) })
-              .borderRadius(16)
-              .shadow({ radius: 16, color: $r('app.color.shadow_medium'), offsetX: 0, offsetY: 4 })
-              // 锚在底部控制栏正上方（超时按钮附近）
-              .margin({ bottom: 60 + this.bottomSafe, right: 20 + this.rightSafe })
-              .onClick(() => {})
+              .width('100%')
             }
-            .width('100%')
-            .height('100%')
-            .justifyContent(FlexAlign.End)
-            .alignItems(HorizontalAlign.End)
-            .hitTestBehavior(HitTestMode.Transparent)
-            .transition(TransitionEffect.OPACITY.combine(TransitionEffect.translate({ y: 16 })).animation({ duration: 220, curve: Curve.EaseOut }))
           }
 
           // 切换直播源悬浮弹框：从底部控制栏正上方弹出，无遮罩，保留播放器 UI
           if (this.showLiveSourceDialog) {
-            Column() {
+            BottomSheet({
+              show: true,
+              title: '切换直播源',
+              sheetHeight: 360,
+              onClose: () => { this.showLiveSourceDialog = false; }
+            }) {
               Column() {
-                Text('切换直播源')
-                  .fontSize(14)
-                  .fontColor(Palette.textSecondary(this.isDark))
-                  .fontWeight(FontWeight.Medium)
-                  .height(32)
-                  .textAlign(TextAlign.Center)
-                  .width('100%')
-                List() {
-                  LazyForEach(this.historyDS, (url: string, index: number) => {
-                    ListItem() {
-                      Row() {
-                        SymbolGlyph($r(url === this.liveUrl ? 'sys.symbol.checkmark_circle_fill' : 'sys.symbol.circle'))
-                          .fontSize(18)
-                          .fontColor([url === this.liveUrl ? Palette.accent() : Palette.textSecondary(this.isDark)])
-                          .renderingStrategy(SymbolRenderingStrategy.SINGLE)
-                          .margin({ right: 10 })
-                        Text(url)
-                          .fontSize(14)
-                          .fontColor(url === this.liveUrl ? Palette.accent() : Palette.textPrimary(this.isDark))
-                          .maxLines(2)
-                          .textOverflow({ overflow: TextOverflow.Ellipsis })
-                          .layoutWeight(1)
-                      }
-                      .width('100%')
-                      .padding({ left: 12, right: 12, top: 8, bottom: 8 })
-                      .onClick(() => { this.switchLiveSource(url); })
+                    List() {
+                      LazyForEach(this.historyDS, (url: string, index: number) => {
+                        ListItem() {
+                          Row() {
+                            SymbolGlyph($r(url === this.liveUrl ? 'sys.symbol.checkmark_circle_fill' : 'sys.symbol.circle'))
+                              .fontSize(18)
+                              .fontColor([url === this.liveUrl ? Palette.accent() : Palette.textSecondary(this.isDark)])
+                              .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+                              .margin({ right: 10 })
+                            Text(url)
+                              .fontSize(14)
+                              .fontColor(url === this.liveUrl ? Palette.accent() : Palette.textPrimary(this.isDark))
+                              .maxLines(2)
+                              .textOverflow({ overflow: TextOverflow.Ellipsis })
+                              .layoutWeight(1)
+                          }
+                          .width('100%')
+                          .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+                          .onClick(() => { this.switchLiveSource(url); })
+                        }
+                      }, (url: string, index: number): string => 'lh_' + index + '_' + url)
                     }
-                  }, (url: string, index: number): string => 'lh_' + index + '_' + url)
-                }
-                .width('100%')
-                .scrollBar(BarState.Off)
-                .divider({ strokeWidth: 0.5, color: Palette.border(this.isDark), startMargin: 12, endMargin: 12 })
-                .constraintSize({ maxHeight: 260 })
-                .edgeEffect(EdgeEffect.Spring)
+                    .width('100%')
+                    .scrollBar(BarState.Off)
+                    .divider({ strokeWidth: 0.5, color: Palette.border(this.isDark), startMargin: 12, endMargin: 12 })
+                    .constraintSize({ maxHeight: 260 })
+                    .edgeEffect(EdgeEffect.Spring)
               }
-              .width(320)
-              .backgroundColor(tintFor(GlassScene.PANEL))
-              .backgroundBlurStyle(blurStyleFor(GlassScene.PANEL), blurOptions(this.isDark))
-              .border({ width: 1, color: Palette.glassBorder(this.isDark) })
-              .borderRadius(16)
-              .shadow({ radius: 16, color: $r('app.color.shadow_medium'), offsetX: 0, offsetY: 4 })
-              .padding({ top: 4, bottom: 6 })
-              // 锚在底部控制栏"直播源"按钮正上方
-              .margin({ bottom: 60 + this.bottomSafe, right: 32 + this.rightSafe })
-              .onClick(() => {})
+              .width('100%')
             }
-            .width('100%')
-            .height('100%')
-            .justifyContent(FlexAlign.End)
-            .alignItems(HorizontalAlign.End)
-            .hitTestBehavior(HitTestMode.Transparent)
-            .transition(TransitionEffect.OPACITY.combine(TransitionEffect.translate({ y: 16 })).animation({ duration: 220, curve: Curve.EaseOut }))
           }
         }
         .width('100%')
