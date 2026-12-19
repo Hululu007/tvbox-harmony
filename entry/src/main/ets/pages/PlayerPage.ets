@@ -91,6 +91,7 @@ struct PlayerPage {
   @State epUrl: string = '';
   @State playUrl: string = '';
   @State loading: boolean = false;
+  @State bufferingHint: boolean = false;
   @State hasError: boolean = false;
   @State engineResolved: boolean = false;
   @State mpvBridge: boolean = false;
@@ -244,6 +245,8 @@ struct PlayerPage {
   private lastRetryAt: number = 0;
   private pendingSeek: number = -1;
   private retryResetTimerId: number = -1;
+  private seekBufferingTimerId: number = -1;
+  private seekBufferTargetMs: number = 0;
   private bgResumeMs: number = 0;
   private pausedForBackground: boolean = false;
   private winInstance: window.Window | null = null;
@@ -646,6 +649,7 @@ struct PlayerPage {
     this.clearLoadingWatchdog();
     this.clearRestartRevertTimer();
     this.clearRetryResetTimer();
+    this.clearSeekBuffering();
     // 关闭前再保存一次进�?
     if (this.hasActuallyPlayed && this.progress.currentMs > 3000) {
       this.updateCurrentEpProgress(this.progress.currentMs, this.duration);
@@ -970,6 +974,7 @@ struct PlayerPage {
           this.castHelper.setPlaying(false);
           break;
         case 'completed':
+          this.clearSeekBuffering();
           if (this.hasActuallyPlayed && this.duration > 5000) {
             this.markCurrentWatched();
             if (this.duration > 0) { this.updateCurrentEpProgress(this.duration, this.duration); }
@@ -982,6 +987,7 @@ struct PlayerPage {
           }
           break;
         case 'error':
+          this.clearSeekBuffering();
           if (this.hasActuallyPlayed) {
             break;
           }
@@ -1006,6 +1012,9 @@ struct PlayerPage {
     player.on('timeUpdate', (time: number) => {
       if (this.disposed) { return; }
       if (!this.isSeeking) {
+        if (this.bufferingHint && this.seekBufferTargetMs >= 0 && this.duration > 0 && Math.abs(time - this.seekBufferTargetMs) <= 1500) {
+          this.clearSeekBuffering();
+        }
         PlaybackClock.setPosition(time / 1000);
         this.applySkipIntroOutro(time);
         this.maybePrefetchNextEpisode(time);
@@ -1030,8 +1039,16 @@ struct PlayerPage {
       if (this.hasError) { this.loading = false; return; }
       if (infoType === media.BufferingInfoType.BUFFERING_START) {
         this.loading = true;
+        this.bufferingHint = true;
+        this.seekBufferTargetMs = -1;
+        if (this.seekBufferingTimerId !== -1) { clearTimeout(this.seekBufferingTimerId); }
+        this.seekBufferingTimerId = setTimeout((): void => {
+          this.seekBufferingTimerId = -1;
+          this.bufferingHint = false;
+        }, 15000);
       } else if (infoType === media.BufferingInfoType.BUFFERING_END) {
         this.loading = false;
+        this.clearSeekBuffering();
       }
     });
     // 音量设置回调
@@ -1507,6 +1524,24 @@ struct PlayerPage {
     }
   }
 
+  private clearSeekBuffering(): void {
+    this.bufferingHint = false;
+    if (this.seekBufferingTimerId !== -1) {
+      clearTimeout(this.seekBufferingTimerId);
+      this.seekBufferingTimerId = -1;
+    }
+  }
+
+  private beginSeekBuffering(targetMs: number): void {
+    this.bufferingHint = true;
+    this.seekBufferTargetMs = targetMs;
+    if (this.seekBufferingTimerId !== -1) { clearTimeout(this.seekBufferingTimerId); }
+    this.seekBufferingTimerId = setTimeout((): void => {
+      this.seekBufferingTimerId = -1;
+      this.bufferingHint = false;
+    }, 15000);
+  }
+
   private setProgressDisplay(ms: number): void {
     const value: number = Math.max(0, ms);
     this.progress.currentMs = value;
@@ -1522,7 +1557,7 @@ struct PlayerPage {
       this.savedResumeEpIndex = this.epIndex;
     }
     this.restartFromZero = true;
-    if (this.avPlayer) { try { this.avPlayer.seek(0); } catch (_e) {} }
+    if (this.avPlayer) { try { this.avPlayer.seek(0); if (this.isPlaying) { this.beginSeekBuffering(0); } } catch (_e) {} }
     this.setProgressDisplay(0);
     this.resetSkipFlags();
     this.startRestartRevertTimer();
@@ -1549,7 +1584,7 @@ struct PlayerPage {
     this.clearRestartRevertTimer();
     if (this.savedResumeMs > 0 && this.avPlayer) {
       const target: number = this.savedResumeMs;
-      try { this.avPlayer.seek(target); } catch (_e) {}
+      try { this.avPlayer.seek(target); if (this.isPlaying) { this.beginSeekBuffering(target); } } catch (_e) {}
       this.setProgressDisplay(target);
     }
     this.restartFromZero = false;
@@ -1558,7 +1593,7 @@ struct PlayerPage {
 
   resumeFromPosition() {
     if (this.avPlayer && this.savedResumeMs > 0) {
-      try { this.avPlayer.seek(this.savedResumeMs); } catch (_e) {}
+      try { this.avPlayer.seek(this.savedResumeMs); if (this.isPlaying) { this.beginSeekBuffering(this.savedResumeMs); } } catch (_e) {}
       this.setProgressDisplay(this.savedResumeMs);
     }
     this.showResumeDialog = false;
@@ -2012,7 +2047,9 @@ struct PlayerPage {
       this.progress.sliderMs = value;
       PlaybackClock.setPosition(value / 1000);
     } else if (mode === SliderChangeMode.End || mode === SliderChangeMode.Click) {
-      if (this.avPlayer) { try { this.avPlayer.seek(value); } catch (_e) {} }
+      if (this.avPlayer) {
+        try { this.avPlayer.seek(value); if (this.isPlaying) { this.beginSeekBuffering(value); } } catch (_e) {}
+      }
       this.progress.currentMs = value;
       this.progress.sliderMs = value;
       PlaybackClock.setPosition(value / 1000);
@@ -2283,7 +2320,7 @@ struct PlayerPage {
     if (!wasH) return;
     this.horizSeeking = false;
     if (this.avPlayer && this.duration > 0) {
-      try { this.avPlayer.seek(this.gestureSeekTarget); } catch (_e) {}
+      try { this.avPlayer.seek(this.gestureSeekTarget); if (this.isPlaying) { this.beginSeekBuffering(this.gestureSeekTarget); } } catch (_e) {}
       this.setProgressDisplay(this.gestureSeekTarget);
     }
     this.showGestureFeedback('', this.formatTime(this.gestureSeekTarget));
@@ -2853,11 +2890,22 @@ struct PlayerPage {
               .hitTestBehavior(HitTestMode.Transparent)
           }
 
-          if (this.loading && !this.hasError) {
-            LoadingProgress()
-              .width(50)
-              .height(50)
-              .color($r('app.color.media_text'))
+          if ((this.loading || this.bufferingHint) && !this.hasError) {
+            Column({ space: 10 }) {
+              LoadingProgress()
+                .width(50)
+                .height(50)
+                .color($r('app.color.media_text'))
+              if (this.bufferingHint) {
+                Text('缓存中…')
+                  .fontSize(14)
+                  .fontColor($r('app.color.media_text'))
+                  .fontWeight(FontWeight.Medium)
+              }
+            }
+            .justifyContent(FlexAlign.Center)
+            .alignItems(HorizontalAlign.Center)
+            .hitTestBehavior(HitTestMode.None)
           }
 
           // 手势反馈 HUD（亮�?音量/播放暂停�?

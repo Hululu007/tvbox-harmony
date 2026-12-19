@@ -169,6 +169,7 @@ struct MpvPlayerPage {
   @Local orientationMode: 'system' | 'landscape' | 'portrait' = 'system';
   @Local showSpeedMenu: boolean = false;
   @Local buffering: boolean = false;
+  @Local seekBuffering: boolean = false;
   @Local episodes: MpvEpisode[] = [];
   private episodeDS: ArrayDataSource<MpvEpisode> = new ArrayDataSource<MpvEpisode>((): MpvEpisode => ({ name: '', url: '' }));
   @Local epIndex: number = 0;
@@ -248,6 +249,8 @@ struct MpvPlayerPage {
   private lastUiTickAt: number = 0;
   private stablePlaySince: number = 0;
   private seekDebounceTimerId: number = -1;
+  private seekBufferingTimerId: number = -1;
+  private seekBufferTargetSec: number = -1;
 
   private applyDanmakuPrefs(p: DanmakuPrefs): void {
     this.danmakuEnabled = p.enabled;
@@ -343,6 +346,9 @@ struct MpvPlayerPage {
     sink.onPosition = (value: number): void => {
       if (this.disposed) { return; }
       this.currentPositionSec = value;
+      if (this.seekBuffering && !this.isSeeking && this.seekBufferTargetSec >= 0 && Math.abs(value - this.seekBufferTargetSec) <= 1.5) {
+        this.clearSeekBuffering();
+      }
       if (this.autoRetryKey.length > 0 && this.stablePlaySince > 0 && Date.now() - this.stablePlaySince >= 10000) {
         this.autoRetryKey = '';
         this.stablePlaySince = Date.now();
@@ -381,6 +387,7 @@ struct MpvPlayerPage {
       hilog.warn(0x0001, 'MpvPlayerPage', 'mpv stream error: %{public}s actualPlaying=%{public}s', value, String(this.actualPlaying));
       this.pendingError = value;
       this.clearErrorTimer();
+      this.clearSeekBuffering();
       const delay: number = this.actualPlaying ? 1800 : 1200;
       this.errorTimerId = this.scheduleTimer((): void => {
         this.errorTimerId = -1;
@@ -451,6 +458,8 @@ struct MpvPlayerPage {
       this.clearErrorTimer();
       this.autoRetryKey = '';
       this.stablePlaySince = 0;
+      this.clearSeekDebounce();
+      this.clearSeekBuffering();
       this.isSeeking = false;
       this.resumePlayAfterSeek = false;
       this.progress.currentSec = 0;
@@ -614,6 +623,7 @@ struct MpvPlayerPage {
 
   private openMedia(url: string, headers: Map<string, string>): void {
     this.clearSeekDebounce();
+    this.clearSeekBuffering();
     this.isSeeking = false;
     this.resumePlayAfterSeek = false;
     try { this.player.stop(); } catch (_e) {}
@@ -772,6 +782,7 @@ struct MpvPlayerPage {
   aboutToDisappear(): void {
     this.disposed = true;
     this.clearSeekDebounce();
+    this.clearSeekBuffering();
     this.playRequestSeq++;
     this.timerBag.dispose();
     if (this.eventSink !== null) {
@@ -1267,6 +1278,26 @@ struct MpvPlayerPage {
     try { this.player.seek(target); } catch (_e) {}
   }
 
+  private clearSeekBuffering(): void {
+    this.seekBuffering = false;
+    this.seekBufferTargetSec = -1;
+    if (this.seekBufferingTimerId !== -1) {
+      clearTimeout(this.seekBufferingTimerId);
+      this.seekBufferingTimerId = -1;
+    }
+  }
+
+  private beginSeekBuffering(targetSec: number): void {
+    this.seekBuffering = true;
+    this.seekBufferTargetSec = targetSec;
+    if (this.seekBufferingTimerId !== -1) { clearTimeout(this.seekBufferingTimerId); }
+    this.seekBufferingTimerId = setTimeout((): void => {
+      this.seekBufferingTimerId = -1;
+      this.seekBuffering = false;
+      this.seekBufferTargetSec = -1;
+    }, 15000);
+  }
+
   private clearSeekDebounce(): void {
     if (this.seekDebounceTimerId !== -1) {
       clearTimeout(this.seekDebounceTimerId);
@@ -1285,6 +1316,7 @@ struct MpvPlayerPage {
       this.seekAbsolute(value);
     }
     if (shouldResume) {
+      this.beginSeekBuffering(value);
       try { this.player.play(); } catch (_e) {}
       this.playing = true;
       // seek 是异步命令，延迟再确认一次暂停状态，确保松手后一定继续播放
@@ -1298,6 +1330,7 @@ struct MpvPlayerPage {
         } catch (_e) {}
       }, 220);
     }
+    if (!shouldResume) { this.clearSeekBuffering(); }
     this.resumePlayAfterSeek = false;
   }
 
@@ -1614,7 +1647,7 @@ struct MpvPlayerPage {
             .alignItems(HorizontalAlign.Center)
           }
 
-          if (this.buffering && this.url.length > 0 && this.error.length === 0) {
+          if ((this.buffering || this.seekBuffering) && this.url.length > 0 && this.error.length === 0) {
             Column({ space: 10 }) {
               LoadingProgress()
                 .width(44)
