@@ -10,7 +10,6 @@
  * 不传 autoHideTopBar 时顶栏常驻（兼容未接滚动的页面）。
  */
 import { router } from '@kit.ArkUI';
-import { hilog } from '@kit.PerformanceAnalysisKit';
 import { Palette } from '../utils/ThemeManager';
 import { GlassScene, blurStyleFor, blurOptions, tintFor, materialFor } from '../utils/MaterialSpec';
 import { Motion } from '../utils/DesignSystem';
@@ -41,8 +40,6 @@ export struct PageNav {
     if (!this.autoHideTopBar) { return; }
     const y: number = this.scrollY;
     const goingDown: boolean = y > this.lastY;
-    hilog.info(0x0001, 'PNav', 'y=%{public}d down=%{public}s hidden=%{public}s hiddenAt=%{public}d',
-      y, String(goingDown), String(this.topBarHidden), this.hiddenAtY);
     // 回顶显示
     if (y <= 4) {
       if (this.topBarHidden) { this.topBarHidden = false; }

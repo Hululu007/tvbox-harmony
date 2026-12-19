@@ -112,6 +112,7 @@ const TAG: string = 'SettingsPage';
 struct SettingsPage {
   @State settingsTab: number = 0;
   @State scrollY: number = 0;
+  @State private navTouching: boolean = false;
   @State swipeDx: number = 0;  // 0通用 1播放 2数据 3备份还原 4赞助 5关于
   @State quietStartAppId: string = '774';
   private updates: QuietStartUpdate = new QuietStartUpdate();
@@ -3521,7 +3522,8 @@ struct SettingsPage {
                 .onActionUpdate((ev: GestureEvent): void => { this.onSettingsSwipeUpdate(ev.offsetX); })
                 .onActionEnd((ev: GestureEvent): void => { this.onSwipeEnd(ev.offsetX); })
             )
-            .onDidScroll((_x: number, y: number): void => { this.scrollY = y; })
+            .onDidScroll((_x: number, y: number): void => { if (this.navTouching) { this.scrollY = y; } })
+            .onTouch((event: TouchEvent): void => { this.navTouching = event.type === TouchType.Down || event.type === TouchType.Move; })
           }
           .width('100%')
           .height('100%')
