@@ -1,11 +1,12 @@
 /**
- * 系统 Navigation 页面外壳：
- * 顶栏改用 Navigation 的 title + systemMaterial，内容区走 Navigation 根容器。
- * 全屏/自定义顶栏页面传 hideTitleBar: true。
+ * 统一页面外壳（全自绘顶栏）：
+ * 所有页面顶栏统一为自绘沉浸形态（与首页 TopBar 一致），不再使用 Navigation 系统标题栏，
+ * 消除系统标题栏与自绘顶栏混用导致的切页跳变。
+ * - 普通页：顶部自绘「返回 + 标题 + 右侧操作」一行，56vp 高，surface 底 + 细分割线。
+ * - 沉浸页（hideTitleBar: true）：整条顶栏隐藏，由页面自身画顶栏（首页/直播/播放等）。
  */
 import { router } from '@kit.ArkUI';
 import { Palette } from '../utils/ThemeManager';
-import { GlassScene, materialFor } from '../utils/MaterialSpec';
 
 @Component
 export struct PageNav {
@@ -21,7 +22,8 @@ export struct PageNav {
   @BuilderParam content: () => void;
 
   @Builder
-  titleBuilder() {
+  topBar() {
+    Column() {
     Row() {
       if (this.showBack) {
         Row() {
@@ -41,7 +43,7 @@ export struct PageNav {
       Column() {
         Text(this.title)
           .fontSize(18)
-          .fontWeight(FontWeight.Bold)
+          .fontWeight(FontWeight.Medium)
           .fontColor(Palette.textPrimary(this.isDark))
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -60,32 +62,44 @@ export struct PageNav {
       if (this.actionText.length > 0) {
         Text(this.actionText)
           .fontSize(14)
-          .fontColor(Palette.textPrimary(this.isDark))
+          .fontColor(Palette.accent())
           .padding({ left: 8, right: 16 })
+          .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
           .onClick(() => { this.onAction(); })
       }
     }
     .width('100%')
-    .height('100%')
+    .height(56)
+    .padding({ left: 4, right: 4 })
     .alignItems(VerticalAlign.Center)
+    .backgroundColor(Palette.surface(this.isDark))
+    .border({ width: { bottom: 1 }, color: Palette.border(this.isDark) })
+    }
+    .width('100%')
+    .padding({ top: this.topInset })
+    .backgroundColor(Palette.surface(this.isDark))
   }
 
   build() {
     Navigation() {
       Column() {
-        this.content()
+        if (!this.hideTitleBar) {
+          this.topBar()
+        }
+        Column() {
+          this.content()
+        }
+        .width('100%')
+        .layoutWeight(1)
       }
       .width('100%')
       .height('100%')
     }
-    .title(this.titleBuilder, { systemMaterial: materialFor(GlassScene.APP_TOP_BAR) })
-    .titleMode(NavigationTitleMode.Mini)
+    .hideTitleBar(true)
     .mode(NavigationMode.Stack)
     .hideBackButton(true)
-    .hideTitleBar(this.hideTitleBar)
     .width('100%')
     .height('100%')
-    .padding({ top: this.topInset })
     .backgroundColor(Palette.surface(this.isDark))
   }
 }
