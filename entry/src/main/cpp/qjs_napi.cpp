@@ -19,6 +19,8 @@
 #include <atomic>
 #include <map>
 #include <mutex>
+#include <condition_variable>
+#include <thread>
 #include <memory>
 #include <arpa/inet.h>
 #include <netdb.h>
@@ -203,6 +205,26 @@ static std::string doBridgeCall(napi_env env, const std::string &name, const std
 static std::string doHttpSync(napi_env env, const std::string &url, const std::string &optionsJson);
 static std::string doHttpFullJson(const std::string &url, const std::string &optionsJson);
 
+// ---- 跨线程桥：worker 线程调用 napi 桥函数必须切回主线程 ----
+// evalAsync/callAsync 在 libuv worker 线程跑 QuickJS；脚本里的 __napiBridge
+// （AES/gbk/sha/localSet 等）需要 napi_env，跨线程调 napi_call_function 是未定义行为会崩。
+// 这里用 napi_threadsafe_function 把调用调度回主线程 + 条件变量同步等待结果。
+struct BridgeRequest {
+    std::string name;
+    std::string args;
+    std::string result;
+    bool done = false;
+    std::mutex mtx;
+    std::condition_variable cv;
+};
+static napi_threadsafe_function g_bridgeTsfn = nullptr;
+static std::thread::id g_mainThreadId;
+static std::mutex g_bridgeTsfnMutex;
+
+// 主线程 tsfn 回调：执行真正的 napi_call_function 并唤醒等待的 worker 线程
+static void BridgeCallOnMainThread(napi_env env, napi_value js_callback,
+                                   void *context, void *data);
+
 /** QuickJS 全局函数：__napiBridge(name, argsJson) */
 static JSValue JsNativeBridge(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
     if (argc < 2) return JS_NewString(ctx, "");
@@ -263,11 +285,23 @@ napi_value RegisterBridge(napi_env env, napi_callback_info info) {
     if (argc < 1) return nullptr;
     if (g_bridgeRef) napi_delete_reference(env, g_bridgeRef);
     napi_create_reference(env, args[0], 1, &g_bridgeRef);
+    // 记录主线程；创建线程安全函数供 worker 线程的桥调用切回主线程执行。
+    g_mainThreadId = std::this_thread::get_id();
+    {
+        std::lock_guard<std::mutex> lk(g_bridgeTsfnMutex);
+        if (g_bridgeTsfn == nullptr) {
+            napi_value resource = nullptr;
+            napi_create_string_utf8(env, "QjsBridgeCall", NAPI_AUTO_LENGTH, &resource);
+            napi_status st = napi_create_threadsafe_function(env, nullptr, nullptr, resource,
+                0, 1, nullptr, nullptr, nullptr, BridgeCallOnMainThread, &g_bridgeTsfn);
+            if (st != napi_ok) g_bridgeTsfn = nullptr;
+        }
+    }
     return nullptr;
 }
 
 /** 从 ArkTS 桥对象同步调用一个原生函数；argsJson 作为单个 JSON 字符串参数传入 */
-static std::string doBridgeCall(napi_env env, const std::string &name, const std::string &aj) {
+static std::string doDirectBridgeCall(napi_env env, const std::string &name, const std::string &aj) {
     if (!g_bridgeRef) return "";
     napi_value bridge;
     napi_get_reference_value(env, g_bridgeRef, &bridge);
@@ -291,6 +325,50 @@ static std::string doBridgeCall(napi_env env, const std::string &name, const std
     napi_get_value_string_utf8(env, ret, &result[0], rlen + 1, nullptr);
     result.resize(rlen);
     return result;
+}
+
+/** 主线程 tsfn 回调：在 napi 主线程执行桥调用，结果写回并唤醒 worker */
+static void BridgeCallOnMainThread(napi_env env, napi_value js_callback,
+                                   void *context, void *data) {
+    (void)js_callback; (void)context;
+    BridgeRequest *req = static_cast<BridgeRequest *>(data);
+    if (req == nullptr) return;
+    std::string result = doDirectBridgeCall(env, req->name, req->args);
+    {
+        std::lock_guard<std::mutex> lk(req->mtx);
+        req->result = result;
+        req->done = true;
+    }
+    req->cv.notify_one();
+    // 主线程写完并唤醒后释放请求对象；worker 只在 done=true 时读 result，无 UAF。
+    delete req;
+}
+
+/**
+ * 统一入口：主线程直接调；worker 线程经 tsfn 切回主线程并同步等待。
+ * 严禁在 worker 线程直接 napi_call_function（env 属主线程，跨线程未定义行为会崩）。
+ */
+static std::string doBridgeCall(napi_env env, const std::string &name, const std::string &aj) {
+    if (std::this_thread::get_id() == g_mainThreadId) {
+        return doDirectBridgeCall(env, name, aj);
+    }
+    napi_threadsafe_function tsfn = nullptr;
+    {
+        std::lock_guard<std::mutex> lk(g_bridgeTsfnMutex);
+        tsfn = g_bridgeTsfn;
+    }
+    if (tsfn == nullptr) return "";  // 未注册桥：能力降级，不崩
+    BridgeRequest *req = new BridgeRequest();
+    req->name = name;
+    req->args = aj;
+    napi_status st = napi_call_threadsafe_function(tsfn, req, napi_tsfn_nonblocking);
+    if (st != napi_ok) { delete req; return ""; }
+    std::unique_lock<std::mutex> lk(req->mtx);
+    // 主线程事件循环空闲时会处理 tsfn 回调；加超时兜底防止主线程异常导致永久等待。
+    // 超时后不 delete（留给回调释放），只返回空串，避免与回调写 result 竞争。
+    bool ok = req->cv.wait_for(lk, std::chrono::seconds(10), [req]() { return req->done; });
+    if (!ok) return "";
+    return req->result;
 }
 
 /** NAPI 导出：桥接调用（供 ArkTS 侧调试/直接调用） */
