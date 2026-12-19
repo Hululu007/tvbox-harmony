@@ -1242,6 +1242,15 @@ struct MpvPlayerPage {
     } catch (_e) {}
   }
 
+  useSidePanel(): boolean {
+    return this.isLand || isLandscape() || (this.containerW > 0 && this.containerH > 0 && this.containerW > this.containerH);
+  }
+
+  skipDockWidth(): number {
+    const w: number = this.containerW;
+    return w > 0 ? Math.floor(w * 0.42) : 420;
+  }
+
   rightDockWidth(): number {
     const w: number = this.containerW;
     return w > 0 ? Math.floor(w / 3) : 320;
@@ -1402,7 +1411,7 @@ struct MpvPlayerPage {
             .zIndex(5)
           }
 
-          if (this.showControls && !this.screenLocked && !this.showSpeedMenu && !this.showSubtitleMenu && !this.showSkipSettings && !(this.isLand && this.showEpisodes) && this.url.length > 0 && this.error.length === 0) {
+          if (this.showControls && !this.screenLocked && !this.showSpeedMenu && !this.showSubtitleMenu && !this.showSkipSettings && !(this.useSidePanel() && this.showEpisodes) && this.url.length > 0 && this.error.length === 0) {
             Column() {
               Row() {
                 Text('‹')
@@ -1642,10 +1651,10 @@ struct MpvPlayerPage {
           .hitTestBehavior(HitTestMode.Transparent)
           .zIndex(30)
 
-          if (this.showEpisodes && !this.isLand && this.episodes.length > 0) {
+          if (this.showEpisodes && !this.useSidePanel() && this.episodes.length > 0) {
             BottomSheet({
               show: true,
-              sidePanel: this.isLand,
+              sidePanel: this.useSidePanel(),
               panelWidth: this.rightDockWidth(),
               title: '选集',
               sheetHeight: 0,
@@ -1688,7 +1697,7 @@ struct MpvPlayerPage {
           if (this.showSpeedMenu) {
             BottomSheet({
               show: true,
-              sidePanel: this.isLand,
+              sidePanel: this.useSidePanel(),
               panelWidth: this.rightDockWidth(),
               title: '播放速度',
               sheetHeight: 0,
@@ -1723,7 +1732,7 @@ struct MpvPlayerPage {
           if (this.showSubtitleMenu) {
             BottomSheet({
               show: true,
-              sidePanel: this.isLand,
+              sidePanel: this.useSidePanel(),
               panelWidth: this.rightDockWidth(),
               title: '字幕',
               sheetHeight: 0,
@@ -1776,8 +1785,8 @@ struct MpvPlayerPage {
           if (this.showSkipSettings) {
             BottomSheet({
               show: true,
-              sidePanel: this.isLand,
-              panelWidth: this.rightDockWidth(),
+              sidePanel: this.useSidePanel(),
+              panelWidth: this.skipDockWidth(),
               title: '片头片尾',
               sheetHeight: 0,
               mediaStyle: true,

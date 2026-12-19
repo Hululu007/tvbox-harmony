@@ -1662,6 +1662,15 @@ struct PlayerPage {
     }
   }
 
+  useSidePanel(): boolean {
+    return this.isLand || isLandscape() || (this.containerW > 0 && this.containerH > 0 && this.containerW > this.containerH);
+  }
+
+  skipDockWidth(): number {
+    const w: number = this.containerW;
+    return w > 0 ? Math.floor(w * 0.42) : 420;
+  }
+
   rightDockWidth(): number {
     const w: number = this.containerW;
     return w > 0 ? Math.floor(w / 3) : 320;
@@ -3202,7 +3211,7 @@ struct PlayerPage {
           }
 
           // 选集悬浮弹框：从底部控制栏正上方弹出，无遮罩，保留播放器 UI（适配深/浅色）
-          if (this.isLand && this.showEpisodes) {
+          if (this.useSidePanel() && this.showEpisodes) {
             Row() {
               EpisodeSidePanel({
                 title: this.vodInfo ? this.vodInfo.name : this.epName,
@@ -3223,10 +3232,10 @@ struct PlayerPage {
             .zIndex(60)
           }
 
-          if (this.showEpisodes && !this.isLand) {
+          if (this.showEpisodes && !this.useSidePanel()) {
             BottomSheet({
               show: true,
-              sidePanel: this.isLand,
+              sidePanel: this.useSidePanel(),
               panelWidth: this.rightDockWidth(),
               title: '选集',
               sheetHeight: 0,
@@ -3311,7 +3320,7 @@ struct PlayerPage {
           if (this.showSpeedMenu) {
             BottomSheet({
               show: true,
-              sidePanel: this.isLand,
+              sidePanel: this.useSidePanel(),
               panelWidth: this.rightDockWidth(),
               title: '播放速度',
               sheetHeight: 0,
@@ -3349,7 +3358,7 @@ struct PlayerPage {
           if (this.showSubtitleMenu) {
             BottomSheet({
               show: true,
-              sidePanel: this.isLand,
+              sidePanel: this.useSidePanel(),
               panelWidth: this.rightDockWidth(),
               title: '字幕',
               sheetHeight: 0,
@@ -3402,8 +3411,8 @@ struct PlayerPage {
           if (this.showSkipSettings) {
             BottomSheet({
               show: true,
-              sidePanel: this.isLand,
-              panelWidth: this.rightDockWidth(),
+              sidePanel: this.useSidePanel(),
+              panelWidth: this.skipDockWidth(),
               title: '片头片尾',
               sheetHeight: 0,
               mediaStyle: true,
@@ -3573,7 +3582,7 @@ struct PlayerPage {
           if (this.showResumeDialog) {
             BottomSheet({
               show: true,
-              sidePanel: this.isLand,
+              sidePanel: this.useSidePanel(),
               panelWidth: this.rightDockWidth(),
               title: '继续观看',
               sheetHeight: 0,
