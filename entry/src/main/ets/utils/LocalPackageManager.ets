@@ -66,7 +66,8 @@ export class LocalPackageManager {
     for (let i: number = 0; i < parts.length; i++) {
       const raw: string = parts[i];
       if (out.length === 0 && raw.startsWith('/')) absolute = true;
-      const p: string = raw.replace(/^\/+|\/+$/g, '');
+      let p: string = raw.replace(/^\/+|\/+$/g, '');
+      while (p.startsWith('./')) p = p.substring(2);
       if (p.length === 0 || p === '.' || p === '..') continue;
       out = out.length === 0 ? p : out + '/' + p;
     }
@@ -319,10 +320,9 @@ export class LocalPackageManager {
     }
     const dir: string = path.substring(0, path.lastIndexOf('/'));
     const loc: LocalLocation = { filePath: path, baseDir: dir, packageRoot: dir, packageId: '' };
-    if (path.toLowerCase().endsWith('.txt')) {
-      return this.localizeText(text, loc);
-    }
-    return this.localizeJson(text, loc);
+    const trimmed: string = text.trim();
+    if (trimmed.startsWith('{') || trimmed.startsWith('[')) return this.localizeJson(text, loc);
+    return this.localizeText(text, loc);
   }
 
   /** 读取本地包配置（相对路径已改写到沙箱绝对路径） */
@@ -332,10 +332,9 @@ export class LocalPackageManager {
     if (text.length === 0) {
       throw new Error('本地配置读取失败: ' + loc.filePath);
     }
-    if (loc.filePath.toLowerCase().endsWith('.txt')) {
-      return this.localizeText(text, loc);
-    }
-    return this.localizeJson(text, loc);
+    const trimmed: string = text.trim();
+    if (trimmed.startsWith('{') || trimmed.startsWith('[')) return this.localizeJson(text, loc);
+    return this.localizeText(text, loc);
   }
 }
 
