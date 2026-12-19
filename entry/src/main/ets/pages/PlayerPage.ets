@@ -39,6 +39,7 @@ import { PlayerProgressControl, PlayerProgressState } from '../components/Player
 import { PlaybackClock } from '../utils/PlaybackClock';
 import { loadDanmakuPrefs, DanmakuPrefs } from '../utils/PlayerPreferenceLoader';
 import { PiPStopWatcher } from '../utils/PiPStopWatcher';
+import { PlayerHistorySaver } from '../utils/PlayerHistorySaver';
 import { PlaybackManager } from '../utils/PlaybackManager';
 import { SeriesDataSource } from '../components/SeriesDataSource';
 import { EpisodeSidePanel } from '../components/EpisodeSidePanel';
@@ -128,7 +129,7 @@ struct PlayerPage {
   @State savedResumeEpIndex: number = -1;
   @State restartFromZero: boolean = false;
   private progressSaveTimerId: number = -1;
-  private lastSavedProgressMs: number = -1;
+  private historySaver: PlayerHistorySaver = new PlayerHistorySaver();
   private prefetchedNextKey: string = '';
   private loadingWatchdogId: number = -1;
   private restartRevertTimerId: number = -1;
@@ -1634,28 +1635,23 @@ struct PlayerPage {
 
   async saveHistory(position: number = 0, duration: number = 0) {
     if (this.vodId.length === 0 || this.sourceKey.length === 0) return;
-    try {
-      await HistoryRepository.save({
-        vodId: this.vodId,
-        sourceKey: this.sourceKey,
-        name: this.name,
-        pic: this.vodInfo ? this.vodInfo.pic : '',
-        epName: this.epName,
-        epIndex: this.epIndex,
-        flag: this.flag,
-        updateTime: Date.now(),
-        duration: duration,
-        position: position,
-        watchedEps: this.serializeWatchedEps(),
-        epProgress: this.serializeEpProgress(),
-        epUrl: this.epUrl,
-        episodes: JSON.stringify(this.getCurrentSeries().map((s: VodSeries): MpvEpisodeParam => ({ name: s.name, url: s.url }))),
-        playerEngine: '系统内核'
-      });
-      this.lastSavedProgressMs = position;
-    } catch (e) {
-      hilog.warn(0x0001, 'YSC', 'saveHistory failed: %{public}s', String(e));
-    }
+    this.historySaver.save({
+      vodId: this.vodId,
+      sourceKey: this.sourceKey,
+      name: this.name,
+      pic: this.vodInfo ? this.vodInfo.pic : '',
+      epName: this.epName,
+      epIndex: this.epIndex,
+      flag: this.flag,
+      updateTime: Date.now(),
+      duration: duration,
+      position: position,
+      watchedEps: this.serializeWatchedEps(),
+      epProgress: this.serializeEpProgress(),
+      epUrl: this.epUrl,
+      episodes: JSON.stringify(this.getCurrentSeries().map((s: VodSeries): MpvEpisodeParam => ({ name: s.name, url: s.url }))),
+      playerEngine: '系统内核'
+    });
   }
 
   /** 临近当前集结尾时预取下一集播放地址，缩短切集等待 */
@@ -1676,7 +1672,6 @@ struct PlayerPage {
     if (this.progressSaveTimerId !== -1) return;
     this.progressSaveTimerId = setInterval((): void => {
       if (this.avPlayer && this.hasActuallyPlayed && this.progress.currentMs > 3000) {
-        if (Math.abs(this.progress.currentMs - this.lastSavedProgressMs) < 2000) { return; }
         this.updateCurrentEpProgress(this.progress.currentMs, this.duration);
         this.saveHistory(this.progress.currentMs, this.duration);
       }
@@ -1737,7 +1732,7 @@ struct PlayerPage {
     this.restartFromZero = false;
     this.mpvFallbackTried = false;
     this.progress.currentMs = 0;
-    this.lastSavedProgressMs = -1;
+    this.historySaver.reset();
     this.resetSkipFlags();
     this.epIndex = index;
     this.epName = series[index].name;

@@ -33,6 +33,7 @@ import { MpvProgressControl, PlaybackProgressV2 } from '../components/PlayerProg
 import { PlaybackClock } from '../utils/PlaybackClock';
 import { loadDanmakuPrefs, DanmakuPrefs } from '../utils/PlayerPreferenceLoader';
 import { PiPStopWatcher } from '../utils/PiPStopWatcher';
+import { PlayerHistorySaver } from '../utils/PlayerHistorySaver';
 
 interface MpvXComponentContext {
   getXComponentSurfaceId(): string;
@@ -198,8 +199,7 @@ struct MpvPlayerPage {
   private pic: string = '';
   private historyTimer: number = -1;
   private lastHistorySave: number = 0;
-  private lastSavedPositionMs: number = -1;
-  private lastSavedEpIndex: number = -1;
+  private historySaver: PlayerHistorySaver = new PlayerHistorySaver();
   private prefetchedNextKey: string = '';
   private autoRetryKey: string = '';
   private currentPositionSec: number = 0;
@@ -596,8 +596,7 @@ struct MpvPlayerPage {
 
   private openMedia(url: string, headers: Map<string, string>): void {
     try { this.player.stop(); } catch (_e) {}
-    this.lastSavedPositionMs = -1;
-    this.lastSavedEpIndex = -1;
+    this.historySaver.reset();
     this.error = '';
     this.actualPlaying = false;
     this.pendingError = '';
@@ -634,13 +633,7 @@ struct MpvPlayerPage {
   private saveHistory(force: boolean = false): void {
     if (this.vodId.length === 0 || this.sourceKey.length === 0) { return; }
     const ep: MpvEpisode | undefined = this.episodes[this.epIndex];
-    const posMs: number = Math.round(this.currentPositionSec * 1000);
-    if (!force && this.lastSavedEpIndex === this.epIndex && Math.abs(posMs - this.lastSavedPositionMs) < 2000) {
-      return;
-    }
-    this.lastSavedEpIndex = this.epIndex;
-    this.lastSavedPositionMs = posMs;
-    HistoryRepository.save({
+    this.historySaver.save({
       vodId: this.vodId,
       sourceKey: this.sourceKey,
       name: this.videoName,
@@ -650,13 +643,11 @@ struct MpvPlayerPage {
       flag: this.flag,
       updateTime: Date.now(),
       duration: Math.round(this.currentDurationSec * 1000),
-      position: posMs,
+      position: Math.round(this.currentPositionSec * 1000),
       epUrl: ep !== undefined ? ep.url : this.url,
       episodes: JSON.stringify(this.episodes),
       playerEngine: 'mpv 内核'
-    }).catch((e: Error): void => {
-      hilog.error(0x0001, 'MPV_HISTORY', 'save failed: %{public}s', e.message);
-    });
+    }, force);
   }
 
   private captureAndDetectCrop(): void {
