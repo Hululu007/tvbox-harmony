@@ -885,7 +885,7 @@ struct HomePage {
     Row() {
       // 品牌标识：色块 + 应用名（影视类 App 的视觉锤）
       Row({ space: 8 }) {
-        Image($r('app.media.app_icon_ui'))
+        Image($r('app.media.app_icon_ui_v2'))
           .width(28)
           .height(28)
           .borderRadius(8)
