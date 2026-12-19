@@ -243,6 +243,7 @@ struct PlayerPage {
   private autoSwitchTriedFlags: Set<string> = new Set<string>();
   private lastRetryAt: number = 0;
   private pendingSeek: number = -1;
+  private retryResetTimerId: number = -1;
   private bgResumeMs: number = 0;
   private pausedForBackground: boolean = false;
   private winInstance: window.Window | null = null;
@@ -332,7 +333,7 @@ struct PlayerPage {
     this.isLand = isLandscape();
     try { display.on('change', this.displayListener); display.on('foldStatusChange', this.foldListener); } catch (_e) {}
     this.initSystemVolume();
-    this.initAVPlayer();
+    const initPromise: Promise<void> = this.initAVPlayer();
     if (this.skipCheckTimerId === -1) {
       this.skipCheckTimerId = setInterval((): void => {
         if (this.isPlaying) { this.applySkipIntroOutro(this.progress.currentMs); }
@@ -345,11 +346,14 @@ struct PlayerPage {
     this.castHelper.ensure(this.getUIContext().getHostContext() as common.UIAbilityContext).then((): void => { this.updateCastMetadata(); });
     this.loadDetail();
     // 先恢复历史进度再解析/起播，避免 onPrepared 早于 checkResume 导致续播位置丢失
-    this.checkResume().then((): void => {
-      if (!this.disposed) { this.loadPlayUrl(); }
-    }).catch((): void => {
-      if (!this.disposed) { this.loadPlayUrl(); }
-    });
+    const loadAfterInit = (): void => {
+      initPromise.then((): void => {
+        if (!this.disposed && this.avPlayer) { this.loadPlayUrl(); }
+      }).catch((): void => {
+        if (!this.disposed && this.avPlayer) { this.loadPlayUrl(); }
+      });
+    };
+    this.checkResume().then((): void => { loadAfterInit(); }).catch((): void => { loadAfterInit(); });
     const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
     this.appBgCb = (): void => { this.onPageHide(); };
     this.appFgCb = (): void => { this.onPageShow(); };
@@ -641,6 +645,7 @@ struct PlayerPage {
     this.stopProgressSaveTimer();
     this.clearLoadingWatchdog();
     this.clearRestartRevertTimer();
+    this.clearRetryResetTimer();
     // 关闭前再保存一次进�?
     if (this.hasActuallyPlayed && this.progress.currentMs > 3000) {
       this.updateCurrentEpProgress(this.progress.currentMs, this.duration);
@@ -943,8 +948,7 @@ struct PlayerPage {
           this.isPlaying = true;
           this.hasActuallyPlayed = true;
           this.loading = false;
-          this.errorRetryCount = 0;
-          this.lastRetryAt = 0;
+          this.startRetryResetTimer();
           // 起播成功：清掉加载/重试阶段留下的错误态，否则平板等慢启动场景会一直挂着“播放失败”。
           this.hasError = false;
           this.errorMsg = '';
@@ -960,6 +964,7 @@ struct PlayerPage {
           break;
         case 'paused':
           this.isPlaying = false;
+          this.clearRetryResetTimer();
           this.setPiPAutoStart(false);
           this.syncPiPControlStatus();
           this.castHelper.setPlaying(false);
@@ -1498,7 +1503,15 @@ struct PlayerPage {
     if (this.savedResumeMs > 10000 && this.savedResumeEpIndex === this.epIndex && this.avPlayer) {
       const target: number = this.savedResumeMs;
       try { this.avPlayer.seek(target); } catch (_e) {}
+      this.setProgressDisplay(target);
     }
+  }
+
+  private setProgressDisplay(ms: number): void {
+    const value: number = Math.max(0, ms);
+    this.progress.currentMs = value;
+    this.progress.sliderMs = value;
+    PlaybackClock.setPosition(value / 1000);
   }
 
   restartCurrentEpisode(): void {
@@ -1510,7 +1523,7 @@ struct PlayerPage {
     }
     this.restartFromZero = true;
     if (this.avPlayer) { try { this.avPlayer.seek(0); } catch (_e) {} }
-    this.progress.currentMs = 0;
+    this.setProgressDisplay(0);
     this.resetSkipFlags();
     this.startRestartRevertTimer();
     this.showControlsAutoHide();
@@ -1537,14 +1550,17 @@ struct PlayerPage {
     if (this.savedResumeMs > 0 && this.avPlayer) {
       const target: number = this.savedResumeMs;
       try { this.avPlayer.seek(target); } catch (_e) {}
-      this.progress.currentMs = target;
+      this.setProgressDisplay(target);
     }
     this.restartFromZero = false;
     this.showControlsAutoHide();
   }
 
   resumeFromPosition() {
-    if (this.avPlayer && this.savedResumeMs > 0) { this.avPlayer.seek(this.savedResumeMs); }
+    if (this.avPlayer && this.savedResumeMs > 0) {
+      try { this.avPlayer.seek(this.savedResumeMs); } catch (_e) {}
+      this.setProgressDisplay(this.savedResumeMs);
+    }
     this.showResumeDialog = false;
   }
 
@@ -1624,8 +1640,10 @@ struct PlayerPage {
     this.loadDanmaku().catch((): void => {});
   }
 
-  async saveHistory(position: number = 0, duration: number = 0) {
+  async saveHistory(position: number = -1, duration: number = -1) {
     if (this.vodId.length === 0 || this.sourceKey.length === 0) return;
+    const savedPosition: number = position >= 0 ? position : this.progress.currentMs;
+    const savedDuration: number = duration > 0 ? duration : this.duration;
     this.historySaver.save({
       vodId: this.vodId,
       sourceKey: this.sourceKey,
@@ -1635,8 +1653,8 @@ struct PlayerPage {
       epIndex: this.epIndex,
       flag: this.flag,
       updateTime: Date.now(),
-      duration: duration,
-      position: position,
+      duration: savedDuration,
+      position: savedPosition,
       watchedEps: this.serializeWatchedEps(),
       epProgress: this.serializeEpProgress(),
       epUrl: this.epUrl,
@@ -1722,7 +1740,7 @@ struct PlayerPage {
     this.savedResumeEpIndex = -1;
     this.restartFromZero = false;
     this.mpvFallbackTried = false;
-    this.progress.currentMs = 0;
+    this.setProgressDisplay(0);
     this.historySaver.reset();
     this.resetSkipFlags();
     this.epIndex = index;
@@ -1988,20 +2006,18 @@ struct PlayerPage {
   onSliderChange(value: number, mode: SliderChangeMode) {
     if (mode === SliderChangeMode.Begin) {
       this.isSeeking = true;
-      // 拖动/点击进度条：关闭所有悬浮弹框（
-      this.getUIContext()?.animateTo({ duration: 200, curve: Curve.EaseOut }, () => { this.closeOtherPopups(''); });
-    } else if (mode === SliderChangeMode.Click) {
-      // 点击进度条：立即关闭所有悬浮弹�?
       this.getUIContext()?.animateTo({ duration: 200, curve: Curve.EaseOut }, () => { this.closeOtherPopups(''); });
     } else if (mode === SliderChangeMode.Moving) {
       this.progress.currentMs = value;
       this.progress.sliderMs = value;
+      PlaybackClock.setPosition(value / 1000);
     } else if (mode === SliderChangeMode.End || mode === SliderChangeMode.Click) {
-      if (this.avPlayer) { this.avPlayer.seek(value); }
+      if (this.avPlayer) { try { this.avPlayer.seek(value); } catch (_e) {} }
       this.progress.currentMs = value;
       this.progress.sliderMs = value;
       PlaybackClock.setPosition(value / 1000);
       this.isSeeking = false;
+      this.getUIContext()?.animateTo({ duration: 200, curve: Curve.EaseOut }, () => { this.closeOtherPopups(''); });
       this.showControlsAutoHide();
     }
   }
@@ -2267,8 +2283,8 @@ struct PlayerPage {
     if (!wasH) return;
     this.horizSeeking = false;
     if (this.avPlayer && this.duration > 0) {
-      this.avPlayer.seek(this.gestureSeekTarget);
-      this.progress.currentMs = this.gestureSeekTarget;
+      try { this.avPlayer.seek(this.gestureSeekTarget); } catch (_e) {}
+      this.setProgressDisplay(this.gestureSeekTarget);
     }
     this.showGestureFeedback('', this.formatTime(this.gestureSeekTarget));
   }
@@ -2644,11 +2660,30 @@ struct PlayerPage {
     return msg.length > 0 ? msg : '播放失败，请切换线路重试';
   }
 
+  private clearRetryResetTimer(): void {
+    if (this.retryResetTimerId !== -1) {
+      clearTimeout(this.retryResetTimerId);
+      this.retryResetTimerId = -1;
+    }
+  }
+
+  private startRetryResetTimer(): void {
+    this.clearRetryResetTimer();
+    this.retryResetTimerId = setTimeout((): void => {
+      this.retryResetTimerId = -1;
+      if (!this.disposed && this.avPlayer && this.isPlaying) {
+        this.errorRetryCount = 0;
+        this.lastRetryAt = 0;
+      }
+    }, 10000);
+  }
+
   handlePlaybackError(errMsg?: string, errCode: number = 0): void {
     const nowTs: number = Date.now();
     if (this.hasError) { this.loading = false; return; }
     if (this.isRetrying) { return; }
     if (nowTs - this.lastRetryAt < 800) { return; }
+    this.clearRetryResetTimer();
     const emStr: string = errMsg ? errMsg : '';
     const terminal: boolean = this.isTerminalAvError(emStr, errCode);
     if (terminal) {
@@ -2666,6 +2701,9 @@ struct PlayerPage {
     this.lastRetryAt = nowTs;
     if (this.errorRetryCount <= this.maxRetryCount) {
       this.isRetrying = true;
+      if (this.hasActuallyPlayed && !this.restartFromZero && this.progress.currentMs > 1000) {
+        this.pendingSeek = this.progress.currentMs;
+      }
       this.hasActuallyPlayed = false;
       this.stopCurrentPlayer();
       this.scheduleTimer((): void => {

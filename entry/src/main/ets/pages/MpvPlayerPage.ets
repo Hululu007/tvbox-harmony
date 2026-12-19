@@ -246,6 +246,7 @@ struct MpvPlayerPage {
   private retrying: boolean = false;
   private timerBag: PlaybackTimerBag = new PlaybackTimerBag();
   private lastUiTickAt: number = 0;
+  private stablePlaySince: number = 0;
 
   private applyDanmakuPrefs(p: DanmakuPrefs): void {
     this.danmakuEnabled = p.enabled;
@@ -322,9 +323,9 @@ struct MpvPlayerPage {
       this.danmakuPlaying = value;
       this.setMpvPiPAutoStart(value);
       if (value) {
+        this.stablePlaySince = Date.now();
         this.error = '';
         this.pendingError = '';
-        this.autoRetryKey = '';
         this.clearErrorTimer();
         if (!this.pipCropDetected) {
           this.pipCropDetected = true;
@@ -334,12 +335,17 @@ struct MpvPlayerPage {
           }
         }
       } else {
+        this.stablePlaySince = 0;
         this.saveHistory(true);
       }
     };
     sink.onPosition = (value: number): void => {
       if (this.disposed) { return; }
       this.currentPositionSec = value;
+      if (this.autoRetryKey.length > 0 && this.stablePlaySince > 0 && Date.now() - this.stablePlaySince >= 10000) {
+        this.autoRetryKey = '';
+        this.stablePlaySince = Date.now();
+      }
       if (this.isSeeking) { return; }
       PlaybackClock.setPosition(value);
       this.applySkipIntroOutro(value);
@@ -358,7 +364,7 @@ struct MpvPlayerPage {
       this.applySkipIntroOutro(this.currentPositionSec);
       if (!this.resumeApplied && this.hasResume && this.resumeSec > 0 && value > 0) {
         this.resumeApplied = true;
-        try { this.player.seek(this.resumeSec); } catch (_e) {}
+        try { this.seekAbsolute(this.resumeSec); } catch (_e) {}
       }
     };
     sink.onBuffering = (value: boolean): void => {
@@ -374,22 +380,19 @@ struct MpvPlayerPage {
       hilog.warn(0x0001, 'MpvPlayerPage', 'mpv stream error: %{public}s actualPlaying=%{public}s', value, String(this.actualPlaying));
       this.pendingError = value;
       this.clearErrorTimer();
-      if (!this.actualPlaying) {
-        // 进入播放页时的旧媒体/状态切换错误可能先于 onPlaying 到达；
-        // 延迟确认，期间真正开始播放则忽略，避免“已播放成功却闪现失败”。
-        this.errorTimerId = this.scheduleTimer((): void => {
-          this.errorTimerId = -1;
-          if (this.disposed || this.actualPlaying || this.pendingError.length === 0) { return; }
-          const retryKey: string = this.url + '|' + String(this.epIndex);
-          if (isTransientMpvError(this.pendingError) && this.autoRetryKey !== retryKey) {
-            this.autoRetryKey = retryKey;
-            hilog.warn(0x0001, 'MpvPlayerPage', 'transient error, auto retry once: %{public}s', this.pendingError);
-            this.retryMpvPlayback().catch((): void => {});
-            return;
-          }
-          this.error = describeMpvError(this.pendingError);
-        }, 1200);
-      }
+      const delay: number = this.actualPlaying ? 1800 : 1200;
+      this.errorTimerId = this.scheduleTimer((): void => {
+        this.errorTimerId = -1;
+        if (this.disposed || this.actualPlaying || this.pendingError.length === 0) { return; }
+        const retryKey: string = this.url + '|' + String(this.epIndex);
+        if (isTransientMpvError(this.pendingError) && this.autoRetryKey !== retryKey) {
+          this.autoRetryKey = retryKey;
+          hilog.warn(0x0001, 'MpvPlayerPage', 'transient error, auto retry once: %{public}s', this.pendingError);
+          this.retryMpvPlayback().catch((): void => {});
+          return;
+        }
+        this.error = describeMpvError(this.pendingError);
+      }, delay);
     };
     sink.onVideoParams = (vp: VideoParamsInfo): void => {
       if (this.disposed || vp.w <= 0 || vp.h <= 0) { return; }
@@ -445,9 +448,14 @@ struct MpvPlayerPage {
       this.actualPlaying = false;
       this.pendingError = '';
       this.clearErrorTimer();
+      this.autoRetryKey = '';
+      this.stablePlaySince = 0;
+      this.isSeeking = false;
+      this.resumePlayAfterSeek = false;
       this.progress.currentSec = 0;
       this.progress.sliderSec = 0;
       this.currentPositionSec = 0;
+      this.currentDurationSec = 0;
       this.resetSkipFlags();
       this.duration = 0;
       this.showEpisodes = false;
@@ -557,9 +565,13 @@ struct MpvPlayerPage {
     }
   }
 
-  private async retryMpvPlayback(): Promise<void> {
+  private async retryMpvPlayback(fromUser: boolean = false): Promise<void> {
     if (this.retrying || this.disposed) { return; }
     this.retrying = true;
+    if (fromUser) {
+      this.autoRetryKey = '';
+      this.stablePlaySince = 0;
+    }
     this.error = '';
     this.pendingError = '';
     this.clearErrorTimer();
@@ -779,11 +791,9 @@ struct MpvPlayerPage {
       this.pipActive = false;
       this.pipInited = false;
     }
-    // 单例播放器不销毁，避免下次进入时 JVM 已加载导致 mpv_create() 失败；但退出页面必须停止播放
+    // 单例播放器不销毁，避免下次进入时 JVM 已加载导致 mpv_create() 失败；但退出页面必须停止播放与 PiP
     this.saveHistory(true);
-    if (!this.pipActive) {
-      try { this.player.stop(); } catch (_e) {}
-    }
+    try { this.player.stop(); } catch (_e) {}
     if (this.historyTimer !== -1) {
       clearInterval(this.historyTimer);
       this.historyTimer = -1;
@@ -1190,7 +1200,7 @@ struct MpvPlayerPage {
     if (decision.markIntroDone) { this.skipIntroDone = true; }
     if (decision.targetSec < 0) { return; }
     try {
-      this.player.seek(decision.targetSec);
+      this.seekAbsolute(decision.targetSec);
       if (decision.kind === 'intro') { this.skipIntroDone = true; }
       if (decision.kind === 'outro') { this.skipOutroDone = true; }
       this.lastSkipSeekAt = Date.now();
@@ -1230,10 +1240,34 @@ struct MpvPlayerPage {
     }
   }
 
+  private isPlayerPaused(): boolean {
+    try {
+      return this.player.native.getPropertyBool('pause');
+    } catch (_e) {
+      return !this.playing;
+    }
+  }
+
+  /** mpv 的 seek 命令默认是相对定位，必须显式带 absolute，否则会跳到“当前位置 + 目标秒数”导致越界停播 */
+  private seekAbsolute(seconds: number): void {
+    if (!Number.isFinite(seconds)) { return; }
+    let target: number = Math.max(0, seconds);
+    if (this.currentDurationSec > 0) {
+      target = Math.min(target, Math.max(0, this.currentDurationSec - 0.05));
+    }
+    try {
+      this.player.native.command(['seek', String(target), 'absolute']);
+      return;
+    } catch (_e) {
+      // 兜底走封装 API
+    }
+    try { this.player.seek(target); } catch (_e) {}
+  }
+
   private handleSeek(value: number, mode: SliderChangeMode): void {
     if (mode === SliderChangeMode.Begin) {
       this.isSeeking = true;
-      this.resumePlayAfterSeek = this.playing;
+      this.resumePlayAfterSeek = !this.isPlayerPaused();
       this.progress.sliderSec = value;
       return;
     }
@@ -1243,17 +1277,28 @@ struct MpvPlayerPage {
       PlaybackClock.setPosition(value);
       return;
     }
-    // End / Click：拖动中只更新 UI，松手后再真正 seek，避免高频 seek 导致播放停住
+    // End / Click：拖动中只更新 UI，松手后单次绝对定位并恢复播放
+    const shouldResume: boolean = this.isSeeking ? this.resumePlayAfterSeek : !this.isPlayerPaused();
     this.isSeeking = false;
     this.progress.currentSec = value;
     this.progress.sliderSec = value;
     PlaybackClock.setPosition(value);
     if (this.url.length > 0) {
-      try { this.player.seek(value); } catch (_e) {}
+      this.seekAbsolute(value);
     }
-    if (this.resumePlayAfterSeek) {
+    if (shouldResume) {
       try { this.player.play(); } catch (_e) {}
       this.playing = true;
+      // seek 是异步命令，延迟再确认一次暂停状态，确保松手后一定继续播放
+      this.scheduleTimer((): void => {
+        if (this.disposed) { return; }
+        try {
+          if (this.isPlayerPaused()) {
+            this.player.play();
+            this.playing = true;
+          }
+        } catch (_e) {}
+      }, 220);
     }
     this.resumePlayAfterSeek = false;
   }
@@ -1269,14 +1314,14 @@ struct MpvPlayerPage {
 
   private toggleResume(): void {
     if (this.resumeSec <= 0) {
-      this.player.seek(0);
+      this.seekAbsolute(0);
       return;
     }
     if (this.hasResume) {
-      this.player.seek(0);
+      this.seekAbsolute(0);
       this.hasResume = false;
     } else {
-      this.player.seek(this.resumeSec);
+      this.seekAbsolute(this.resumeSec);
       this.hasResume = true;
     }
   }
@@ -1308,7 +1353,28 @@ struct MpvPlayerPage {
         }
       } catch (e) {
         if (seq !== this.playRequestSeq || this.disposed) { return; }
+        // 解析失败：切到目标集并关闭选集面板，重试时仍重试用户选中的这一集
+        this.epIndex = index;
+        this.title = this.baseTitle + ' · ' + ep.name;
+        this.url = ep.url;
         this.error = '解析播放地址失败：' + (e as Error).message;
+        this.pendingError = '';
+        this.clearErrorTimer();
+        this.hasResume = false;
+        this.resumeSec = 0;
+        this.showEpisodes = false;
+        this.autoRetryKey = '';
+        this.stablePlaySince = 0;
+        this.isSeeking = false;
+        this.resumePlayAfterSeek = false;
+        this.playing = false;
+        this.actualPlaying = false;
+        this.progress.currentSec = 0;
+        this.progress.sliderSec = 0;
+        this.currentPositionSec = 0;
+        this.duration = 0;
+        this.currentDurationSec = 0;
+        try { this.player.stop(); } catch (_eStop) {}
         return;
       }
     }
@@ -1318,9 +1384,13 @@ struct MpvPlayerPage {
     this.url = playUrl;
     this.headers = headers;
     this.error = '';
+    this.pendingError = '';
+    this.clearErrorTimer();
     this.hasResume = false;
     this.resumeSec = 0;
     this.showEpisodes = false;
+    this.autoRetryKey = '';
+    this.stablePlaySince = 0;
     this.pipCropDetected = false;
     this.videoDisplayAspect = 0;
     this.openMedia(this.url, this.headers);
@@ -1486,7 +1556,7 @@ struct MpvPlayerPage {
                   pressed: { opacity: 0.6 },
                   disabled: { opacity: 0.4 }
                 })
-                .onClick(() => { this.retryMpvPlayback().catch((): void => {}); })
+                .onClick(() => { this.retryMpvPlayback(true).catch((): void => {}); })
             }
             .width('100%')
             .height('100%')
