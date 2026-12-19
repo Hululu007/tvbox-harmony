@@ -31,6 +31,7 @@ import { BottomSheet } from '../components/BottomSheet';
 import { describeMpvError, isTransientMpvError } from '../utils/PlayerErrorUtil';
 import { MpvProgressControl, PlaybackProgressV2 } from '../components/PlayerProgressV2';
 import { PlaybackClock } from '../utils/PlaybackClock';
+import { loadDanmakuPrefs, DanmakuPrefs } from '../utils/PlayerPreferenceLoader';
 import { PiPStopWatcher } from '../utils/PiPStopWatcher';
 
 interface MpvXComponentContext {
@@ -242,6 +243,15 @@ struct MpvPlayerPage {
   private timerBag: PlaybackTimerBag = new PlaybackTimerBag();
   private lastUiTickAt: number = 0;
 
+  private applyDanmakuPrefs(p: DanmakuPrefs): void {
+    this.danmakuEnabled = p.enabled;
+    this.danmakuOpacity = p.opacity;
+    this.danmakuFontSize = p.fontSize;
+    this.danmakuRandomColor = p.randomColor;
+    this.danmakuSpeed = p.speed;
+    this.danmakuArea = p.area;
+  }
+
   private scheduleTimer(fn: () => void, delay: number): number {
     return this.timerBag.schedule(fn, delay);
   }
@@ -265,12 +275,7 @@ struct MpvPlayerPage {
       setRight: (v: number): void => { this.rightInset = v; }
     });
     this.startPipStopWatcher();
-    PreferencesUtil.getBool('danmaku_enabled', false).then((v: boolean): void => { this.danmakuEnabled = v; }).catch((): void => {});
-    PreferencesUtil.get('danmaku_opacity', '1').then((v: string): void => { this.danmakuOpacity = Number(v) || 1; }).catch((): void => {});
-    PreferencesUtil.get('danmaku_font_size', '25').then((v: string): void => { const n: number = Number(v); this.danmakuFontSize = n >= 12 && n <= 72 ? n : 25; }).catch((): void => {});
-    PreferencesUtil.getBool('danmaku_random_color', false).then((v: boolean): void => { this.danmakuRandomColor = v; }).catch((): void => {});
-    PreferencesUtil.get('danmaku_speed', '1').then((v: string): void => { this.danmakuSpeed = Number(v) || 1; }).catch((): void => {});
-    PreferencesUtil.get('danmaku_area', '0.75').then((v: string): void => { this.danmakuArea = Number(v) || 0.75; }).catch((): void => {});
+    loadDanmakuPrefs().then((p: DanmakuPrefs): void => { this.applyDanmakuPrefs(p); }).catch((): void => {});
     const mode: 'system' | 'landscape' | 'portrait' = OrientationManager.getSavedMode();
     this.isLand = isLandscape();
     try { display.on('change', this.displayListener); } catch (_e) {}
@@ -502,12 +507,7 @@ struct MpvPlayerPage {
   }
 
   private reloadDanmakuStyle(): void {
-    PreferencesUtil.getBool('danmaku_enabled', false).then((v: boolean): void => { this.danmakuEnabled = v; }).catch((): void => {});
-    PreferencesUtil.get('danmaku_opacity', '1').then((v: string): void => { this.danmakuOpacity = Number(v) || 1; }).catch((): void => {});
-    PreferencesUtil.get('danmaku_font_size', '25').then((v: string): void => { const n: number = Number(v); this.danmakuFontSize = n >= 12 && n <= 72 ? n : 25; }).catch((): void => {});
-    PreferencesUtil.getBool('danmaku_random_color', false).then((v: boolean): void => { this.danmakuRandomColor = v; }).catch((): void => {});
-    PreferencesUtil.get('danmaku_speed', '1').then((v: string): void => { this.danmakuSpeed = Number(v) || 1; }).catch((): void => {});
-    PreferencesUtil.get('danmaku_area', '0.75').then((v: string): void => { this.danmakuArea = Number(v) || 0.75; }).catch((): void => {});
+    loadDanmakuPrefs().then((p: DanmakuPrefs): void => { this.applyDanmakuPrefs(p); }).catch((): void => {});
   }
 
   private async loadDanmaku(): Promise<void> {
