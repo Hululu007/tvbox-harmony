@@ -4,6 +4,7 @@ import { ColorHex } from '../utils/ColorHex';
  * 参考 danmaku-lite (MIT) 的数据模型与轨道思路，独立实现 ArkTS 版本。
  */
 import { DanmakuItem } from '../utils/DanmakuService';
+import { PlaybackClock } from '../utils/PlaybackClock';
 
 const DANMAKU_DURATION: number = 8.0;
 const FRAME_MS: number = 16;
@@ -44,6 +45,8 @@ function randomColorFor(item: DanmakuItem): number {
 export struct DanmakuView {
   @Param items: DanmakuItem[] = [];
   @Param mediaPosition: number = 0;
+  /** true 时忽略 mediaPosition，直接读取 PlaybackClock（避免父页面为弹幕进度更新状态） */
+  @Param usePlayerClock: boolean = false;
   @Param playing: boolean = true;
   @Param visible: boolean = true;
   @Param dmOpacity: number = 1;
@@ -81,7 +84,7 @@ export struct DanmakuView {
   private tick(): void {
     if (!this.visible || this.canvasW <= 0 || this.canvasH <= 0) return;
     const now: number = Date.now();
-    const incoming: number = this.mediaPosition;
+    const incoming: number = this.usePlayerClock ? PlaybackClock.positionSec : this.mediaPosition;
     if (incoming !== this.lastMediaPos) {
       const jump: boolean = this.lastMediaPos < 0 ||
         Math.abs(incoming - this.currentMedia) > 1.5;

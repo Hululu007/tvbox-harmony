@@ -35,6 +35,8 @@ import { AVCastPickerState } from '@ohos.multimedia.avCastPickerParam';
 import { CastSessionHelper } from '../utils/CastSessionHelper';
 import { DanmakuService, DanmakuItem, DEFAULT_DANMAKU_API } from '../utils/DanmakuService';
 import { DanmakuView } from '../components/DanmakuView';
+import { PlayerProgressControl, PlayerProgressState } from '../components/PlayerProgressControl';
+import { PlaybackClock } from '../utils/PlaybackClock';
 import { PlaybackManager } from '../utils/PlaybackManager';
 import { SeriesDataSource } from '../components/SeriesDataSource';
 import { EpisodeSidePanel } from '../components/EpisodeSidePanel';
@@ -150,10 +152,10 @@ struct PlayerPage {
   @State videoSkipOutroSecPart: number = 0;
   private skipSaveSeq: number = 0;
   @State isPlaying: boolean = true;
-  @State currentTime: number = 0;
+  @State progress: PlayerProgressState = new PlayerProgressState();
   @State danmakuItems: DanmakuItem[] = [];
   private danmakuLoading: boolean = false;
-  @State danmakuPosition: number = 0;
+
   @State danmakuPlaying: boolean = true;
   @State danmakuEnabled: boolean = false;
   @State danmakuOpacity: number = 1;
@@ -162,7 +164,7 @@ struct PlayerPage {
   @State danmakuArea: number = 0.75;
   @State danmakuRandomColor: boolean = false;
   @State duration: number = 0;
-  @State sliderValue: number = 0;
+
   @State isSeeking: boolean = false;
   @State netSpeed: string = '0kb/s';
   @State videoWidth: number = 0;
@@ -279,6 +281,7 @@ struct PlayerPage {
 
   async aboutToAppear() {
     this.disposed = false;
+    PlaybackClock.reset();
     this.timerBag.reset();
     this.pageVisible = true;
     try { this.responsiveObserver.attach(this.getUIContext().getHostContext() as common.UIAbilityContext); } catch (_eResp) {}
@@ -322,7 +325,7 @@ struct PlayerPage {
     this.initAVPlayer();
     if (this.skipCheckTimerId === -1) {
       this.skipCheckTimerId = setInterval((): void => {
-        if (this.isPlaying) { this.applySkipIntroOutro(this.currentTime); }
+        if (this.isPlaying) { this.applySkipIntroOutro(this.progress.currentMs); }
       }, 500);
     }
     PreferencesUtil.getBool('danmaku_enabled', false).then((v: boolean): void => { this.danmakuEnabled = v; }).catch((): void => {});
@@ -633,9 +636,9 @@ struct PlayerPage {
     this.clearLoadingWatchdog();
     this.clearRestartRevertTimer();
     // 关闭前再保存一次进�?
-    if (this.hasActuallyPlayed && this.currentTime > 3000) {
-      this.updateCurrentEpProgress(this.currentTime, this.duration);
-      this.saveHistory(this.currentTime, this.duration);
+    if (this.hasActuallyPlayed && this.progress.currentMs > 3000) {
+      this.updateCurrentEpProgress(this.progress.currentMs, this.duration);
+      this.saveHistory(this.progress.currentMs, this.duration);
     }
     if (this.hideTimerId !== -1) { clearTimeout(this.hideTimerId); this.hideTimerId = -1; }
     if (this.pendingClickTimerId !== -1) { clearTimeout(this.pendingClickTimerId); this.pendingClickTimerId = -1; }
@@ -655,15 +658,15 @@ struct PlayerPage {
     const floatEnabled: boolean = PreferencesUtil.getBoolSync('float_play_enabled', true);
     const pipSuppressed: boolean = AppStorage.get<boolean>('pipSuppressed') === true;
     if (floatEnabled && !pipSuppressed && this.hasActuallyPlayed && this.pipController !== null) {
-      this.bgResumeMs = this.currentTime;
+      this.bgResumeMs = this.progress.currentMs;
       // 若系统 PiP 没有真正启动，兜底暂停，避免无界面后台播放
       if (this.floatPauseFallbackId !== -1) { clearTimeout(this.floatPauseFallbackId); }
       this.floatPauseFallbackId = this.scheduleTimer((): void => {
         this.floatPauseFallbackId = -1;
         if (this.pageVisible || this.pipActive || this.disposed || !this.avPlayer) { return; }
-        if (this.currentTime > 3000) {
-          this.updateCurrentEpProgress(this.currentTime, this.duration);
-          this.saveHistory(this.currentTime, this.duration);
+        if (this.progress.currentMs > 3000) {
+          this.updateCurrentEpProgress(this.progress.currentMs, this.duration);
+          this.saveHistory(this.progress.currentMs, this.duration);
         }
         try { this.avPlayer.pause(); } catch (_e) {}
         this.isPlaying = false;
@@ -672,11 +675,11 @@ struct PlayerPage {
       return;
     }
     if (this.avPlayer && this.hasActuallyPlayed) {
-      if (this.currentTime > 3000) {
-        this.updateCurrentEpProgress(this.currentTime, this.duration);
-        this.saveHistory(this.currentTime, this.duration);
+      if (this.progress.currentMs > 3000) {
+        this.updateCurrentEpProgress(this.progress.currentMs, this.duration);
+        this.saveHistory(this.progress.currentMs, this.duration);
       }
-      this.bgResumeMs = this.currentTime;
+      this.bgResumeMs = this.progress.currentMs;
       this.stopProgressSaveTimer();
       this.stopNetSpeedTimer();
       this.clearLoadingWatchdog();
@@ -992,14 +995,14 @@ struct PlayerPage {
     player.on('timeUpdate', (time: number) => {
       if (this.disposed) { return; }
       if (!this.isSeeking) {
+        PlaybackClock.setPosition(time / 1000);
         this.applySkipIntroOutro(time);
         this.maybePrefetchNextEpisode(time);
         const now: number = Date.now();
         if (now - this.lastUiTickAt >= 250) {
           this.lastUiTickAt = now;
-          this.currentTime = time;
-          this.danmakuPosition = time / 1000;
-          this.sliderValue = time;
+          this.progress.currentMs = time;
+          this.progress.sliderMs = time;
         }
       }
     });
@@ -1007,7 +1010,7 @@ struct PlayerPage {
     player.on('durationUpdate', (duration: number) => {
       if (this.disposed) { return; }
       this.duration = duration;
-      this.applySkipIntroOutro(this.currentTime);
+      this.applySkipIntroOutro(this.progress.currentMs);
     });
 
 
@@ -1506,13 +1509,13 @@ struct PlayerPage {
   restartCurrentEpisode(): void {
     this.getUIContext()?.animateTo({ duration: 200, curve: Curve.EaseOut }, () => { this.closeOtherPopups(''); });
     // 记住原恢复点，允许用户反�?
-    if (!this.restartFromZero && this.currentTime > 5000) {
-      this.savedResumeMs = this.currentTime;
+    if (!this.restartFromZero && this.progress.currentMs > 5000) {
+      this.savedResumeMs = this.progress.currentMs;
       this.savedResumeEpIndex = this.epIndex;
     }
     this.restartFromZero = true;
     if (this.avPlayer) { try { this.avPlayer.seek(0); } catch (_e) {} }
-    this.currentTime = 0;
+    this.progress.currentMs = 0;
     this.resetSkipFlags();
     this.startRestartRevertTimer();
     this.showControlsAutoHide();
@@ -1539,7 +1542,7 @@ struct PlayerPage {
     if (this.savedResumeMs > 0 && this.avPlayer) {
       const target: number = this.savedResumeMs;
       try { this.avPlayer.seek(target); } catch (_e) {}
-      this.currentTime = target;
+      this.progress.currentMs = target;
     }
     this.restartFromZero = false;
     this.showControlsAutoHide();
@@ -1674,10 +1677,10 @@ struct PlayerPage {
   private startProgressSaveTimer(): void {
     if (this.progressSaveTimerId !== -1) return;
     this.progressSaveTimerId = setInterval((): void => {
-      if (this.avPlayer && this.hasActuallyPlayed && this.currentTime > 3000) {
-        if (Math.abs(this.currentTime - this.lastSavedProgressMs) < 2000) { return; }
-        this.updateCurrentEpProgress(this.currentTime, this.duration);
-        this.saveHistory(this.currentTime, this.duration);
+      if (this.avPlayer && this.hasActuallyPlayed && this.progress.currentMs > 3000) {
+        if (Math.abs(this.progress.currentMs - this.lastSavedProgressMs) < 2000) { return; }
+        this.updateCurrentEpProgress(this.progress.currentMs, this.duration);
+        this.saveHistory(this.progress.currentMs, this.duration);
       }
     }, 10000);
   }
@@ -1728,14 +1731,14 @@ struct PlayerPage {
     const series = this.getCurrentSeries();
     if (index < 0 || index >= series.length) return;
     this.autoSwitchTriedFlags = new Set<string>();
-    if (this.hasActuallyPlayed && this.currentTime > 30000) { this.markCurrentWatched(); }
-    if (this.hasActuallyPlayed) { this.updateCurrentEpProgress(this.currentTime, this.duration); }
+    if (this.hasActuallyPlayed && this.progress.currentMs > 30000) { this.markCurrentWatched(); }
+    if (this.hasActuallyPlayed) { this.updateCurrentEpProgress(this.progress.currentMs, this.duration); }
     // 切换到新集：清掉旧集的记忆恢复点
     this.savedResumeMs = 0;
     this.savedResumeEpIndex = -1;
     this.restartFromZero = false;
     this.mpvFallbackTried = false;
-    this.currentTime = 0;
+    this.progress.currentMs = 0;
     this.lastSavedProgressMs = -1;
     this.resetSkipFlags();
     this.epIndex = index;
@@ -2004,10 +2007,13 @@ struct PlayerPage {
       // 点击进度条：立即关闭所有悬浮弹�?
       this.getUIContext()?.animateTo({ duration: 200, curve: Curve.EaseOut }, () => { this.closeOtherPopups(''); });
     } else if (mode === SliderChangeMode.Moving) {
-      this.currentTime = value;
+      this.progress.currentMs = value;
+      this.progress.sliderMs = value;
     } else if (mode === SliderChangeMode.End || mode === SliderChangeMode.Click) {
       if (this.avPlayer) { this.avPlayer.seek(value); }
-      this.currentTime = value;
+      this.progress.currentMs = value;
+      this.progress.sliderMs = value;
+      PlaybackClock.setPosition(value / 1000);
       this.isSeeking = false;
       this.showControlsAutoHide();
     }
@@ -2238,8 +2244,8 @@ struct PlayerPage {
     // 手势开始：关闭所有悬浮弹框（一次只能开一个弹框）
     this.getUIContext()?.animateTo({ duration: 200, curve: Curve.EaseOut }, () => { this.closeOtherPopups(''); });
     this.horizSeeking = true;
-    this.gestureStartSeekTime = this.currentTime;
-    this.gestureSeekTarget = this.currentTime;
+    this.gestureStartSeekTime = this.progress.currentMs;
+    this.gestureSeekTarget = this.progress.currentMs;
     if (this.gestureHudTimer !== -1) {
       clearTimeout(this.gestureHudTimer);
       this.gestureHudTimer = -1;
@@ -2263,7 +2269,7 @@ struct PlayerPage {
     this.showGestureHud = true;
     this.gestureHudIcon = icon;
     this.gestureHudText = this.formatTime(target) + ' / ' + this.formatTime(this.duration) + '  (' + sign + Math.abs(diffSec) + 's)';
-    this.sliderValue = target;
+    this.progress.sliderMs = target;
   }
 
   private onHorizPanEnd(): void {
@@ -2275,7 +2281,7 @@ struct PlayerPage {
     this.horizSeeking = false;
     if (this.avPlayer && this.duration > 0) {
       this.avPlayer.seek(this.gestureSeekTarget);
-      this.currentTime = this.gestureSeekTarget;
+      this.progress.currentMs = this.gestureSeekTarget;
     }
     this.showGestureFeedback('', this.formatTime(this.gestureSeekTarget));
   }
@@ -2774,7 +2780,8 @@ struct PlayerPage {
             if (this.danmakuEnabled && this.danmakuItems.length > 0) {
               DanmakuView({
                 items: this.danmakuItems,
-                mediaPosition: this.danmakuPosition,
+                mediaPosition: 0,
+                usePlayerClock: true,
                 playing: this.danmakuPlaying,
                 visible: true,
                 dmOpacity: this.danmakuOpacity,
@@ -3010,35 +3017,11 @@ struct PlayerPage {
               // 底部控制�?
               Column() {
                 // 杩涘害鏉¤�?
-                Row() {
-                  Text(this.formatTime(this.currentTime))
-                    .fontSize(14)
-                    .fontColor($r('app.color.media_text'))
-                    .width(60)
-                    .textAlign(TextAlign.End)
-
-                  Slider({
-                    value: this.sliderValue,
-                    min: 0,
-                    max: this.duration > 0 ? this.duration : 1,
-                    step: 1,
-                    style: SliderStyle.OutSet
-                  })
-                    .systemMaterial(materialFor(GlassScene.FLOATING_PILL))
-                    .layoutWeight(1)
-                    .blockColor($r('app.color.media_text'))
-                    .trackColor($r('app.color.media_track'))
-                    .selectedColor(Palette.accent())
-                    .onChange((value: number, mode: SliderChangeMode) => this.onSliderChange(value, mode))
-
-                  Text(this.formatTime(this.duration))
-                    .fontSize(14)
-                    .fontColor($r('app.color.media_text_secondary'))
-                    .width(60)
-                    .textAlign(TextAlign.Start)
-
-                }
-                .width('100%')
+                PlayerProgressControl({
+                  progress: this.progress,
+                  durationMs: this.duration,
+                  onSliderChange: (value: number, mode: SliderChangeMode): void => this.onSliderChange(value, mode)
+                })
 
                 // 按钮行：播放/上一集/下一集已移到屏幕中央悬浮按钮，这里只保留次要控制并水平居中
                 Row() {
