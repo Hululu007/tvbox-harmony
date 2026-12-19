@@ -53,7 +53,13 @@ export struct FloatingTabBar {
     else if (tab === 'settings') { url = 'pages/SettingsPage'; }
     if (url.length === 0) return;
     if (tab === 'home') {
-      try { router.clear(); } catch (_e) {}
+      // 返回栈中已存在的 HomePage：不重建、不触发 aboutToAppear，避免列表重新加载
+      try {
+        this.getUIContext().getRouter().back({ url: 'pages/HomePage' });
+      } catch (_e) {
+        router.pushUrl({ url: url }).catch((): void => {});
+      }
+      return;
     }
     router.pushUrl({ url: url }).catch((): void => {});
   }
