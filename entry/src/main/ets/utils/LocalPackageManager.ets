@@ -46,7 +46,7 @@ export class LocalPackageManager {
 
   rootDir(ctx?: common.Context): string {
     const c: common.Context = ctx !== undefined ? ctx : this.context();
-    return c.filesDir + '/localpkg';
+    return this.sandboxAbsolute(c.filesDir) + '/localpkg';
   }
 
   private safeSegment(raw: string): string {
@@ -150,9 +150,10 @@ export class LocalPackageManager {
     const rawName: string = uri.substring(uri.lastIndexOf('/') + 1);
     const baseName: string = this.safeSegment(rawName.replace(/\.zip$/i, ''));
     const pkgId: string = baseName + '_' + Date.now();
-    const staging: string = this.joinPath(pkgRoot, pkgId);
+    // 全程使用绝对沙箱路径：相对路径由 fs 创建、绝对路径由 zlib 写入，二者会指向不同位置
+    const staging: string = this.sandboxAbsolute(this.joinPath(pkgRoot, pkgId));
     this.ensureDir(staging);
-    const tmpZip: string = ctx.cacheDir + '/localpkg_import_' + Date.now() + '.zip';
+    const tmpZip: string = this.sandboxAbsolute(ctx.cacheDir + '/localpkg_import_' + Date.now() + '.zip');
     try {
       this.copyUriToSandbox(uri, tmpZip);
       // 不指定 keepTopLevelFolder：本地包 ZIP 常有多个顶层文件/目录，
