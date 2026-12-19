@@ -68,10 +68,10 @@ struct HomePage {
   private categoryReqSeq: number = 0;
   private homeLoadSeq: number = 0;
   private scroller: Scroller = new Scroller();
-  @State bottomInset: number = 0;
-  @State topInset: number = 0;
-  @State leftInset: number = 0;
-  @State rightInset: number = 0;
+  @State bottomInset: number = AppStorage.get<number>('SAFE_BOTTOM') ?? 0;
+  @State topInset: number = AppStorage.get<number>('SAFE_TOP') ?? 0;
+  @State leftInset: number = AppStorage.get<number>('SAFE_LEFT') ?? 0;
+  @State rightInset: number = AppStorage.get<number>('SAFE_RIGHT') ?? 0;
   @State showTabBar: boolean = true;
   @State headerHidden: boolean = false;
   @State showFilter: boolean = false;
@@ -1337,6 +1337,8 @@ struct HomePage {
       }
     }
     .width('100%')
+    .constraintSize({ maxWidth: 1280 })
+    .alignSelf(ItemAlign.Center)
     .layoutWeight(1)
     .padding({ left: DS.hPadding(this.bp) + this.leftInset, right: (this.isLand ? 88 : DS.hPadding(this.bp)) + this.rightInset })
     .scrollBar(BarState.Off)

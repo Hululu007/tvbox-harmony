@@ -22,9 +22,9 @@ struct WebDavBrowsePage {
   @State loading: boolean = false;
   @State error: string = '';
   @State topInset: number = 38;
-  @State bottomInset: number = 0;
-  @State leftInset: number = 0;
-  @State rightInset: number = 0;
+  @State bottomInset: number = AppStorage.get<number>('SAFE_BOTTOM') ?? 0;
+  @State leftInset: number = AppStorage.get<number>('SAFE_LEFT') ?? 0;
+  @State rightInset: number = AppStorage.get<number>('SAFE_RIGHT') ?? 0;
   private safeArea: SafeAreaBinding = new SafeAreaBinding();
 
   aboutToAppear(): void {

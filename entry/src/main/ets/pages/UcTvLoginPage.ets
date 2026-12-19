@@ -1,7 +1,7 @@
 /**
  * UcTvLoginPage - UC 网盘 TV Token 扫码授权页
  */
-import { router, promptAction } from '@kit.ArkUI';
+import { router, promptAction, window } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
 import { image } from '@kit.ImageKit';
 import { util } from '@kit.ArkTS';
@@ -23,15 +23,17 @@ struct UcTvLoginPage {
   @State qrPixel: image.PixelMap | null = null;
   @State status: string = '正在获取二维码…';
   @State busy: boolean = false;
-  @State topSafe: number = 0;
-  @State bottomSafe: number = 0;
-  @State leftSafe: number = 0;
-  @State rightSafe: number = 0;
+  @State topSafe: number = AppStorage.get<number>('SAFE_TOP') ?? 0;
+  @State bottomSafe: number = AppStorage.get<number>('SAFE_BOTTOM') ?? 0;
+  @State leftSafe: number = AppStorage.get<number>('SAFE_LEFT') ?? 0;
+  @State rightSafe: number = AppStorage.get<number>('SAFE_RIGHT') ?? 0;
 
   private deviceId: string = '';
   private queryToken: string = '';
   private timer: number = -1;
   private disposed: boolean = false;
+  private avoidWin: window.Window | null = null;
+  private avoidCb: ((data: window.AvoidAreaOptions) => void) | null = null;
 
   aboutToAppear(): void {
     this.initSafeArea();
@@ -41,6 +43,10 @@ struct UcTvLoginPage {
   aboutToDisappear(): void {
     this.disposed = true;
     this.stopTimer();
+    if (this.avoidWin && this.avoidCb) {
+      try { this.avoidWin.off('avoidAreaChange', this.avoidCb); } catch (_eOff) {}
+      this.avoidCb = null;
+    }
     if (this.qrPixel !== null) {
       try { this.qrPixel.release(); } catch (_e) {}
       this.qrPixel = null;
@@ -54,6 +60,21 @@ struct UcTvLoginPage {
       this.bottomSafe = await getBottomSafeAreaVp(ctx);
       this.leftSafe = await getLeftSafeAreaVp(ctx);
       this.rightSafe = await getRightSafeAreaVp(ctx);
+      const win: window.Window = await window.getLastWindow(ctx);
+      this.avoidWin = win;
+      this.avoidCb = (data: window.AvoidAreaOptions): void => {
+        if (data.type === window.AvoidAreaType.TYPE_SYSTEM || data.type === window.AvoidAreaType.TYPE_CUTOUT) {
+          const sys = win.getWindowAvoidArea(window.AvoidAreaType.TYPE_SYSTEM);
+          const cutout = win.getWindowAvoidArea(window.AvoidAreaType.TYPE_CUTOUT);
+          this.topSafe = px2vp(Math.max(sys.topRect.height, cutout.topRect.height));
+          this.leftSafe = px2vp(Math.max(sys.leftRect.width, cutout.leftRect.width));
+          this.rightSafe = px2vp(Math.max(sys.rightRect.width, cutout.rightRect.width));
+        } else if (data.type === window.AvoidAreaType.TYPE_NAVIGATION_INDICATOR) {
+          const bh: number = data.area.bottomRect.height;
+          if (bh > 0) this.bottomSafe = px2vp(bh);
+        }
+      };
+      win.on('avoidAreaChange', this.avoidCb);
     } catch (_e) {}
   }
 

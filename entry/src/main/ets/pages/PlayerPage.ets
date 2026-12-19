@@ -168,10 +168,10 @@ struct PlayerPage {
   @State scaleModeIndex: number = 0;
   @State containerW: number = 0;
   @State containerH: number = 0;
-  @State topSafe: number = 0;
-  @State bottomSafe: number = 0;
-  @State leftSafe: number = 0;
-  @State rightSafe: number = 0;
+  @State topSafe: number = AppStorage.get<number>('SAFE_TOP') ?? 0;
+  @State bottomSafe: number = AppStorage.get<number>('SAFE_BOTTOM') ?? 0;
+  @State leftSafe: number = AppStorage.get<number>('SAFE_LEFT') ?? 0;
+  @State rightSafe: number = AppStorage.get<number>('SAFE_RIGHT') ?? 0;
   @State screenBrightness: number = 0.5;
   @State sysVolume: number = 0;
   @State sysMaxVolume: number = 15;

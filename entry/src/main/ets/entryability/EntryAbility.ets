@@ -180,6 +180,16 @@ export default class EntryAbility extends UIAbility {
         this.mainWindow.on('windowSizeChange', this.windowSizeCallback);
         this.mainWindow.on('systemDensityChange', this.densityCallback);
       } catch (_eSize) {}
+      // 首帧前预置安全区，避免页面 @State 初始为 0 时短暂压住状态栏/导航条
+      try {
+        const sys = this.mainWindow.getWindowAvoidArea(window.AvoidAreaType.TYPE_SYSTEM);
+        const cutout = this.mainWindow.getWindowAvoidArea(window.AvoidAreaType.TYPE_CUTOUT);
+        const nav = this.mainWindow.getWindowAvoidArea(window.AvoidAreaType.TYPE_NAVIGATION_INDICATOR);
+        AppStorage.setOrCreate<number>('SAFE_TOP', px2vp(Math.max(sys.topRect.height, cutout.topRect.height)));
+        AppStorage.setOrCreate<number>('SAFE_BOTTOM', px2vp(Math.max(nav.bottomRect.height, sys.bottomRect.height)));
+        AppStorage.setOrCreate<number>('SAFE_LEFT', px2vp(Math.max(sys.leftRect.width, cutout.leftRect.width)));
+        AppStorage.setOrCreate<number>('SAFE_RIGHT', px2vp(Math.max(sys.rightRect.width, cutout.rightRect.width)));
+      } catch (_eSafe) {}
       // 开启全屏沉浸式布局：内容延伸到状态栏/导航条区域
       this.mainWindow.setWindowLayoutFullScreen(true).catch((e: Object) => {
         hilog.error(DOMAIN, 'EntryAbility', 'setWindowLayoutFullScreen failed: %{public}s', JSON.stringify(e) ?? '');

@@ -93,11 +93,11 @@ struct DetailPage {
 });
 
   @StorageProp('isDarkMode') isDark: boolean = true;
-  @State bottomInset: number = 0;
+  @State bottomInset: number = AppStorage.get<number>('SAFE_BOTTOM') ?? 0;
   // 默认先留出状态栏高度，避免异步取 avoidArea 之前标题压到时钟/状态栏
   @State topInset: number = 38;
-  @State leftInset: number = 0;
-  @State rightInset: number = 0;
+  @State leftInset: number = AppStorage.get<number>('SAFE_LEFT') ?? 0;
+  @State rightInset: number = AppStorage.get<number>('SAFE_RIGHT') ?? 0;
   /** 剧集 LazyForEach 数据源；状态变化时必须 setData */
   private seriesDS: SeriesDataSource = new SeriesDataSource();
   private aggregateFilteredDS: VodItemDataSource = new VodItemDataSource();
@@ -884,27 +884,35 @@ struct DetailPage {
           .alignItems(VerticalAlign.Center)
 
           if (this.aggregateFilteredList.length > 0) {
-            GridRow({
-              columns: { xs: 2, sm: 3, md: this.vbp === VB_MD ? 3 : 4, lg: this.vbp === VB_SM ? 6 : 5, xl: 6 },
-              breakpoints: { value: ['320vp', '600vp', '840vp', '1440vp'], reference: BreakpointsReference.WindowSize },
-              gutter: { x: 10, y: 12 }
-            }) {
-              LazyForEach(this.aggregateFilteredDS, (item: VodItem, index: number) => {
-                GridCol({ span: 1 }) {
-                  VodCard({
-                    item: item,
-                    pic: item.pic,
-                    note: item.note,
-                    title: item.name,
-                    bp: this.breakpoint,
-                    onItemClick: (vod: VodItem): void => { this.goSearchResult(vod) }
-                  })
-                }
-              }, (item: VodItem, index: number): string => item.sourceKey + '_' + item.id + '_' + index)
+            Scroll() {
+              GridRow({
+                columns: { xs: 2, sm: 3, md: this.vbp === VB_MD ? 3 : 4, lg: this.vbp === VB_SM ? 6 : 5, xl: 6 },
+                breakpoints: { value: ['320vp', '600vp', '840vp', '1440vp'], reference: BreakpointsReference.WindowSize },
+                gutter: { x: 10, y: 12 }
+              }) {
+                LazyForEach(this.aggregateFilteredDS, (item: VodItem, index: number) => {
+                  GridCol({ span: 1 }) {
+                    VodCard({
+                      item: item,
+                      pic: item.pic,
+                      note: item.note,
+                      title: item.name,
+                      bp: this.breakpoint,
+                      onItemClick: (vod: VodItem): void => { this.goSearchResult(vod) }
+                    })
+                  }
+                }, (item: VodItem, index: number): string => item.sourceKey + '_' + item.id + '_' + index)
+              }
+              .padding({ left: 12, right: 12, top: 4, bottom: 12 + this.bottomInset })
+              .width('100%')
             }
-            .padding({ left: 12, right: 12, top: 4, bottom: 12 + this.bottomInset })
             .width('100%')
+            .constraintSize({ maxWidth: 1280 })
+            .alignSelf(ItemAlign.Center)
             .layoutWeight(1)
+            .scrollBar(BarState.Off)
+            .edgeEffect(EdgeEffect.Spring)
+            .align(Alignment.TopStart)
           } else if (!this.searching) {
             EmptyState({ text: this.errorMsg.length > 0 ? this.errorMsg : '未搜索到可播放资源', onRetry: (): void => { this.startAggregateSearch() } })
           } else {
@@ -1217,6 +1225,7 @@ struct DetailPage {
               .layoutWeight(1)
           } else if (this.vodInfo) {
             Scroll() {
+              Row() {
               Column() {
                 // 内容区：宽屏(横屏/平板)左右布局，竖屏上下布局
                 if (isWide(this.breakpoint)) {
@@ -1380,10 +1389,15 @@ struct DetailPage {
               }
               }
               .width('100%')
+              .constraintSize({ maxWidth: 1280 })
+              }
+              .width('100%')
+              .justifyContent(FlexAlign.Center)
             }
             .scrollable(ScrollDirection.Vertical)
             .edgeEffect(EdgeEffect.Spring)
             .scrollBar(BarState.Off)
+            .align(Alignment.TopStart)
             .width('100%')
             .layoutWeight(1)
           }

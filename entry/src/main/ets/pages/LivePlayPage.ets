@@ -85,10 +85,10 @@ struct LivePlayPage {
   @State castPickerOpen: boolean = false;
   @State @Watch('onHistoryChange') liveHistoryList: string[] = [];
   @State errorSourceCount: number = 0;
-  @State topSafe: number = 0;
-  @State bottomSafe: number = 0;
-  @State leftSafe: number = 0;
-  @State rightSafe: number = 0;
+  @State topSafe: number = AppStorage.get<number>('SAFE_TOP') ?? 0;
+  @State bottomSafe: number = AppStorage.get<number>('SAFE_BOTTOM') ?? 0;
+  @State leftSafe: number = AppStorage.get<number>('SAFE_LEFT') ?? 0;
+  @State rightSafe: number = AppStorage.get<number>('SAFE_RIGHT') ?? 0;
   @State scaleModeIndex: number = 0;
   @State netSpeed: string = '0KB/s';
   @State videoWidth: number = 0;

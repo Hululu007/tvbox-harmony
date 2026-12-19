@@ -147,11 +147,11 @@ struct SettingsPage {
   @State guardPreparing: boolean = false;
   @State configUrl: string = '';
   @State failedConfigUrls: string[] = [];
-  @State topSafe: number = 0;
+  @State topSafe: number = AppStorage.get<number>('SAFE_TOP') ?? 0;
   @State topCutout: number = 0;
-  @State bottomSafe: number = 0;
-  @State leftSafe: number = 0;
-  @State rightSafe: number = 0;
+  @State bottomSafe: number = AppStorage.get<number>('SAFE_BOTTOM') ?? 0;
+  @State leftSafe: number = AppStorage.get<number>('SAFE_LEFT') ?? 0;
+  @State rightSafe: number = AppStorage.get<number>('SAFE_RIGHT') ?? 0;
   @State bp: Breakpoint = BP_SM;
   private responsiveObserver = new ResponsiveWindowObserver((bp: Breakpoint, _isLand: boolean, _vbp: VerticalBreakpoint): void => {
     this.bp = bp;

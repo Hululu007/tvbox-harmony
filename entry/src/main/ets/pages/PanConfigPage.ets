@@ -27,11 +27,11 @@ struct PanConfigPage {
     this.bp = bp;
 });
 
-  @State topSafe: number = 0;
-  @State bottomSafe: number = 0;
+  @State topSafe: number = AppStorage.get<number>('SAFE_TOP') ?? 0;
+  @State bottomSafe: number = AppStorage.get<number>('SAFE_BOTTOM') ?? 0;
   @State keyboardHeight: number = 0;
-  @State leftSafe: number = 0;
-  @State rightSafe: number = 0;
+  @State leftSafe: number = AppStorage.get<number>('SAFE_LEFT') ?? 0;
+  @State rightSafe: number = AppStorage.get<number>('SAFE_RIGHT') ?? 0;
 
   @State ali: PanCredential = emptyCredential('ali');
   @State quark: PanCredential = emptyCredential('quark');
@@ -117,7 +117,11 @@ struct PanConfigPage {
       this.avoidWin = win;
       this.avoidCb = (data): void => {
         if (data.type === window.AvoidAreaType.TYPE_SYSTEM || data.type === window.AvoidAreaType.TYPE_CUTOUT) {
-          this.topSafe = getTopSafeAreaSync(win);
+          const sys = win.getWindowAvoidArea(window.AvoidAreaType.TYPE_SYSTEM);
+          const cutout = win.getWindowAvoidArea(window.AvoidAreaType.TYPE_CUTOUT);
+          this.topSafe = px2vp(Math.max(sys.topRect.height, cutout.topRect.height));
+          this.leftSafe = px2vp(Math.max(sys.leftRect.width, cutout.leftRect.width));
+          this.rightSafe = px2vp(Math.max(sys.rightRect.width, cutout.rightRect.width));
         } else if (data.type === window.AvoidAreaType.TYPE_NAVIGATION_INDICATOR) {
           const bh: number = data.area.bottomRect.height;
           if (bh > 0) this.bottomSafe = px2vp(bh);

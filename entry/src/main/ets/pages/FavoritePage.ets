@@ -26,10 +26,10 @@ interface ToastOptions {
 struct FavoritePage {
   @State records: CollectRecord[] = [];
   @State loading: boolean = true;
-  @State topSafe: number = 0;
-  @State bottomSafe: number = 0;
-  @State leftSafe: number = 0;
-  @State rightSafe: number = 0;
+  @State topSafe: number = AppStorage.get<number>('SAFE_TOP') ?? 0;
+  @State bottomSafe: number = AppStorage.get<number>('SAFE_BOTTOM') ?? 0;
+  @State leftSafe: number = AppStorage.get<number>('SAFE_LEFT') ?? 0;
+  @State rightSafe: number = AppStorage.get<number>('SAFE_RIGHT') ?? 0;
   @State bp: Breakpoint = BP_SM;
   @State vbp: VerticalBreakpoint = VB_LG;
   private responsiveObserver = new ResponsiveWindowObserver((bp: Breakpoint, _isLand: boolean, vbp: VerticalBreakpoint): void => {
@@ -153,6 +153,7 @@ struct FavoritePage {
         Column() {
           if (this.records.length > 0) {
             Scroll() {
+              Row() {
               GridRow({
               columns: { xs: 2, sm: 3, md: this.vbp === VB_MD ? 3 : 4, lg: this.vbp === VB_SM ? 6 : 5, xl: 6 },
               breakpoints: { value: ['320vp', '600vp', '840vp', '1440vp'], reference: BreakpointsReference.WindowSize },
@@ -197,11 +198,16 @@ struct FavoritePage {
               }
               .padding({ left: 12, right: 12, top: 12, bottom: 12 + this.bottomSafe })
               .width('100%')
+              .constraintSize({ maxWidth: 1280 })
+              }
+              .width('100%')
+              .justifyContent(FlexAlign.Center)
             }
             .layoutWeight(1)
             .width('100%')
             .scrollBar(BarState.Off)
             .edgeEffect(EdgeEffect.Spring)
+            .align(Alignment.TopStart)
           } else {
             Column() {
               Text(this.loading ? '加载中...' : '暂无收藏')

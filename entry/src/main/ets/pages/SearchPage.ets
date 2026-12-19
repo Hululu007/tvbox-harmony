@@ -44,10 +44,10 @@ struct SearchPage {
   @State selectedSourceKey: string = ALL_SOURCE_KEY;
   @State searchHistory: string[] = [];
   @State hotWords: string[] = [];
-  @State topSafe: number = 0;
-  @State leftSafe: number = 0;
-  @State rightSafe: number = 0;
-  @State bottomSafe: number = 0;
+  @State topSafe: number = AppStorage.get<number>('SAFE_TOP') ?? 0;
+  @State leftSafe: number = AppStorage.get<number>('SAFE_LEFT') ?? 0;
+  @State rightSafe: number = AppStorage.get<number>('SAFE_RIGHT') ?? 0;
+  @State bottomSafe: number = AppStorage.get<number>('SAFE_BOTTOM') ?? 0;
   @State bp: Breakpoint = BP_SM;
   @State vbp: VerticalBreakpoint = VB_LG;
   private responsiveObserver = new ResponsiveWindowObserver((bp: Breakpoint, _isLand: boolean, vbp: VerticalBreakpoint): void => {
@@ -421,9 +421,12 @@ struct SearchPage {
                     .width('100%')
                   }
                   .width('100%')
+                  .constraintSize({ maxWidth: 1280 })
+                  .alignSelf(ItemAlign.Center)
                   .layoutWeight(1)
                   .scrollBar(BarState.Off)
                   .edgeEffect(EdgeEffect.Spring)
+                  .align(Alignment.TopStart)
                 }
                 .layoutWeight(1)
               } else {
