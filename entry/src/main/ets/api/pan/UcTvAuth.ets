@@ -1,4 +1,8 @@
 /**
+ * 许可声明：本文件依据公开 HTTP 接口协议独立实现，未复制 AGPL-3.0 / CC BY-NC-SA 项目源码。
+ * 详见仓库 THIRD-PARTY-NOTICES.md §8「新增网盘接口实现依据」。
+ */
+/**
  * UcTvAuth - UC 网盘 TV Token 扫码授权
  * 流程：/oauth/authorize 获取二维码 -> 轮询 /oauth/code -> /ucdrive/token 换 access_token/refresh_token
  */

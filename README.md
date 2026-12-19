@@ -249,5 +249,10 @@ hvigorw assembleHap --no-daemon
 | Protobuf / Brotli / SLF4J / PersistentCookieJar | BSD-3-Clause / MIT / MIT / Apache-2.0 | © Google / QOS.ch / Francisco Montiel |
 | drpy / drpy2 及随附 JS 库（cheerio、crypto-js、crypto-hiker、jinja-js、cat.js 等） | LGPL-3.0 / MIT / BSD-3-Clause | © hjdhnx、Jeff Mott、Cédric Mesnil、sstur 等 |
 | jsoup 接口（Rust 重写） | MIT | © Jonathan Hedley |
+| libc++_shared.so | Apache-2.0 with LLVM Exception | © LLVM Project |
+| libaki_jsbind.so / libmpv_wrapper.so | MIT | © 2026 ErBW_s（随 mpv-arkts） |
+| 光鸭 / 115 / UC TV 接口 | 依据公开接口协议自研 | 未复制 AGPL / CC 项目源码 |
+| 联通云盘接口协议 | MIT | © 2026 Lumjiel（参考 `Lumjiel/wocloud`） |
 
+新增部分的版权声明与修改说明见 `LICENSE` 末尾；MIT / BSD-3-Clause / JSON License 正文见 `licenses/`。
 完整第三方许可清单见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)，应用内也可在「设置 → 关于 → 版权与许可」查看。

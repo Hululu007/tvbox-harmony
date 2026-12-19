@@ -2881,13 +2881,17 @@ struct SettingsPage {
           '· crypto-js.js — MIT — © Jeff Mott；crypto-hiker.js（CryptoJS core）— BSD-3-Clause — © Cédric Mesnil\n' +
           '· jinja.js（jinja-js 0.1.8）— MIT — © sstur；cat.js（打包的 cheerio / nunjucks 依赖）— MIT — 各库贡献者\n' +
           '· jsoup 接口 — MIT — © Jonathan Hedley（本项目用 Rust 重写实现）\n' +
-          '· catvod spider 接口（com.github.catvod）及随附库源自公开 TVBox 生态，用于兼容 jar / csp 源')
+          '· catvod spider 接口（com.github.catvod）及随附库源自公开 TVBox 生态，用于兼容 jar / csp 源\n' +
+          '· libc++_shared.so — Apache-2.0 with LLVM Exception — © LLVM Project\n' +
+          '· libaki_jsbind.so / libmpv_wrapper.so — MIT — © 2026 ErBW_s（随 mpv-arkts 分发）\n' +
+          '· 光鸭 / 115 / UC TV 接口实现 — 依据公开接口协议自研\n' +
+          '· 联通云盘接口协议 — 参考 Lumjiel/wocloud（MIT，© 2026 Lumjiel），未复制源码')
           .fontSize(DS.smallFont(this.bp))
           .fontColor(Palette.textTertiary(this.isDark))
           .width('100%')
           .lineHeight(20)
 
-        Text('Apache-2.0 全文见仓库 LICENSE；OpenJDK 各模块许可见 jre/legal；其余组件许可随 jar 的 META-INF 附带。完整清单见仓库 THIRD-PARTY-NOTICES.md。')
+        Text('Apache-2.0 全文见仓库 LICENSE；MIT / BSD-3-Clause / JSON License 见 licenses/；OpenJDK 各模块许可见 jre/legal；dexlib2 许可见对应 jar 的 META-INF。完整清单见仓库 THIRD-PARTY-NOTICES.md。')
           .fontSize(DS.smallFont(this.bp))
           .fontColor(Palette.textTertiary(this.isDark))
           .width('100%')

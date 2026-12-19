@@ -1,4 +1,8 @@
 /**
+ * 许可声明：本文件依据公开 HTTP 接口协议独立实现，未复制 AGPL-3.0 / CC BY-NC-SA 项目源码。
+ * 详见仓库 THIRD-PARTY-NOTICES.md §8「新增网盘接口实现依据」。
+ */
+/**
  * WopanClient - 联通云盘（wocloud / 沃盘）分享链接解析
  * 分享接口走 clientSecret 匿名加密（AES-128-CBC + 固定 IV），
  * 直链 GetDownloadUrlV2 需要登录 accessToken。

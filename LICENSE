@@ -200,3 +200,17 @@
    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
    See the License for the specific language governing permissions and
    limitations under the License.
+
+
+-------------------------------------------------------------------------------
+本项目版权与修改声明 / Project copyright and modification notice
+
+Copyright 2026 wyf (鸿视 / TvBoxHarmony)
+
+本项目基于 yuppiesnotzhuhao/TvBoxHarmony（Apache-2.0，基线提交 3914aae）移植适配 HarmonyOS NEXT，
+并在此后持续修改：新增本地包与直播适配、播放器与弹幕、网盘凭证配置、网盘直链解析、
+UC TV 扫码授权与凭证桥接、JVM/T4 后端凭证同步、缓存与诊断功能等。
+
+修改起始年份：2026。
+本项目以 Apache License 2.0 发布；上游版权归 yuppiesnotzhuhao 及贡献者所有，
+本项目新增部分版权归上述版权人所有。

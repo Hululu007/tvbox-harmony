@@ -1,9 +1,12 @@
 # 第三方组件与许可声明 (Third-Party Notices)
 
 本项目（鸿视 / TvBoxHarmony）自身以 [Apache License 2.0](LICENSE) 发布。
+本项目新增部分版权声明：Copyright 2026 wyf（鸿视 / TvBoxHarmony）。
 
 本项目基于 **yuppiesnotzhuhao/TvBoxHarmony**（Apache-2.0，基线提交 `3914aae`）移植 / 二次开发，
-版权归上游与本项目各自作者及贡献者所有。
+修改起始年份 2026；主要修改包括 HarmonyOS NEXT 适配、播放器与弹幕、本地包与直播、
+网盘凭证配置与直链解析、UC TV 扫码授权、JVM/T4 后端凭证桥接、缓存与诊断功能。
+上游版权归 yuppiesnotzhuhao 及贡献者所有，本项目新增部分版权归上述版权人所有。
 
 下列组件随仓库或随 HAP 一起分发，均遵循其各自许可，版权归各自权利人所有。
 
@@ -20,6 +23,7 @@
 | dexvm（Rust Dalvik VM，fork 并改） | 0.2.1 | Apache-2.0 | © tachibana-shin · https://github.com/tachibana-shin/dexvm · 许可全文：`scripts/dexvm-poc/vendor/dexvm/LICENSE` | `entry/src/main/cpp/third_party/dexvm`、`scripts/dexvm-poc` |
 | QuickJS（quickjs-ng） | — | MIT | © Fabrice Bellard、Charlie Gordon、Ben Noordhuis 及贡献者 | `entry/src/main/cpp/quickjs` |
 | mbedTLS | 3.6.4 | Apache-2.0 | © Arm Limited | `entry/src/main/cpp/third_party/mbedtls`（预编译静态库） |
+| libc++_shared.so | — | Apache-2.0 with LLVM Exception | © LLVM Project | 随 HarmonyOS NDK 链接进 HAP |
 
 ## 3. 内嵌 JVM（OpenJDK）
 
@@ -33,7 +37,7 @@
 
 | jar | 组件 | 许可 | 版权 / 来源 |
 |---|---|---|---|
-| `dex-translator-v2.4.jar` / `dex-reader-v2.4.jar` / `dex-reader-api-v2.4.jar` / `dex-ir-v2.4.jar` | dexlib2 (smali) | Apache-2.0（jar 内 `META-INF/LICENSE.txt`、`NOTICE.txt`） | © Google / smali 项目 |
+| `dex-translator-v2.4.jar` / `dex-reader-v2.4.jar` / `dex-reader-api-v2.4.jar` / `dex-ir-v2.4.jar` | dexlib2 (smali) | Apache-2.0（jar 内 `META-INF 下的 LICENSE.txt`、`NOTICE.txt`） | © Google / smali 项目 |
 | `asm-9.5.jar` 等 5 个 asm jar | ASM | BSD-3-Clause | © OW2 (asm.ow2.io) |
 | `okhttp.jar` | OkHttp | Apache-2.0 | © Square, Inc. |
 | `okio.jar` | Okio | Apache-2.0 | © Square, Inc. |
@@ -51,6 +55,10 @@
 
 > 说明：`lmw-classes.jar` 为公开 TVBox 发行版中提取的重打包产物（`com.github.catvod` 内置 spider 集合），
 > 内含的上述组件版权归各自权利人；若权利人认为需要调整，请联系仓库作者处理。
+> 许可正本位置更正：只有 dexlib2 系列 4 个 jar 内带 `META-INF 下的 LICENSE.txt` / `NOTICE.txt`；
+> 其余 jar 的许可正文以本仓库 `licenses/` 与根 `LICENSE` 为准，不能笼统写「随 jar 的 META-INF 附带」。
+> `entry/src/main/resources/resfile/jvm-host/null/AiWex/libwexproxy.so` 是运行时下载的二进制，
+> 当前仓库内为未完整下载文件，许可未声明；如确认不再需要应移除，需要则须补上游许可与署名。
 
 ## 5. QuickJS 运行时 JS 库（`entry/src/main/resources/rawfile/js/lib/`）
 
@@ -77,6 +85,7 @@
 | 组件 | 许可 | 版权 / 来源 |
 |---|---|---|
 | `@mpv-ohos/mpv-arkts` | MIT | © 2026 ErBW_s · https://github.com/mpv-ohos/mpv-arkts |
+| `libaki_jsbind.so` / `libmpv_wrapper.so` | MIT | © 2026 ErBW_s · 随 `@mpv-ohos/mpv-arkts` 分发的 nativeComponents |
 | `libmpv.so` / FFmpeg n8.0（随 HAR 分发） | LGPL-3.0-or-later | © mpv / FFmpeg 贡献者 · https://mpv.io / https://ffmpeg.org |
 
 > mpv-arkts 的 ArkTS 包装层为 MIT；其分发的 `libmpv.so` 内含 FFmpeg n8.0 组件，实测组件许可字符串为 LGPL version 3 or later。
@@ -92,9 +101,38 @@
   弹幕数据模型与轨道分配思路参考其公开文档；本项目未复制其源码，使用 ArkTS 独立实现
   （`entry/src/main/ets/components/DanmakuView.ets`、`utils/DanmakuService.ets`）。
 
-## 8. 许可全文位置
+## 8. 新增网盘接口实现依据（自研边界）
 
-- Apache-2.0：仓库根 `LICENSE`
+以下实现依据公开 HTTP 接口协议、字段命名与公开文档独立编写，未复制上游项目源码：
+
+- `entry/src/main/ets/api/pan/GuangYaClient.ets`：光鸭公开分享接口协议（`get_share_access_token` /
+  `get_share_page_files_list` / `get_share_download_url`），依据公开接口文档自研。
+- `entry/src/main/ets/api/pan/S115Client.ets`：115 分享接口（`share/snap` / `share/downurl`），
+  依据公开接口文档自研。
+- `entry/src/main/ets/api/pan/UcTvAuth.ets` 与 `QuarkClient.ets` 中 UC TV 通道：
+  `open-api-drive.uc.cn` 与 `api.extscreen.com/ucdrive` 的公开接口协议，依据公开文档自研。
+- `entry/src/main/ets/api/pan/WopanClient.ets`：联通云盘 dispatcher 与加密参数，
+  参考 MIT 许可项目 `Lumjiel/wocloud`（© 2026 Lumjiel）的公开协议说明，
+  许可全文见 `licenses/MIT.txt`。
+
+**协议不兼容、未采用其代码的候选（已评估并记录）**：
+
+| 候选 | 许可证 | 结论 |
+|---|---|---|
+| `CYQawa/YunX` | AGPL-3.0 | 不采用：与 Apache-2.0 不兼容，未复制源码 |
+| `tidain/YunX-Desktop` | AGPL-3.0 | 不采用：同上 |
+| `AlistGo/alist` | AGPL-3.0 | 不采用：同上，仅参考公开接口协议 |
+| `mtvpls/MoonTVPlus` | CC BY-NC-SA 4.0 | 不采用：非商用 + 相同方式共享，与 Apache-2.0 不兼容 |
+| `StevenLi-codex/guangya-link-saver` | MIT | 仅参考公开文档，未复制源码 |
+| `wujiyu115/JxPan` | Apache-2.0 | 仅参考公开文档，未复制源码 |
+
+## 9. 许可全文位置
+
+- Apache-2.0：仓库根 `LICENSE`（含本项目版权与修改声明）
+- MIT：`licenses/MIT.txt`
+- BSD-3-Clause：`licenses/BSD-3-Clause.txt`
+- JSON License：`licenses/JSON-License.txt`
 - dexvm：`scripts/dexvm-poc/vendor/dexvm/LICENSE`
 - OpenJDK：`entry/libs/arm64-v8a/jre/legal/*/LICENSE`（含 `LICENSE`、`ADDITIONAL_LICENSE_INFO` 等）
-- dexlib2 等随包 jar：jar 内 `META-INF/LICENSE.txt` / `META-INF/NOTICE.txt`
+- dexlib2 系列 jar：jar 内 `META-INF 下的 LICENSE.txt` / `META-INF 下的 NOTICE.txt`
+- mpv-arkts：其 ohpm 包内自带 LICENSE（MIT）；仓库分发时以本节 `licenses/MIT.txt` 覆盖同一正文

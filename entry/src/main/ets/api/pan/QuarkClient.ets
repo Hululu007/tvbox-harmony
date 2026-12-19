@@ -1,4 +1,8 @@
 /**
+ * 许可声明：本文件依据公开 HTTP 接口协议独立实现，未复制 AGPL-3.0 / CC BY-NC-SA 项目源码。
+ * 详见仓库 THIRD-PARTY-NOTICES.md §8「新增网盘接口实现依据」。
+ */
+/**
  * QuarkClient - 夸克网盘 & UC 网盘直链解析
  * 二者接口几乎一致：pan.quark.cn 与 drive.uc.cn 只是域名不同。
  * UC 额外支持「TV Token」：填写 UC TV 版 access_token 后，

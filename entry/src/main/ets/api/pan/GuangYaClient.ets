@@ -1,4 +1,8 @@
 /**
+ * 许可声明：本文件依据公开 HTTP 接口协议独立实现，未复制 AGPL-3.0 / CC BY-NC-SA 项目源码。
+ * 详见仓库 THIRD-PARTY-NOTICES.md §8「新增网盘接口实现依据」。
+ */
+/**
  * GuangYaClient - 光鸭云盘分享链接直链解析
  * 分享协议：get_share_access_token -> get_share_page_files_list -> get_share_download_url
  * 免登录分享可直接取链；分享者未开启免登录下载（code 207）需要登录/转存。
