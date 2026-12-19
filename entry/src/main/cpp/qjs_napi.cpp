@@ -32,6 +32,7 @@
 #include <cstdio>
 #include <sys/time.h>
 #include <mbedtls/ssl.h>
+#include <mbedtls/md.h>
 #include <mbedtls/entropy.h>
 #include <mbedtls/ctr_drbg.h>
 #include <mbedtls/x509_crt.h>
@@ -355,11 +356,88 @@ static void BridgeCallOnMainThread(napi_env env, napi_value js_callback,
     delete req;
 }
 
+/** 从 JSON 字符串数组里取第一个字符串（桥参数形如 ["xxx"]） */
+static std::string firstStringArg(const std::string &aj) {
+    size_t q = aj.find('"');
+    if (q == std::string::npos) return "";
+    size_t e = aj.find('"', q + 1);
+    if (e == std::string::npos) return "";
+    std::string raw = aj.substr(q + 1, e - q - 1);
+    // 处理常见转义（\n \" \\）；源脚本签名输入一般无复杂转义
+    std::string out;
+    out.reserve(raw.length());
+    for (size_t i = 0; i < raw.length(); i++) {
+        if (raw[i] == '\\' && i + 1 < raw.length()) {
+            char c = raw[++i];
+            if (c == 'n') out += '\n';
+            else if (c == 'r') out += '\r';
+            else if (c == 't') out += '\t';
+            else if (c == 'b') out += '\b';
+            else if (c == 'f') out += '\f';
+            else if (c == 'u' && i + 4 < raw.length()) {
+                // \uXXXX → UTF-8（与 JSON.parse 一致）
+                unsigned int cp = 0;
+                for (int k = 0; k < 4; k++) {
+                    char h = raw[++i];
+                    cp <<= 4;
+                    if (h >= '0' && h <= '9') cp |= (h - '0');
+                    else if (h >= 'a' && h <= 'f') cp |= (h - 'a' + 10);
+                    else if (h >= 'A' && h <= 'F') cp |= (h - 'A' + 10);
+                }
+                if (cp < 0x80) out += static_cast<char>(cp);
+                else if (cp < 0x800) {
+                    out += static_cast<char>(0xC0 | (cp >> 6));
+                    out += static_cast<char>(0x80 | (cp & 0x3F));
+                } else {
+                    out += static_cast<char>(0xE0 | (cp >> 12));
+                    out += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
+                    out += static_cast<char>(0x80 | (cp & 0x3F));
+                }
+            }
+            else out += c;
+        } else out += raw[i];
+    }
+    return out;
+}
+
+/**
+ * 纯计算桥的 native 快速路径（P0-1 配套性能优化）：
+ * md5/sha1/sha256 是搜索脚本签名计算的高频调用。若每次都走 tsfn 切回主线程，
+ * 搜索时 12 源并发会让主线程事件循环被桥回调占满，worker 阻塞等待 → 搜索变慢。
+ * 这些算法无需 napi（纯计算），直接用 mbedtls 在 worker 线程本地算，零往返。
+ */
+static bool nativeFastHash(const std::string &name, const std::string &aj, std::string *out) {
+    mbedtls_md_type_t type;
+    if (name == "md5") type = MBEDTLS_MD_MD5;
+    else if (name == "sha1") type = MBEDTLS_MD_SHA1;
+    else if (name == "sha256") type = MBEDTLS_MD_SHA256;
+    else return false;
+    const mbedtls_md_info_t *info = mbedtls_md_info_from_type(type);
+    if (info == nullptr) return false;
+    std::string input = firstStringArg(aj);
+    unsigned char digest[64] = {0};
+    if (mbedtls_md(info, reinterpret_cast<const unsigned char *>(input.data()),
+                   input.length(), digest) != 0) return false;
+    int dlen = mbedtls_md_get_size(info);
+    static const char *hex = "0123456789abcdef";
+    std::string result;
+    result.reserve(dlen * 2);
+    for (int i = 0; i < dlen; i++) {
+        result += hex[(digest[i] >> 4) & 0xf];
+        result += hex[digest[i] & 0xf];
+    }
+    *out = result;
+    return true;
+}
+
 /**
  * 统一入口：主线程直接调；worker 线程经 tsfn 切回主线程并同步等待。
  * 严禁在 worker 线程直接 napi_call_function（env 属主线程，跨线程未定义行为会崩）。
+ * 纯计算哈希优先走 native 快速路径，避免每次桥调用都跨线程往返。
  */
 static std::string doBridgeCall(napi_env env, const std::string &name, const std::string &aj) {
+    std::string fastOut;
+    if (nativeFastHash(name, aj, &fastOut)) return fastOut;
     if (std::this_thread::get_id() == g_mainThreadId) {
         return doDirectBridgeCall(env, name, aj);
     }
