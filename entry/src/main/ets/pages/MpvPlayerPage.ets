@@ -34,6 +34,7 @@ import { PlaybackClock } from '../utils/PlaybackClock';
 import { loadDanmakuPrefs, DanmakuPrefs } from '../utils/PlayerPreferenceLoader';
 import { PiPStopWatcher } from '../utils/PiPStopWatcher';
 import { PlayerHistorySaver } from '../utils/PlayerHistorySaver';
+import { decideSkipSeek, SkipSeekDecision } from '../utils/VideoSkipDecision';
 
 interface MpvXComponentContext {
   getXComponentSurfaceId(): string;
@@ -1173,29 +1174,18 @@ struct MpvPlayerPage {
 
   private applySkipIntroOutro(seconds: number): void {
     if (!this.skipIntroOutro || this.currentDurationSec <= 0) { return; }
-    if (Date.now() - this.lastSkipSeekAt < 800) return;
-    if (!this.skipIntroDone) {
-      if (this.skipIntroSec > 0 && this.skipIntroSec < this.currentDurationSec - 1 && seconds < this.skipIntroSec) {
-        try {
-          this.player.seek(this.skipIntroSec);
-          this.skipIntroDone = true;
-          this.lastSkipSeekAt = Date.now();
-        } catch (_e) {}
-        return;
-      }
-      this.skipIntroDone = true;
-    }
-    if (!this.skipOutroDone && this.skipOutroSec > 0 && this.currentDurationSec > this.skipOutroSec + 1) {
-      const start: number = this.currentDurationSec - this.skipOutroSec;
-      if (seconds >= start) {
-        const target: number = Math.max(0, this.currentDurationSec - 0.5);
-        try {
-          this.player.seek(target);
-          this.skipOutroDone = true;
-          this.lastSkipSeekAt = Date.now();
-        } catch (_e) {}
-      }
-    }
+    const decision: SkipSeekDecision = decideSkipSeek(
+      seconds, this.currentDurationSec, this.skipIntroOutro,
+      this.skipIntroSec, this.skipOutroSec,
+      this.skipIntroDone, this.skipOutroDone, this.lastSkipSeekAt, Date.now());
+    if (decision.markIntroDone) { this.skipIntroDone = true; }
+    if (decision.targetSec < 0) { return; }
+    try {
+      this.player.seek(decision.targetSec);
+      if (decision.kind === 'intro') { this.skipIntroDone = true; }
+      if (decision.kind === 'outro') { this.skipOutroDone = true; }
+      this.lastSkipSeekAt = Date.now();
+    } catch (_e) {}
   }
 
   private formatTime(seconds: number): string {
