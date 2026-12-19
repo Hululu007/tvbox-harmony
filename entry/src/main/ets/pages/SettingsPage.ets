@@ -42,6 +42,7 @@ import { FIRST_LICENSE_NOTICE, releaseNotesFor } from '../utils/ReleaseNotes';
 import { showTextDialog } from '../utils/LaunchNotice';
 import { QuietStartUpdate } from '../utils/QuietStartUpdate';
 import { resetAppData } from '../utils/AppReset';
+import { PageNav } from '../components/PageNav';
 interface SiteBreakerState {
   timeouts: number;
   openUntil: number;
@@ -3115,1297 +3116,1265 @@ struct SettingsPage {
 
   build() {
     Stack() {
-      Column() {
-        // 顶部导航栏
-        Stack({ alignContent: Alignment.Center }) {
-          // 居中标题层：使用绝对居中；下沉一点以避让平板挖孔摄像头
-          Text('设置')
-            .fontSize(DS.bodyFont(this.bp) + 2)
-            .fontColor(Palette.textPrimary(this.isDark))
-            .fontWeight(FontWeight.Bold)
-            .textAlign(TextAlign.Center)
-            .padding({ top: 6 })
-            .animation({ duration: 200, curve: Curve.EaseOut })
-
-          // 返回按钮层：左对齐
-          Row() {
-            Row() {
-              SymbolGlyph($r('sys.symbol.chevron_left'))
-                .fontSize(DS.bodyFont(this.bp) + 4)
-                .fontColor([Palette.accent()])
-                .renderingStrategy(SymbolRenderingStrategy.SINGLE)
-              Text('返回')
-                .fontSize(DS.smallFont(this.bp) + 2)
-                .fontColor(Palette.textPrimary(this.isDark))
-                .margin({ left: 2 })
-            }
-            .padding({ left: Math.max(this.leftSafe, 16) })
-            .alignItems(VerticalAlign.Center)
-            .clickEffect({ level: ClickEffectLevel.LIGHT })
-            .animation({ duration: 200, curve: Curve.EaseOut })
-            .onClick(() => { this.goHome(); })
-            Blank()
-          }
-          .width('100%')
-          .alignItems(VerticalAlign.Center)
-        }
-        .width('100%')
-        .height(DS.topBarHeight(this.bp) + 6 + this.topSafe)
-        .padding({ top: this.topSafe })
-        .alignContent(Alignment.Center)
-
-        // 可滚动设置列表（分组卡片）
-        Scroll() {
-          Column() {
-            if (this.emptyProbing || this.emptyProbeShowResult) {
-              Row() {
-                Text(this.emptyProbing
-                  ? ('正在检测空源…' + this.emptyProbeDone + '/' + this.emptyProbeTotal + '，已发现 ' + this.emptyProbeFound + ' 个，请勿退出应用')
-                  : ('检测完成，共发现 ' + this.emptyProbeFound + ' 个空源'))
-                  .fontSize(12)
-                  .fontColor(Palette.textPrimary(this.isDark))
-                  .layoutWeight(1)
-                  .maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-              }
-              .width('100%')
-              .padding({ left: 20, right: 20, top: 8, bottom: 8 })
-              .backgroundColor(tintFor(GlassScene.APP_TOP_BAR))
-              .backgroundBlurStyle(blurStyleFor(GlassScene.APP_TOP_BAR), blurOptions(this.isDark))
-              .border({ width: { bottom: 0.5 }, color: Palette.glassBorder(this.isDark) })
-              .margin({ bottom: 12 })
-              .transition(TransitionEffect.OPACITY.combine(TransitionEffect.translate({ y: -8 })).animation({ duration: 220, curve: Curve.EaseOut }))
-            }
-            this.SettingsTabBar()
-            Column() {
-            if (this.settingsTab === 0) {
-              this.GroupTitle('通用')
-            Column() {
-              this.SettingSelectRow({ label: '显示设置', subtitle: '深色 / 浅色 / 跟随系统', value: ThemeManager.modeLabel(this.themeMode), options: ['跟随系统', '浅色', '深色'], onSelect: (index: number): void => { this.setThemeByIndex(index); } })
-              this.RowDivider()
-              this.SettingSelectRow({ label: '横竖屏设置', subtitle: '控制应用默认显示方向', value: OrientationManager.modeLabel(this.orientMode), options: ['跟随系统', '横屏', '竖屏'], onSelect: (index: number): void => { this.setOrientByIndex(index); } })
-            }
-            .backgroundColor(Palette.surface(this.isDark))
-            .borderRadius(16)
-            .margin({ left: 20, right: 20, bottom: 18 })
-
-              this.GroupTitle('界面材质')
-            Column() {
-              this.SettingToggleRow({ label: '液态玻璃', subtitle: '启用 HarmonyOS 7 沉浸光感（设备支持时生效）', isOn: this.materialEnabled, onChange: (v: boolean): void => { this.materialEnabled = v; this.saveMaterialConfig().catch((): void => {}); } })
-              this.RowDivider()
-              this.SettingSelectRow({ label: '材质强度', subtitle: '整体加厚或减薄一档', value: this.materialShiftLabel(), options: ['更薄', '标准', '更厚'], onSelect: (index: number): void => { this.setMaterialShiftByIndex(index).catch((): void => {}); } })
-              this.RowDivider()
-              this.SettingToggleRow({ label: '深色烟熏玻璃', subtitle: '深色主题叠加烟熏底色，文字更清晰', isOn: this.materialDarkGlass, onChange: (v: boolean): void => { this.materialDarkGlass = v; this.saveMaterialConfig().catch((): void => {}); } })
-              this.RowDivider()
-              this.SettingToggleRow({ label: '低算力设备启用', subtitle: '关闭后低算力设备走纯色/模糊兜底', isOn: this.materialLowPower, onChange: (v: boolean): void => { this.materialLowPower = v; this.saveMaterialConfig().catch((): void => {}); } })
-              this.RowDivider()
-              Text(this.materialDiag)
-                .fontSize(DS.smallFont(this.bp))
-                .fontColor(Palette.textSecondary(this.isDark))
-                .width('100%')
-                .padding({ left: 16, right: 16, top: 10, bottom: 12 })
-            }
-            .backgroundColor(Palette.surface(this.isDark))
-            .borderRadius(16)
-            .margin({ left: 20, right: 20, bottom: 18 })
-
-              this.GroupTitle('存储')
-            Column() {
-              this.SettingRow({ label: '清除缓存', subtitle: '清除所有配置、缓存、观看记录与本地文件，恢复初始状态', value: this.clearingData ? '清理中…' : '清除', isPill: false, action: (): void => { if (!this.clearingData) this.showClearDataDialog = true; } })
-            }
-            .backgroundColor(Palette.surface(this.isDark))
-            .borderRadius(16)
-            .margin({ left: 20, right: 20, bottom: 18 })
-
-            } else if (this.settingsTab === 1) {
-              this.GroupTitle('播放器')
-            Column() {
-              this.SettingSelectRow({ label: '默认播放器', subtitle: '系统内核稳定；mpv 内核格式与轨道能力更强', value: this.playerEngine, options: ['系统内核', 'mpv 内核'], onSelect: (index: number): void => { const v: string = index === 0 ? '系统内核' : 'mpv 内核'; this.playerEngine = v; PreferencesUtil.put('player_engine', v).catch((): void => {}); } })
-              this.RowDivider()
-              this.SettingSelectRow({ label: '默认播放速度', subtitle: '两个播放器打开视频时自动应用', value: 'x' + this.defaultSpeed.toFixed(1), options: ['x0.5', 'x0.75', 'x1.0', 'x1.25', 'x1.5', 'x2.0', 'x3.0'], onSelect: (index: number): void => { const speeds: number[] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0]; this.defaultSpeed = speeds[index]; PreferencesUtil.put('default_play_speed', this.defaultSpeed.toString()).catch((): void => {}); } })
-              this.RowDivider()
-              this.SettingToggleRow({ label: '音效', subtitle: '开启系统音效；HiFi / 影院 / 重低音等具体效果由系统音效设置决定', isOn: this.audioEffectEnabled, onChange: (v: boolean): void => { this.audioEffectEnabled = v; PreferencesUtil.putBool('audio_effect_enabled', v).catch((): void => {}); } })
-              this.RowDivider()
-              this.SettingToggleRow({ label: 'mpv 兜底播放', subtitle: '系统内核播放失败时自动用 mpv 重试', isOn: this.mpvFallback, onChange: (v: boolean): void => { this.mpvFallback = v; PreferencesUtil.putBool('player_mpv_fallback', v).catch((): void => {}); } })
-              this.RowDivider()
-              this.SettingRow({ label: 'mpv 播放器', subtitle: '手动输入地址或使用 mpv 内核播放', value: '打开', isPill: false, action: (): void => { const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext; launchMpvPlayer(ctx, { bundleName: 'com.wyf.tvbox', abilityName: 'MpvPlayerAbility', parameters: { url: '', title: 'mpv 播放器', returnToApp: true, speed: Number(PreferencesUtil.getSync('default_play_speed', '1')) || 1 } }); } })
-            }
-            .backgroundColor(Palette.surface(this.isDark))
-            .borderRadius(16)
-            .margin({ left: 20, right: 20, bottom: 18 })
-
-              this.GroupTitle('弹幕')
-            Column() {
-              this.SettingToggleRow({ label: '弹幕', subtitle: '在播放器上层显示弹幕，默认关闭', isOn: this.danmakuEnabled, onChange: (v: boolean): void => { this.danmakuEnabled = v; PreferencesUtil.putBool('danmaku_enabled', v).catch((): void => {}); } })
-              this.RowDivider()
-              this.SettingToggleRow({ label: '弹幕自动匹配', subtitle: '按剧名和集数向自填弹幕接口查询；不内置公共弹幕源', isOn: this.danmakuAuto, onChange: (v: boolean): void => { this.danmakuAuto = v; PreferencesUtil.putBool('danmaku_auto', v).catch((): void => {}); } })
-              this.RowDivider()
-              Column() {
-                Text('弹幕接口地址')
-                  .fontSize(12)
-                  .fontColor(Palette.textSecondary(this.isDark))
-                TextInput({ placeholder: 'https://dm.aobreeze.com/<TOKEN> 或自建 danmu_api 根地址，留空不联网', text: this.danmakuApiUrl })
-                  .fontSize(12)
-                  .width('100%')
-                  .onChange((v: string): void => {
-                    this.danmakuApiUrl = v;
-                    PreferencesUtil.put('danmaku_api_url', v).catch((): void => {});
-                  })
-                Button(this.danmakuLocalPath.length > 0 ? '已选本地弹幕（点击更换）' : '选择本地弹幕文件')
-                  .fontSize(12)
-                  .width('100%')
-                  .backgroundColor($r('app.color.comp_background_chip'))
-                  .fontColor(Palette.textPrimary(this.isDark))
-                  .onClick((): void => {
-                    const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
-                    DanmakuService.pickLocal(ctx, ctx.filesDir).then((p: string): void => {
-                      if (p.length === 0) return;
-                      this.danmakuLocalPath = p;
-                      PreferencesUtil.put('danmaku_local_path', p).catch((): void => {});
-                      promptAction.showToast({ message: '本地弹幕已导入' });
-                    }).catch((e: Error): void => {
-                      promptAction.showToast({ message: '导入失败: ' + formatError(e) });
-                    });
-                  })
-              }
-              .width('100%')
-              .margin({ top: 8, bottom: 8 })
-              this.RowDivider()
-              Column() {
-                Text('弹幕字号')
-                  .fontSize(DS.bodyFont(this.bp))
-                  .fontColor(Palette.textPrimary(this.isDark))
-                Text('输入数字字号，默认 25，范围 12-72')
-                  .fontSize(DS.smallFont(this.bp))
-                  .fontColor(Palette.textSecondary(this.isDark))
-                  .margin({ top: 3 })
-                Row({ space: 8 }) {
-                  TextInput({ placeholder: '25', text: this.danmakuFontSizeInput })
-                    .fontSize(14)
-                    .layoutWeight(1)
-                    .height(36)
-                    .maxLength(3)
-                    .onChange((v: string): void => { this.danmakuFontSizeInput = v; })
-                  Text('应用')
-                    .fontSize(14)
-                    .fontColor(Palette.accent())
-                    .padding({ left: 12, right: 12, top: 8, bottom: 8 })
-                    .borderRadius(16)
-                    .backgroundColor($r('app.color.comp_background_chip'))
-                    .onClick(() => this.applyDanmakuFontSize())
-                }
-                .width('100%')
-                .margin({ top: 8 })
-              }
-              .width('100%')
-              .padding({ left: 16, right: 16, top: 10, bottom: 10 })
-              this.RowDivider()
-              this.SettingToggleRow({ label: '随机弹幕颜色', subtitle: '每条弹幕使用不同的随机颜色', isOn: this.danmakuRandomColor, onChange: (v: boolean): void => { this.danmakuRandomColor = v; PreferencesUtil.putBool('danmaku_random_color', v).catch((): void => {}); } })
-              this.RowDivider()
-              this.SettingSelectRow({ label: '弹幕透明度', subtitle: '弹幕整体透明度', value: this.danmakuOpacityLabel(), options: ['100%', '80%', '60%', '40%'], onSelect: (index: number): void => { const vals: number[] = [1, 0.8, 0.6, 0.4]; this.danmakuOpacity = vals[index]; PreferencesUtil.put('danmaku_opacity', vals[index].toString()).catch((): void => {}); } })
-              this.RowDivider()
-              this.SettingSelectRow({ label: '弹幕速度', subtitle: '滚动弹幕移动速度', value: this.danmakuSpeedLabel(), options: ['慢', '标准', '快'], onSelect: (index: number): void => { const vals: number[] = [0.7, 1, 1.4]; this.danmakuSpeed = vals[index]; PreferencesUtil.put('danmaku_speed', vals[index].toString()).catch((): void => {}); } })
-              this.RowDivider()
-              this.SettingSelectRow({ label: '弹幕显示区域', subtitle: '控制弹幕占用画面高度', value: this.danmakuAreaLabel(), options: ['1/4', '1/3', '1/2', '3/4', '全部'], onSelect: (index: number): void => { const vals: number[] = [0.25, 0.33, 0.5, 0.75, 1]; this.danmakuArea = vals[index]; PreferencesUtil.put('danmaku_area', vals[index].toString()).catch((): void => {}); } })
-              this.RowDivider()
-              Text('支持弹幕类型：B站 XML、通用 JSON（含弹弹play comments/p 格式）、本地 .xml / .json / .txt；接口支持 danmu_api 的 /danmaku 或 dandanplay 兼容 API。')
-                .fontSize(12)
-                .fontColor(Palette.textSecondary(this.isDark))
-                .width('100%')
-                .padding({ left: 16, right: 16, top: 10, bottom: 12 })
-            }
-            .backgroundColor(Palette.surface(this.isDark))
-            .borderRadius(16)
-            .margin({ left: 20, right: 20, bottom: 18 })
-
-              this.GroupTitle('画中画与代理')
-            Column() {
-              this.SettingToggleRow({ label: '画中画播放', subtitle: '系统播放器退出播放页或回桌面时自动转为 PiP 继续播放', isOn: this.floatPlayEnabled, onChange: (v: boolean): void => { this.floatPlayEnabled = v; PreferencesUtil.putBool('float_play_enabled', v).catch((): void => {}); } })
-              this.RowDivider()
-              this.SettingToggleRow({ label: '网盘本地代理', subtitle: '本机 127.0.0.1 注入 Cookie/Referer/UA 并透传 Range，兼容不支持 header 的播放器', isOn: this.panLocalProxy, onChange: (v: boolean): void => { this.panLocalProxy = v; PreferencesUtil.putBool('pan_local_proxy', v).catch((): void => {}); } })
-            }
-            .backgroundColor(Palette.surface(this.isDark))
-            .borderRadius(16)
-            .margin({ left: 20, right: 20, bottom: 18 })
-
-            } else if (this.settingsTab === 2) {
-              this.GroupTitle('数据')
-              this.GroupTitle('数据源')
-            Column() {
-              this.SettingRow({ label: '配置地址', subtitle: '订阅配置的URL', value: this.getConfigUrlDisplay(), isPill: false, action: (): void => { this.openConfigUrlDialog(); } })
-              this.RowDivider()
-              this.SettingRow({ label: '直播地址', subtitle: '直播源URL', value: this.getLiveUrlDisplay(), isPill: false, action: (): void => { this.openLiveDialog(); } })
-              this.RowDivider()
-              this.SettingRow({ label: '线路切换', subtitle: '已保存的配置线路，点击即加载并检测', value: this.historyList.length > 0 ? this.historyList.length + '条' : '', isPill: false, action: (): void => { this.openHistoryDialog(); } })
-              this.RowDivider()
-              this.SettingRow({ label: '源过滤', subtitle: this.getSourceFilterSubtitle(), value: this.filterNonVideo ? '已开启' : '未开启', isPill: false, action: (): void => { this.openSourceFilterDialog(); } })
-              this.RowDivider()
-              this.SettingRow({ label: '空源过滤', subtitle: this.getEmptySourceSubtitle(), value: this.hideEmptySources ? '已开启' : '未开启', isPill: false, action: (): void => { this.openEmptySourceDialog(); } })
-              this.RowDivider()
-              this.SettingRow({ label: '首页排序', subtitle: '自定义首页分类顺序', value: '点击配置', isPill: false, action: (): void => { this.openSortDialog(); } })
-              this.RowDivider()
-              this.SettingRow({ label: 'Cookie 配置', subtitle: '阿里 / 夸克 / UC / 115 / 百度 / 光鸭 / 联通 / AList / WebDAV / 哔哩', value: '进入配置', isPill: false, action: (): void => { router.pushUrl({ url: 'pages/PanConfigPage' }); } })
-              this.RowDivider()
-              this.SettingRow({ label: '解析接口', subtitle: '播放解析线路', value: this.getCurrentParseName(), isPill: false, action: (): void => { this.openParseDialog(); } })
-              this.RowDivider()
-              this.SettingRow({ label: '源状态', subtitle: '查看各源解析成功/失败记录', value: '', isPill: false, action: (): void => { this.openDiag(); } })
-              this.RowDivider()
-              this.SettingRow({ label: '全源状态', subtitle: '列出每个源的解析结果与错误', value: '进入', isPill: false, action: (): void => { this.openStatus(); } })
-              this.RowDivider()
-              this.SettingRow({ label: '源检测', subtitle: '跑一遍 home/category/detail/search', value: '开始', isPill: false, action: (): void => { this.openDiag(); this.runDiag(); } })
-            }
-            .backgroundColor(Palette.surface(this.isDark))
-            .borderRadius(16)
-            .margin({ left: 20, right: 20, bottom: 18 })
-
-            } else if (this.settingsTab === 3) {
-              BackupRestorePanel({ onRestored: () => { this.afterBackupRestore().catch((): void => {}); } })
-            } else if (this.settingsTab === 4) {
-              this.SponsorPanel()
-            } else {
-              this.AboutPanel()
-            }
-            }
-            .width('100%')
-            .translate({ x: this.swipeDx })
-            // 底部留白
-            Column()
-              .width('100%')
-              .height(40)
-          }
-          .width('100%')
-          .padding({ top: 12, bottom: 20 + this.bottomSafe })
-          .constraintSize({ maxWidth: isWide(this.bp) ? 680 : 10000 })
-        }
-        .width('100%')
-        .layoutWeight(1)
-        .align(Alignment.Top)
-        .scrollBar(BarState.Off)
-        .edgeEffect(EdgeEffect.Spring)
-        .gesture(
-          PanGesture({ fingers: 1, direction: PanDirection.Horizontal, distance: 10 })
-            .onActionUpdate((ev: GestureEvent): void => { this.onSettingsSwipeUpdate(ev.offsetX); })
-            .onActionEnd((ev: GestureEvent): void => { this.onSwipeEnd(ev.offsetX); })
-        )
-      }
-      .width('100%')
-      .height('100%')
-      .padding({ left: Math.max(this.leftSafe, this.rightSafe), right: Math.max(this.leftSafe, this.rightSafe) })
-      .backgroundColor(Palette.bg(this.isDark))
-
-      // ========== 源状态/检测对话框 ==========
-      if (this.showDiagDialog) {
-        this.DiagDialog()
-      }
-      if (this.showStatusDialog) {
-        this.SourceStatusDialog()
-      }
-
-      // ========== 清除缓存与数据确认对话框 ==========
-      if (this.showClearDataDialog) {
+      PageNav({ title: '设置', topInset: this.topSafe, isDark: this.isDark, onBack: () => { this.goHome(); } }) {
         Stack() {
-          this.DialogMask((): void => { if (!this.clearingData) this.showClearDataDialog = false; })
           Column() {
-            Text('清除缓存与数据')
-              .fontSize(18)
-              .fontColor(Palette.textPrimary(this.isDark))
-              .fontWeight(FontWeight.Bold)
-              .margin({ bottom: 14 })
-
-            Text('将清除订阅配置、筛选与播放设置、观看与搜索历史、收藏、本地包、弹幕与字幕、缓存及应用内下载文件，恢复为刚安装时的初始状态。')
-              .fontSize(14)
-              .fontColor(Palette.textSecondary(this.isDark))
-              .width('100%')
-              .lineHeight(22)
-
-            Text('此操作不可撤销；已下载到公共目录的文件不受影响。')
-              .fontSize(12)
-              .fontColor($r('app.color.warning'))
-              .width('100%')
-              .margin({ top: 10 })
-
-            Row({ space: 12 }) {
-              Button('取消')
-                .fontSize(14)
-                .fontColor(Palette.textPrimary(this.isDark))
-                .backgroundColor($r('app.color.comp_background_chip'))
-                .borderRadius(8)
-                .layoutWeight(1)
-                .height(42)
-                .responseRegion({ x: 0, y: -1, width: '100%', height: 44 })
-                .enabled(!this.clearingData)
-                .onClick(() => { if (!this.clearingData) this.showClearDataDialog = false; })
-
-              Button(this.clearingData ? '清除中…' : '确认清除')
-                .fontSize(14)
-                .fontWeight(FontWeight.Medium)
-                .fontColor($r('app.color.font_on_brand'))
-                .backgroundColor($r('app.color.warning'))
-                .borderRadius(8)
-                .layoutWeight(1)
-                .height(42)
-                .responseRegion({ x: 0, y: -1, width: '100%', height: 44 })
-                .enabled(!this.clearingData)
-                .onClick(() => { this.confirmClearData().catch((): void => {}); })
-            }
-            .width('100%')
-            .margin({ top: 18 })
-          }
-          .width('82%')
-          .constraintSize({ maxWidth: DS.dialogMaxWidth(this.bp) })
-          .padding(20)
-          .backgroundColor(tintFor(GlassScene.MODAL_SHEET))
-          .backgroundBlurStyle(blurStyleFor(GlassScene.MODAL_SHEET), blurOptions(this.isDark))
-          .borderRadius(20)
-        }
-        .width('100%')
-        .height('100%')
-        .transition(TransitionEffect.OPACITY.combine(TransitionEffect.scale({ x: 0.94, y: 0.94 })).animation({ duration: 220, curve: Curve.EaseOut }))
-      }
-
-      // ========== 配置地址对话框 ==========
-      if (this.showConfigUrlDialog) {
-        Stack() {
-          this.DialogMask((): void => { this.showConfigUrlDialog = false; })
-          Column() {
-            Text('配置地址')
-              .fontSize(18)
-              .fontColor(Palette.textPrimary(this.isDark))
-              .fontWeight(FontWeight.Bold)
-              .margin({ bottom: 16 })
-
-            TextArea({ text: this.inputConfigUrl, placeholder: '可输入多个配置地址，每行一个（最多 10 条），将聚合所有源' })
-              .width('100%')
-              .height(110)
-              .fontSize(14)
-              .fontColor(Palette.textPrimary(this.isDark))
-              .backgroundColor(($r('app.color.comp_background_chip')))
-              .borderRadius(8)
-              .padding({ left: 12, right: 12, top: 8, bottom: 8 })
-              .copyOption(CopyOptions.LocalDevice)
-              .onChange((val: string): void => {
-                this.inputConfigUrl = val;
-                this.inputUrlHint = this.validateConfigInput(val);
-              })
-
-            Text(this.inputUrlHint.length > 0 ? this.inputUrlHint : '每行一个配置地址（最多 10 条），加载后合并所有源')
-              .fontSize(DS.smallFont(this.bp) - 1)
-              .fontColor(this.inputUrlHint.length > 0 ? $r('app.color.warning') : Palette.textTertiary(this.isDark))
-              .width('100%')
-              .margin({ top: 8 })
-
-            if (this.failedConfigUrls.length > 0 && this.getConfigUrlLines().length > 0) {
-              Scroll() {
-                Column() {
-                  ForEach(this.getConfigUrlLines(), (url: string, index: number) => {
-                    Row() {
-                      Text(this.isFailedUrl(url) ? '✕ 失效' : '✓ 正常')
-                        .fontSize(12)
-                        .fontColor(this.isFailedUrl(url) ? $r('app.color.warning') : $r('app.color.success'))
-                        .width(52)
-                      Text(url.length > 42 ? url.substring(0, 42) + '...' : url)
-                        .fontSize(12)
-                        .fontColor(this.isFailedUrl(url) ? $r('app.color.warning') : Palette.textSecondary(this.isDark))
-                        .maxLines(1)
-                        .textOverflow({ overflow: TextOverflow.Ellipsis })
-                        .layoutWeight(1)
-                    }
-                    .width('100%')
-                    .margin({ top: 4 })
-                  }, (url: string, index: number): string => 'cfg_status_' + index + '_' + url)
-                }
-                .width('100%')
-              }
-              .width('100%')
-              .height(80)
-              .margin({ top: 8 })
-              .scrollBar(BarState.Off)
-              .edgeEffect(EdgeEffect.Spring)
-
-              Row() {
-                Blank()
-                Button('删除失效地址')
-                  .fontSize(12)
-                  .fontColor($r('app.color.warning'))
-                  .backgroundColor((this.isDark ? $r('app.color.warning_container') : $r('app.color.warning_container')))
-                  .borderRadius(8)
-                  .height(32)
-                  .responseRegion({ x: 0, y: -6, width: '100%', height: 44 })
-                  .onClick(() => { this.removeFailedUrls(); })
-              }
-              .width('100%')
-              .margin({ top: 4 })
-            }
-
-            if (this.loading) {
-              Row() {
-                LoadingProgress()
-                  .width(24)
-                  .height(24)
-                  .color(Palette.textPrimary(this.isDark))
-                Text(this.loadHint.length > 0 ? this.loadHint : '正在加载…')
-                  .fontSize(DS.smallFont(this.bp))
-                  .fontColor(Palette.textSecondary(this.isDark))
-                  .margin({ left: 10 })
-                  .layoutWeight(1)
-              }
-              .width('100%')
-              .margin({ top: 16 })
-            }
-
-            Row({ space: 8 }) {
-              Button('选择本地配置')
-                .fontSize(12)
-                .fontColor(Palette.textSecondary(this.isDark))
-                .backgroundColor(($r('app.color.comp_background_chip')))
-                .borderRadius(8)
-                .height(36)
-                .layoutWeight(1)
-                .responseRegion({ x: 0, y: -4, width: '100%', height: 44 })
-                .onClick(() => { this.importLocalConfigFromPicker(false); })
-              Button('导入本地包 ZIP')
-                .fontSize(12)
-                .fontColor(Palette.textSecondary(this.isDark))
-                .backgroundColor(($r('app.color.comp_background_chip')))
-                .borderRadius(8)
-                .height(36)
-                .layoutWeight(1)
-                .responseRegion({ x: 0, y: -4, width: '100%', height: 44 })
-                .onClick(() => { this.importLocalConfigFromPicker(true); })
-            }
-            .width('100%')
-            .margin({ top: 10 })
-
-            if (this.localImportHint.length > 0) {
-              Text(this.localImportHint)
-                .fontSize(DS.smallFont(this.bp) - 1)
-                .fontColor(Palette.textSecondary(this.isDark))
-                .width('100%')
-                .margin({ top: 6 })
-            }
-
-            // 局域网扫码配置：手机同网段扫码打开网页，填接口地址推送到电视输入框
-            if (!this.showLanQr) {
-              Button('📱 扫码配置（手机推送地址）')
-                .fontSize(12)
-                .fontColor(Palette.textSecondary(this.isDark))
-                .backgroundColor(($r('app.color.comp_background_chip')))
-                .borderRadius(8)
-                .height(32)
-                .responseRegion({ x: 0, y: -6, width: '100%', height: 44 })
-                .width('100%')
-                .margin({ top: 10 })
-                .onClick(() => { this.startLanConfig(); })
-            } else {
-              Column() {
-                QRCode(this.lanIp.length > 0 ? ('http://' + this.lanIp + ':9978/') : '')
-                  .width(140).height(140).color($r('app.color.diagnostic_panel'))
-                  .backgroundColor($r('app.color.font_on_brand')).padding(8).borderRadius(8)
-                Text(this.lanIp.length > 0 ? ('手机扫码或访问 http://' + this.lanIp + ':9978/') : '未获取到局域网 IP，请确认已连 Wi-Fi')
-                  .fontSize(12).fontColor(Palette.textSecondary(this.isDark)).margin({ top: 8 })
-                Button('关闭扫码')
-                  .fontSize(12).height(30).margin({ top: 8 })
-                  .responseRegion({ x: 0, y: -7, width: '100%', height: 44 })
-                  .onClick(() => { this.stopLanConfig(); })
-              }
-              .width('100%').margin({ top: 12 })
-            }
-
-            Row() {
-              Button('取消')
-                .fontSize(14)
-                .fontColor(Palette.textPrimary(this.isDark))
-                .backgroundColor(($r('app.color.comp_background_chip')))
-                .borderRadius(8)
-                .layoutWeight(1)
-                .height(40)
-                .responseRegion({ x: 0, y: -2, width: '100%', height: 44 })
-                .onClick(() => { this.showConfigUrlDialog = false; })
-
-              Button('加载')
-                .fontSize(14)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(Palette.textPrimary(this.isDark))
-                .backgroundColor(($r('app.color.comp_background_chip')))
-                .borderRadius(8)
-                .layoutWeight(1)
-                .height(40)
-                .margin({ left: 12 })
-                .enabled(!this.loading)
-                .responseRegion({ x: 0, y: -2, width: '100%', height: 44 })
-                .onClick(() => { this.loadConfig(); })
-            }
-            .width('100%')
-            .margin({ top: 20 })
-          }
-          .width('80%')
-          .constraintSize({ maxWidth: DS.dialogMaxWidth(this.bp) })
-          .padding(20)
-          .backgroundColor(tintFor(GlassScene.MODAL_SHEET))
-          .backgroundBlurStyle(blurStyleFor(GlassScene.MODAL_SHEET), blurOptions(this.isDark))
-          .borderRadius(20)
-          .margin({ bottom: this.keyboardHeight > 0 ? this.keyboardHeight / 2 : 0 })
-        }
-        .width('100%')
-        .height('100%')
-        .transition(TransitionEffect.OPACITY.combine(TransitionEffect.scale({ x: 0.94, y: 0.94 })).animation({ duration: 220, curve: Curve.EaseOut }))
-      }
-
-      // ========== 配置历史对话框（可编辑 + 拖动排序 + 失效自动切换） ==========
-      if (this.showWarehouseDialog) {
-        Stack() {
-          this.DialogMask((): void => { this.showWarehouseDialog = false; })
-          Column() {
-            Text('选择线路')
-              .fontSize(18)
-              .fontColor(Palette.textPrimary(this.isDark))
-              .fontWeight(FontWeight.Bold)
-              .margin({ bottom: 6 })
-            Text('检测到多仓配置，请选择一条线路加载并检测')
-              .fontSize(12)
-              .fontColor(Palette.textSecondary(this.isDark))
-              .margin({ bottom: 12 })
+            // 可滚动设置列表（分组卡片）
             Scroll() {
               Column() {
-                ForEach(this.warehouseLines, (item: Object, index: number) => {
+                if (this.emptyProbing || this.emptyProbeShowResult) {
                   Row() {
-                    Column() {
-                      Text(String((item as Record<string, Object>)['name'] || ('线路 ' + (index + 1))))
-                        .fontSize(14)
-                        .fontColor(Palette.textPrimary(this.isDark))
-                      Text(String((item as Record<string, Object>)['url'] || ''))
-                        .fontSize(12)
-                        .fontColor(Palette.textTertiary(this.isDark))
-                        .maxLines(1)
-                        .textOverflow({ overflow: TextOverflow.Ellipsis })
-                        .margin({ top: 2 })
-                    }
-                    .alignItems(HorizontalAlign.Start)
-                    .layoutWeight(1)
+                    Text(this.emptyProbing
+                      ? ('正在检测空源…' + this.emptyProbeDone + '/' + this.emptyProbeTotal + '，已发现 ' + this.emptyProbeFound + ' 个，请勿退出应用')
+                      : ('检测完成，共发现 ' + this.emptyProbeFound + ' 个空源'))
+                      .fontSize(12)
+                      .fontColor(Palette.textPrimary(this.isDark))
+                      .layoutWeight(1)
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
                   }
                   .width('100%')
-                  .padding({ left: 12, right: 12, top: 10, bottom: 10 })
-                  .margin({ bottom: 6 })
-                  .borderRadius(8)
-                  .backgroundColor($r('app.color.comp_background_chip'))
-                  .onClick(() => {
-                    this.selectWarehouseLine(String((item as Record<string, Object>)['url'] || ''));
-                  })
-                }, (item: Object, index: number): string => 'warehouse_' + index + '_' + String((item as Record<string, Object>)['url'] || ''))
-              }
-            }
-            .height(300)
-            Button('取消')
-              .fontSize(14)
-              .fontColor(Palette.textPrimary(this.isDark))
-              .backgroundColor($r('app.color.comp_background_chip'))
-              .borderRadius(8)
-              .width('100%')
-              .height(40)
-              .responseRegion({ x: 0, y: -2, width: '100%', height: 44 })
-              .margin({ top: 12 })
-              .onClick(() => { this.showWarehouseDialog = false; })
-          }
-          .width('86%')
-          .constraintSize({ maxWidth: DS.dialogMaxWidth(this.bp) })
-          .padding({ left: 16, right: 16, top: 20, bottom: 16 })
-          .backgroundColor(tintFor(GlassScene.MODAL_SHEET))
-          .backgroundBlurStyle(blurStyleFor(GlassScene.MODAL_SHEET), blurOptions(this.isDark))
-          .borderRadius(20)
-        }
-        .width('100%')
-      }
-
-      if (this.showHistoryDialog) {
-        Stack() {
-          this.DialogMask((): void => { this.showHistoryDialog = false; })
-          Column() {
-            Text('线路切换')
-              .fontSize(18)
-              .fontColor(Palette.textPrimary(this.isDark))
-              .fontWeight(FontWeight.Bold)
-              .margin({ bottom: 6 })
-            Text('共 ' + this.historyList.length + ' 条线路，点击加载并检测，点删除可移除')
-              .fontSize(12)
-              .fontColor(Palette.textSecondary(this.isDark))
-              .margin({ bottom: 12 })
-
-            if (this.historyList.length > 0) {
-              Scroll() {
+                  .padding({ left: 20, right: 20, top: 8, bottom: 8 })
+                  .backgroundColor(tintFor(GlassScene.APP_TOP_BAR))
+                  .backgroundBlurStyle(blurStyleFor(GlassScene.APP_TOP_BAR), blurOptions(this.isDark))
+                  .border({ width: { bottom: 0.5 }, color: Palette.glassBorder(this.isDark) })
+                  .margin({ bottom: 12 })
+                  .transition(TransitionEffect.OPACITY.combine(TransitionEffect.translate({ y: -8 })).animation({ duration: 220, curve: Curve.EaseOut }))
+                }
+                this.SettingsTabBar()
                 Column() {
-                  ForEach(this.historyList, (line: string, index: number) => {
-                    Row() {
-                      Row() {
-                        Column() {
-                          Text((line === this.configUrl ? '● ' : '○ ') + this.lineDisplayName(line))
-                            .fontSize(14)
-                            .fontColor(line === this.configUrl ? Palette.accent() : Palette.textPrimary(this.isDark))
+                if (this.settingsTab === 0) {
+                  this.GroupTitle('通用')
+                Column() {
+                  this.SettingSelectRow({ label: '显示设置', subtitle: '深色 / 浅色 / 跟随系统', value: ThemeManager.modeLabel(this.themeMode), options: ['跟随系统', '浅色', '深色'], onSelect: (index: number): void => { this.setThemeByIndex(index); } })
+                  this.RowDivider()
+                  this.SettingSelectRow({ label: '横竖屏设置', subtitle: '控制应用默认显示方向', value: OrientationManager.modeLabel(this.orientMode), options: ['跟随系统', '横屏', '竖屏'], onSelect: (index: number): void => { this.setOrientByIndex(index); } })
+                }
+                .backgroundColor(Palette.surface(this.isDark))
+                .borderRadius(16)
+                .margin({ left: 20, right: 20, bottom: 18 })
+
+                  this.GroupTitle('界面材质')
+                Column() {
+                  this.SettingToggleRow({ label: '液态玻璃', subtitle: '启用 HarmonyOS 7 沉浸光感（设备支持时生效）', isOn: this.materialEnabled, onChange: (v: boolean): void => { this.materialEnabled = v; this.saveMaterialConfig().catch((): void => {}); } })
+                  this.RowDivider()
+                  this.SettingSelectRow({ label: '材质强度', subtitle: '整体加厚或减薄一档', value: this.materialShiftLabel(), options: ['更薄', '标准', '更厚'], onSelect: (index: number): void => { this.setMaterialShiftByIndex(index).catch((): void => {}); } })
+                  this.RowDivider()
+                  this.SettingToggleRow({ label: '深色烟熏玻璃', subtitle: '深色主题叠加烟熏底色，文字更清晰', isOn: this.materialDarkGlass, onChange: (v: boolean): void => { this.materialDarkGlass = v; this.saveMaterialConfig().catch((): void => {}); } })
+                  this.RowDivider()
+                  this.SettingToggleRow({ label: '低算力设备启用', subtitle: '关闭后低算力设备走纯色/模糊兜底', isOn: this.materialLowPower, onChange: (v: boolean): void => { this.materialLowPower = v; this.saveMaterialConfig().catch((): void => {}); } })
+                  this.RowDivider()
+                  Text(this.materialDiag)
+                    .fontSize(DS.smallFont(this.bp))
+                    .fontColor(Palette.textSecondary(this.isDark))
+                    .width('100%')
+                    .padding({ left: 16, right: 16, top: 10, bottom: 12 })
+                }
+                .backgroundColor(Palette.surface(this.isDark))
+                .borderRadius(16)
+                .margin({ left: 20, right: 20, bottom: 18 })
+
+                  this.GroupTitle('存储')
+                Column() {
+                  this.SettingRow({ label: '清除缓存', subtitle: '清除所有配置、缓存、观看记录与本地文件，恢复初始状态', value: this.clearingData ? '清理中…' : '清除', isPill: false, action: (): void => { if (!this.clearingData) this.showClearDataDialog = true; } })
+                }
+                .backgroundColor(Palette.surface(this.isDark))
+                .borderRadius(16)
+                .margin({ left: 20, right: 20, bottom: 18 })
+
+                } else if (this.settingsTab === 1) {
+                  this.GroupTitle('播放器')
+                Column() {
+                  this.SettingSelectRow({ label: '默认播放器', subtitle: '系统内核稳定；mpv 内核格式与轨道能力更强', value: this.playerEngine, options: ['系统内核', 'mpv 内核'], onSelect: (index: number): void => { const v: string = index === 0 ? '系统内核' : 'mpv 内核'; this.playerEngine = v; PreferencesUtil.put('player_engine', v).catch((): void => {}); } })
+                  this.RowDivider()
+                  this.SettingSelectRow({ label: '默认播放速度', subtitle: '两个播放器打开视频时自动应用', value: 'x' + this.defaultSpeed.toFixed(1), options: ['x0.5', 'x0.75', 'x1.0', 'x1.25', 'x1.5', 'x2.0', 'x3.0'], onSelect: (index: number): void => { const speeds: number[] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0]; this.defaultSpeed = speeds[index]; PreferencesUtil.put('default_play_speed', this.defaultSpeed.toString()).catch((): void => {}); } })
+                  this.RowDivider()
+                  this.SettingToggleRow({ label: '音效', subtitle: '开启系统音效；HiFi / 影院 / 重低音等具体效果由系统音效设置决定', isOn: this.audioEffectEnabled, onChange: (v: boolean): void => { this.audioEffectEnabled = v; PreferencesUtil.putBool('audio_effect_enabled', v).catch((): void => {}); } })
+                  this.RowDivider()
+                  this.SettingToggleRow({ label: 'mpv 兜底播放', subtitle: '系统内核播放失败时自动用 mpv 重试', isOn: this.mpvFallback, onChange: (v: boolean): void => { this.mpvFallback = v; PreferencesUtil.putBool('player_mpv_fallback', v).catch((): void => {}); } })
+                  this.RowDivider()
+                  this.SettingRow({ label: 'mpv 播放器', subtitle: '手动输入地址或使用 mpv 内核播放', value: '打开', isPill: false, action: (): void => { const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext; launchMpvPlayer(ctx, { bundleName: 'com.wyf.tvbox', abilityName: 'MpvPlayerAbility', parameters: { url: '', title: 'mpv 播放器', returnToApp: true, speed: Number(PreferencesUtil.getSync('default_play_speed', '1')) || 1 } }); } })
+                }
+                .backgroundColor(Palette.surface(this.isDark))
+                .borderRadius(16)
+                .margin({ left: 20, right: 20, bottom: 18 })
+
+                  this.GroupTitle('弹幕')
+                Column() {
+                  this.SettingToggleRow({ label: '弹幕', subtitle: '在播放器上层显示弹幕，默认关闭', isOn: this.danmakuEnabled, onChange: (v: boolean): void => { this.danmakuEnabled = v; PreferencesUtil.putBool('danmaku_enabled', v).catch((): void => {}); } })
+                  this.RowDivider()
+                  this.SettingToggleRow({ label: '弹幕自动匹配', subtitle: '按剧名和集数向自填弹幕接口查询；不内置公共弹幕源', isOn: this.danmakuAuto, onChange: (v: boolean): void => { this.danmakuAuto = v; PreferencesUtil.putBool('danmaku_auto', v).catch((): void => {}); } })
+                  this.RowDivider()
+                  Column() {
+                    Text('弹幕接口地址')
+                      .fontSize(12)
+                      .fontColor(Palette.textSecondary(this.isDark))
+                    TextInput({ placeholder: 'https://dm.aobreeze.com/<TOKEN> 或自建 danmu_api 根地址，留空不联网', text: this.danmakuApiUrl })
+                      .fontSize(12)
+                      .width('100%')
+                      .onChange((v: string): void => {
+                        this.danmakuApiUrl = v;
+                        PreferencesUtil.put('danmaku_api_url', v).catch((): void => {});
+                      })
+                    Button(this.danmakuLocalPath.length > 0 ? '已选本地弹幕（点击更换）' : '选择本地弹幕文件')
+                      .fontSize(12)
+                      .width('100%')
+                      .backgroundColor($r('app.color.comp_background_chip'))
+                      .fontColor(Palette.textPrimary(this.isDark))
+                      .onClick((): void => {
+                        const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+                        DanmakuService.pickLocal(ctx, ctx.filesDir).then((p: string): void => {
+                          if (p.length === 0) return;
+                          this.danmakuLocalPath = p;
+                          PreferencesUtil.put('danmaku_local_path', p).catch((): void => {});
+                          promptAction.showToast({ message: '本地弹幕已导入' });
+                        }).catch((e: Error): void => {
+                          promptAction.showToast({ message: '导入失败: ' + formatError(e) });
+                        });
+                      })
+                  }
+                  .width('100%')
+                  .margin({ top: 8, bottom: 8 })
+                  this.RowDivider()
+                  Column() {
+                    Text('弹幕字号')
+                      .fontSize(DS.bodyFont(this.bp))
+                      .fontColor(Palette.textPrimary(this.isDark))
+                    Text('输入数字字号，默认 25，范围 12-72')
+                      .fontSize(DS.smallFont(this.bp))
+                      .fontColor(Palette.textSecondary(this.isDark))
+                      .margin({ top: 3 })
+                    Row({ space: 8 }) {
+                      TextInput({ placeholder: '25', text: this.danmakuFontSizeInput })
+                        .fontSize(14)
+                        .layoutWeight(1)
+                        .height(36)
+                        .maxLength(3)
+                        .onChange((v: string): void => { this.danmakuFontSizeInput = v; })
+                      Text('应用')
+                        .fontSize(14)
+                        .fontColor(Palette.accent())
+                        .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+                        .borderRadius(16)
+                        .backgroundColor($r('app.color.comp_background_chip'))
+                        .onClick(() => this.applyDanmakuFontSize())
+                    }
+                    .width('100%')
+                    .margin({ top: 8 })
+                  }
+                  .width('100%')
+                  .padding({ left: 16, right: 16, top: 10, bottom: 10 })
+                  this.RowDivider()
+                  this.SettingToggleRow({ label: '随机弹幕颜色', subtitle: '每条弹幕使用不同的随机颜色', isOn: this.danmakuRandomColor, onChange: (v: boolean): void => { this.danmakuRandomColor = v; PreferencesUtil.putBool('danmaku_random_color', v).catch((): void => {}); } })
+                  this.RowDivider()
+                  this.SettingSelectRow({ label: '弹幕透明度', subtitle: '弹幕整体透明度', value: this.danmakuOpacityLabel(), options: ['100%', '80%', '60%', '40%'], onSelect: (index: number): void => { const vals: number[] = [1, 0.8, 0.6, 0.4]; this.danmakuOpacity = vals[index]; PreferencesUtil.put('danmaku_opacity', vals[index].toString()).catch((): void => {}); } })
+                  this.RowDivider()
+                  this.SettingSelectRow({ label: '弹幕速度', subtitle: '滚动弹幕移动速度', value: this.danmakuSpeedLabel(), options: ['慢', '标准', '快'], onSelect: (index: number): void => { const vals: number[] = [0.7, 1, 1.4]; this.danmakuSpeed = vals[index]; PreferencesUtil.put('danmaku_speed', vals[index].toString()).catch((): void => {}); } })
+                  this.RowDivider()
+                  this.SettingSelectRow({ label: '弹幕显示区域', subtitle: '控制弹幕占用画面高度', value: this.danmakuAreaLabel(), options: ['1/4', '1/3', '1/2', '3/4', '全部'], onSelect: (index: number): void => { const vals: number[] = [0.25, 0.33, 0.5, 0.75, 1]; this.danmakuArea = vals[index]; PreferencesUtil.put('danmaku_area', vals[index].toString()).catch((): void => {}); } })
+                  this.RowDivider()
+                  Text('支持弹幕类型：B站 XML、通用 JSON（含弹弹play comments/p 格式）、本地 .xml / .json / .txt；接口支持 danmu_api 的 /danmaku 或 dandanplay 兼容 API。')
+                    .fontSize(12)
+                    .fontColor(Palette.textSecondary(this.isDark))
+                    .width('100%')
+                    .padding({ left: 16, right: 16, top: 10, bottom: 12 })
+                }
+                .backgroundColor(Palette.surface(this.isDark))
+                .borderRadius(16)
+                .margin({ left: 20, right: 20, bottom: 18 })
+
+                  this.GroupTitle('画中画与代理')
+                Column() {
+                  this.SettingToggleRow({ label: '画中画播放', subtitle: '系统播放器退出播放页或回桌面时自动转为 PiP 继续播放', isOn: this.floatPlayEnabled, onChange: (v: boolean): void => { this.floatPlayEnabled = v; PreferencesUtil.putBool('float_play_enabled', v).catch((): void => {}); } })
+                  this.RowDivider()
+                  this.SettingToggleRow({ label: '网盘本地代理', subtitle: '本机 127.0.0.1 注入 Cookie/Referer/UA 并透传 Range，兼容不支持 header 的播放器', isOn: this.panLocalProxy, onChange: (v: boolean): void => { this.panLocalProxy = v; PreferencesUtil.putBool('pan_local_proxy', v).catch((): void => {}); } })
+                }
+                .backgroundColor(Palette.surface(this.isDark))
+                .borderRadius(16)
+                .margin({ left: 20, right: 20, bottom: 18 })
+
+                } else if (this.settingsTab === 2) {
+                  this.GroupTitle('数据')
+                  this.GroupTitle('数据源')
+                Column() {
+                  this.SettingRow({ label: '配置地址', subtitle: '订阅配置的URL', value: this.getConfigUrlDisplay(), isPill: false, action: (): void => { this.openConfigUrlDialog(); } })
+                  this.RowDivider()
+                  this.SettingRow({ label: '直播地址', subtitle: '直播源URL', value: this.getLiveUrlDisplay(), isPill: false, action: (): void => { this.openLiveDialog(); } })
+                  this.RowDivider()
+                  this.SettingRow({ label: '线路切换', subtitle: '已保存的配置线路，点击即加载并检测', value: this.historyList.length > 0 ? this.historyList.length + '条' : '', isPill: false, action: (): void => { this.openHistoryDialog(); } })
+                  this.RowDivider()
+                  this.SettingRow({ label: '源过滤', subtitle: this.getSourceFilterSubtitle(), value: this.filterNonVideo ? '已开启' : '未开启', isPill: false, action: (): void => { this.openSourceFilterDialog(); } })
+                  this.RowDivider()
+                  this.SettingRow({ label: '空源过滤', subtitle: this.getEmptySourceSubtitle(), value: this.hideEmptySources ? '已开启' : '未开启', isPill: false, action: (): void => { this.openEmptySourceDialog(); } })
+                  this.RowDivider()
+                  this.SettingRow({ label: '首页排序', subtitle: '自定义首页分类顺序', value: '点击配置', isPill: false, action: (): void => { this.openSortDialog(); } })
+                  this.RowDivider()
+                  this.SettingRow({ label: 'Cookie 配置', subtitle: '阿里 / 夸克 / UC / 115 / 百度 / 光鸭 / 联通 / AList / WebDAV / 哔哩', value: '进入配置', isPill: false, action: (): void => { router.pushUrl({ url: 'pages/PanConfigPage' }); } })
+                  this.RowDivider()
+                  this.SettingRow({ label: '解析接口', subtitle: '播放解析线路', value: this.getCurrentParseName(), isPill: false, action: (): void => { this.openParseDialog(); } })
+                  this.RowDivider()
+                  this.SettingRow({ label: '源状态', subtitle: '查看各源解析成功/失败记录', value: '', isPill: false, action: (): void => { this.openDiag(); } })
+                  this.RowDivider()
+                  this.SettingRow({ label: '全源状态', subtitle: '列出每个源的解析结果与错误', value: '进入', isPill: false, action: (): void => { this.openStatus(); } })
+                  this.RowDivider()
+                  this.SettingRow({ label: '源检测', subtitle: '跑一遍 home/category/detail/search', value: '开始', isPill: false, action: (): void => { this.openDiag(); this.runDiag(); } })
+                }
+                .backgroundColor(Palette.surface(this.isDark))
+                .borderRadius(16)
+                .margin({ left: 20, right: 20, bottom: 18 })
+
+                } else if (this.settingsTab === 3) {
+                  BackupRestorePanel({ onRestored: () => { this.afterBackupRestore().catch((): void => {}); } })
+                } else if (this.settingsTab === 4) {
+                  this.SponsorPanel()
+                } else {
+                  this.AboutPanel()
+                }
+                }
+                .width('100%')
+                .translate({ x: this.swipeDx })
+                // 底部留白
+                Column()
+                  .width('100%')
+                  .height(40)
+              }
+              .width('100%')
+              .padding({ top: 12, bottom: 20 + this.bottomSafe })
+              .constraintSize({ maxWidth: isWide(this.bp) ? 680 : 10000 })
+            }
+            .width('100%')
+            .layoutWeight(1)
+            .align(Alignment.Top)
+            .scrollBar(BarState.Off)
+            .edgeEffect(EdgeEffect.Spring)
+            .gesture(
+              PanGesture({ fingers: 1, direction: PanDirection.Horizontal, distance: 10 })
+                .onActionUpdate((ev: GestureEvent): void => { this.onSettingsSwipeUpdate(ev.offsetX); })
+                .onActionEnd((ev: GestureEvent): void => { this.onSwipeEnd(ev.offsetX); })
+            )
+          }
+          .width('100%')
+          .height('100%')
+          .padding({ left: Math.max(this.leftSafe, this.rightSafe), right: Math.max(this.leftSafe, this.rightSafe) })
+          .backgroundColor(Palette.bg(this.isDark))
+
+          // ========== 源状态/检测对话框 ==========
+          if (this.showDiagDialog) {
+            this.DiagDialog()
+          }
+          if (this.showStatusDialog) {
+            this.SourceStatusDialog()
+          }
+
+          // ========== 清除缓存与数据确认对话框 ==========
+          if (this.showClearDataDialog) {
+            Stack() {
+              this.DialogMask((): void => { if (!this.clearingData) this.showClearDataDialog = false; })
+              Column() {
+                Text('清除缓存与数据')
+                  .fontSize(18)
+                  .fontColor(Palette.textPrimary(this.isDark))
+                  .fontWeight(FontWeight.Bold)
+                  .margin({ bottom: 14 })
+
+                Text('将清除订阅配置、筛选与播放设置、观看与搜索历史、收藏、本地包、弹幕与字幕、缓存及应用内下载文件，恢复为刚安装时的初始状态。')
+                  .fontSize(14)
+                  .fontColor(Palette.textSecondary(this.isDark))
+                  .width('100%')
+                  .lineHeight(22)
+
+                Text('此操作不可撤销；已下载到公共目录的文件不受影响。')
+                  .fontSize(12)
+                  .fontColor($r('app.color.warning'))
+                  .width('100%')
+                  .margin({ top: 10 })
+
+                Row({ space: 12 }) {
+                  Button('取消')
+                    .fontSize(14)
+                    .fontColor(Palette.textPrimary(this.isDark))
+                    .backgroundColor($r('app.color.comp_background_chip'))
+                    .borderRadius(8)
+                    .layoutWeight(1)
+                    .height(42)
+                    .responseRegion({ x: 0, y: -1, width: '100%', height: 44 })
+                    .enabled(!this.clearingData)
+                    .onClick(() => { if (!this.clearingData) this.showClearDataDialog = false; })
+
+                  Button(this.clearingData ? '清除中…' : '确认清除')
+                    .fontSize(14)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor($r('app.color.font_on_brand'))
+                    .backgroundColor($r('app.color.warning'))
+                    .borderRadius(8)
+                    .layoutWeight(1)
+                    .height(42)
+                    .responseRegion({ x: 0, y: -1, width: '100%', height: 44 })
+                    .enabled(!this.clearingData)
+                    .onClick(() => { this.confirmClearData().catch((): void => {}); })
+                }
+                .width('100%')
+                .margin({ top: 18 })
+              }
+              .width('82%')
+              .constraintSize({ maxWidth: DS.dialogMaxWidth(this.bp) })
+              .padding(20)
+              .backgroundColor(tintFor(GlassScene.MODAL_SHEET))
+              .backgroundBlurStyle(blurStyleFor(GlassScene.MODAL_SHEET), blurOptions(this.isDark))
+              .borderRadius(20)
+            }
+            .width('100%')
+            .height('100%')
+            .transition(TransitionEffect.OPACITY.combine(TransitionEffect.scale({ x: 0.94, y: 0.94 })).animation({ duration: 220, curve: Curve.EaseOut }))
+          }
+
+          // ========== 配置地址对话框 ==========
+          if (this.showConfigUrlDialog) {
+            Stack() {
+              this.DialogMask((): void => { this.showConfigUrlDialog = false; })
+              Column() {
+                Text('配置地址')
+                  .fontSize(18)
+                  .fontColor(Palette.textPrimary(this.isDark))
+                  .fontWeight(FontWeight.Bold)
+                  .margin({ bottom: 16 })
+
+                TextArea({ text: this.inputConfigUrl, placeholder: '可输入多个配置地址，每行一个（最多 10 条），将聚合所有源' })
+                  .width('100%')
+                  .height(110)
+                  .fontSize(14)
+                  .fontColor(Palette.textPrimary(this.isDark))
+                  .backgroundColor(($r('app.color.comp_background_chip')))
+                  .borderRadius(8)
+                  .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+                  .copyOption(CopyOptions.LocalDevice)
+                  .onChange((val: string): void => {
+                    this.inputConfigUrl = val;
+                    this.inputUrlHint = this.validateConfigInput(val);
+                  })
+
+                Text(this.inputUrlHint.length > 0 ? this.inputUrlHint : '每行一个配置地址（最多 10 条），加载后合并所有源')
+                  .fontSize(DS.smallFont(this.bp) - 1)
+                  .fontColor(this.inputUrlHint.length > 0 ? $r('app.color.warning') : Palette.textTertiary(this.isDark))
+                  .width('100%')
+                  .margin({ top: 8 })
+
+                if (this.failedConfigUrls.length > 0 && this.getConfigUrlLines().length > 0) {
+                  Scroll() {
+                    Column() {
+                      ForEach(this.getConfigUrlLines(), (url: string, index: number) => {
+                        Row() {
+                          Text(this.isFailedUrl(url) ? '✕ 失效' : '✓ 正常')
+                            .fontSize(12)
+                            .fontColor(this.isFailedUrl(url) ? $r('app.color.warning') : $r('app.color.success'))
+                            .width(52)
+                          Text(url.length > 42 ? url.substring(0, 42) + '...' : url)
+                            .fontSize(12)
+                            .fontColor(this.isFailedUrl(url) ? $r('app.color.warning') : Palette.textSecondary(this.isDark))
                             .maxLines(1)
                             .textOverflow({ overflow: TextOverflow.Ellipsis })
-                            .width('100%')
-                          Text(line.length > 64 ? line.substring(0, 64) + '…' : line)
+                            .layoutWeight(1)
+                        }
+                        .width('100%')
+                        .margin({ top: 4 })
+                      }, (url: string, index: number): string => 'cfg_status_' + index + '_' + url)
+                    }
+                    .width('100%')
+                  }
+                  .width('100%')
+                  .height(80)
+                  .margin({ top: 8 })
+                  .scrollBar(BarState.Off)
+                  .edgeEffect(EdgeEffect.Spring)
+
+                  Row() {
+                    Blank()
+                    Button('删除失效地址')
+                      .fontSize(12)
+                      .fontColor($r('app.color.warning'))
+                      .backgroundColor((this.isDark ? $r('app.color.warning_container') : $r('app.color.warning_container')))
+                      .borderRadius(8)
+                      .height(32)
+                      .responseRegion({ x: 0, y: -6, width: '100%', height: 44 })
+                      .onClick(() => { this.removeFailedUrls(); })
+                  }
+                  .width('100%')
+                  .margin({ top: 4 })
+                }
+
+                if (this.loading) {
+                  Row() {
+                    LoadingProgress()
+                      .width(24)
+                      .height(24)
+                      .color(Palette.textPrimary(this.isDark))
+                    Text(this.loadHint.length > 0 ? this.loadHint : '正在加载…')
+                      .fontSize(DS.smallFont(this.bp))
+                      .fontColor(Palette.textSecondary(this.isDark))
+                      .margin({ left: 10 })
+                      .layoutWeight(1)
+                  }
+                  .width('100%')
+                  .margin({ top: 16 })
+                }
+
+                Row({ space: 8 }) {
+                  Button('选择本地配置')
+                    .fontSize(12)
+                    .fontColor(Palette.textSecondary(this.isDark))
+                    .backgroundColor(($r('app.color.comp_background_chip')))
+                    .borderRadius(8)
+                    .height(36)
+                    .layoutWeight(1)
+                    .responseRegion({ x: 0, y: -4, width: '100%', height: 44 })
+                    .onClick(() => { this.importLocalConfigFromPicker(false); })
+                  Button('导入本地包 ZIP')
+                    .fontSize(12)
+                    .fontColor(Palette.textSecondary(this.isDark))
+                    .backgroundColor(($r('app.color.comp_background_chip')))
+                    .borderRadius(8)
+                    .height(36)
+                    .layoutWeight(1)
+                    .responseRegion({ x: 0, y: -4, width: '100%', height: 44 })
+                    .onClick(() => { this.importLocalConfigFromPicker(true); })
+                }
+                .width('100%')
+                .margin({ top: 10 })
+
+                if (this.localImportHint.length > 0) {
+                  Text(this.localImportHint)
+                    .fontSize(DS.smallFont(this.bp) - 1)
+                    .fontColor(Palette.textSecondary(this.isDark))
+                    .width('100%')
+                    .margin({ top: 6 })
+                }
+
+                // 局域网扫码配置：手机同网段扫码打开网页，填接口地址推送到电视输入框
+                if (!this.showLanQr) {
+                  Button('📱 扫码配置（手机推送地址）')
+                    .fontSize(12)
+                    .fontColor(Palette.textSecondary(this.isDark))
+                    .backgroundColor(($r('app.color.comp_background_chip')))
+                    .borderRadius(8)
+                    .height(32)
+                    .responseRegion({ x: 0, y: -6, width: '100%', height: 44 })
+                    .width('100%')
+                    .margin({ top: 10 })
+                    .onClick(() => { this.startLanConfig(); })
+                } else {
+                  Column() {
+                    QRCode(this.lanIp.length > 0 ? ('http://' + this.lanIp + ':9978/') : '')
+                      .width(140).height(140).color($r('app.color.diagnostic_panel'))
+                      .backgroundColor($r('app.color.font_on_brand')).padding(8).borderRadius(8)
+                    Text(this.lanIp.length > 0 ? ('手机扫码或访问 http://' + this.lanIp + ':9978/') : '未获取到局域网 IP，请确认已连 Wi-Fi')
+                      .fontSize(12).fontColor(Palette.textSecondary(this.isDark)).margin({ top: 8 })
+                    Button('关闭扫码')
+                      .fontSize(12).height(30).margin({ top: 8 })
+                      .responseRegion({ x: 0, y: -7, width: '100%', height: 44 })
+                      .onClick(() => { this.stopLanConfig(); })
+                  }
+                  .width('100%').margin({ top: 12 })
+                }
+
+                Row() {
+                  Button('取消')
+                    .fontSize(14)
+                    .fontColor(Palette.textPrimary(this.isDark))
+                    .backgroundColor(($r('app.color.comp_background_chip')))
+                    .borderRadius(8)
+                    .layoutWeight(1)
+                    .height(40)
+                    .responseRegion({ x: 0, y: -2, width: '100%', height: 44 })
+                    .onClick(() => { this.showConfigUrlDialog = false; })
+
+                  Button('加载')
+                    .fontSize(14)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(Palette.textPrimary(this.isDark))
+                    .backgroundColor(($r('app.color.comp_background_chip')))
+                    .borderRadius(8)
+                    .layoutWeight(1)
+                    .height(40)
+                    .margin({ left: 12 })
+                    .enabled(!this.loading)
+                    .responseRegion({ x: 0, y: -2, width: '100%', height: 44 })
+                    .onClick(() => { this.loadConfig(); })
+                }
+                .width('100%')
+                .margin({ top: 20 })
+              }
+              .width('80%')
+              .constraintSize({ maxWidth: DS.dialogMaxWidth(this.bp) })
+              .padding(20)
+              .backgroundColor(tintFor(GlassScene.MODAL_SHEET))
+              .backgroundBlurStyle(blurStyleFor(GlassScene.MODAL_SHEET), blurOptions(this.isDark))
+              .borderRadius(20)
+              .margin({ bottom: this.keyboardHeight > 0 ? this.keyboardHeight / 2 : 0 })
+            }
+            .width('100%')
+            .height('100%')
+            .transition(TransitionEffect.OPACITY.combine(TransitionEffect.scale({ x: 0.94, y: 0.94 })).animation({ duration: 220, curve: Curve.EaseOut }))
+          }
+
+          // ========== 配置历史对话框（可编辑 + 拖动排序 + 失效自动切换） ==========
+          if (this.showWarehouseDialog) {
+            Stack() {
+              this.DialogMask((): void => { this.showWarehouseDialog = false; })
+              Column() {
+                Text('选择线路')
+                  .fontSize(18)
+                  .fontColor(Palette.textPrimary(this.isDark))
+                  .fontWeight(FontWeight.Bold)
+                  .margin({ bottom: 6 })
+                Text('检测到多仓配置，请选择一条线路加载并检测')
+                  .fontSize(12)
+                  .fontColor(Palette.textSecondary(this.isDark))
+                  .margin({ bottom: 12 })
+                Scroll() {
+                  Column() {
+                    ForEach(this.warehouseLines, (item: Object, index: number) => {
+                      Row() {
+                        Column() {
+                          Text(String((item as Record<string, Object>)['name'] || ('线路 ' + (index + 1))))
+                            .fontSize(14)
+                            .fontColor(Palette.textPrimary(this.isDark))
+                          Text(String((item as Record<string, Object>)['url'] || ''))
                             .fontSize(12)
                             .fontColor(Palette.textTertiary(this.isDark))
                             .maxLines(1)
                             .textOverflow({ overflow: TextOverflow.Ellipsis })
-                            .width('100%')
                             .margin({ top: 2 })
                         }
                         .alignItems(HorizontalAlign.Start)
                         .layoutWeight(1)
                       }
-                      .layoutWeight(1)
-                      .padding({ left: 4, right: 8, top: 2, bottom: 2 })
+                      .width('100%')
+                      .padding({ left: 12, right: 12, top: 10, bottom: 10 })
+                      .margin({ bottom: 6 })
+                      .borderRadius(8)
+                      .backgroundColor($r('app.color.comp_background_chip'))
                       .onClick(() => {
-                        this.showHistoryDialog = false;
-                        this.selectHistoryUrl(line);
+                        this.selectWarehouseLine(String((item as Record<string, Object>)['url'] || ''));
                       })
-                      Button('删除')
-                        .fontSize(12)
-                        .fontColor($r('app.color.warning'))
-                        .backgroundColor($r('app.color.comp_background_elevated'))
-                        .borderRadius(8)
-                        .height(30)
-                        .responseRegion({ x: 0, y: -7, width: '100%', height: 44 })
-                        .padding({ left: 10, right: 10 })
-                        .onClick(() => {
-                          this.removeHistoryLine(line);
-                        })
-                    }
-                    .width('100%')
-                    .alignItems(VerticalAlign.Center)
-                    .padding({ left: 8, right: 8, top: 8, bottom: 8 })
-                    .margin({ bottom: 6 })
-                    .borderRadius(8)
-                    .backgroundColor($r('app.color.comp_background_chip'))
-                  }, (line: string, index: number): string => 'line_switch_' + index + '_' + line)
+                    }, (item: Object, index: number): string => 'warehouse_' + index + '_' + String((item as Record<string, Object>)['url'] || ''))
+                  }
                 }
+                .height(300)
+                Button('取消')
+                  .fontSize(14)
+                  .fontColor(Palette.textPrimary(this.isDark))
+                  .backgroundColor($r('app.color.comp_background_chip'))
+                  .borderRadius(8)
+                  .width('100%')
+                  .height(40)
+                  .responseRegion({ x: 0, y: -2, width: '100%', height: 44 })
+                  .margin({ top: 12 })
+                  .onClick(() => { this.showWarehouseDialog = false; })
               }
-              .height(280)
-              .margin({ bottom: 12 })
+              .width('86%')
+              .constraintSize({ maxWidth: DS.dialogMaxWidth(this.bp) })
+              .padding({ left: 16, right: 16, top: 20, bottom: 16 })
+              .backgroundColor(tintFor(GlassScene.MODAL_SHEET))
+              .backgroundBlurStyle(blurStyleFor(GlassScene.MODAL_SHEET), blurOptions(this.isDark))
+              .borderRadius(20)
             }
-
-            Button('关闭')
-              .fontSize(14)
-              .fontColor(Palette.textPrimary(this.isDark))
-              .backgroundColor($r('app.color.comp_background_chip'))
-              .borderRadius(8)
-              .width('100%')
-              .height(40)
-              .margin({ top: 14 })
-              .responseRegion({ x: 0, y: -2, width: '100%', height: 44 })
-              .onClick(() => { this.showHistoryDialog = false; })
+            .width('100%')
           }
-          .width('86%')
-          .constraintSize({ maxWidth: DS.dialogMaxWidth(this.bp) })
-          .padding({ left: 16, right: 16, top: 20, bottom: 16 })
-          .margin({ bottom: this.keyboardHeight > 0 ? this.keyboardHeight / 2 : 0 })
-          .backgroundColor(tintFor(GlassScene.MODAL_SHEET))
-          .backgroundBlurStyle(blurStyleFor(GlassScene.MODAL_SHEET), blurOptions(this.isDark))
-          .borderRadius(20)
-        }
-        .width('100%')
-        .height('100%')
-        .transition(TransitionEffect.OPACITY.combine(TransitionEffect.scale({ x: 0.94, y: 0.94 })).animation({ duration: 220, curve: Curve.EaseOut }))
-      }
 
-      // ========== 源选择对话框 ==========
-      if (this.showSourceDialog) {
-        Stack() {
-          this.DialogMask((): void => { this.showSourceDialog = false; })
-          Column() {
-            Text('选择源(' + this.sourceList.length + ')')
-              .fontSize(18)
-              .fontColor(Palette.textPrimary(this.isDark))
-              .fontWeight(FontWeight.Bold)
-              .margin({ bottom: 16 })
+          if (this.showHistoryDialog) {
+            Stack() {
+              this.DialogMask((): void => { this.showHistoryDialog = false; })
+              Column() {
+                Text('线路切换')
+                  .fontSize(18)
+                  .fontColor(Palette.textPrimary(this.isDark))
+                  .fontWeight(FontWeight.Bold)
+                  .margin({ bottom: 6 })
+                Text('共 ' + this.historyList.length + ' 条线路，点击加载并检测，点删除可移除')
+                  .fontSize(12)
+                  .fontColor(Palette.textSecondary(this.isDark))
+                  .margin({ bottom: 12 })
 
-            if (this.sourceList.length === 0) {
-              Text('暂无可用源，请先加载配置')
-                .fontSize(14)
-                .fontColor(Palette.textSecondary(this.isDark))
-                .margin({ top: 20, bottom: 20 })
-            } else {
-              Scroll() {
-                Column() {
-                  ForEach(this.sourceList, (item: SourceBean, index: number) => {
-                    Row() {
-                      Text(item.name)
-                        .fontSize(14)
-                        .fontColor(Palette.textPrimary(this.isDark))
-                        .layoutWeight(1)
-                        .maxLines(1)
-                        .textOverflow({ overflow: TextOverflow.Ellipsis })
+                if (this.historyList.length > 0) {
+                  Scroll() {
+                    Column() {
+                      ForEach(this.historyList, (line: string, index: number) => {
+                        Row() {
+                          Row() {
+                            Column() {
+                              Text((line === this.configUrl ? '● ' : '○ ') + this.lineDisplayName(line))
+                                .fontSize(14)
+                                .fontColor(line === this.configUrl ? Palette.accent() : Palette.textPrimary(this.isDark))
+                                .maxLines(1)
+                                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                                .width('100%')
+                              Text(line.length > 64 ? line.substring(0, 64) + '…' : line)
+                                .fontSize(12)
+                                .fontColor(Palette.textTertiary(this.isDark))
+                                .maxLines(1)
+                                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                                .width('100%')
+                                .margin({ top: 2 })
+                            }
+                            .alignItems(HorizontalAlign.Start)
+                            .layoutWeight(1)
+                          }
+                          .layoutWeight(1)
+                          .padding({ left: 4, right: 8, top: 2, bottom: 2 })
+                          .onClick(() => {
+                            this.showHistoryDialog = false;
+                            this.selectHistoryUrl(line);
+                          })
+                          Button('删除')
+                            .fontSize(12)
+                            .fontColor($r('app.color.warning'))
+                            .backgroundColor($r('app.color.comp_background_elevated'))
+                            .borderRadius(8)
+                            .height(30)
+                            .responseRegion({ x: 0, y: -7, width: '100%', height: 44 })
+                            .padding({ left: 10, right: 10 })
+                            .onClick(() => {
+                              this.removeHistoryLine(line);
+                            })
+                        }
+                        .width('100%')
+                        .alignItems(VerticalAlign.Center)
+                        .padding({ left: 8, right: 8, top: 8, bottom: 8 })
+                        .margin({ bottom: 6 })
+                        .borderRadius(8)
+                        .backgroundColor($r('app.color.comp_background_chip'))
+                      }, (line: string, index: number): string => 'line_switch_' + index + '_' + line)
+                    }
+                  }
+                  .height(280)
+                  .margin({ bottom: 12 })
+                }
 
-                      if (item.key === this.currentSourceKey) {
-                        SymbolGlyph($r('sys.symbol.checkmark'))
-                          .fontSize(18)
-                          .fontColor([Palette.accent()])
-                          .renderingStrategy(SymbolRenderingStrategy.SINGLE)
-                          .margin({ left: 8 })
-                      }
+                Button('关闭')
+                  .fontSize(14)
+                  .fontColor(Palette.textPrimary(this.isDark))
+                  .backgroundColor($r('app.color.comp_background_chip'))
+                  .borderRadius(8)
+                  .width('100%')
+                  .height(40)
+                  .margin({ top: 14 })
+                  .responseRegion({ x: 0, y: -2, width: '100%', height: 44 })
+                  .onClick(() => { this.showHistoryDialog = false; })
+              }
+              .width('86%')
+              .constraintSize({ maxWidth: DS.dialogMaxWidth(this.bp) })
+              .padding({ left: 16, right: 16, top: 20, bottom: 16 })
+              .margin({ bottom: this.keyboardHeight > 0 ? this.keyboardHeight / 2 : 0 })
+              .backgroundColor(tintFor(GlassScene.MODAL_SHEET))
+              .backgroundBlurStyle(blurStyleFor(GlassScene.MODAL_SHEET), blurOptions(this.isDark))
+              .borderRadius(20)
+            }
+            .width('100%')
+            .height('100%')
+            .transition(TransitionEffect.OPACITY.combine(TransitionEffect.scale({ x: 0.94, y: 0.94 })).animation({ duration: 220, curve: Curve.EaseOut }))
+          }
+
+          // ========== 源选择对话框 ==========
+          if (this.showSourceDialog) {
+            Stack() {
+              this.DialogMask((): void => { this.showSourceDialog = false; })
+              Column() {
+                Text('选择源(' + this.sourceList.length + ')')
+                  .fontSize(18)
+                  .fontColor(Palette.textPrimary(this.isDark))
+                  .fontWeight(FontWeight.Bold)
+                  .margin({ bottom: 16 })
+
+                if (this.sourceList.length === 0) {
+                  Text('暂无可用源，请先加载配置')
+                    .fontSize(14)
+                    .fontColor(Palette.textSecondary(this.isDark))
+                    .margin({ top: 20, bottom: 20 })
+                } else {
+                  Scroll() {
+                    Column() {
+                      ForEach(this.sourceList, (item: SourceBean, index: number) => {
+                        Row() {
+                          Text(item.name)
+                            .fontSize(14)
+                            .fontColor(Palette.textPrimary(this.isDark))
+                            .layoutWeight(1)
+                            .maxLines(1)
+                            .textOverflow({ overflow: TextOverflow.Ellipsis })
+
+                          if (item.key === this.currentSourceKey) {
+                            SymbolGlyph($r('sys.symbol.checkmark'))
+                              .fontSize(18)
+                              .fontColor([Palette.accent()])
+                              .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+                              .margin({ left: 8 })
+                          }
+                        }
+                        .width('100%')
+                        .padding({ top: 12, bottom: 12, left: 12, right: 12 })
+                        .borderRadius(8)
+                        .backgroundColor(item.key === this.currentSourceKey ? Palette.border(this.isDark) : ($r('app.color.comp_background_chip')))
+                        .margin({ bottom: 6 })
+                        .onClick(() => { this.selectSource(item.key); })
+                      }, (item: SourceBean, index: number): string => item.key + '_' + index)
                     }
                     .width('100%')
-                    .padding({ top: 12, bottom: 12, left: 12, right: 12 })
-                    .borderRadius(8)
-                    .backgroundColor(item.key === this.currentSourceKey ? Palette.border(this.isDark) : ($r('app.color.comp_background_chip')))
-                    .margin({ bottom: 6 })
-                    .onClick(() => { this.selectSource(item.key); })
-                  }, (item: SourceBean, index: number): string => item.key + '_' + index)
+                  }
+                  .layoutWeight(1)
+                  .constraintSize({ maxHeight: 350 })
+                }
+
+                Button('关闭')
+                  .fontSize(14)
+                  .fontColor(Palette.textPrimary(this.isDark))
+                  .backgroundColor(($r('app.color.comp_background_chip')))
+                  .borderRadius(8)
+                  .width('100%')
+                  .height(40)
+                  .margin({ top: 16 })
+                  .responseRegion({ x: 0, y: -2, width: '100%', height: 44 })
+                  .onClick(() => { this.showSourceDialog = false; })
+              }
+              .width('80%')
+              .constraintSize({ maxWidth: DS.dialogMaxWidth(this.bp) })
+              .padding(20)
+              .backgroundColor(tintFor(GlassScene.MODAL_SHEET))
+              .backgroundBlurStyle(blurStyleFor(GlassScene.MODAL_SHEET), blurOptions(this.isDark))
+              .borderRadius(20)
+            }
+            .width('100%')
+            .height('100%')
+            .transition(TransitionEffect.OPACITY.combine(TransitionEffect.scale({ x: 0.94, y: 0.94 })).animation({ duration: 220, curve: Curve.EaseOut }))
+          }
+
+          // ========== 源过滤对话框 ==========
+          if (this.showSourceFilterDialog) {
+            Stack() {
+              this.DialogMask((): void => { this.showSourceFilterDialog = false; })
+              Column() {
+                Text('源过滤')
+                  .fontSize(18)
+                  .fontColor(Palette.textPrimary(this.isDark))
+                  .fontWeight(FontWeight.Bold)
+                  .margin({ bottom: 16 })
+
+                Row() {
+                  Column({ space: 3 }) {
+                    Text('启用源过滤')
+                      .fontSize(DS.bodyFont(this.bp))
+                      .fontColor(Palette.textPrimary(this.isDark))
+                    Text('按关键字过滤源，搜索/切换源均生效')
+                      .fontSize(DS.smallFont(this.bp))
+                      .fontColor(Palette.textSecondary(this.isDark))
+                      .maxLines(2)
+                  }
+                  .alignItems(HorizontalAlign.Start)
+                  .layoutWeight(1)
+                  Toggle({ type: ToggleType.Switch, isOn: this.inputFilterNonVideo })
+                    .systemMaterial(materialFor(GlassScene.FLOATING_PILL))
+                    .selectedColor(Palette.accent())
+                    .onChange((v: boolean): void => { this.inputFilterNonVideo = v; })
                 }
                 .width('100%')
-              }
-              .layoutWeight(1)
-              .constraintSize({ maxHeight: 350 })
-            }
+                .padding({ top: 6, bottom: 6 })
+                .alignItems(VerticalAlign.Center)
 
-            Button('关闭')
-              .fontSize(14)
-              .fontColor(Palette.textPrimary(this.isDark))
-              .backgroundColor(($r('app.color.comp_background_chip')))
-              .borderRadius(8)
-              .width('100%')
-              .height(40)
-              .margin({ top: 16 })
-              .responseRegion({ x: 0, y: -2, width: '100%', height: 44 })
-              .onClick(() => { this.showSourceDialog = false; })
-          }
-          .width('80%')
-          .constraintSize({ maxWidth: DS.dialogMaxWidth(this.bp) })
-          .padding(20)
-          .backgroundColor(tintFor(GlassScene.MODAL_SHEET))
-          .backgroundBlurStyle(blurStyleFor(GlassScene.MODAL_SHEET), blurOptions(this.isDark))
-          .borderRadius(20)
-        }
-        .width('100%')
-        .height('100%')
-        .transition(TransitionEffect.OPACITY.combine(TransitionEffect.scale({ x: 0.94, y: 0.94 })).animation({ duration: 220, curve: Curve.EaseOut }))
-      }
-
-      // ========== 源过滤对话框 ==========
-      if (this.showSourceFilterDialog) {
-        Stack() {
-          this.DialogMask((): void => { this.showSourceFilterDialog = false; })
-          Column() {
-            Text('源过滤')
-              .fontSize(18)
-              .fontColor(Palette.textPrimary(this.isDark))
-              .fontWeight(FontWeight.Bold)
-              .margin({ bottom: 16 })
-
-            Row() {
-              Column({ space: 3 }) {
-                Text('启用源过滤')
-                  .fontSize(DS.bodyFont(this.bp))
-                  .fontColor(Palette.textPrimary(this.isDark))
-                Text('按关键字过滤源，搜索/切换源均生效')
+                Text('过滤关键字')
                   .fontSize(DS.smallFont(this.bp))
                   .fontColor(Palette.textSecondary(this.isDark))
-                  .maxLines(2)
+                  .width('100%')
+                  .margin({ top: 8, bottom: 6 })
+
+                TextArea({ text: this.inputSourceFilterKeywords, placeholder: '多个关键字用空格分隔，例如：小说 听书 音乐' })
+                  .width('100%')
+                  .height(96)
+                  .fontSize(14)
+                  .fontColor(Palette.textPrimary(this.isDark))
+                  .backgroundColor(($r('app.color.comp_background_chip')))
+                  .borderRadius(8)
+                  .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+                  .copyOption(CopyOptions.LocalDevice)
+                  .onChange((val: string): void => { this.inputSourceFilterKeywords = val; })
+
+                Text('命中任一关键字的源，将不会出现在搜索、切换源、选择源等位置')
+                  .fontSize(DS.smallFont(this.bp) - 1)
+                  .fontColor(Palette.textTertiary(this.isDark))
+                  .width('100%')
+                  .margin({ top: 8 })
+
+                Row() {
+                  Button('取消')
+                    .fontSize(14)
+                    .fontColor(Palette.textPrimary(this.isDark))
+                    .backgroundColor(($r('app.color.comp_background_chip')))
+                    .borderRadius(8)
+                    .layoutWeight(1)
+                    .height(40)
+                    .margin({ right: 8 })
+                    .responseRegion({ x: 0, y: -2, width: '100%', height: 44 })
+                    .onClick(() => { this.showSourceFilterDialog = false; })
+                  Button('保存')
+                    .fontSize(14)
+                    .fontColor($r('app.color.font_on_brand'))
+                    .backgroundColor(Palette.accent())
+                    .borderRadius(8)
+                    .layoutWeight(1)
+                    .height(40)
+                    .responseRegion({ x: 0, y: -2, width: '100%', height: 44 })
+                    .onClick(() => { this.saveSourceFilterDialog(); })
+                }
+                .width('100%')
+                .margin({ top: 16 })
               }
-              .alignItems(HorizontalAlign.Start)
-              .layoutWeight(1)
-              Toggle({ type: ToggleType.Switch, isOn: this.inputFilterNonVideo })
-                .systemMaterial(materialFor(GlassScene.FLOATING_PILL))
-                .selectedColor(Palette.accent())
-                .onChange((v: boolean): void => { this.inputFilterNonVideo = v; })
+              .width('80%')
+              .constraintSize({ maxWidth: DS.dialogMaxWidth(this.bp) })
+              .padding(20)
+              .backgroundColor(tintFor(GlassScene.MODAL_SHEET))
+              .backgroundBlurStyle(blurStyleFor(GlassScene.MODAL_SHEET), blurOptions(this.isDark))
+              .borderRadius(20)
+              .margin({ bottom: this.keyboardHeight > 0 ? this.keyboardHeight / 2 : 0 })
             }
             .width('100%')
-            .padding({ top: 6, bottom: 6 })
-            .alignItems(VerticalAlign.Center)
-
-            Text('过滤关键字')
-              .fontSize(DS.smallFont(this.bp))
-              .fontColor(Palette.textSecondary(this.isDark))
-              .width('100%')
-              .margin({ top: 8, bottom: 6 })
-
-            TextArea({ text: this.inputSourceFilterKeywords, placeholder: '多个关键字用空格分隔，例如：小说 听书 音乐' })
-              .width('100%')
-              .height(96)
-              .fontSize(14)
-              .fontColor(Palette.textPrimary(this.isDark))
-              .backgroundColor(($r('app.color.comp_background_chip')))
-              .borderRadius(8)
-              .padding({ left: 12, right: 12, top: 8, bottom: 8 })
-              .copyOption(CopyOptions.LocalDevice)
-              .onChange((val: string): void => { this.inputSourceFilterKeywords = val; })
-
-            Text('命中任一关键字的源，将不会出现在搜索、切换源、选择源等位置')
-              .fontSize(DS.smallFont(this.bp) - 1)
-              .fontColor(Palette.textTertiary(this.isDark))
-              .width('100%')
-              .margin({ top: 8 })
-
-            Row() {
-              Button('取消')
-                .fontSize(14)
-                .fontColor(Palette.textPrimary(this.isDark))
-                .backgroundColor(($r('app.color.comp_background_chip')))
-                .borderRadius(8)
-                .layoutWeight(1)
-                .height(40)
-                .margin({ right: 8 })
-                .responseRegion({ x: 0, y: -2, width: '100%', height: 44 })
-                .onClick(() => { this.showSourceFilterDialog = false; })
-              Button('保存')
-                .fontSize(14)
-                .fontColor($r('app.color.font_on_brand'))
-                .backgroundColor(Palette.accent())
-                .borderRadius(8)
-                .layoutWeight(1)
-                .height(40)
-                .responseRegion({ x: 0, y: -2, width: '100%', height: 44 })
-                .onClick(() => { this.saveSourceFilterDialog(); })
-            }
-            .width('100%')
-            .margin({ top: 16 })
+            .height('100%')
+            .transition(TransitionEffect.OPACITY.combine(TransitionEffect.scale({ x: 0.94, y: 0.94 })).animation({ duration: 220, curve: Curve.EaseOut }))
           }
-          .width('80%')
-          .constraintSize({ maxWidth: DS.dialogMaxWidth(this.bp) })
-          .padding(20)
-          .backgroundColor(tintFor(GlassScene.MODAL_SHEET))
-          .backgroundBlurStyle(blurStyleFor(GlassScene.MODAL_SHEET), blurOptions(this.isDark))
-          .borderRadius(20)
-          .margin({ bottom: this.keyboardHeight > 0 ? this.keyboardHeight / 2 : 0 })
-        }
-        .width('100%')
-        .height('100%')
-        .transition(TransitionEffect.OPACITY.combine(TransitionEffect.scale({ x: 0.94, y: 0.94 })).animation({ duration: 220, curve: Curve.EaseOut }))
-      }
 
-      // ========== 空源过滤对话框 ==========
-      if (this.showEmptySourceDialog) {
-        Stack() {
-          this.DialogMask((): void => { this.showEmptySourceDialog = false; })
-          Column() {
-            Text('空源过滤')
-              .fontSize(18)
-              .fontColor(Palette.textPrimary(this.isDark))
-              .fontWeight(FontWeight.Bold)
-              .margin({ bottom: 8 })
-            Text('检测每个源是否能获取到资源，无返回的源会被隐藏，搜索时也不参与')
-              .fontSize(12)
-              .fontColor(Palette.textSecondary(this.isDark))
-              .margin({ bottom: 16 })
+          // ========== 空源过滤对话框 ==========
+          if (this.showEmptySourceDialog) {
+            Stack() {
+              this.DialogMask((): void => { this.showEmptySourceDialog = false; })
+              Column() {
+                Text('空源过滤')
+                  .fontSize(18)
+                  .fontColor(Palette.textPrimary(this.isDark))
+                  .fontWeight(FontWeight.Bold)
+                  .margin({ bottom: 8 })
+                Text('检测每个源是否能获取到资源，无返回的源会被隐藏，搜索时也不参与')
+                  .fontSize(12)
+                  .fontColor(Palette.textSecondary(this.isDark))
+                  .margin({ bottom: 16 })
 
-            Row() {
-              Text('隐藏无资源的源')
-                .fontSize(14)
-                .fontColor(Palette.textPrimary(this.isDark))
-                .layoutWeight(1)
-              Toggle({ type: ToggleType.Switch, isOn: this.hideEmptySources })
-                .systemMaterial(materialFor(GlassScene.FLOATING_PILL))
-                .onChange((on: boolean): void => {
-                  this.toggleHideEmptySources(on).then((): void => {}).catch((): void => {});
-                })
-            }
-            .width('100%')
-            .padding({ top: 10, bottom: 10 })
-
-            Text(this.emptyKeysCount > 0 ? ('已标记空源：' + this.emptyKeysCount + ' 个') : '尚未检测')
-              .fontSize(14)
-              .fontColor(Palette.textSecondary(this.isDark))
-              .width('100%')
-              .margin({ top: 6, bottom: 6 })
-
-            if (this.statusBusy) {
-              Text('检测中…' + this.statusDone + '/' + this.statusTotal + '，请勿退出应用')
-                .fontSize(12)
-                .fontColor(Palette.textSecondary(this.isDark))
+                Row() {
+                  Text('隐藏无资源的源')
+                    .fontSize(14)
+                    .fontColor(Palette.textPrimary(this.isDark))
+                    .layoutWeight(1)
+                  Toggle({ type: ToggleType.Switch, isOn: this.hideEmptySources })
+                    .systemMaterial(materialFor(GlassScene.FLOATING_PILL))
+                    .onChange((on: boolean): void => {
+                      this.toggleHideEmptySources(on).then((): void => {}).catch((): void => {});
+                    })
+                }
                 .width('100%')
-                .margin({ top: 4, bottom: 4 })
-            }
+                .padding({ top: 10, bottom: 10 })
 
-            Row() {
-              Button(this.guardPrepareText.length > 0 ? '准备规则…' : (this.statusBusy ? '检测中…' : '立即检测'))
-                .fontSize(14)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(Palette.textPrimary(this.isDark))
-                .backgroundColor(($r('app.color.comp_background_chip')))
-                .borderRadius(8)
-                .layoutWeight(1)
-                .height(40)
-                .enabled(!this.statusBusy)
-                .responseRegion({ x: 0, y: -2, width: '100%', height: 44 })
-                .onClick(() => { this.runProbeEmptySources().then((): void => {}).catch((): void => {}); })
+                Text(this.emptyKeysCount > 0 ? ('已标记空源：' + this.emptyKeysCount + ' 个') : '尚未检测')
+                  .fontSize(14)
+                  .fontColor(Palette.textSecondary(this.isDark))
+                  .width('100%')
+                  .margin({ top: 6, bottom: 6 })
 
-              Button('清除标记')
-                .fontSize(14)
-                .fontColor(Palette.textPrimary(this.isDark))
-                .backgroundColor(($r('app.color.comp_background_chip')))
-                .borderRadius(8)
-                .layoutWeight(1)
-                .height(40)
-                .margin({ left: 8 })
-                .enabled(!this.statusBusy && this.emptyKeysCount > 0)
-                .responseRegion({ x: 0, y: -2, width: '100%', height: 44 })
-                .onClick(() => { this.clearEmptySourceCache().then((): void => {}).catch((): void => {}); })
+                if (this.statusBusy) {
+                  Text('检测中…' + this.statusDone + '/' + this.statusTotal + '，请勿退出应用')
+                    .fontSize(12)
+                    .fontColor(Palette.textSecondary(this.isDark))
+                    .width('100%')
+                    .margin({ top: 4, bottom: 4 })
+                }
+
+                Row() {
+                  Button(this.guardPrepareText.length > 0 ? '准备规则…' : (this.statusBusy ? '检测中…' : '立即检测'))
+                    .fontSize(14)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(Palette.textPrimary(this.isDark))
+                    .backgroundColor(($r('app.color.comp_background_chip')))
+                    .borderRadius(8)
+                    .layoutWeight(1)
+                    .height(40)
+                    .enabled(!this.statusBusy)
+                    .responseRegion({ x: 0, y: -2, width: '100%', height: 44 })
+                    .onClick(() => { this.runProbeEmptySources().then((): void => {}).catch((): void => {}); })
+
+                  Button('清除标记')
+                    .fontSize(14)
+                    .fontColor(Palette.textPrimary(this.isDark))
+                    .backgroundColor(($r('app.color.comp_background_chip')))
+                    .borderRadius(8)
+                    .layoutWeight(1)
+                    .height(40)
+                    .margin({ left: 8 })
+                    .enabled(!this.statusBusy && this.emptyKeysCount > 0)
+                    .responseRegion({ x: 0, y: -2, width: '100%', height: 44 })
+                    .onClick(() => { this.clearEmptySourceCache().then((): void => {}).catch((): void => {}); })
+                }
+                .width('100%')
+                .margin({ top: 10 })
+
+                Button('关闭')
+                  .fontSize(14)
+                  .fontColor(Palette.textPrimary(this.isDark))
+                  .backgroundColor(($r('app.color.comp_background_chip')))
+                  .borderRadius(8)
+                  .width('100%')
+                  .height(40)
+                  .margin({ top: 10 })
+                  .responseRegion({ x: 0, y: -2, width: '100%', height: 44 })
+                  .onClick(() => { this.showEmptySourceDialog = false; })
+              }
+              .width('80%')
+              .constraintSize({ maxWidth: DS.dialogMaxWidth(this.bp) })
+              .padding(20)
+              .backgroundColor(tintFor(GlassScene.MODAL_SHEET))
+              .backgroundBlurStyle(blurStyleFor(GlassScene.MODAL_SHEET), blurOptions(this.isDark))
+              .borderRadius(20)
             }
             .width('100%')
-            .margin({ top: 10 })
-
-            Button('关闭')
-              .fontSize(14)
-              .fontColor(Palette.textPrimary(this.isDark))
-              .backgroundColor(($r('app.color.comp_background_chip')))
-              .borderRadius(8)
-              .width('100%')
-              .height(40)
-              .margin({ top: 10 })
-              .responseRegion({ x: 0, y: -2, width: '100%', height: 44 })
-              .onClick(() => { this.showEmptySourceDialog = false; })
+            .height('100%')
+            .transition(TransitionEffect.OPACITY.combine(TransitionEffect.scale({ x: 0.94, y: 0.94 })).animation({ duration: 220, curve: Curve.EaseOut }))
           }
-          .width('80%')
-          .constraintSize({ maxWidth: DS.dialogMaxWidth(this.bp) })
-          .padding(20)
-          .backgroundColor(tintFor(GlassScene.MODAL_SHEET))
-          .backgroundBlurStyle(blurStyleFor(GlassScene.MODAL_SHEET), blurOptions(this.isDark))
-          .borderRadius(20)
-        }
-        .width('100%')
-        .height('100%')
-        .transition(TransitionEffect.OPACITY.combine(TransitionEffect.scale({ x: 0.94, y: 0.94 })).animation({ duration: 220, curve: Curve.EaseOut }))
-      }
 
-      // ========== 直播地址对话框 ==========
-      if (this.showLiveDialog) {
-        Stack() {
-          this.DialogMask((): void => { this.showLiveDialog = false; })
-          Column() {
-            Text('直播地址')
-              .fontSize(18)
-              .fontColor(Palette.textPrimary(this.isDark))
-              .fontWeight(FontWeight.Bold)
-              .margin({ bottom: 16 })
+          // ========== 直播地址对话框 ==========
+          if (this.showLiveDialog) {
+            Stack() {
+              this.DialogMask((): void => { this.showLiveDialog = false; })
+              Column() {
+                Text('直播地址')
+                  .fontSize(18)
+                  .fontColor(Palette.textPrimary(this.isDark))
+                  .fontWeight(FontWeight.Bold)
+                  .margin({ bottom: 16 })
 
-            TextInput({ text: this.inputLiveUrl, placeholder: '请输入直播地址' })
-              .type(InputType.Normal)
-              .enterKeyType(EnterKeyType.Done)
-              .width('100%')
-              .height(48)
-              .fontSize(14)
-              .fontColor(Palette.textPrimary(this.isDark))
-              .backgroundColor(($r('app.color.comp_background_chip')))
-              .borderRadius(8)
-              .padding({ left: 12, right: 12 })
-              .copyOption(CopyOptions.LocalDevice)
-              .onChange((val: string): void => {
-                this.inputLiveUrl = val;
-              })
+                TextInput({ text: this.inputLiveUrl, placeholder: '请输入直播地址' })
+                  .type(InputType.Normal)
+                  .enterKeyType(EnterKeyType.Done)
+                  .width('100%')
+                  .height(48)
+                  .fontSize(14)
+                  .fontColor(Palette.textPrimary(this.isDark))
+                  .backgroundColor(($r('app.color.comp_background_chip')))
+                  .borderRadius(8)
+                  .padding({ left: 12, right: 12 })
+                  .copyOption(CopyOptions.LocalDevice)
+                  .onChange((val: string): void => {
+                    this.inputLiveUrl = val;
+                  })
 
-            if (this.liveHistoryList.length > 0) {
-              Text('历史地址 (最多 5 条)')
-                .fontSize(12)
-                .fontColor(Palette.textSecondary(this.isDark))
-                .width('100%')
-                .margin({ top: 14, bottom: 8 })
-              List({ space: 6 }) {
-                ForEach(this.liveHistoryList.slice(0, 5), (item: string, index: number) => {
-                  ListItem() {
-                    Row() {
-                      if (this.editingLiveIndex === index) {
-                        TextInput({ text: item, placeholder: '直播地址' })
-                          .type(InputType.Normal)
-                          .fontSize(14)
-                          .fontColor(Palette.textPrimary(this.isDark))
-                          .placeholderColor(Palette.textSecondary(this.isDark))
-                          .layoutWeight(1)
-                          .height(38)
-                          .backgroundColor(Color.Transparent)
-                          .style(TextInputStyle.Inline)
-                          .textAlign(TextAlign.Start)
-                          .padding({ left: 4, right: 4, top: 8, bottom: 8 })
-                          .caretColor(Palette.accent())
-                          .copyOption(CopyOptions.LocalDevice)
-                          .onChange((v: string): void => { this.updateLiveHistoryItem(index, v); })
-                          .onSubmit((): void => {
-                            this.getUIContext()?.animateTo({ duration: 180, curve: Curve.EaseOut }, () => { this.commitLiveHistoryEdit(); });
-                          })
-                      } else {
-                        Text(item)
-                          .fontSize(14)
-                          .fontColor(Palette.textPrimary(this.isDark))
-                          .layoutWeight(1)
-                          .maxLines(1)
-                          .textOverflow({ overflow: TextOverflow.Ellipsis })
-                          .padding({ left: 4, top: 8, bottom: 8 })
-                      }
+                if (this.liveHistoryList.length > 0) {
+                  Text('历史地址 (最多 5 条)')
+                    .fontSize(12)
+                    .fontColor(Palette.textSecondary(this.isDark))
+                    .width('100%')
+                    .margin({ top: 14, bottom: 8 })
+                  List({ space: 6 }) {
+                    ForEach(this.liveHistoryList.slice(0, 5), (item: string, index: number) => {
+                      ListItem() {
+                        Row() {
+                          if (this.editingLiveIndex === index) {
+                            TextInput({ text: item, placeholder: '直播地址' })
+                              .type(InputType.Normal)
+                              .fontSize(14)
+                              .fontColor(Palette.textPrimary(this.isDark))
+                              .placeholderColor(Palette.textSecondary(this.isDark))
+                              .layoutWeight(1)
+                              .height(38)
+                              .backgroundColor(Color.Transparent)
+                              .style(TextInputStyle.Inline)
+                              .textAlign(TextAlign.Start)
+                              .padding({ left: 4, right: 4, top: 8, bottom: 8 })
+                              .caretColor(Palette.accent())
+                              .copyOption(CopyOptions.LocalDevice)
+                              .onChange((v: string): void => { this.updateLiveHistoryItem(index, v); })
+                              .onSubmit((): void => {
+                                this.getUIContext()?.animateTo({ duration: 180, curve: Curve.EaseOut }, () => { this.commitLiveHistoryEdit(); });
+                              })
+                          } else {
+                            Text(item)
+                              .fontSize(14)
+                              .fontColor(Palette.textPrimary(this.isDark))
+                              .layoutWeight(1)
+                              .maxLines(1)
+                              .textOverflow({ overflow: TextOverflow.Ellipsis })
+                              .padding({ left: 4, top: 8, bottom: 8 })
+                          }
 
-                      Text('使用')
-                        .fontSize(12)
-                        .fontColor(Palette.textPrimary(this.isDark))
-                        .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+                          Text('使用')
+                            .fontSize(12)
+                            .fontColor(Palette.textPrimary(this.isDark))
+                            .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+                            .borderRadius(8)
+                            .backgroundColor(($r('app.color.comp_background_elevated')))
+                            .margin({ left: 6 })
+                            .clickEffect({ level: ClickEffectLevel.LIGHT })
+                            .onClick(() => {
+                              this.getUIContext()?.animateTo({ duration: 180, curve: Curve.EaseOut }, () => { this.selectLiveHistoryUrl(this.liveHistoryList[index]); });
+                            })
+
+                          SymbolGlyph(this.editingLiveIndex === index ? $r('sys.symbol.checkmark') : $r('sys.symbol.square_and_pencil'))
+                            .fontSize(18)
+                            .fontColor([this.editingLiveIndex === index ? Palette.accent() : Palette.textSecondary(this.isDark)])
+                            .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+                            .padding(6)
+                            .margin({ left: 4 })
+                            .animation({ duration: 180, curve: Curve.EaseOut })
+                            .clickEffect({ level: ClickEffectLevel.LIGHT })
+                            .onClick(() => {
+                              this.getUIContext()?.animateTo({ duration: 220, curve: Curve.EaseOut }, () => {
+                                if (this.editingLiveIndex === index) { this.commitLiveHistoryEdit(); }
+                                else { this.editingLiveIndex = index; }
+                              });
+                            })
+
+                          SymbolGlyph($r('sys.symbol.trash'))
+                            .fontSize(18)
+                            .fontColor([Palette.textSecondary(this.isDark)])
+                            .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+                            .padding(6)
+                            .margin({ left: 4 })
+                            .clickEffect({ level: ClickEffectLevel.LIGHT })
+                            .accessibilityDescription('删除该记录')
+                            .onClick(() => {
+                              this.getUIContext()?.animateTo({ duration: 200, curve: Curve.EaseOut }, () => { this.removeLiveHistoryItem(index); });
+                            })
+                        }
+                        .width('100%')
+                        .padding({ top: 4, bottom: 4, left: 10, right: 6 })
                         .borderRadius(8)
-                        .backgroundColor(($r('app.color.comp_background_elevated')))
-                        .margin({ left: 6 })
-                        .clickEffect({ level: ClickEffectLevel.LIGHT })
-                        .onClick(() => {
-                          this.getUIContext()?.animateTo({ duration: 180, curve: Curve.EaseOut }, () => { this.selectLiveHistoryUrl(this.liveHistoryList[index]); });
-                        })
+                        .backgroundColor(($r('app.color.comp_background_chip')))
+                      }
+                    }, (item: string, index: number): string => 'lh' + index + '_' + item)
+                  }
+                  .listDirection(Axis.Vertical)
+                  .scrollBar(BarState.Off)
+                  .width('100%')
+                  .clip(false)
+                  .constraintSize({ maxHeight: 5 * 54 + 4 })
+                }
 
-                      SymbolGlyph(this.editingLiveIndex === index ? $r('sys.symbol.checkmark') : $r('sys.symbol.square_and_pencil'))
-                        .fontSize(18)
-                        .fontColor([this.editingLiveIndex === index ? Palette.accent() : Palette.textSecondary(this.isDark)])
-                        .renderingStrategy(SymbolRenderingStrategy.SINGLE)
-                        .padding(6)
-                        .margin({ left: 4 })
+                Row() {
+                  Button('取消')
+                    .fontSize(14)
+                    .fontColor(Palette.textPrimary(this.isDark))
+                    .backgroundColor(($r('app.color.comp_background_chip')))
+                    .borderRadius(8)
+                    .layoutWeight(1)
+                    .height(40)
+                    .responseRegion({ x: 0, y: -2, width: '100%', height: 44 })
+                    .onClick(() => { this.showLiveDialog = false; })
+
+                  Button('保存')
+                    .fontSize(14)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(Palette.textPrimary(this.isDark))
+                    .backgroundColor(($r('app.color.comp_background_chip')))
+                    .borderRadius(8)
+                    .layoutWeight(1)
+                    .height(40)
+                    .margin({ left: 12 })
+                    .responseRegion({ x: 0, y: -2, width: '100%', height: 44 })
+                    .onClick(() => { this.saveLiveUrl(); })
+                }
+                .width('100%')
+                .margin({ top: 20 })
+              }
+              .width('80%')
+              .constraintSize({ maxWidth: DS.dialogMaxWidth(this.bp) })
+              .padding(20)
+              .backgroundColor(tintFor(GlassScene.MODAL_SHEET))
+              .backgroundBlurStyle(blurStyleFor(GlassScene.MODAL_SHEET), blurOptions(this.isDark))
+              .borderRadius(20)
+              .margin({ bottom: this.keyboardHeight > 0 ? this.keyboardHeight / 2 : 0 })
+            }
+            .width('100%')
+            .height('100%')
+            .transition(TransitionEffect.OPACITY.combine(TransitionEffect.scale({ x: 0.94, y: 0.94 })).animation({ duration: 220, curve: Curve.EaseOut }))
+          }
+
+          // ========== 解析接口对话框 ==========
+          if (this.showParseDialog) {
+            Stack() {
+              this.DialogMask((): void => { this.showParseDialog = false; })
+              Column() {
+                Text('选择解析接口')
+                  .fontSize(18)
+                  .fontColor(Palette.textPrimary(this.isDark))
+                  .fontWeight(FontWeight.Bold)
+                  .margin({ bottom: 16 })
+
+                if (this.parseList.length === 0) {
+                  Text('暂无解析接口')
+                    .fontSize(14)
+                    .fontColor(Palette.textSecondary(this.isDark))
+                    .margin({ top: 20, bottom: 20 })
+                } else {
+                  Scroll() {
+                    Column() {
+                      ForEach(this.parseList, (item: ParseBean, index: number) => {
+                        Row() {
+                          Column() {
+                            Text(item.name)
+                              .fontSize(14)
+                              .fontColor(item.isDefault ? Palette.accent() : Palette.textPrimary(this.isDark))
+                              .fontWeight(item.isDefault ? FontWeight.Bold : FontWeight.Normal)
+                              .maxLines(1)
+                              .textOverflow({ overflow: TextOverflow.Ellipsis })
+                            if (item.type === -1) {
+                              Text('自动尝试所有解析器直到成功')
+                                .fontSize(12)
+                                .fontColor(Palette.textSecondary(this.isDark))
+                                .margin({ top: 2 })
+                                .maxLines(1)
+                                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                            }
+                          }
+                          .alignItems(HorizontalAlign.Start)
+                          .layoutWeight(1)
+
+                          if (item.isDefault) {
+                            SymbolGlyph($r('sys.symbol.checkmark'))
+                              .fontSize(18)
+                              .fontColor([Palette.accent()])
+                              .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+                              .margin({ left: 8 })
+                          }
+                        }
+                        .width('100%')
+                        .padding({ top: 12, bottom: 12, left: 12, right: 12 })
+                        .borderRadius(8)
+                        .backgroundColor(item.isDefault ? Palette.border(this.isDark) : ($r('app.color.comp_background_chip')))
+                        .margin({ bottom: 6 })
                         .animation({ duration: 180, curve: Curve.EaseOut })
                         .clickEffect({ level: ClickEffectLevel.LIGHT })
                         .onClick(() => {
-                          this.getUIContext()?.animateTo({ duration: 220, curve: Curve.EaseOut }, () => {
-                            if (this.editingLiveIndex === index) { this.commitLiveHistoryEdit(); }
-                            else { this.editingLiveIndex = index; }
+                          this.getUIContext()?.animateTo({ duration: 180, curve: Curve.EaseOut }, () => {
+                            this.selectParse(item.name);
                           });
                         })
-
-                      SymbolGlyph($r('sys.symbol.trash'))
-                        .fontSize(18)
-                        .fontColor([Palette.textSecondary(this.isDark)])
-                        .renderingStrategy(SymbolRenderingStrategy.SINGLE)
-                        .padding(6)
-                        .margin({ left: 4 })
-                        .clickEffect({ level: ClickEffectLevel.LIGHT })
-                        .accessibilityDescription('删除该记录')
-                        .onClick(() => {
-                          this.getUIContext()?.animateTo({ duration: 200, curve: Curve.EaseOut }, () => { this.removeLiveHistoryItem(index); });
-                        })
+                      }, (item: ParseBean, index: number): string => item.name + '_' + index)
                     }
                     .width('100%')
-                    .padding({ top: 4, bottom: 4, left: 10, right: 6 })
-                    .borderRadius(8)
-                    .backgroundColor(($r('app.color.comp_background_chip')))
                   }
-                }, (item: string, index: number): string => 'lh' + index + '_' + item)
+                  .layoutWeight(1)
+                  .constraintSize({ maxHeight: 350 })
+                  .scrollBar(BarState.Off)
+                }
+
+                Button('关闭')
+                  .fontSize(14)
+                  .fontColor(Palette.textPrimary(this.isDark))
+                  .backgroundColor(($r('app.color.comp_background_chip')))
+                  .borderRadius(8)
+                  .width('100%')
+                  .height(40)
+                  .margin({ top: 16 })
+                  .responseRegion({ x: 0, y: -2, width: '100%', height: 44 })
+                  .onClick(() => { this.showParseDialog = false; })
               }
-              .listDirection(Axis.Vertical)
-              .scrollBar(BarState.Off)
-              .width('100%')
-              .clip(false)
-              .constraintSize({ maxHeight: 5 * 54 + 4 })
-            }
-
-            Row() {
-              Button('取消')
-                .fontSize(14)
-                .fontColor(Palette.textPrimary(this.isDark))
-                .backgroundColor(($r('app.color.comp_background_chip')))
-                .borderRadius(8)
-                .layoutWeight(1)
-                .height(40)
-                .responseRegion({ x: 0, y: -2, width: '100%', height: 44 })
-                .onClick(() => { this.showLiveDialog = false; })
-
-              Button('保存')
-                .fontSize(14)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(Palette.textPrimary(this.isDark))
-                .backgroundColor(($r('app.color.comp_background_chip')))
-                .borderRadius(8)
-                .layoutWeight(1)
-                .height(40)
-                .margin({ left: 12 })
-                .responseRegion({ x: 0, y: -2, width: '100%', height: 44 })
-                .onClick(() => { this.saveLiveUrl(); })
+              .width('80%')
+              .constraintSize({ maxWidth: DS.dialogMaxWidth(this.bp) })
+              .padding(20)
+              .backgroundColor(tintFor(GlassScene.MODAL_SHEET))
+              .backgroundBlurStyle(blurStyleFor(GlassScene.MODAL_SHEET), blurOptions(this.isDark))
+              .borderRadius(20)
             }
             .width('100%')
-            .margin({ top: 20 })
+            .height('100%')
+            .transition(TransitionEffect.OPACITY.combine(TransitionEffect.scale({ x: 0.94, y: 0.94 })).animation({ duration: 220, curve: Curve.EaseOut }))
           }
-          .width('80%')
-          .constraintSize({ maxWidth: DS.dialogMaxWidth(this.bp) })
-          .padding(20)
-          .backgroundColor(tintFor(GlassScene.MODAL_SHEET))
-          .backgroundBlurStyle(blurStyleFor(GlassScene.MODAL_SHEET), blurOptions(this.isDark))
-          .borderRadius(20)
-          .margin({ bottom: this.keyboardHeight > 0 ? this.keyboardHeight / 2 : 0 })
-        }
-        .width('100%')
-        .height('100%')
-        .transition(TransitionEffect.OPACITY.combine(TransitionEffect.scale({ x: 0.94, y: 0.94 })).animation({ duration: 220, curve: Curve.EaseOut }))
-      }
 
-      // ========== 解析接口对话框 ==========
-      if (this.showParseDialog) {
-        Stack() {
-          this.DialogMask((): void => { this.showParseDialog = false; })
-          Column() {
-            Text('选择解析接口')
-              .fontSize(18)
-              .fontColor(Palette.textPrimary(this.isDark))
-              .fontWeight(FontWeight.Bold)
-              .margin({ bottom: 16 })
+          // ========== 首页排序对话框 ==========
+          if (this.showSortDialog) {
+            Stack() {
+              this.DialogMask((): void => { this.showSortDialog = false; })
+              Column() {
+                Text('首页排序')
+                  .fontSize(DS.bodyFont(this.bp))
+                  .fontColor(Palette.textPrimary(this.isDark))
+                  .fontWeight(FontWeight.Bold)
+                  .margin({ bottom: 6 })
+                Text('长按拖动排序（首页推荐分类固定）')
+                  .fontSize(DS.smallFont(this.bp))
+                  .fontColor(Palette.textSecondary(this.isDark))
+                  .margin({ bottom: 16 })
 
-            if (this.parseList.length === 0) {
-              Text('暂无解析接口')
-                .fontSize(14)
-                .fontColor(Palette.textSecondary(this.isDark))
-                .margin({ top: 20, bottom: 20 })
-            } else {
-              Scroll() {
-                Column() {
-                  ForEach(this.parseList, (item: ParseBean, index: number) => {
-                    Row() {
-                      Column() {
-                        Text(item.name)
-                          .fontSize(14)
-                          .fontColor(item.isDefault ? Palette.accent() : Palette.textPrimary(this.isDark))
-                          .fontWeight(item.isDefault ? FontWeight.Bold : FontWeight.Normal)
-                          .maxLines(1)
-                          .textOverflow({ overflow: TextOverflow.Ellipsis })
-                        if (item.type === -1) {
-                          Text('自动尝试所有解析器直到成功')
-                            .fontSize(12)
-                            .fontColor(Palette.textSecondary(this.isDark))
-                            .margin({ top: 2 })
+                if (this.sortLoading) {
+                  Text('加载中…')
+                    .fontSize(DS.smallFont(this.bp))
+                    .fontColor(Palette.textSecondary(this.isDark))
+                    .margin({ top: 20, bottom: 20 })
+                } else if (this.sortCategories.length === 0) {
+                  Text('暂无可排序的分类')
+                    .fontSize(DS.smallFont(this.bp))
+                    .fontColor(Palette.textSecondary(this.isDark))
+                    .margin({ top: 20, bottom: 20 })
+                } else {
+                  List({ space: 6 }) {
+                    ForEach(this.sortCategories, (item: SortData, index: number) => {
+                      ListItem() {
+                        Row() {
+                          Text((index + 1) + '. ' + item.name)
+                            .fontSize(DS.smallFont(this.bp))
+                            .fontColor(Palette.textPrimary(this.isDark))
+                            .layoutWeight(1)
                             .maxLines(1)
                             .textOverflow({ overflow: TextOverflow.Ellipsis })
+
                         }
+                        .width('100%')
+                        .padding({ top: 8, bottom: 8, left: 12, right: 6 })
+                        .borderRadius(8)
+                        .backgroundColor(this.dragSortIndex === index ? ($r('app.color.comp_background_elevated')) : ($r('app.color.comp_background_chip')))
+                        .shadow(this.dragSortIndex === index ? { radius: 18, color: 'rgba(0,0,0,0.28)', offsetX: 0, offsetY: 6 } : { radius: 0, color: 'rgba(0,0,0,0)', offsetX: 0, offsetY: 0 })
+                        .translate(this.dragSortIndex === index ? { x: 0, y: this.dragSortOffset } : { x: 0, y: this.sortRowShift(index) })
+                        .zIndex(this.dragSortIndex === index ? 10 : 0)
+                        .animation(this.dragSortIndex === index ? { duration: 0 } : { duration: 260, curve: Curve.FastOutSlowIn })
+                        .gesture(
+                          GestureGroup(GestureMode.Sequence,
+                            LongPressGesture({ repeat: false, duration: 300 })
+                              .onAction((): void => { this.startSortDrag(index); }),
+                            PanGesture({ direction: PanDirection.Vertical, distance: 0 })
+                              .onActionUpdate((ev: GestureEvent): void => { this.commitSortPan(ev.offsetY); })
+                              .onActionEnd((): void => { this.endSortDrag(); })
+                              .onActionCancel((): void => { this.endSortDrag(); })
+                          )
+                        )
                       }
-                      .alignItems(HorizontalAlign.Start)
-                      .layoutWeight(1)
-
-                      if (item.isDefault) {
-                        SymbolGlyph($r('sys.symbol.checkmark'))
-                          .fontSize(18)
-                          .fontColor([Palette.accent()])
-                          .renderingStrategy(SymbolRenderingStrategy.SINGLE)
-                          .margin({ left: 8 })
-                      }
-                    }
-                    .width('100%')
-                    .padding({ top: 12, bottom: 12, left: 12, right: 12 })
-                    .borderRadius(8)
-                    .backgroundColor(item.isDefault ? Palette.border(this.isDark) : ($r('app.color.comp_background_chip')))
-                    .margin({ bottom: 6 })
-                    .animation({ duration: 180, curve: Curve.EaseOut })
-                    .clickEffect({ level: ClickEffectLevel.LIGHT })
-                    .onClick(() => {
-                      this.getUIContext()?.animateTo({ duration: 180, curve: Curve.EaseOut }, () => {
-                        this.selectParse(item.name);
-                      });
-                    })
-                  }, (item: ParseBean, index: number): string => item.name + '_' + index)
+                    }, (item: SortData, index: number): string => item.id + '_' + index)
+                  }
+                  .listDirection(Axis.Vertical)
+                  .scrollBar(BarState.Off)
+                  .width('100%')
+                  .clip(false)
+                  .constraintSize({ maxHeight: 350 })
                 }
-                .width('100%')
-              }
-              .layoutWeight(1)
-              .constraintSize({ maxHeight: 350 })
-              .scrollBar(BarState.Off)
-            }
 
-            Button('关闭')
-              .fontSize(14)
-              .fontColor(Palette.textPrimary(this.isDark))
-              .backgroundColor(($r('app.color.comp_background_chip')))
-              .borderRadius(8)
-              .width('100%')
-              .height(40)
-              .margin({ top: 16 })
-              .responseRegion({ x: 0, y: -2, width: '100%', height: 44 })
-              .onClick(() => { this.showParseDialog = false; })
+                Row() {
+                  Button('取消')
+                    .fontSize(DS.smallFont(this.bp)).fontColor(Palette.textPrimary(this.isDark))
+                    .backgroundColor(($r('app.color.comp_background_chip')))
+                    .borderRadius(8).layoutWeight(1).height(40)
+                    .responseRegion({ x: 0, y: -2, width: '100%', height: 44 })
+                    .onClick(() => { this.showSortDialog = false; })
+                  Button('保存')
+                    .fontSize(DS.smallFont(this.bp)).fontWeight(FontWeight.Medium).fontColor(Palette.textPrimary(this.isDark))
+                    .backgroundColor(($r('app.color.comp_background_chip')))
+                    .borderRadius(8).layoutWeight(1).height(40).margin({ left: 12 })
+                    .enabled(!this.sortLoading && this.sortCategories.length > 0)
+                    .responseRegion({ x: 0, y: -2, width: '100%', height: 44 })
+                    .onClick(() => { this.saveSortOrder(); })
+                }
+                .width('100%').margin({ top: 16 })
+              }
+              .width('80%').constraintSize({ maxWidth: DS.dialogMaxWidth(this.bp) }).padding(20)
+              .backgroundColor(Palette.surface(this.isDark)).backgroundBlurStyle(blurStyleFor(GlassScene.MODAL_SHEET), blurOptions(this.isDark)).borderRadius(20)
+            }
+            .width('100%').height('100%')
+            .transition(TransitionEffect.OPACITY.combine(TransitionEffect.scale({ x: 0.94, y: 0.94 })).animation({ duration: 220, curve: Curve.EaseOut }))
           }
-          .width('80%')
-          .constraintSize({ maxWidth: DS.dialogMaxWidth(this.bp) })
-          .padding(20)
-          .backgroundColor(tintFor(GlassScene.MODAL_SHEET))
-          .backgroundBlurStyle(blurStyleFor(GlassScene.MODAL_SHEET), blurOptions(this.isDark))
-          .borderRadius(20)
+
         }
         .width('100%')
         .height('100%')
-        .transition(TransitionEffect.OPACITY.combine(TransitionEffect.scale({ x: 0.94, y: 0.94 })).animation({ duration: 220, curve: Curve.EaseOut }))
       }
-
-      // ========== 首页排序对话框 ==========
-      if (this.showSortDialog) {
-        Stack() {
-          this.DialogMask((): void => { this.showSortDialog = false; })
-          Column() {
-            Text('首页排序')
-              .fontSize(DS.bodyFont(this.bp))
-              .fontColor(Palette.textPrimary(this.isDark))
-              .fontWeight(FontWeight.Bold)
-              .margin({ bottom: 6 })
-            Text('长按拖动排序（首页推荐分类固定）')
-              .fontSize(DS.smallFont(this.bp))
-              .fontColor(Palette.textSecondary(this.isDark))
-              .margin({ bottom: 16 })
-
-            if (this.sortLoading) {
-              Text('加载中…')
-                .fontSize(DS.smallFont(this.bp))
-                .fontColor(Palette.textSecondary(this.isDark))
-                .margin({ top: 20, bottom: 20 })
-            } else if (this.sortCategories.length === 0) {
-              Text('暂无可排序的分类')
-                .fontSize(DS.smallFont(this.bp))
-                .fontColor(Palette.textSecondary(this.isDark))
-                .margin({ top: 20, bottom: 20 })
-            } else {
-              List({ space: 6 }) {
-                ForEach(this.sortCategories, (item: SortData, index: number) => {
-                  ListItem() {
-                    Row() {
-                      Text((index + 1) + '. ' + item.name)
-                        .fontSize(DS.smallFont(this.bp))
-                        .fontColor(Palette.textPrimary(this.isDark))
-                        .layoutWeight(1)
-                        .maxLines(1)
-                        .textOverflow({ overflow: TextOverflow.Ellipsis })
-
-                    }
-                    .width('100%')
-                    .padding({ top: 8, bottom: 8, left: 12, right: 6 })
-                    .borderRadius(8)
-                    .backgroundColor(this.dragSortIndex === index ? ($r('app.color.comp_background_elevated')) : ($r('app.color.comp_background_chip')))
-                    .shadow(this.dragSortIndex === index ? { radius: 18, color: 'rgba(0,0,0,0.28)', offsetX: 0, offsetY: 6 } : { radius: 0, color: 'rgba(0,0,0,0)', offsetX: 0, offsetY: 0 })
-                    .translate(this.dragSortIndex === index ? { x: 0, y: this.dragSortOffset } : { x: 0, y: this.sortRowShift(index) })
-                    .zIndex(this.dragSortIndex === index ? 10 : 0)
-                    .animation(this.dragSortIndex === index ? { duration: 0 } : { duration: 260, curve: Curve.FastOutSlowIn })
-                    .gesture(
-                      GestureGroup(GestureMode.Sequence,
-                        LongPressGesture({ repeat: false, duration: 300 })
-                          .onAction((): void => { this.startSortDrag(index); }),
-                        PanGesture({ direction: PanDirection.Vertical, distance: 0 })
-                          .onActionUpdate((ev: GestureEvent): void => { this.commitSortPan(ev.offsetY); })
-                          .onActionEnd((): void => { this.endSortDrag(); })
-                          .onActionCancel((): void => { this.endSortDrag(); })
-                      )
-                    )
-                  }
-                }, (item: SortData, index: number): string => item.id + '_' + index)
-              }
-              .listDirection(Axis.Vertical)
-              .scrollBar(BarState.Off)
-              .width('100%')
-              .clip(false)
-              .constraintSize({ maxHeight: 350 })
-            }
-
-            Row() {
-              Button('取消')
-                .fontSize(DS.smallFont(this.bp)).fontColor(Palette.textPrimary(this.isDark))
-                .backgroundColor(($r('app.color.comp_background_chip')))
-                .borderRadius(8).layoutWeight(1).height(40)
-                .responseRegion({ x: 0, y: -2, width: '100%', height: 44 })
-                .onClick(() => { this.showSortDialog = false; })
-              Button('保存')
-                .fontSize(DS.smallFont(this.bp)).fontWeight(FontWeight.Medium).fontColor(Palette.textPrimary(this.isDark))
-                .backgroundColor(($r('app.color.comp_background_chip')))
-                .borderRadius(8).layoutWeight(1).height(40).margin({ left: 12 })
-                .enabled(!this.sortLoading && this.sortCategories.length > 0)
-                .responseRegion({ x: 0, y: -2, width: '100%', height: 44 })
-                .onClick(() => { this.saveSortOrder(); })
-            }
-            .width('100%').margin({ top: 16 })
-          }
-          .width('80%').constraintSize({ maxWidth: DS.dialogMaxWidth(this.bp) }).padding(20)
-          .backgroundColor(Palette.surface(this.isDark)).backgroundBlurStyle(blurStyleFor(GlassScene.MODAL_SHEET), blurOptions(this.isDark)).borderRadius(20)
-        }
-        .width('100%').height('100%')
-        .transition(TransitionEffect.OPACITY.combine(TransitionEffect.scale({ x: 0.94, y: 0.94 })).animation({ duration: 220, curve: Curve.EaseOut }))
-      }
-
     }
     .width('100%')
     .height('100%')

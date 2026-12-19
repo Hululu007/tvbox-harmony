@@ -14,6 +14,7 @@ import { ResponsiveWindowObserver } from '../utils/ResponsiveWindowObserver';
 import { BiliConfig } from '../utils/BiliConfig';
 import { NetDriveConfig, NetDriveConfigData } from '../utils/NetDriveConfig';
 import { resetPanCredentialSync, syncPanCredentialsToJvm } from '../utils/PanCredentialBridge';
+import { PageNav } from '../components/PageNav';
 
 interface ToastOpt { message: string; duration?: number; }
 
@@ -342,57 +343,37 @@ struct PanConfigPage {
     router.back();
   }
   build() {
-    Column() {
-      Row() {
-        Row() {
-          SymbolGlyph($r('sys.symbol.chevron_left'))
-            .fontSize(24)
-            .fontColor([Palette.textPrimary(this.isDark)])
-            .renderingStrategy(SymbolRenderingStrategy.SINGLE)
-        }
-        .width(44).height(44)
-        .justifyContent(FlexAlign.Center)
-        .accessibilityDescription('返回上一页')
-        .onClick(() => this.goBack())
-
-        Text('Cookie 配置')
-          .fontSize(18)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(Palette.textPrimary(this.isDark))
-          .margin({ left: 4 })
-        Blank()
-      }
-      .width('100%')
-      .height(52 + this.topSafe)
-      .padding({ left: 8 + this.leftSafe, right: 8 + this.rightSafe, top: this.topSafe })
-      .alignItems(VerticalAlign.Center)
-      .backgroundColor(tintFor(GlassScene.APP_TOP_BAR))
-      .backgroundBlurStyle(blurStyleFor(GlassScene.APP_TOP_BAR), blurOptions(this.isDark))
-
-      Scroll() {
-        Column({ space: 12 }) {
-          this.AliSection()
-          this.CookieSection('quark', '夸克网盘', '在浏览器登录 pan.quark.cn 后复制完整 Cookie')
-          this.CookieSection('uc', 'UC 网盘', '登录 drive.uc.cn 后复制完整 Cookie；TV Token 可选（UC TV 版 access_token）')
-          this.CookieSection('s115', '115 网盘', '登录 115.com 后复制含 UID/CID/SEID 的 Cookie')
-          this.CookieSection('baidu', '百度网盘', '登录 pan.baidu.com 后复制含 BDUSS/STOKEN 的 Cookie')
-          this.CookieSection('guangya', '光鸭云盘', '登录 guangyapan.com 后复制 Cookie 或 accessToken（支持分享解析）')
-          this.CookieSection('wopan', '联通云盘', '登录 pan.wo.cn 后复制 Cookie 或 accessToken（分享直链需登录态）')
-          this.AListSection()
-          this.WebDavSection()
-          this.BiliSection()
-          Column().height(24 + this.bottomSafe + this.keyboardHeight)
+    Stack() {
+      PageNav({ title: 'Cookie 配置', topInset: this.topSafe, isDark: this.isDark, onBack: () => { this.goBack(); } }) {
+        Column() {
+          Scroll() {
+            Column({ space: 12 }) {
+              this.AliSection()
+              this.CookieSection('quark', '夸克网盘', '在浏览器登录 pan.quark.cn 后复制完整 Cookie')
+              this.CookieSection('uc', 'UC 网盘', '登录 drive.uc.cn 后复制完整 Cookie；TV Token 可选（UC TV 版 access_token）')
+              this.CookieSection('s115', '115 网盘', '登录 115.com 后复制含 UID/CID/SEID 的 Cookie')
+              this.CookieSection('baidu', '百度网盘', '登录 pan.baidu.com 后复制含 BDUSS/STOKEN 的 Cookie')
+              this.CookieSection('guangya', '光鸭云盘', '登录 guangyapan.com 后复制 Cookie 或 accessToken（支持分享解析）')
+              this.CookieSection('wopan', '联通云盘', '登录 pan.wo.cn 后复制 Cookie 或 accessToken（分享直链需登录态）')
+              this.AListSection()
+              this.WebDavSection()
+              this.BiliSection()
+              Column().height(24 + this.bottomSafe + this.keyboardHeight)
+            }
+            .width('100%')
+            .padding({ left: 16 + this.leftSafe, right: 16 + this.rightSafe, top: 8 })
+          }
+          .scrollBar(BarState.Off)
+          .edgeEffect(EdgeEffect.Spring)
+          .layoutWeight(1)
         }
         .width('100%')
-        .padding({ left: 16 + this.leftSafe, right: 16 + this.rightSafe, top: 8 })
+        .height('100%')
+        .backgroundColor(Palette.bg(this.isDark))
       }
-      .scrollBar(BarState.Off)
-      .edgeEffect(EdgeEffect.Spring)
-      .layoutWeight(1)
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(Palette.bg(this.isDark))
   }
 
   @Builder

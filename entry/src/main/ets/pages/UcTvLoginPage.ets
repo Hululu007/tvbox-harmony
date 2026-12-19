@@ -12,6 +12,7 @@ import { createUcTvQr, pollUcTvCode, exchangeUcTvCode, UcTvQrResult, UcTvTokenRe
 import { PanConfig, PanCredential } from '../utils/PanConfig';
 import { syncUcTvTokensToBackend } from '../util/BackendSync';
 import { resetPanCredentialSync } from '../utils/PanCredentialBridge';
+import { PageNav } from '../components/PageNav';
 
 interface ToastOpt { message: string; duration?: number; }
 
@@ -133,103 +134,83 @@ struct UcTvLoginPage {
   }
 
   build() {
-    Column() {
-      Row() {
-        Row() {
-          SymbolGlyph($r('sys.symbol.chevron_left'))
-            .fontSize(24)
-            .fontColor([Palette.textPrimary(this.isDark)])
-            .renderingStrategy(SymbolRenderingStrategy.SINGLE)
-        }
-        .width(44).height(44)
-        .justifyContent(FlexAlign.Center)
-        .accessibilityDescription('返回上一页')
-        .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } }).onClick(() => { router.back(); })
+    Stack() {
+      PageNav({ title: 'UC TV Token 登录', topInset: this.topSafe, isDark: this.isDark, onBack: () => { router.back(); } }) {
+        Column() {
+          Column({ space: 16 }) {
+            Text('使用 UC 网盘 App 扫描二维码并确认授权')
+              .fontSize(16)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(Palette.textPrimary(this.isDark))
+              .textAlign(TextAlign.Center)
 
-        Text('UC TV Token 登录')
-          .fontSize(18)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(Palette.textPrimary(this.isDark))
-          .margin({ left: 4 })
-        Blank()
-      }
-      .width('100%')
-      .height(52 + this.topSafe)
-      .padding({ left: 8 + this.leftSafe, right: 8 + this.rightSafe, top: this.topSafe })
-      .alignItems(VerticalAlign.Center)
-      .backgroundColor(tintFor(GlassScene.APP_TOP_BAR))
-      .backgroundBlurStyle(blurStyleFor(GlassScene.APP_TOP_BAR), blurOptions(this.isDark))
+            Stack() {
+              if (this.qrPixel !== null) {
+                Image(this.qrPixel)
+                  .width(260)
+                  .height(260)
+                  .objectFit(ImageFit.Contain)
+              } else {
+                LoadingProgress()
+                  .width(48)
+                  .height(48)
+                  .color(Palette.textPrimary(this.isDark))
+              }
+            }
+            .width(284)
+            .height(284)
+            .backgroundColor($r('app.color.font_on_brand'))
+            .borderRadius(16)
+            .alignContent(Alignment.Center)
 
-      Column({ space: 16 }) {
-        Text('使用 UC 网盘 App 扫描二维码并确认授权')
-          .fontSize(16)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(Palette.textPrimary(this.isDark))
-          .textAlign(TextAlign.Center)
+            Text(this.status)
+              .fontSize(14)
+              .fontColor(Palette.textSecondary(this.isDark))
+              .textAlign(TextAlign.Center)
+              .width('100%')
 
-        Stack() {
-          if (this.qrPixel !== null) {
-            Image(this.qrPixel)
-              .width(260)
-              .height(260)
-              .objectFit(ImageFit.Contain)
-          } else {
-            LoadingProgress()
-              .width(48)
-              .height(48)
-              .color(Palette.textPrimary(this.isDark))
+            Text('授权成功后会自动写入 UC TV Token，并支持自动刷新。')
+              .fontSize(12)
+              .fontColor(Palette.textTertiary(this.isDark))
+              .textAlign(TextAlign.Center)
+              .width('100%')
+
+            Row({ space: 12 }) {
+              Button('刷新二维码')
+                .fontSize(14)
+                .fontColor(Palette.textPrimary(this.isDark))
+                .backgroundColor($r('app.color.comp_background_chip'))
+                .borderRadius(8)
+                .height(42)
+                .responseRegion({ x: 0, y: -1, width: '100%', height: 44 })
+                .layoutWeight(1)
+                .enabled(!this.busy)
+                .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } }).onClick(() => { this.startQr().catch((): void => {}); })
+
+              Button('返回')
+                .fontSize(14)
+                .fontColor(Palette.textPrimary(this.isDark))
+                .backgroundColor($r('app.color.comp_background_chip'))
+                .borderRadius(8)
+                .height(42)
+                .responseRegion({ x: 0, y: -1, width: '100%', height: 44 })
+                .layoutWeight(1)
+                .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } }).onClick(() => { router.back(); })
+            }
+            .width('100%')
+            .margin({ top: 8 })
           }
-        }
-        .width(284)
-        .height(284)
-        .backgroundColor($r('app.color.font_on_brand'))
-        .borderRadius(16)
-        .alignContent(Alignment.Center)
-
-        Text(this.status)
-          .fontSize(14)
-          .fontColor(Palette.textSecondary(this.isDark))
-          .textAlign(TextAlign.Center)
           .width('100%')
-
-        Text('授权成功后会自动写入 UC TV Token，并支持自动刷新。')
-          .fontSize(12)
-          .fontColor(Palette.textTertiary(this.isDark))
-          .textAlign(TextAlign.Center)
-          .width('100%')
-
-        Row({ space: 12 }) {
-          Button('刷新二维码')
-            .fontSize(14)
-            .fontColor(Palette.textPrimary(this.isDark))
-            .backgroundColor($r('app.color.comp_background_chip'))
-            .borderRadius(8)
-            .height(42)
-            .responseRegion({ x: 0, y: -1, width: '100%', height: 44 })
-            .layoutWeight(1)
-            .enabled(!this.busy)
-            .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } }).onClick(() => { this.startQr().catch((): void => {}); })
-
-          Button('返回')
-            .fontSize(14)
-            .fontColor(Palette.textPrimary(this.isDark))
-            .backgroundColor($r('app.color.comp_background_chip'))
-            .borderRadius(8)
-            .height(42)
-            .responseRegion({ x: 0, y: -1, width: '100%', height: 44 })
-            .layoutWeight(1)
-            .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } }).onClick(() => { router.back(); })
+          .padding({ left: 24 + this.leftSafe, right: 24 + this.rightSafe, top: 32 })
+          .alignItems(HorizontalAlign.Center)
+          .layoutWeight(1)
         }
         .width('100%')
-        .margin({ top: 8 })
+        .height('100%')
+        .backgroundColor(Palette.bg(this.isDark))
       }
-      .width('100%')
-      .padding({ left: 24 + this.leftSafe, right: 24 + this.rightSafe, top: 32 })
-      .alignItems(HorizontalAlign.Center)
-      .layoutWeight(1)
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(Palette.bg(this.isDark))
   }
 }

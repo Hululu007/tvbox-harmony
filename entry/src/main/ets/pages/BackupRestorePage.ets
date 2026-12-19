@@ -7,6 +7,7 @@ import { common } from '@kit.AbilityKit';
 import { SafeAreaBinding } from '../utils/SafeAreaHelper';
 import { BackupRestorePanel } from '../components/BackupRestorePanel';
 import { Palette } from '../utils/ThemeManager';
+import { PageNav } from '../components/PageNav';
 
 @Entry
 @Component
@@ -28,22 +29,18 @@ struct BackupRestorePage {
   }
   aboutToDisappear(): void { this.safeArea.close(); }
   build() {
-    Column() {
-      Row() {
-        Text('‹').fontSize(30).fontColor(Palette.textPrimary(this.isDark)).width(40)
-          .onClick(() => { router.back(); })
-        Text('备份还原').fontSize(18).fontWeight(FontWeight.Bold).fontColor(Palette.textPrimary(this.isDark)).layoutWeight(1)
+    Stack() {
+      PageNav({ title: '备份还原', topInset: this.topInset, isDark: this.isDark }) {
+        Column() {
+          Scroll() {
+            BackupRestorePanel()
+          }
+          .layoutWeight(1)
+        }
+        .width('100%').height('100%')
+        .padding({ bottom: this.bottomInset, left: this.leftInset, right: this.rightInset })
       }
-      .width('100%').height(52).padding({ left: 12, right: 16 })
-      .backgroundColor(Palette.surface(this.isDark))
-
-      Scroll() {
-        BackupRestorePanel()
-      }
-      .layoutWeight(1)
     }
     .width('100%').height('100%')
-.padding({ top: this.topInset, bottom: this.bottomInset, left: this.leftInset, right: this.rightInset })
-    .backgroundColor(Palette.surface(this.isDark))
   }
 }

@@ -14,6 +14,7 @@ import {
   FLOAT_PARAMS_STORAGE_KEY
 } from '../utils/FloatPlayerService';
 import { PreferencesUtil } from '../utils/PreferencesUtil';
+import { PageNav } from '../components/PageNav';
 
 interface FullPlayerParams {
   vodId: string;
@@ -617,83 +618,89 @@ struct FloatPlayerPage {
   }
 
   build() {
-    Stack({ alignContent: Alignment.Top }) {
-      XComponent({
-        id: 'float_player_surface',
-        type: XComponentType.SURFACE,
-        controller: this.xComponentController
-      })
-        .onLoad((): void => { this.onSurfaceLoad(); })
-        .width('100%')
-        .height('100%')
-        .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } }).onClick((): void => { this.toggleControls(); })
+    Stack() {
+      PageNav({ hideTitleBar: true, showBack: false }) {
+        Stack({ alignContent: Alignment.Top }) {
+          XComponent({
+            id: 'float_player_surface',
+            type: XComponentType.SURFACE,
+            controller: this.xComponentController
+          })
+            .onLoad((): void => { this.onSurfaceLoad(); })
+            .width('100%')
+            .height('100%')
+            .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } }).onClick((): void => { this.toggleControls(); })
 
-      if (this.hasError && !this.isPlaying) {
-        Text('小窗播放失败')
-          .fontSize(12)
-          .fontColor($r('app.color.media_error_text'))
-          .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } }).onClick((): void => { this.toggleControls(); })
-      }
-
-      if (!this.isPlaying && !this.hasError && this.params !== null && this.params!.pic.length > 0) {
-        Image(this.params!.pic)
-          .width('100%')
-          .height('100%')
-          .objectFit(ImageFit.Cover)
-          .opacity(0.45)
-          .hitTestBehavior(HitTestMode.Transparent)
-      }
-
-      if (this.showControls) {
-        Column() {
-          Row() {
-            Text(this.title)
-              .fontSize(14)
-              .fontColor($r('app.color.media_text'))
-              .layoutWeight(1)
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-            Text('⋮⋮').fontSize(14).fontColor($r('app.color.media_text')).padding({ left: 6, right: 6 })
+          if (this.hasError && !this.isPlaying) {
+            Text('小窗播放失败')
+              .fontSize(12)
+              .fontColor($r('app.color.media_error_text'))
+              .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } }).onClick((): void => { this.toggleControls(); })
           }
-          .width('100%')
-          .padding({ left: 8, right: 8, top: 6, bottom: 6 })
-          .backgroundColor($r('app.color.media_gradient_start'))
-          .onTouch((event: TouchEvent): void => { this.onDragTouch(event); })
 
-          Row() {
-            Button('上一集').fontSize(12).height(26).padding({ left: 8, right: 8 })
-            .responseRegion({ x: 0, y: -9, width: '100%', height: 44 })
-              .backgroundColor($r('app.color.media_control_bg')).stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } }).onClick((): void => { this.switchEpisode(-1); })
-            Button(this.isPlaying ? '暂停' : '播放').fontSize(12).height(26).padding({ left: 10, right: 10 })
-            .responseRegion({ x: 0, y: -9, width: '100%', height: 44 })
-              .backgroundColor($r('app.color.media_control_bg')).margin({ left: 6 }).stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } }).onClick((): void => { this.togglePlay(); })
-            Button('下一集').fontSize(12).height(26).padding({ left: 8, right: 8 })
-            .responseRegion({ x: 0, y: -9, width: '100%', height: 44 })
-              .backgroundColor($r('app.color.media_control_bg')).margin({ left: 6 }).stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } }).onClick((): void => { this.switchEpisode(1); })
-            Button('x' + this.speed.toFixed(2).replace(/0+$/, '').replace(/\.$/, '')).fontSize(12).height(26).padding({ left: 8, right: 8 })
-            .responseRegion({ x: 0, y: -9, width: '100%', height: 44 })
-              .backgroundColor($r('app.color.media_control_bg')).margin({ left: 6 }).stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } }).onClick((): void => { this.cycleSpeed(); })
-            Button(this.sizeLabel).fontSize(12).height(26).padding({ left: 8, right: 8 })
-            .responseRegion({ x: 0, y: -9, width: '100%', height: 44 })
-              .backgroundColor($r('app.color.media_control_bg')).margin({ left: 6 })
-              .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } }).onClick((): void => { this.cycleSize().catch((): void => {}); })
-            Button('全屏').fontSize(12).height(26).padding({ left: 8, right: 8 })
-            .responseRegion({ x: 0, y: -9, width: '100%', height: 44 })
-              .backgroundColor($r('app.color.media_control_bg')).margin({ left: 6 }).stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } }).onClick((): void => { this.returnToFullScreen(); })
-            Button('×').fontSize(16).width(26).height(26).padding(0)
-            .responseRegion({ x: 0, y: -9, width: '100%', height: 44 })
-              .backgroundColor($r('app.color.danger_control')).margin({ left: 6 }).stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } }).onClick((): void => { this.closeFloat(); })
+          if (!this.isPlaying && !this.hasError && this.params !== null && this.params!.pic.length > 0) {
+            Image(this.params!.pic)
+              .width('100%')
+              .height('100%')
+              .objectFit(ImageFit.Cover)
+              .opacity(0.45)
+              .hitTestBehavior(HitTestMode.Transparent)
           }
-          .width('100%')
-          .padding({ left: 8, right: 8, top: 4, bottom: 6 })
-          .backgroundColor($r('app.color.media_scrim_light'))
+
+          if (this.showControls) {
+            Column() {
+              Row() {
+                Text(this.title)
+                  .fontSize(14)
+                  .fontColor($r('app.color.media_text'))
+                  .layoutWeight(1)
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                Text('⋮⋮').fontSize(14).fontColor($r('app.color.media_text')).padding({ left: 6, right: 6 })
+              }
+              .width('100%')
+              .padding({ left: 8, right: 8, top: 6, bottom: 6 })
+              .backgroundColor($r('app.color.media_gradient_start'))
+              .onTouch((event: TouchEvent): void => { this.onDragTouch(event); })
+
+              Row() {
+                Button('上一集').fontSize(12).height(26).padding({ left: 8, right: 8 })
+                .responseRegion({ x: 0, y: -9, width: '100%', height: 44 })
+                  .backgroundColor($r('app.color.media_control_bg')).stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } }).onClick((): void => { this.switchEpisode(-1); })
+                Button(this.isPlaying ? '暂停' : '播放').fontSize(12).height(26).padding({ left: 10, right: 10 })
+                .responseRegion({ x: 0, y: -9, width: '100%', height: 44 })
+                  .backgroundColor($r('app.color.media_control_bg')).margin({ left: 6 }).stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } }).onClick((): void => { this.togglePlay(); })
+                Button('下一集').fontSize(12).height(26).padding({ left: 8, right: 8 })
+                .responseRegion({ x: 0, y: -9, width: '100%', height: 44 })
+                  .backgroundColor($r('app.color.media_control_bg')).margin({ left: 6 }).stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } }).onClick((): void => { this.switchEpisode(1); })
+                Button('x' + this.speed.toFixed(2).replace(/0+$/, '').replace(/\.$/, '')).fontSize(12).height(26).padding({ left: 8, right: 8 })
+                .responseRegion({ x: 0, y: -9, width: '100%', height: 44 })
+                  .backgroundColor($r('app.color.media_control_bg')).margin({ left: 6 }).stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } }).onClick((): void => { this.cycleSpeed(); })
+                Button(this.sizeLabel).fontSize(12).height(26).padding({ left: 8, right: 8 })
+                .responseRegion({ x: 0, y: -9, width: '100%', height: 44 })
+                  .backgroundColor($r('app.color.media_control_bg')).margin({ left: 6 })
+                  .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } }).onClick((): void => { this.cycleSize().catch((): void => {}); })
+                Button('全屏').fontSize(12).height(26).padding({ left: 8, right: 8 })
+                .responseRegion({ x: 0, y: -9, width: '100%', height: 44 })
+                  .backgroundColor($r('app.color.media_control_bg')).margin({ left: 6 }).stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } }).onClick((): void => { this.returnToFullScreen(); })
+                Button('×').fontSize(16).width(26).height(26).padding(0)
+                .responseRegion({ x: 0, y: -9, width: '100%', height: 44 })
+                  .backgroundColor($r('app.color.danger_control')).margin({ left: 6 }).stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } }).onClick((): void => { this.closeFloat(); })
+              }
+              .width('100%')
+              .padding({ left: 8, right: 8, top: 4, bottom: 6 })
+              .backgroundColor($r('app.color.media_scrim_light'))
+            }
+            .width('100%')
+          }
         }
         .width('100%')
+        .height('100%')
+        .backgroundColor($r('app.color.media_background'))
+        .onTouch((event: TouchEvent): void => { this.onRootTouch(event); })
       }
     }
     .width('100%')
     .height('100%')
-    .backgroundColor($r('app.color.media_background'))
-    .onTouch((event: TouchEvent): void => { this.onRootTouch(event); })
   }
 }

@@ -23,6 +23,7 @@ import { common } from '@kit.AbilityKit';
 import { window } from '@kit.ArkUI';
 import { PreferencesUtil } from '../utils/PreferencesUtil';
 import { HotSearchHelper } from '../utils/HotSearchHelper';
+import { PageNav } from '../components/PageNav';
 
 const ALL_SOURCE_KEY: string = '__ALL__';
 
@@ -347,262 +348,268 @@ struct SearchPage {
   }
 
   build() {
-    Column() {
-      Column().width('100%').height(this.topSafe)
-
-      Row() {
-        if (this.hasSearched && this.sourceKeys.length > 0) {
-          Column() {
-            Text('搜索来源')
-              .fontSize(12)
-              .fontColor(Palette.textSecondary(this.isDark))
-              .padding({ left: 10, top: 6, bottom: 6 })
-            List() {
-              ListItem() { this.SourceCell('全部来源', ALL_SOURCE_KEY) }
-              ForEach(this.visibleSourceKeys, (key: string) => {
-                ListItem() {
-                  this.SourceCell(this.sourceNames.get(key) ?? key, key)
-                }
-              }, (key: string): string => 'src_' + key)
-            }
-            .width('100%')
-            .layoutWeight(1)
-            .scrollBar(BarState.Off)
-            .edgeEffect(EdgeEffect.Spring)
-          }
-          .width(140)
-          .height('100%')
-          .padding({ top: 8, bottom: 8, left: 6, right: 4 })
-          .backgroundColor(tintFor(GlassScene.PANEL))
-          .backgroundBlurStyle(blurStyleFor(GlassScene.PANEL), blurOptions(this.isDark))
-          .border({ width: { right: 0.5 }, color: Palette.glassBorder(this.isDark) })
-          .transition(TransitionEffect.OPACITY.combine(TransitionEffect.translate({ x: -20 })).animation({ duration: 220, curve: Curve.EaseOut }))
-        }
-
+    Stack() {
+      PageNav({ hideTitleBar: true, showBack: false, isDark: this.isDark }) {
         Column() {
-          if (this.loading && this.searchResults.length === 0) {
-            LoadingIndicator()
-          } else if (this.hasSearched && this.filteredList.length === 0) {
-            EmptyState({ text: this.errorMsg.length > 0 ? this.errorMsg : '未找到相关内容', onRetry: (): void => { this.doSearch() } })
-          } else if (this.filteredList.length > 0) {
-            Column() {
-              Row() {
-                Text(this.selectedSourceKey === ALL_SOURCE_KEY
-                  ? '搜索结果: ' + this.filteredList.length + ' 条'
-                  : (this.sourceNames.get(this.selectedSourceKey) ?? this.selectedSourceKey) + ': ' + this.filteredList.length + ' 条')
+          Column().width('100%').height(this.topSafe)
+
+          Row() {
+            if (this.hasSearched && this.sourceKeys.length > 0) {
+              Column() {
+                Text('搜索来源')
                   .fontSize(12)
                   .fontColor(Palette.textSecondary(this.isDark))
+                  .padding({ left: 10, top: 6, bottom: 6 })
+                List() {
+                  ListItem() { this.SourceCell('全部来源', ALL_SOURCE_KEY) }
+                  ForEach(this.visibleSourceKeys, (key: string) => {
+                    ListItem() {
+                      this.SourceCell(this.sourceNames.get(key) ?? key, key)
+                    }
+                  }, (key: string): string => 'src_' + key)
+                }
+                .width('100%')
+                .layoutWeight(1)
+                .scrollBar(BarState.Off)
+                .edgeEffect(EdgeEffect.Spring)
+              }
+              .width(140)
+              .height('100%')
+              .padding({ top: 8, bottom: 8, left: 6, right: 4 })
+              .backgroundColor(tintFor(GlassScene.PANEL))
+              .backgroundBlurStyle(blurStyleFor(GlassScene.PANEL), blurOptions(this.isDark))
+              .border({ width: { right: 0.5 }, color: Palette.glassBorder(this.isDark) })
+              .transition(TransitionEffect.OPACITY.combine(TransitionEffect.translate({ x: -20 })).animation({ duration: 220, curve: Curve.EaseOut }))
+            }
+
+            Column() {
+              if (this.loading && this.searchResults.length === 0) {
+                LoadingIndicator()
+              } else if (this.hasSearched && this.filteredList.length === 0) {
+                EmptyState({ text: this.errorMsg.length > 0 ? this.errorMsg : '未找到相关内容', onRetry: (): void => { this.doSearch() } })
+              } else if (this.filteredList.length > 0) {
+                Column() {
+                  Row() {
+                    Text(this.selectedSourceKey === ALL_SOURCE_KEY
+                      ? '搜索结果: ' + this.filteredList.length + ' 条'
+                      : (this.sourceNames.get(this.selectedSourceKey) ?? this.selectedSourceKey) + ': ' + this.filteredList.length + ' 条')
+                      .fontSize(12)
+                      .fontColor(Palette.textSecondary(this.isDark))
+                      .layoutWeight(1)
+                    if (this.loading) {
+                      Text('搜索中...')
+                        .fontSize(12)
+                        .fontColor(Palette.textSecondary(this.isDark))
+                    }
+                  }
+                  .width('100%')
+                  .padding({ left: 12, right: 12, top: 8, bottom: 4 })
+
+                  GridRow({
+                    columns: { xs: 2, sm: 3, md: this.vbp === VB_MD ? 3 : 4, lg: this.vbp === VB_SM ? 6 : 5, xl: 6 },
+                    breakpoints: { value: ['320vp', '600vp', '840vp', '1440vp'], reference: BreakpointsReference.WindowSize },
+                    gutter: { x: 10, y: 12 }
+                  }) {
+                    LazyForEach(this.filteredDS, (item: VodItem, index: number) => {
+                      GridCol({ span: 1 }) {
+                        VodCard({ item: item, pic: item.pic, note: item.note, title: item.name, bp: this.bp, onItemClick: (vod: VodItem): void => { this.goDetail(vod) } })
+                      }
+                    }, (item: VodItem, index: number): string => item.sourceKey + '_' + item.id + '_' + index)
+                  }
+                  .padding(12)
+                  .width('100%')
                   .layoutWeight(1)
-                if (this.loading) {
-                  Text('搜索中...')
-                    .fontSize(12)
+                }
+                .layoutWeight(1)
+              } else {
+                Column() {
+                  Text('输入关键词开始搜索')
+                    .fontSize(16)
                     .fontColor(Palette.textSecondary(this.isDark))
                 }
+                .width('100%')
+                .layoutWeight(1)
+                .justifyContent(FlexAlign.Center)
+                .alignItems(HorizontalAlign.Center)
               }
-              .width('100%')
-              .padding({ left: 12, right: 12, top: 8, bottom: 4 })
-
-              GridRow({
-                columns: { xs: 2, sm: 3, md: this.vbp === VB_MD ? 3 : 4, lg: this.vbp === VB_SM ? 6 : 5, xl: 6 },
-                breakpoints: { value: ['320vp', '600vp', '840vp', '1440vp'], reference: BreakpointsReference.WindowSize },
-                gutter: { x: 10, y: 12 }
-              }) {
-                LazyForEach(this.filteredDS, (item: VodItem, index: number) => {
-                  GridCol({ span: 1 }) {
-                    VodCard({ item: item, pic: item.pic, note: item.note, title: item.name, bp: this.bp, onItemClick: (vod: VodItem): void => { this.goDetail(vod) } })
-                  }
-                }, (item: VodItem, index: number): string => item.sourceKey + '_' + item.id + '_' + index)
-              }
-              .padding(12)
-              .width('100%')
-              .layoutWeight(1)
             }
             .layoutWeight(1)
-          } else {
-            Column() {
-              Text('输入关键词开始搜索')
-                .fontSize(16)
-                .fontColor(Palette.textSecondary(this.isDark))
-            }
-            .width('100%')
-            .layoutWeight(1)
-            .justifyContent(FlexAlign.Center)
-            .alignItems(HorizontalAlign.Center)
-          }
-        }
-        .layoutWeight(1)
-        .height('100%')
-      }
-      .width('100%')
-      .layoutWeight(1)
-      .alignItems(VerticalAlign.Top)
-
-      Column() {
-        // 热门搜索（豆瓣热榜，6 小时缓存，横向可拖动）
-        if (this.hotWords.length > 0) {
-          Row() {
-            Text('热搜')
-              .fontSize(12)
-              .fontColor(Palette.accent())
-              .fontWeight(FontWeight.Medium)
-              .margin({ right: 8 })
-            Scroll() {
-              Row({ space: 8 }) {
-                ForEach(this.hotWords, (kw: string, idx: number) => {
-                  Text(kw)
-                    .fontSize(14)
-                    .fontColor(Palette.textPrimary(this.isDark))
-                    .maxLines(1)
-                    .textOverflow({ overflow: TextOverflow.Ellipsis })
-                    .constraintSize({ maxWidth: 160 })
-                    .height(30)
-                    .padding({ left: 12, right: 12 })
-                    .backgroundColor(tintFor(GlassScene.FLOATING_PILL))
-                    .backgroundBlurStyle(blurStyleFor(GlassScene.FLOATING_PILL), blurOptions(this.isDark))
-                    .borderRadius(999)
-                    .border({ width: 1, color: Palette.glassBorder(this.isDark) })
-                    .textAlign(TextAlign.Center)
-                    .animation({ duration: 180, curve: Curve.EaseOut })
-                    .clickEffect({ level: ClickEffectLevel.LIGHT })
-                    .onClick(() => { this.keyword = kw; this.doSearch(); })
-                }, (kw: string, idx: number): string => 'hot_' + idx + '_' + kw)
-              }
-              .padding({ right: 8 })
-            }
-            .scrollable(ScrollDirection.Horizontal)
-            .scrollBar(BarState.Off)
-            .layoutWeight(1)
-            .height(30)
+            .height('100%')
           }
           .width('100%')
-          .alignItems(VerticalAlign.Center)
-          .margin({ bottom: 8 })
-          .transition(TransitionEffect.OPACITY.combine(TransitionEffect.translate({ y: -10 })).animation({ duration: 220, curve: Curve.EaseOut }))
-        }
+          .layoutWeight(1)
+          .alignItems(VerticalAlign.Top)
 
-        // 搜索历史（横向可滚动，最多 10 条，右侧固定清除按钮）
-        if (this.searchHistory.length > 0) {
-          Row() {
-            Text('搜索历史')
-              .fontSize(12)
-              .fontColor(Palette.accent())
-              .fontWeight(FontWeight.Medium)
-              .margin({ right: 8 })
-            Scroll() {
-              Row({ space: 8 }) {
-                ForEach(this.searchHistory, (kw: string, idx: number) => {
-                  Text(kw)
-                    .fontSize(14)
-                    .fontColor(Palette.textPrimary(this.isDark))
-                    .maxLines(1)
-                    .textOverflow({ overflow: TextOverflow.Ellipsis })
-                    .constraintSize({ maxWidth: 140 })
-                    .height(32)
-                    .padding({ left: 12, right: 12 })
-                    .backgroundColor(tintFor(GlassScene.FLOATING_PILL))
-                    .backgroundBlurStyle(blurStyleFor(GlassScene.FLOATING_PILL), blurOptions(this.isDark))
-                    .borderRadius(16)
-                    .border({ width: 1, color: Palette.glassBorder(this.isDark) })
-                    .textAlign(TextAlign.Center)
-                    .animation({ duration: 180, curve: Curve.EaseOut })
-                    .clickEffect({ level: ClickEffectLevel.LIGHT })
-                    .onClick(() => { this.keyword = kw; this.doSearch(); })
-                }, (kw: string, idx: number): string => 'sh_' + idx + '_' + kw)
+          Column() {
+            // 热门搜索（豆瓣热榜，6 小时缓存，横向可拖动）
+            if (this.hotWords.length > 0) {
+              Row() {
+                Text('热搜')
+                  .fontSize(12)
+                  .fontColor(Palette.accent())
+                  .fontWeight(FontWeight.Medium)
+                  .margin({ right: 8 })
+                Scroll() {
+                  Row({ space: 8 }) {
+                    ForEach(this.hotWords, (kw: string, idx: number) => {
+                      Text(kw)
+                        .fontSize(14)
+                        .fontColor(Palette.textPrimary(this.isDark))
+                        .maxLines(1)
+                        .textOverflow({ overflow: TextOverflow.Ellipsis })
+                        .constraintSize({ maxWidth: 160 })
+                        .height(30)
+                        .padding({ left: 12, right: 12 })
+                        .backgroundColor(tintFor(GlassScene.FLOATING_PILL))
+                        .backgroundBlurStyle(blurStyleFor(GlassScene.FLOATING_PILL), blurOptions(this.isDark))
+                        .borderRadius(999)
+                        .border({ width: 1, color: Palette.glassBorder(this.isDark) })
+                        .textAlign(TextAlign.Center)
+                        .animation({ duration: 180, curve: Curve.EaseOut })
+                        .clickEffect({ level: ClickEffectLevel.LIGHT })
+                        .onClick(() => { this.keyword = kw; this.doSearch(); })
+                    }, (kw: string, idx: number): string => 'hot_' + idx + '_' + kw)
+                  }
+                  .padding({ right: 8 })
+                }
+                .scrollable(ScrollDirection.Horizontal)
+                .scrollBar(BarState.Off)
+                .layoutWeight(1)
+                .height(30)
               }
-              .padding({ right: 8 })
+              .width('100%')
+              .alignItems(VerticalAlign.Center)
+              .margin({ bottom: 8 })
+              .transition(TransitionEffect.OPACITY.combine(TransitionEffect.translate({ y: -10 })).animation({ duration: 220, curve: Curve.EaseOut }))
             }
-            .scrollable(ScrollDirection.Horizontal)
-            .scrollBar(BarState.Off)
-            .layoutWeight(1)
-            .height(32)
+
+            // 搜索历史（横向可滚动，最多 10 条，右侧固定清除按钮）
+            if (this.searchHistory.length > 0) {
+              Row() {
+                Text('搜索历史')
+                  .fontSize(12)
+                  .fontColor(Palette.accent())
+                  .fontWeight(FontWeight.Medium)
+                  .margin({ right: 8 })
+                Scroll() {
+                  Row({ space: 8 }) {
+                    ForEach(this.searchHistory, (kw: string, idx: number) => {
+                      Text(kw)
+                        .fontSize(14)
+                        .fontColor(Palette.textPrimary(this.isDark))
+                        .maxLines(1)
+                        .textOverflow({ overflow: TextOverflow.Ellipsis })
+                        .constraintSize({ maxWidth: 140 })
+                        .height(32)
+                        .padding({ left: 12, right: 12 })
+                        .backgroundColor(tintFor(GlassScene.FLOATING_PILL))
+                        .backgroundBlurStyle(blurStyleFor(GlassScene.FLOATING_PILL), blurOptions(this.isDark))
+                        .borderRadius(16)
+                        .border({ width: 1, color: Palette.glassBorder(this.isDark) })
+                        .textAlign(TextAlign.Center)
+                        .animation({ duration: 180, curve: Curve.EaseOut })
+                        .clickEffect({ level: ClickEffectLevel.LIGHT })
+                        .onClick(() => { this.keyword = kw; this.doSearch(); })
+                    }, (kw: string, idx: number): string => 'sh_' + idx + '_' + kw)
+                  }
+                  .padding({ right: 8 })
+                }
+                .scrollable(ScrollDirection.Horizontal)
+                .scrollBar(BarState.Off)
+                .layoutWeight(1)
+                .height(32)
+
+                Row() {
+                  SymbolGlyph($r('sys.symbol.trash'))
+                    .fontSize(16)
+                    .fontColor([Palette.textSecondary(this.isDark)])
+                    .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+                }
+                .width(32)
+                .height(32)
+                .justifyContent(FlexAlign.Center)
+                .alignItems(VerticalAlign.Center)
+                .backgroundColor(tintFor(GlassScene.FLOATING_PILL))
+                .backgroundBlurStyle(blurStyleFor(GlassScene.FLOATING_PILL), blurOptions(this.isDark))
+                .borderRadius(16)
+                .border({ width: 1, color: Palette.glassBorder(this.isDark) })
+                .margin({ left: 8 })
+                .clickEffect({ level: ClickEffectLevel.LIGHT })
+                .onClick(() => this.clearSearchHistory())
+              }
+              .width('100%')
+              .alignItems(VerticalAlign.Center)
+              .margin({ bottom: 8 })
+              .transition(TransitionEffect.OPACITY.combine(TransitionEffect.translate({ y: -10 })).animation({ duration: 220, curve: Curve.EaseOut }))
+            }
 
             Row() {
-              SymbolGlyph($r('sys.symbol.trash'))
+              Row() {
+                SymbolGlyph($r('sys.symbol.chevron_left'))
+                  .fontSize(24)
+                  .fontColor([Palette.textPrimary(this.isDark)])
+                  .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+              }
+              .width(48)
+              .height(48)
+              .justifyContent(FlexAlign.Center)
+              .alignItems(VerticalAlign.Center)
+              .backgroundColor(tintFor(GlassScene.FLOATING_PILL))
+              .backgroundBlurStyle(blurStyleFor(GlassScene.FLOATING_PILL), blurOptions(this.isDark))
+              .borderRadius(999)
+              .border({ width: 1, color: Palette.glassBorder(this.isDark) })
+              .shadow({ radius: 24, color: $r('app.color.shadow_soft'), offsetX: 0, offsetY: 8 })
+              .clickEffect({ level: ClickEffectLevel.LIGHT })
+              .onClick(() => this.goBack())
+
+              TextInput({ text: this.keyword, placeholder: '输入关键词搜索' })
                 .fontSize(16)
-                .fontColor([Palette.textSecondary(this.isDark)])
-                .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+                .fontColor(Palette.textPrimary(this.isDark))
+                .placeholderColor(Palette.textSecondary(this.isDark))
+                .backgroundColor(tintFor(GlassScene.FLOATING_PILL))
+                .backgroundBlurStyle(blurStyleFor(GlassScene.FLOATING_PILL), blurOptions(this.isDark))
+                .borderRadius(999)
+                .border({ width: 1, color: Palette.glassBorder(this.isDark) })
+                .shadow({ radius: 24, color: $r('app.color.shadow_soft'), offsetX: 0, offsetY: 8 })
+                .height(48)
+                .padding({ left: 18, right: 18 })
+                .layoutWeight(1)
+                .margin({ left: 10, right: 10 })
+                .copyOption(CopyOptions.LocalDevice)
+                .onChange((value: string) => { this.keyword = value })
+                .onSubmit(() => this.doSearch())
+
+              Row() {
+                SymbolGlyph($r('sys.symbol.magnifyingglass'))
+                  .fontSize(24)
+                  .fontColor([Palette.textPrimary(this.isDark)])
+                  .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+              }
+              .width(48)
+              .height(48)
+              .justifyContent(FlexAlign.Center)
+              .alignItems(VerticalAlign.Center)
+              .backgroundColor(tintFor(GlassScene.FLOATING_PILL))
+              .backgroundBlurStyle(blurStyleFor(GlassScene.FLOATING_PILL), blurOptions(this.isDark))
+              .borderRadius(999)
+              .border({ width: 1, color: Palette.glassBorder(this.isDark) })
+              .shadow({ radius: 24, color: $r('app.color.shadow_soft'), offsetX: 0, offsetY: 8 })
+              .clickEffect({ level: ClickEffectLevel.LIGHT })
+              .onClick(() => this.doSearch())
             }
-            .width(32)
-            .height(32)
-            .justifyContent(FlexAlign.Center)
+            .width('100%')
             .alignItems(VerticalAlign.Center)
-            .backgroundColor(tintFor(GlassScene.FLOATING_PILL))
-            .backgroundBlurStyle(blurStyleFor(GlassScene.FLOATING_PILL), blurOptions(this.isDark))
-            .borderRadius(16)
-            .border({ width: 1, color: Palette.glassBorder(this.isDark) })
-            .margin({ left: 8 })
-            .clickEffect({ level: ClickEffectLevel.LIGHT })
-            .onClick(() => this.clearSearchHistory())
           }
           .width('100%')
-          .alignItems(VerticalAlign.Center)
-          .margin({ bottom: 8 })
-          .transition(TransitionEffect.OPACITY.combine(TransitionEffect.translate({ y: -10 })).animation({ duration: 220, curve: Curve.EaseOut }))
-        }
-
-        Row() {
-          Row() {
-            SymbolGlyph($r('sys.symbol.chevron_left'))
-              .fontSize(24)
-              .fontColor([Palette.textPrimary(this.isDark)])
-              .renderingStrategy(SymbolRenderingStrategy.SINGLE)
-          }
-          .width(48)
-          .height(48)
-          .justifyContent(FlexAlign.Center)
-          .alignItems(VerticalAlign.Center)
-          .backgroundColor(tintFor(GlassScene.FLOATING_PILL))
-          .backgroundBlurStyle(blurStyleFor(GlassScene.FLOATING_PILL), blurOptions(this.isDark))
-          .borderRadius(999)
-          .border({ width: 1, color: Palette.glassBorder(this.isDark) })
-          .shadow({ radius: 24, color: $r('app.color.shadow_soft'), offsetX: 0, offsetY: 8 })
-          .clickEffect({ level: ClickEffectLevel.LIGHT })
-          .onClick(() => this.goBack())
-
-          TextInput({ text: this.keyword, placeholder: '输入关键词搜索' })
-            .fontSize(16)
-            .fontColor(Palette.textPrimary(this.isDark))
-            .placeholderColor(Palette.textSecondary(this.isDark))
-            .backgroundColor(tintFor(GlassScene.FLOATING_PILL))
-            .backgroundBlurStyle(blurStyleFor(GlassScene.FLOATING_PILL), blurOptions(this.isDark))
-            .borderRadius(999)
-            .border({ width: 1, color: Palette.glassBorder(this.isDark) })
-            .shadow({ radius: 24, color: $r('app.color.shadow_soft'), offsetX: 0, offsetY: 8 })
-            .height(48)
-            .padding({ left: 18, right: 18 })
-            .layoutWeight(1)
-            .margin({ left: 10, right: 10 })
-            .copyOption(CopyOptions.LocalDevice)
-            .onChange((value: string) => { this.keyword = value })
-            .onSubmit(() => this.doSearch())
-
-          Row() {
-            SymbolGlyph($r('sys.symbol.magnifyingglass'))
-              .fontSize(24)
-              .fontColor([Palette.textPrimary(this.isDark)])
-              .renderingStrategy(SymbolRenderingStrategy.SINGLE)
-          }
-          .width(48)
-          .height(48)
-          .justifyContent(FlexAlign.Center)
-          .alignItems(VerticalAlign.Center)
-          .backgroundColor(tintFor(GlassScene.FLOATING_PILL))
-          .backgroundBlurStyle(blurStyleFor(GlassScene.FLOATING_PILL), blurOptions(this.isDark))
-          .borderRadius(999)
-          .border({ width: 1, color: Palette.glassBorder(this.isDark) })
-          .shadow({ radius: 24, color: $r('app.color.shadow_soft'), offsetX: 0, offsetY: 8 })
-          .clickEffect({ level: ClickEffectLevel.LIGHT })
-          .onClick(() => this.doSearch())
+          .padding({ left: DS.hPadding(this.bp) + this.leftSafe, right: DS.hPadding(this.bp) + this.rightSafe, top: 8, bottom: Math.max(28, 8 + this.bottomSafe) })
+          .alignItems(HorizontalAlign.Start)
         }
         .width('100%')
-        .alignItems(VerticalAlign.Center)
+        .height('100%')
+        .backgroundColor(Palette.bg(this.isDark))
       }
-      .width('100%')
-      .padding({ left: DS.hPadding(this.bp) + this.leftSafe, right: DS.hPadding(this.bp) + this.rightSafe, top: 8, bottom: Math.max(28, 8 + this.bottomSafe) })
-      .alignItems(HorizontalAlign.Start)
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(Palette.bg(this.isDark))
   }
 }

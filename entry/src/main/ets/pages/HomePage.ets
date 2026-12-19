@@ -28,6 +28,7 @@ import { DS, Motion } from '../utils/DesignSystem';
 import { Palette } from '../utils/ThemeManager';
 import { GlassScene, blurStyleFor, blurOptions, tintFor, materialFor } from '../utils/MaterialSpec';
 import { display } from '@kit.ArkUI';
+import { PageNav } from '../components/PageNav';
 const WEEK_DAYS: string[] = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
 
 interface RowData {
@@ -1478,222 +1479,228 @@ struct HomePage {
 
   build() {
     Stack() {
-      Column() {
-        // 内容区域
-        if (!this.configLoaded) {
+      PageNav({ hideTitleBar: true, showBack: false, isDark: this.isDark }) {
+        Stack() {
           Column() {
-            LoadingProgress()
-              .width(48)
-              .height(48)
-              .color(Palette.textPrimary(this.isDark))
-          }
-          .width('100%')
-          .layoutWeight(1)
-          .justifyContent(FlexAlign.Center)
-          .alignItems(HorizontalAlign.Center)
-        } else if (!this.hasHomeSource) {
-          // 未配置订阅
-          Column() {
-            Text('请先在设置中配置订阅地址')
-              .fontSize(18)
-              .fontColor(Palette.textPrimary(this.isDark))
-              .margin({ bottom: 20 })
-            Button('去设置')
-              .fontSize(16)
-              .fontColor(Palette.textPrimary(this.isDark))
-              .backgroundColor(tintFor(GlassScene.FLOATING_PILL))
-              .backgroundBlurStyle(blurStyleFor(GlassScene.FLOATING_PILL), blurOptions(this.isDark))
-              .borderRadius(20)
-              .border({ width: 1, color: $r('app.color.glass_border_bright') })
-              .padding({ left: 32, right: 32, top: 12, bottom: 12 })
-              .animation({ duration: 180, curve: Curve.EaseOut })
-              .clickEffect({ level: ClickEffectLevel.MIDDLE, scale: 0.96 })
-              .onClick(() => {
-                this.getUIContext()?.animateTo({ duration: 200, curve: Curve.EaseOut }, () => { this.goSettings(2); });
-              })
-          }
-          .width('100%')
-          .layoutWeight(1)
-          .justifyContent(FlexAlign.Center)
-          .alignItems(HorizontalAlign.Center)
-        } else {
-          // Swiper：原生 GPU 合成的水平滑动，代替手动 translate 动画
-          Swiper(this.swiperController) {
-            // 第 0 页：独立「推荐」，sortList 的所有原分类完整保留在第 1..N 页
-            Column() {
-              if (this.isRecommendTab) {
-                this.UserDashboard()
+            // 内容区域
+            if (!this.configLoaded) {
+              Column() {
+                LoadingProgress()
+                  .width(48)
+                  .height(48)
+                  .color(Palette.textPrimary(this.isDark))
               }
+              .width('100%')
+              .layoutWeight(1)
+              .justifyContent(FlexAlign.Center)
+              .alignItems(HorizontalAlign.Center)
+            } else if (!this.hasHomeSource) {
+              // 未配置订阅
+              Column() {
+                Text('请先在设置中配置订阅地址')
+                  .fontSize(18)
+                  .fontColor(Palette.textPrimary(this.isDark))
+                  .margin({ bottom: 20 })
+                Button('去设置')
+                  .fontSize(16)
+                  .fontColor(Palette.textPrimary(this.isDark))
+                  .backgroundColor(tintFor(GlassScene.FLOATING_PILL))
+                  .backgroundBlurStyle(blurStyleFor(GlassScene.FLOATING_PILL), blurOptions(this.isDark))
+                  .borderRadius(20)
+                  .border({ width: 1, color: $r('app.color.glass_border_bright') })
+                  .padding({ left: 32, right: 32, top: 12, bottom: 12 })
+                  .animation({ duration: 180, curve: Curve.EaseOut })
+                  .clickEffect({ level: ClickEffectLevel.MIDDLE, scale: 0.96 })
+                  .onClick(() => {
+                    this.getUIContext()?.animateTo({ duration: 200, curve: Curve.EaseOut }, () => { this.goSettings(2); });
+                  })
+              }
+              .width('100%')
+              .layoutWeight(1)
+              .justifyContent(FlexAlign.Center)
+              .alignItems(HorizontalAlign.Center)
+            } else {
+              // Swiper：原生 GPU 合成的水平滑动，代替手动 translate 动画
+              Swiper(this.swiperController) {
+                // 第 0 页：独立「推荐」，sortList 的所有原分类完整保留在第 1..N 页
+                Column() {
+                  if (this.isRecommendTab) {
+                    this.UserDashboard()
+                  }
+                }
+                .width('100%')
+                .height('100%')
+                .key('recommend_page')
+
+                ForEach(this.sortList, (sd: SortData, idx: number) => {
+                  Column() {
+                    if (!this.isRecommendTab && idx === this.currentTidIndex) {
+                      this.VideoGrid()
+                    } else {
+                      LoadingProgress()
+                        .width(48)
+                        .height(48)
+                        .color(Palette.textPrimary(this.isDark))
+                    }
+                  }
+                  .width('100%')
+                  .height('100%')
+                  .justifyContent(FlexAlign.Center)
+                  .alignItems(HorizontalAlign.Center)
+                }, (sd: SortData, idx: number): string => 'tab_' + idx + '_' + sd.id + '_' + this.isLand)
+              }
+              .index(this.isRecommendTab ? 0 : this.currentTidIndex + 1)
+              .loop(false)
+              .indicator(false)
+              .autoPlay(false)
+              .duration(300)
+              .curve(Curve.FastOutSlowIn)
+              .layoutWeight(1)
+              .width('100%')
+              .onChange((index: number): void => {
+                if (index === 0) { this.onRecommendTab(); return; }
+                const ci: number = index - 1;
+                // 手势从推荐页滑到第一个分类时，currentTidIndex 仍是 0，不能因 ci===currentTidIndex 就跳过加载；
+                // 仍在推荐页时必须走 onCategoryClick（它内部才把 wasRecommend 判对并加载分类）。
+                if (this.isRecommendTab || ci !== this.currentTidIndex) {
+                  this.onCategoryClick(ci);
+                } else {
+                  this.isRecommendTab = false;
+                  this.scrollCategoryTo(ci + 1);
+                }
+              })
+            }
+
+            // 底部加载更多 / 已到底提示
+            if (this.loadingMore) {
+              Row() {
+                LoadingProgress()
+                  .width(20)
+                  .height(20)
+                  .color(Palette.textPrimary(this.isDark))
+                Text('加载更多...')
+                  .fontSize(12)
+                  .fontColor($r('app.color.font_secondary'))
+                  .margin({ left: 8 })
+              }
+              .width('100%')
+              .height(36)
+              .justifyContent(FlexAlign.Center)
+            }
+          }
+          .width('100%')
+          .height('100%')
+          .backgroundColor(Palette.bg(this.isDark))
+
+          // 顶部玻璃栏：叠在内容之上，让滚动内容从下方穿过
+          Column() {
+            // 顶部栏：应用名 + 时钟
+            this.TopBar()
+
+            // 空源检测提示条
+            if (this.emptyProbing || this.emptyProbeShowResult) {
+              Row() {
+                Text(this.emptyProbing
+                  ? ('正在检测 ' + this.emptyProbeDone + '/' + this.emptyProbeTotal +
+                     '  ·  成功 ' + this.emptyProbeOk + '  ·  失败 ' + this.emptyProbeFound)
+                  : ('检测完成，成功 ' + this.emptyProbeOk + ' 个，失败 ' + this.emptyProbeFound + ' 个'))
+                  .fontSize(12)
+                  .fontColor(Palette.textPrimary(this.isDark))
+                  .layoutWeight(1)
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+              }
+              .width('100%')
+              .padding({ left: 16, right: 16, top: 6, bottom: 6 })
+              .border({ width: { bottom: 0.5 }, color: Palette.glassBorder(this.isDark) })
+              .transition(TransitionEffect.OPACITY.combine(TransitionEffect.translate({ y: -8 })).animation({ duration: 220, curve: Curve.EaseOut }))
+            }
+
+            // 分类横向滚动条
+            this.CategoryBar()
+
+          }
+          .width('100%')
+          .align(Alignment.Top)
+          .position({ x: 0, y: 0 })
+          .opacity(this.headerHidden ? 0 : 1)
+          .translate({ y: this.headerHidden ? -this.headerHeight() : 0 })
+          .animation({ duration: Motion.DUR_BASE, curve: Motion.spring() })
+          .hitTestBehavior(this.headerHidden ? HitTestMode.None : HitTestMode.Default)
+          .backgroundColor(tintFor(GlassScene.APP_TOP_BAR))
+          .backgroundBlurStyle(blurStyleFor(GlassScene.APP_TOP_BAR), blurOptions(this.isDark))
+          .systemMaterial(materialFor(GlassScene.APP_TOP_BAR))
+
+          // 首页内容加载指示（无内容时中央显示 spinner）
+          if (this.configLoaded && this.hasHomeSource && this.loading
+              && this.videoList.length === 0 && this.homeVideoList.length === 0) {
+            Column() {
+              LoadingProgress()
+                .width(48)
+                .height(48)
+                .color(Palette.textPrimary(this.isDark))
             }
             .width('100%')
             .height('100%')
-            .key('recommend_page')
+            .justifyContent(FlexAlign.Center)
+            .alignItems(HorizontalAlign.Center)
+            .hitTestBehavior(HitTestMode.Transparent)
+            .transition(TransitionEffect.OPACITY.animation({ duration: 180, curve: Curve.EaseOut }))
+          }
 
-            ForEach(this.sortList, (sd: SortData, idx: number) => {
-              Column() {
-                if (!this.isRecommendTab && idx === this.currentTidIndex) {
-                  this.VideoGrid()
-                } else {
-                  LoadingProgress()
-                    .width(48)
-                    .height(48)
-                    .color(Palette.textPrimary(this.isDark))
-                }
-              }
+          // 分类筛选面板（全屏遮罩 + 顶部下拉卡片 + 动画）
+          if (!this.isRecommendTab && this.showFilter && this.sortList.length > this.currentTidIndex
+              && this.sortList[this.currentTidIndex].filters.length > 0) {
+            Column()
               .width('100%')
               .height('100%')
-              .justifyContent(FlexAlign.Center)
-              .alignItems(HorizontalAlign.Center)
-            }, (sd: SortData, idx: number): string => 'tab_' + idx + '_' + sd.id + '_' + this.isLand)
-          }
-          .index(this.isRecommendTab ? 0 : this.currentTidIndex + 1)
-          .loop(false)
-          .indicator(false)
-          .autoPlay(false)
-          .duration(300)
-          .curve(Curve.FastOutSlowIn)
-          .layoutWeight(1)
-          .width('100%')
-          .onChange((index: number): void => {
-            if (index === 0) { this.onRecommendTab(); return; }
-            const ci: number = index - 1;
-            // 手势从推荐页滑到第一个分类时，currentTidIndex 仍是 0，不能因 ci===currentTidIndex 就跳过加载；
-            // 仍在推荐页时必须走 onCategoryClick（它内部才把 wasRecommend 判对并加载分类）。
-            if (this.isRecommendTab || ci !== this.currentTidIndex) {
-              this.onCategoryClick(ci);
-            } else {
-              this.isRecommendTab = false;
-              this.scrollCategoryTo(ci + 1);
+              .backgroundColor($r('app.color.media_overlay'))
+              .onClick(() => { this.closeFilter(); })
+              .transition(TransitionEffect.opacity(0).animation({ duration: 200, curve: Curve.EaseOut }))
+
+            Column() {
+              Column()
+                .width('100%')
+                .height((isWide(this.bp) ? 30 : DS.topBarHeight(this.bp)) + this.topInset + (isWide(this.bp) ? 38 : DS.categoryBarHeight(this.bp)))
+                .hitTestBehavior(HitTestMode.Transparent)
+              this.FilterPanel()
             }
-          })
-        }
-
-        // 底部加载更多 / 已到底提示
-        if (this.loadingMore) {
-          Row() {
-            LoadingProgress()
-              .width(20)
-              .height(20)
-              .color(Palette.textPrimary(this.isDark))
-            Text('加载更多...')
-              .fontSize(12)
-              .fontColor($r('app.color.font_secondary'))
-              .margin({ left: 8 })
-          }
-          .width('100%')
-          .height(36)
-          .justifyContent(FlexAlign.Center)
-        }
-      }
-      .width('100%')
-      .height('100%')
-      .backgroundColor(Palette.bg(this.isDark))
-
-      // 顶部玻璃栏：叠在内容之上，让滚动内容从下方穿过
-      Column() {
-        // 顶部栏：应用名 + 时钟
-        this.TopBar()
-
-        // 空源检测提示条
-        if (this.emptyProbing || this.emptyProbeShowResult) {
-          Row() {
-            Text(this.emptyProbing
-              ? ('正在检测 ' + this.emptyProbeDone + '/' + this.emptyProbeTotal +
-                 '  ·  成功 ' + this.emptyProbeOk + '  ·  失败 ' + this.emptyProbeFound)
-              : ('检测完成，成功 ' + this.emptyProbeOk + ' 个，失败 ' + this.emptyProbeFound + ' 个'))
-              .fontSize(12)
-              .fontColor(Palette.textPrimary(this.isDark))
-              .layoutWeight(1)
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-          }
-          .width('100%')
-          .padding({ left: 16, right: 16, top: 6, bottom: 6 })
-          .border({ width: { bottom: 0.5 }, color: Palette.glassBorder(this.isDark) })
-          .transition(TransitionEffect.OPACITY.combine(TransitionEffect.translate({ y: -8 })).animation({ duration: 220, curve: Curve.EaseOut }))
-        }
-
-        // 分类横向滚动条
-        this.CategoryBar()
-
-      }
-      .width('100%')
-      .align(Alignment.Top)
-      .position({ x: 0, y: 0 })
-      .opacity(this.headerHidden ? 0 : 1)
-      .translate({ y: this.headerHidden ? -this.headerHeight() : 0 })
-      .animation({ duration: Motion.DUR_BASE, curve: Motion.spring() })
-      .hitTestBehavior(this.headerHidden ? HitTestMode.None : HitTestMode.Default)
-      .backgroundColor(tintFor(GlassScene.APP_TOP_BAR))
-      .backgroundBlurStyle(blurStyleFor(GlassScene.APP_TOP_BAR), blurOptions(this.isDark))
-      .systemMaterial(materialFor(GlassScene.APP_TOP_BAR))
-
-      // 首页内容加载指示（无内容时中央显示 spinner）
-      if (this.configLoaded && this.hasHomeSource && this.loading
-          && this.videoList.length === 0 && this.homeVideoList.length === 0) {
-        Column() {
-          LoadingProgress()
-            .width(48)
-            .height(48)
-            .color(Palette.textPrimary(this.isDark))
-        }
-        .width('100%')
-        .height('100%')
-        .justifyContent(FlexAlign.Center)
-        .alignItems(HorizontalAlign.Center)
-        .hitTestBehavior(HitTestMode.Transparent)
-        .transition(TransitionEffect.OPACITY.animation({ duration: 180, curve: Curve.EaseOut }))
-      }
-
-      // 分类筛选面板（全屏遮罩 + 顶部下拉卡片 + 动画）
-      if (!this.isRecommendTab && this.showFilter && this.sortList.length > this.currentTidIndex
-          && this.sortList[this.currentTidIndex].filters.length > 0) {
-        Column()
-          .width('100%')
-          .height('100%')
-          .backgroundColor($r('app.color.media_overlay'))
-          .onClick(() => { this.closeFilter(); })
-          .transition(TransitionEffect.opacity(0).animation({ duration: 200, curve: Curve.EaseOut }))
-
-        Column() {
-          Column()
             .width('100%')
-            .height((isWide(this.bp) ? 30 : DS.topBarHeight(this.bp)) + this.topInset + (isWide(this.bp) ? 38 : DS.categoryBarHeight(this.bp)))
+            .height('100%')
+            .alignItems(HorizontalAlign.Start)
             .hitTestBehavior(HitTestMode.Transparent)
-          this.FilterPanel()
+            .transition(TransitionEffect.OPACITY.combine(TransitionEffect.translate({ y: -20 })).animation({ duration: 220, curve: Curve.EaseOut }))
+          }
+
+          // 底部悬浮玻璃 Tab 栏
+          if (this.configLoaded) {
+            this.BottomTabBar()
+          }
+
+          if (this.exitBackingUp) {
+            Column() {
+              LoadingProgress().width(48).height(48).color(Palette.textPrimary(this.isDark))
+              Text('正在备份，完成后自动退出…')
+                .fontSize(16)
+                .fontColor(Palette.textPrimary(this.isDark))
+                .margin({ top: 12 })
+            }
+            .width('100%')
+            .height('100%')
+            .backgroundColor($r('app.color.media_gradient_start'))
+            .justifyContent(FlexAlign.Center)
+            .alignItems(HorizontalAlign.Center)
+            .zIndex(1000)
+          }
         }
+        .alignContent(Alignment.BottomStart)
         .width('100%')
         .height('100%')
-        .alignItems(HorizontalAlign.Start)
-        .hitTestBehavior(HitTestMode.Transparent)
-        .transition(TransitionEffect.OPACITY.combine(TransitionEffect.translate({ y: -20 })).animation({ duration: 220, curve: Curve.EaseOut }))
-      }
-
-      // 底部悬浮玻璃 Tab 栏
-      if (this.configLoaded) {
-        this.BottomTabBar()
-      }
-
-      if (this.exitBackingUp) {
-        Column() {
-          LoadingProgress().width(48).height(48).color(Palette.textPrimary(this.isDark))
-          Text('正在备份，完成后自动退出…')
-            .fontSize(16)
-            .fontColor(Palette.textPrimary(this.isDark))
-            .margin({ top: 12 })
-        }
-        .width('100%')
-        .height('100%')
-        .backgroundColor($r('app.color.media_gradient_start'))
-        .justifyContent(FlexAlign.Center)
-        .alignItems(HorizontalAlign.Center)
-        .zIndex(1000)
-      }
-    }
-    .alignContent(Alignment.BottomStart)
-    .width('100%')
-    .height('100%')
 
   
+      }
+    }
+    .width('100%')
+    .height('100%')
   }
 }

@@ -29,6 +29,7 @@ import { PreferencesUtil } from '../utils/PreferencesUtil';
 import { OrientationManager } from '../utils/OrientationManager';
 import { DoubanRating } from '../utils/DoubanRating';
 import { GlassScene, blurStyleFor, blurOptions, tintFor } from '../utils/MaterialSpec';
+import { PageNav } from '../components/PageNav';
 
 const AGG_ALL_SOURCES: string = '__ALL__';
 
@@ -1260,227 +1261,204 @@ struct DetailPage {
 
   build() {
     Stack() {
-    Column() {
-      // 顶部栏：返回箭头 + 标题，透明背景
-      Row() {
-        SymbolGlyph($r('sys.symbol.chevron_left'))
-          .fontSize(24)
-          .fontColor([Palette.textPrimary(this.isDark)])
-          .renderingStrategy(SymbolRenderingStrategy.SINGLE)
-          .margin({ left: 16 })
-          .accessibilityDescription('返回上一页')
-          .stateStyles({
-            pressed: { opacity: 0.6 },
-            disabled: { opacity: 0.4 }
-          })
-          .onClick(() => this.goBack())
-
-        Text(this.aggregateMode ? this.getSearchKeyword() : (this.vodInfo ? this.vodInfo.name : this.name))
-          .fontSize(DS.bodyFont(this.breakpoint) + 2)
-          .fontColor(Palette.textPrimary(this.isDark))
-          .fontWeight(FontWeight.Medium)
-          .margin({ left: 16 })
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .layoutWeight(1)
-
-      }
-      .width('100%')
-      .height(48 + Math.max(this.topInset, 38))
-      .padding({ top: Math.max(this.topInset, 38) })
-      .alignItems(VerticalAlign.Center)
-
-      if (this.aggregateMode) {
-        this.AggregateSearchView()
-      } else if (this.loading) {
-        LoadingIndicator()
-          .layoutWeight(1)
-      } else if (this.hasError) {
-        EmptyState({ text: this.errorMsg, onRetry: (): void => { this.loadDetail() } })
-          .layoutWeight(1)
-      } else if (this.vodInfo) {
-        Scroll() {
-          Column() {
-            // 内容区：宽屏(横屏/平板)左右布局，竖屏上下布局
-            if (isWide(this.breakpoint)) {
-          Row() {
-            this.PosterView()
-            Column() {
-              this.InfoView()
-            }
-            .layoutWeight(1)
-            .height(this.breakpoint === BP_SM ? undefined : 300)
-            .margin({ left: 20 })
-            .alignItems(HorizontalAlign.Start)
-          }
-          .width('100%')
-          .alignItems(VerticalAlign.Top)
-          .padding({ left: DS.hPadding(this.breakpoint), right: DS.hPadding(this.breakpoint), top: 6, bottom: 6 })
-        } else {
-          Column() {
-            this.PosterView()
-            Column() {
-              this.InfoView()
-            }
-            .width('100%')
-            .margin({ top: 14 })
-            .alignItems(HorizontalAlign.Start)
-          }
-          .width('100%')
-          .alignItems(HorizontalAlign.Center)
-          .padding({ left: DS.hPadding(this.breakpoint), right: DS.hPadding(this.breakpoint), top: 6, bottom: 6 })
-        }
-
-        // 播放源标签栏 + 排序：同一行，标签可横向滚动，正序固定右侧
-        if (this.vodInfo.seriesFlags.length > 0) {
-          Row() {
+      PageNav({ title: this.aggregateMode ? this.getSearchKeyword() : (this.vodInfo ? this.vodInfo.name : this.name), topInset: Math.max(this.topInset, 38), isDark: this.isDark, onBack: () => { this.goBack(); } }) {
+        Stack() {
+        Column() {
+          if (this.aggregateMode) {
+            this.AggregateSearchView()
+          } else if (this.loading) {
+            LoadingIndicator()
+              .layoutWeight(1)
+          } else if (this.hasError) {
+            EmptyState({ text: this.errorMsg, onRetry: (): void => { this.loadDetail() } })
+              .layoutWeight(1)
+          } else if (this.vodInfo) {
             Scroll() {
+              Column() {
+                // 内容区：宽屏(横屏/平板)左右布局，竖屏上下布局
+                if (isWide(this.breakpoint)) {
               Row() {
-                ForEach(this.vodInfo.seriesFlags, (flag: VodSeriesFlag, index: number) => {
-                  Text(flag.name)
-                    .fontSize(DS.bodyFont(this.breakpoint))
-                    .fontColor(index === this.currentFlagIndex ? Palette.accent() : Palette.textPrimary(this.isDark))
-                    .fontWeight(index === this.currentFlagIndex ? FontWeight.Bold : FontWeight.Normal)
-                    .backgroundColor($r('app.color.comp_background_chip'))
-                    .borderRadius(8)
-                    .height(36)
-                    .padding({ left: 14, right: 14 })
-                    .textAlign(TextAlign.Center)
-                    .maxLines(1)
-                    .margin({ right: 8 })
-                    .responseRegion({ x: 0, y: -4, width: '100%', height: 44 })
-                    .stateStyles({
-                      pressed: { opacity: 0.6 },
-                      disabled: { opacity: 0.4 }
-                    })
-                    .onClick(() => this.onFlagClick(index))
-                }, (flag: VodSeriesFlag, index: number): string => flag.name + index)
+                this.PosterView()
+                Column() {
+                  this.InfoView()
+                }
+                .layoutWeight(1)
+                .height(this.breakpoint === BP_SM ? undefined : 300)
+                .margin({ left: 20 })
+                .alignItems(HorizontalAlign.Start)
               }
-              .justifyContent(FlexAlign.Start)
-              .constraintSize({ minWidth: '100%' })
-            }
-            .align(Alignment.Start)
-            .scrollable(ScrollDirection.Horizontal)
-            .scrollBar(BarState.Off)
-            .layoutWeight(1)
-
-            Text(this.reverseSort ? '倒序' : '正序')
-              .fontSize(DS.bodyFont(this.breakpoint))
-              .fontColor(Palette.textPrimary(this.isDark))
-              .backgroundColor($r('app.color.comp_background_chip'))
-              .borderRadius(8)
-              .height(36)
-              .textAlign(TextAlign.Center)
-              .padding({ left: 14, right: 14 })
-              .margin({ left: 8 })
-              .responseRegion({ x: 0, y: -4, width: '100%', height: 44 })
-              .stateStyles({
-                pressed: { opacity: 0.6 },
-                disabled: { opacity: 0.4 }
-              })
-              .onClick(() => this.toggleReverse())
-          }
-          .width('100%')
-          .alignItems(VerticalAlign.Center)
-          .padding({ left: DS.hPadding(this.breakpoint), right: DS.hPadding(this.breakpoint), top: 6, bottom: 4 })
-
-          // 剧集网格：5列
-          GridRow({
-            columns: { xs: 2, sm: 3, md: this.vbp === VB_MD ? 3 : 4, lg: this.vbp === VB_SM ? 6 : 5, xl: 6 },
-            breakpoints: { value: ['320vp', '600vp', '840vp', '1440vp'], reference: BreakpointsReference.WindowSize },
-            gutter: { x: 10, y: 10 }
-          }) {
-            LazyForEach(this.seriesDS, (series: VodSeries, index: number) => {
-              GridCol({ span: 1 }) {
-                Stack({ alignContent: Alignment.Center }) {
-                  // 底层：圆角边框背景
-                  Row() {}
-                    .width('100%')
-                    .height('100%')
-                    .backgroundColor($r('app.color.comp_background_chip'))
-                    .borderRadius(8)
-                  // 进度填充：根据播放比例从左向右填充
-                  if (this.getEpProgressFraction(this.reverseSort ? this.getCurrentSeries().length - 1 - index : index) > 0) {
-                    Row() {
-                      Row()
-                        .width((this.getEpProgressFraction(this.reverseSort ? this.getCurrentSeries().length - 1 - index : index) * 100) + '%')
-                        .height('100%')
-                        .backgroundColor($r('app.color.brand_container'))
-                        .borderRadius(8)
-                    }
-                    .width('100%')
-                    .height('100%')
-                    .justifyContent(FlexAlign.Start)
-                  }
-                  // 顶层：集数文字
-                  Text(series.name)
-                    .fontSize(DS.smallFont(this.breakpoint))
-                    .fontColor(this.isWatchedEp(this.reverseSort ? this.getCurrentSeries().length - 1 - index : index) ? Palette.accent() : Palette.textPrimary(this.isDark))
-                    .textAlign(TextAlign.Center)
-                    .maxLines(2)
-                    .textOverflow({ overflow: TextOverflow.Ellipsis })
-                    .width('100%')
-                    .padding({ left: 4, right: 4 })
+              .width('100%')
+              .alignItems(VerticalAlign.Top)
+              .padding({ left: DS.hPadding(this.breakpoint), right: DS.hPadding(this.breakpoint), top: 6, bottom: 6 })
+            } else {
+              Column() {
+                this.PosterView()
+                Column() {
+                  this.InfoView()
                 }
                 .width('100%')
-                .height(50)
-                .borderRadius(8)
-                .clip(true)
+                .margin({ top: 14 })
+                .alignItems(HorizontalAlign.Start)
               }
-              .stateStyles({
-                pressed: { opacity: 0.6 },
-                disabled: { opacity: 0.4 }
-              })
-              .onClick(() => {
-                const realIndex = this.reverseSort ? this.getCurrentSeries().length - 1 - index : index;
-                this.goPlayer(realIndex);
-              })
-            }, (series: VodSeries, index: number): string => series.name + index)
-          }
-          .padding({ left: DS.hPadding(this.breakpoint), right: DS.hPadding(this.breakpoint), top: 8, bottom: 10 + this.bottomInset })
-          .height(this.getGridHeight())
-          .width('100%')
-          }
-          // 该源无播放线路：不自动跳搜索，在详情内提供手动跨源搜索入口
-          if (this.vodInfo.seriesFlags.length === 0 && !this.aggregateMode) {
-            Column() {
-              Text('该源暂无播放线路')
-                .fontSize(DS.bodyFont(this.breakpoint))
-                .fontColor(Palette.textSecondary(this.isDark))
-                .margin({ top: 24, bottom: 12 })
-              Button('跨源搜索可播版本')
-                .fontSize(DS.bodyFont(this.breakpoint))
-                .fontColor($r('app.color.font_on_brand'))
-                .backgroundColor(Palette.accent())
-                .borderRadius(8)
-                .height(40)
-                .responseRegion({ x: 0, y: -2, width: '100%', height: 44 })
-                .padding({ left: 20, right: 20 })
-                .onClick(() => { this.startAggregateSearch(); })
+              .width('100%')
+              .alignItems(HorizontalAlign.Center)
+              .padding({ left: DS.hPadding(this.breakpoint), right: DS.hPadding(this.breakpoint), top: 6, bottom: 6 })
             }
+
+            // 播放源标签栏 + 排序：同一行，标签可横向滚动，正序固定右侧
+            if (this.vodInfo.seriesFlags.length > 0) {
+              Row() {
+                Scroll() {
+                  Row() {
+                    ForEach(this.vodInfo.seriesFlags, (flag: VodSeriesFlag, index: number) => {
+                      Text(flag.name)
+                        .fontSize(DS.bodyFont(this.breakpoint))
+                        .fontColor(index === this.currentFlagIndex ? Palette.accent() : Palette.textPrimary(this.isDark))
+                        .fontWeight(index === this.currentFlagIndex ? FontWeight.Bold : FontWeight.Normal)
+                        .backgroundColor($r('app.color.comp_background_chip'))
+                        .borderRadius(8)
+                        .height(36)
+                        .padding({ left: 14, right: 14 })
+                        .textAlign(TextAlign.Center)
+                        .maxLines(1)
+                        .margin({ right: 8 })
+                        .responseRegion({ x: 0, y: -4, width: '100%', height: 44 })
+                        .stateStyles({
+                          pressed: { opacity: 0.6 },
+                          disabled: { opacity: 0.4 }
+                        })
+                        .onClick(() => this.onFlagClick(index))
+                    }, (flag: VodSeriesFlag, index: number): string => flag.name + index)
+                  }
+                  .justifyContent(FlexAlign.Start)
+                  .constraintSize({ minWidth: '100%' })
+                }
+                .align(Alignment.Start)
+                .scrollable(ScrollDirection.Horizontal)
+                .scrollBar(BarState.Off)
+                .layoutWeight(1)
+
+                Text(this.reverseSort ? '倒序' : '正序')
+                  .fontSize(DS.bodyFont(this.breakpoint))
+                  .fontColor(Palette.textPrimary(this.isDark))
+                  .backgroundColor($r('app.color.comp_background_chip'))
+                  .borderRadius(8)
+                  .height(36)
+                  .textAlign(TextAlign.Center)
+                  .padding({ left: 14, right: 14 })
+                  .margin({ left: 8 })
+                  .responseRegion({ x: 0, y: -4, width: '100%', height: 44 })
+                  .stateStyles({
+                    pressed: { opacity: 0.6 },
+                    disabled: { opacity: 0.4 }
+                  })
+                  .onClick(() => this.toggleReverse())
+              }
+              .width('100%')
+              .alignItems(VerticalAlign.Center)
+              .padding({ left: DS.hPadding(this.breakpoint), right: DS.hPadding(this.breakpoint), top: 6, bottom: 4 })
+
+              // 剧集网格：5列
+              GridRow({
+                columns: { xs: 2, sm: 3, md: this.vbp === VB_MD ? 3 : 4, lg: this.vbp === VB_SM ? 6 : 5, xl: 6 },
+                breakpoints: { value: ['320vp', '600vp', '840vp', '1440vp'], reference: BreakpointsReference.WindowSize },
+                gutter: { x: 10, y: 10 }
+              }) {
+                LazyForEach(this.seriesDS, (series: VodSeries, index: number) => {
+                  GridCol({ span: 1 }) {
+                    Stack({ alignContent: Alignment.Center }) {
+                      // 底层：圆角边框背景
+                      Row() {}
+                        .width('100%')
+                        .height('100%')
+                        .backgroundColor($r('app.color.comp_background_chip'))
+                        .borderRadius(8)
+                      // 进度填充：根据播放比例从左向右填充
+                      if (this.getEpProgressFraction(this.reverseSort ? this.getCurrentSeries().length - 1 - index : index) > 0) {
+                        Row() {
+                          Row()
+                            .width((this.getEpProgressFraction(this.reverseSort ? this.getCurrentSeries().length - 1 - index : index) * 100) + '%')
+                            .height('100%')
+                            .backgroundColor($r('app.color.brand_container'))
+                            .borderRadius(8)
+                        }
+                        .width('100%')
+                        .height('100%')
+                        .justifyContent(FlexAlign.Start)
+                      }
+                      // 顶层：集数文字
+                      Text(series.name)
+                        .fontSize(DS.smallFont(this.breakpoint))
+                        .fontColor(this.isWatchedEp(this.reverseSort ? this.getCurrentSeries().length - 1 - index : index) ? Palette.accent() : Palette.textPrimary(this.isDark))
+                        .textAlign(TextAlign.Center)
+                        .maxLines(2)
+                        .textOverflow({ overflow: TextOverflow.Ellipsis })
+                        .width('100%')
+                        .padding({ left: 4, right: 4 })
+                    }
+                    .width('100%')
+                    .height(50)
+                    .borderRadius(8)
+                    .clip(true)
+                  }
+                  .stateStyles({
+                    pressed: { opacity: 0.6 },
+                    disabled: { opacity: 0.4 }
+                  })
+                  .onClick(() => {
+                    const realIndex = this.reverseSort ? this.getCurrentSeries().length - 1 - index : index;
+                    this.goPlayer(realIndex);
+                  })
+                }, (series: VodSeries, index: number): string => series.name + index)
+              }
+              .padding({ left: DS.hPadding(this.breakpoint), right: DS.hPadding(this.breakpoint), top: 8, bottom: 10 + this.bottomInset })
+              .height(this.getGridHeight())
+              .width('100%')
+              }
+              // 该源无播放线路：不自动跳搜索，在详情内提供手动跨源搜索入口
+              if (this.vodInfo.seriesFlags.length === 0 && !this.aggregateMode) {
+                Column() {
+                  Text('该源暂无播放线路')
+                    .fontSize(DS.bodyFont(this.breakpoint))
+                    .fontColor(Palette.textSecondary(this.isDark))
+                    .margin({ top: 24, bottom: 12 })
+                  Button('跨源搜索可播版本')
+                    .fontSize(DS.bodyFont(this.breakpoint))
+                    .fontColor($r('app.color.font_on_brand'))
+                    .backgroundColor(Palette.accent())
+                    .borderRadius(8)
+                    .height(40)
+                    .responseRegion({ x: 0, y: -2, width: '100%', height: 44 })
+                    .padding({ left: 20, right: 20 })
+                    .onClick(() => { this.startAggregateSearch(); })
+                }
+                .width('100%')
+                .padding({ left: DS.hPadding(this.breakpoint), right: DS.hPadding(this.breakpoint) })
+              }
+              }
+              .width('100%')
+            }
+            .scrollable(ScrollDirection.Vertical)
+            .edgeEffect(EdgeEffect.Spring)
+            .scrollBar(BarState.Off)
             .width('100%')
-            .padding({ left: DS.hPadding(this.breakpoint), right: DS.hPadding(this.breakpoint) })
+            .layoutWeight(1)
           }
-          }
-          .width('100%')
         }
-        .scrollable(ScrollDirection.Vertical)
-        .edgeEffect(EdgeEffect.Spring)
-        .scrollBar(BarState.Off)
         .width('100%')
-        .layoutWeight(1)
+        .height('100%')
+        .padding({ left: this.leftInset, right: this.rightInset })
+        .backgroundColor(Palette.bg(this.isDark))
+        if (this.showDownloadChoice) {
+          this.DownloadChoiceOverlay()
+        }
+        if (this.downloading) {
+          this.DownloadParsingOverlay()
+        }
+        }
+        .width('100%')
+        .height('100%')
       }
-    }
-    .width('100%')
-    .height('100%')
-    .padding({ left: this.leftInset, right: this.rightInset })
-    .backgroundColor(Palette.bg(this.isDark))
-    if (this.showDownloadChoice) {
-      this.DownloadChoiceOverlay()
-    }
-    if (this.downloading) {
-      this.DownloadParsingOverlay()
-    }
     }
     .width('100%')
     .height('100%')

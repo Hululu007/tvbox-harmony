@@ -44,6 +44,7 @@ import { FloatPlayerService, FloatPlayParams, FloatEpisode } from '../utils/Floa
 import { registerPanProxy, getLocalProxyServer } from '../util/LocalProxyServer';
 import fs from '@ohos.file.fs';
 import { SubtitleService, SubtitleCandidate } from '../utils/SubtitleService';
+import { PageNav } from '../components/PageNav';
 
 interface PlayerParams {
   vodId: string;
@@ -2646,975 +2647,981 @@ struct PlayerPage {
   }
 
   build() {
-    Stack({ alignContent: Alignment.Center }) {
-      if (!this.engineResolved || this.mpvBridge) {
-        Column({ space: 12 }) {
-          if (this.hasError) {
-            Text('播放地址解析失败')
-              .fontSize(16)
-              .fontColor($r('app.color.media_text'))
-            Text(this.errorMsg)
-              .fontSize(12)
-              .fontColor($r('app.color.media_text_secondary'))
-              .maxLines(3)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
+    Stack() {
+      PageNav({ hideTitleBar: true, showBack: false, isDark: this.isDark }) {
+        Stack({ alignContent: Alignment.Center }) {
+          if (!this.engineResolved || this.mpvBridge) {
+            Column({ space: 12 }) {
+              if (this.hasError) {
+                Text('播放地址解析失败')
+                  .fontSize(16)
+                  .fontColor($r('app.color.media_text'))
+                Text(this.errorMsg)
+                  .fontSize(12)
+                  .fontColor($r('app.color.media_text_secondary'))
+                  .maxLines(3)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+              } else {
+                LoadingProgress()
+                  .color(Palette.accent())
+                  .width(38)
+                  .height(38)
+                Text('正在切换到 mpv…')
+                  .fontSize(14)
+                  .fontColor($r('app.color.media_text_secondary'))
+              }
+            }
+            .width('100%')
+            .height('100%')
+            .backgroundColor($r('app.color.media_background'))
+            .justifyContent(FlexAlign.Center)
+            .alignItems(HorizontalAlign.Center)
           } else {
+          Stack({ alignContent: Alignment.Center }) {
+            if (this.playUrl.length > 0) {
+              XComponent({
+                id: 'player_surface',
+                type: XComponentType.SURFACE,
+                controller: this.xComponentController
+              })
+                .onLoad(() => {
+                  try {
+                    this.surfaceId = this.xComponentController.getXComponentSurfaceId();
+                    if (this.avPlayer && this.surfaceId.length > 0) {
+                      const state: string = this.avPlayer.state;
+                      // prepare 统一交给 stateChange �?initialized 分支处理，避免双�?prepare 卡死�?
+                      // onLoad 仅负责补�?surfaceId，并在已就绪状�?返回页面恢复)时续播�?
+                      if (state === 'initialized') {
+                        this.avPlayer.surfaceId = this.surfaceId;
+                        this.tryPrepare();
+                      } else if (state === 'prepared' || state === 'playing' || state === 'paused' || state === 'completed') {
+                        this.avPlayer.surfaceId = this.surfaceId;
+                        this.avPlayer.play().then(() => {
+                        }).catch((err: Error) => {
+                          console.error('[Player] AVPlayer play failed from onLoad');
+                        });
+                      }
+                    }
+                  } catch (e) {
+                    console.error('[Player] getXComponentSurfaceId failed');
+                  }
+                })
+                .width(this.getVideoLayerSize().w)
+                .height(this.getVideoLayerSize().h)
+            }
+            if (this.danmakuEnabled && this.danmakuItems.length > 0) {
+              DanmakuView({
+                items: this.danmakuItems,
+                mediaPosition: this.danmakuPosition,
+                playing: this.danmakuPlaying,
+                visible: true,
+                dmOpacity: this.danmakuOpacity,
+                dmFontSize: this.danmakuFontSize,
+                dmSpeed: this.danmakuSpeed,
+                dmArea: this.danmakuArea,
+                dmRandomColor: this.danmakuRandomColor,
+                playbackSpeed: this.playbackSpeed
+              })
+                .width('100%')
+                .height('100%')
+            }
+          }
+          .width('100%')
+          .height('100%')
+          .backgroundColor($r('app.color.media_background'))
+          .clip(true)
+          .onAreaChange((_o: Area, n: Area): void => {
+            this.containerW = n.width as number;
+            this.containerH = n.height as number;
+          })
+          .gesture(
+            GestureGroup(GestureMode.Parallel,
+              TapGesture({ count: 2 })
+                .onAction((_e: GestureEvent): void => { this.onPlayerDoubleClick(); }),
+              TapGesture({ count: 1 })
+                .onAction((_e: GestureEvent): void => { this.onPlayerClick(); }),
+              LongPressGesture({ repeat: false, duration: 400 })
+                .onAction((_e: GestureEvent): void => { this.onLongPressStart(); })
+                .onActionEnd((_e: GestureEvent): void => { this.onLongPressEnd(); })
+                .onActionCancel((): void => { this.onLongPressEnd(); }),
+              PanGesture({ direction: PanDirection.Vertical, distance: 8 })
+                .onActionStart((e: GestureEvent): void => { this.onVerticalPanStart(e.fingerList[0]?.localX ?? 0, e.fingerList[0]?.localY ?? -1); })
+                .onActionUpdate((e: GestureEvent): void => { this.onVerticalPanUpdate(e.offsetY); })
+                .onActionEnd((_e: GestureEvent): void => { if (this.panAxis === 'v') { this.panAxis = ''; this.lastPanEndTime = Date.now(); } })
+                .onActionCancel((): void => { if (this.panAxis === 'v') { this.panAxis = ''; this.lastPanEndTime = Date.now(); } }),
+              PanGesture({ direction: PanDirection.Horizontal, distance: 12 })
+                .onActionStart((_e: GestureEvent): void => { this.onHorizPanStart(); })
+                .onActionUpdate((e: GestureEvent): void => { this.onHorizPanUpdate(e.offsetX); })
+                .onActionEnd((_e: GestureEvent): void => { this.onHorizPanEnd(); })
+                .onActionCancel((): void => { this.onHorizPanEnd(); })
+            )
+          )
+
+
+
+          if (this.loading && !this.hasError && this.vodInfo !== null && this.vodInfo.pic.length > 0) {
+            Image(this.vodInfo.pic)
+              .width('100%')
+              .height('100%')
+              .objectFit(ImageFit.Cover)
+              .opacity(0.45)
+              .hitTestBehavior(HitTestMode.Transparent)
+          }
+
+          if (this.loading && !this.hasError) {
             LoadingProgress()
-              .color(Palette.accent())
-              .width(38)
-              .height(38)
-            Text('正在切换到 mpv…')
-              .fontSize(14)
-              .fontColor($r('app.color.media_text_secondary'))
+              .width(50)
+              .height(50)
+              .color($r('app.color.media_text'))
+          }
+
+          // 手势反馈 HUD（亮�?音量/播放暂停�?
+          if (this.showGestureHud) {
+            Column() {
+              Text(this.gestureHudText)
+                .fontSize(16)
+                .fontColor($r('app.color.media_text'))
+            }
+            .padding({ left: 22, right: 22, top: 12, bottom: 12 })
+            .backgroundColor($r('app.color.media_overlay_strong'))
+            .borderRadius(16)
+          }
+
+          if (this.hasError) {
+            Column() {
+              Text('播放失败')
+                .fontSize(16)
+                .fontColor($r('app.color.warning'))
+              Text(this.errorMsg)
+                .fontSize(12)
+                .fontColor($r('app.color.media_text_secondary'))
+                .margin({ top: 8 })
+              Text('重试')
+                .fontSize(14)
+                .fontColor($r('app.color.media_text'))
+                .backgroundColor(Palette.accent())
+                .borderRadius(8)
+                .padding({ left: 20, right: 20, top: 8, bottom: 8 })
+                .margin({ top: 16 })
+                .stateStyles({
+                  pressed: { opacity: 0.6 },
+                  disabled: { opacity: 0.4 }
+                })
+                .onClick(() => this.loadPlayUrl())
+              Text('用 mpv 播放')
+                .fontSize(14)
+                .fontColor($r('app.color.media_text'))
+                .backgroundColor(Palette.accent())
+                .borderRadius(8)
+                .padding({ left: 20, right: 20, top: 8, bottom: 8 })
+                .margin({ top: 10 })
+                .onClick(() => this.openMpvPage())
+            }
+          }
+
+          Column() {
+              // 顶部栏
+              Row() {
+                Row() {
+                  SymbolGlyph($r('sys.symbol.chevron_left'))
+                    .fontSize(24)
+                    .fontColor([$r('app.color.media_text')])
+                    .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+                }
+                .width(40)
+                .height(40)
+                .borderRadius(20)
+                .backgroundColor($r('app.color.media_overlay'))
+                .justifyContent(FlexAlign.Center)
+                .alignItems(VerticalAlign.Center)
+                .responseRegion({ x: 0, y: -2, width: '100%', height: 44 })
+                .accessibilityDescription('返回上一页')
+                .stateStyles({
+                  pressed: { opacity: 0.6 },
+                  disabled: { opacity: 0.4 }
+                })
+                .onClick(() => this.goBack())
+
+                Column() {
+                  Text(this.name)
+                    .fontSize(16)
+                    .fontColor($r('app.color.media_text'))
+                    .fontWeight(FontWeight.Medium)
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  Row() {
+                    Text(this.epName)
+                      .fontSize(14)
+                      .fontColor($r('app.color.media_text_secondary'))
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    if (this.videoWidth > 0 && this.videoHeight > 0) {
+                      Text('[' + this.videoWidth + ' X ' + this.videoHeight + ']')
+                        .fontSize(12)
+                        .fontColor(Palette.accent())
+                        .margin({ left: 8 })
+                    }
+                  }
+                  .margin({ top: 2 })
+                }
+                .layoutWeight(1)
+                .margin({ left: 8 })
+                .alignItems(HorizontalAlign.Start)
+
+                if (!this.isNarrowScreen()) {
+                  Text(this.netSpeed)
+                    .fontSize(14)
+                    .fontColor($r('app.color.media_text_secondary'))
+                    .margin({ right: 12 })
+                }
+                Text('弹幕')
+                  .fontSize(12)
+                  .fontColor(this.danmakuEnabled ? Palette.accent() : $r('app.color.media_text'))
+                  .height(32)
+                  .padding({ left: 8, right: 8 })
+                  .textAlign(TextAlign.Center)
+                  .borderRadius(16)
+                  .backgroundColor($r('app.color.media_overlay'))
+                  .border({ width: 1, color: this.danmakuEnabled ? Palette.accent() : $r('app.color.media_text_tertiary') })
+                  .margin({ right: 8 })
+                  .onClick(() => this.toggleDanmaku())
+
+                // 横竖屏切换：与投屏按钮放在一起
+                Stack() {
+                  SymbolGlyph(this.orientationMode === 'portrait'
+                    ? $r('sys.symbol.rectangle_portrait')
+                    : this.orientationMode === 'landscape'
+                      ? $r('sys.symbol.rectangle_portrait_rotate')
+                      : $r('sys.symbol.auto_mode'))
+                    .fontSize(20)
+                    .fontColor([$r('app.color.media_text')])
+                    .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+                }
+                .width(32)
+                .height(32)
+                .borderRadius(16)
+                .alignContent(Alignment.Center)
+                .accessibilityDescription(this.orientationMode === 'portrait' ? '当前强制竖屏，点击切换强制横屏'
+                  : this.orientationMode === 'landscape' ? '当前强制横屏，点击切换自适应' : '当前自适应横竖屏，点击切换强制竖屏')
+                .hitTestBehavior(HitTestMode.Block)
+                .onClick(() => this.toggleOrientation())
+                .margin({ right: 8 })
+                // 投屏按钮（AVCastPicker）：系统默认投播图标，支持 DLNA / Cast+
+                AVCastPicker({
+                  normalColor: ColorHex.white,
+                  activeColor: this.isDark ? ColorHex.brandDark : ColorHex.brand,
+                  sessionType: 'video',
+                  onStateChange: (state: AVCastPickerState): void => {
+                    if (state === AVCastPickerState.STATE_APPEARING) {
+                      this.getUIContext()?.animateTo({ duration: 200, curve: Curve.EaseOut }, () => { this.closeOtherPopups(''); });
+                      this.castPickerOpen = true;
+                      this.showControls = true;
+                      if (this.hideTimerId !== -1) { clearTimeout(this.hideTimerId); this.hideTimerId = -1; }
+                    } else if (state === AVCastPickerState.STATE_DISAPPEARING) {
+                      this.castPickerOpen = false;
+                      this.showControlsAutoHide();
+                    }
+                  }
+                })
+                  .width(24)
+                  .height(24)
+                  .margin({ right: 8 })
+                  .onTouch((e: TouchEvent): void => { if (e.type === TouchType.Down) { this.showControlsAutoHide(); } })
+                if (!this.isNarrowScreen()) {
+                  Text(this.sysTime)
+                    .fontSize(14)
+                    .fontColor($r('app.color.media_text'))
+                    .margin({ right: 12 })
+                }
+              }
+              .width('100%')
+              .height(56 + this.topSafe)
+              .padding({ left: 12 + this.leftSafe, right: 16 + this.rightSafe, top: this.topSafe })
+              .alignItems(VerticalAlign.Center)
+              .linearGradient({
+                direction: GradientDirection.Bottom,
+                colors: [[$r('app.color.media_scrim'), 0.0], [$r('app.color.media_overlay'), 0.55], [$r('app.color.transparent'), 1.0]]
+              })
+
+              Blank()
+
+              // 底部控制�?
+              Column() {
+                // 按钮行：播放/上一集/下一集已移到屏幕中央悬浮按钮，这里只保留次要控制并水平居中
+                Row() {
+                  Scroll() {
+                    Row() {
+                      Text('重播')
+                        .fontSize(14)
+                        .fontColor($r('app.color.media_text'))
+                        .height(36)
+                        .padding({ left: 12, right: 12 })
+                        .borderRadius(999)
+                        .backgroundColor($r('app.color.media_overlay'))
+                        .border({ width: 1, color: this.restartFromZero ? Palette.accent() : $r('app.color.media_text_tertiary') })
+                        .margin({ left: 8 })
+                        .stateStyles({
+                          pressed: { opacity: 0.6 },
+                          disabled: { opacity: 0.4 }
+                        })
+                        .onClick(() => {
+                          if (this.restartFromZero) { this.resumeSavedPosition(); } else { this.restartCurrentEpisode(); }
+                        })
+
+                      Text('选集')
+                        .fontSize(14)
+                        .fontColor(this.showEpisodes ? Palette.accent() : $r('app.color.media_text'))
+                        .height(36)
+                        .padding({ left: 12, right: 12 })
+                        .borderRadius(999)
+                        .backgroundColor($r('app.color.media_overlay'))
+                        .border({ width: 1, color: this.showEpisodes ? Palette.accent() : $r('app.color.media_text_tertiary') })
+                        .margin({ left: 8 })
+                        .stateStyles({
+                          pressed: { opacity: 0.6 },
+                          disabled: { opacity: 0.4 }
+                        })
+                        .onClick(() => this.toggleEpisodes())
+
+                      Text(this.getSpeedText())
+                        .fontSize(14)
+                        .fontColor(this.showSpeedMenu ? Palette.accent() : $r('app.color.media_text'))
+                        .height(36)
+                        .padding({ left: 12, right: 12 })
+                        .borderRadius(999)
+                        .backgroundColor($r('app.color.media_overlay'))
+                        .border({ width: 1, color: this.showSpeedMenu ? Palette.accent() : $r('app.color.media_text_tertiary') })
+                        .margin({ left: 8 })
+                        .stateStyles({
+                          pressed: { opacity: 0.6 },
+                          disabled: { opacity: 0.4 }
+                        })
+                        .onClick(() => this.toggleSpeedMenu())
+
+                      if (isWide(this.bp)) {
+                      Text(this.getScaleModeText())
+                        .fontSize(14)
+                        .fontColor($r('app.color.media_text'))
+                        .height(36)
+                        .padding({ left: 12, right: 12 })
+                        .borderRadius(999)
+                        .backgroundColor($r('app.color.media_overlay'))
+                        .border({ width: 1, color: $r('app.color.media_text_tertiary') })
+                        .margin({ left: 8 })
+                        .stateStyles({
+                          pressed: { opacity: 0.6 },
+                          disabled: { opacity: 0.4 }
+                        })
+                        .onClick(() => this.onScaleModeClick())
+
+                      Text(this.subtitleLabel)
+                        .fontSize(14)
+                        .fontColor(this.showSubtitleMenu || this.subtitlePath.length > 0 ? Palette.accent() : $r('app.color.media_text'))
+                        .height(36)
+                        .padding({ left: 12, right: 12 })
+                        .borderRadius(999)
+                        .backgroundColor($r('app.color.media_overlay'))
+                        .border({ width: 1, color: this.showSubtitleMenu || this.subtitlePath.length > 0 ? Palette.accent() : $r('app.color.media_text_tertiary') })
+                        .margin({ left: 8 })
+                        .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
+                        .onClick(() => {
+                          const willOpen = !this.showSubtitleMenu;
+                          this.closeOtherPopups('subtitle');
+                          this.showSubtitleMenu = willOpen;
+                        })
+
+                      Text('片头片尾')
+                        .fontSize(14)
+                        .fontColor(this.showSkipSettings || this.videoSkipEnabled ? Palette.accent() : $r('app.color.media_text'))
+                        .height(36)
+                        .padding({ left: 12, right: 12 })
+                        .borderRadius(999)
+                        .backgroundColor($r('app.color.media_overlay'))
+                        .border({ width: 1, color: this.showSkipSettings || this.videoSkipEnabled ? Palette.accent() : $r('app.color.media_text_tertiary') })
+                        .margin({ left: 8 })
+                        .stateStyles({
+                          pressed: { opacity: 0.6 },
+                          disabled: { opacity: 0.4 }
+                        })
+                        .onClick(() => this.toggleSkipSettings())
+                      }
+                    }
+                  }
+                  .scrollable(ScrollDirection.Horizontal)
+                  .scrollBar(BarState.Off)
+                  .align(Alignment.Center)
+                }
+                .width('100%')
+                .justifyContent(FlexAlign.Center)
+                .alignItems(VerticalAlign.Center)
+                .margin({ bottom: 4 })
+
+                // 杩涘害鏉¤�?
+                Row() {
+                  Text(this.formatTime(this.currentTime))
+                    .fontSize(14)
+                    .fontColor($r('app.color.media_text'))
+                    .width(60)
+                    .textAlign(TextAlign.End)
+
+                  Slider({
+                    value: this.sliderValue,
+                    min: 0,
+                    max: this.duration > 0 ? this.duration : 1,
+                    step: 1,
+                    style: SliderStyle.OutSet
+                  })
+                    .systemMaterial(materialFor(GlassScene.FLOATING_PILL))
+                    .layoutWeight(1)
+                    .blockColor($r('app.color.media_text'))
+                    .trackColor($r('app.color.media_track'))
+                    .selectedColor(Palette.accent())
+                    .onChange((value: number, mode: SliderChangeMode) => this.onSliderChange(value, mode))
+
+                  Text(this.formatTime(this.duration))
+                    .fontSize(14)
+                    .fontColor($r('app.color.media_text_secondary'))
+                    .width(60)
+                    .textAlign(TextAlign.Start)
+
+                }
+                .width('100%')
+              }
+              .width('100%')
+              .padding({ left: 16 + this.leftSafe, right: 16 + this.rightSafe, top: 16, bottom: 4 + this.bottomSafe })
+              .linearGradient({
+                direction: GradientDirection.Top,
+                colors: [[$r('app.color.media_scrim'), 0.0], [$r('app.color.media_overlay'), 0.55], [$r('app.color.transparent'), 1.0]]
+              })
+
+              // 鍊嶉€熻彍鍗?
+              // (鍊嶉€熻彍鍗曞凡绉诲埌鍙充笂鎮诞寮规锛屾涓嶅啀娓叉�?
+            }
+            .width('100%')
+            .height('100%')
+            .alignItems(HorizontalAlign.Start)
+            .hitTestBehavior(this.showControls ? HitTestMode.Transparent : HitTestMode.None)
+            .onTouch((e: TouchEvent): void => { if (e.type === TouchType.Down) { this.showControlsAutoHide(); } })
+            .visibility(this.showControls ? Visibility.Visible : Visibility.None)
+
+          // 屏幕中央悬浮播控：播放/暂停、上一集、下一集（仅图标，跟随控制栏显隐，锁屏时隐藏）
+          if (this.showControls && !this.screenLocked && !this.showSkipSettings && !this.mpvBridge && this.engineResolved) {
+            Row({ space: 24 }) {
+              Button() {
+                SymbolGlyph($r('sys.symbol.backward_end_fill'))
+                  .fontSize(24)
+                  .fontColor([$r('app.color.media_text')])
+                  .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+              }
+              .width(52)
+              .height(52)
+              .padding(0)
+              .borderRadius(999)
+              .backgroundColor($r('app.color.media_overlay'))
+              .accessibilityDescription('上一集')
+              .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
+              .onClick(() => this.prevEpisode())
+
+              Button() {
+                SymbolGlyph(this.isPlaying ? $r('sys.symbol.pause_fill') : $r('sys.symbol.play_fill'))
+                  .fontSize(30)
+                  .fontColor([$r('app.color.media_text')])
+                  .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+              }
+              .width(64)
+              .height(64)
+              .padding(0)
+              .borderRadius(32)
+              .backgroundColor($r('app.color.media_overlay_strong'))
+              .accessibilityDescription(this.isPlaying ? '暂停' : '播放')
+              .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
+              .onClick(() => this.togglePlayPause())
+
+              Button() {
+                SymbolGlyph($r('sys.symbol.forward_end_fill'))
+                  .fontSize(24)
+                  .fontColor([$r('app.color.media_text')])
+                  .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+              }
+              .width(52)
+              .height(52)
+              .padding(0)
+              .borderRadius(999)
+              .backgroundColor($r('app.color.media_overlay'))
+              .accessibilityDescription('下一集')
+              .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
+              .onClick(() => this.nextEpisode())
+            }
+            .zIndex(20)
+          }
+
+          // 锁屏按钮：垂直居中、贴屏幕最右侧
+          if (!this.mpvBridge && this.engineResolved) {
+            Stack() {
+              Button() {
+                SymbolGlyph(this.screenLocked ? $r('sys.symbol.lock') : $r('sys.symbol.lock_open'))
+                  .fontSize(20)
+                  .fontColor([$r('app.color.media_text')])
+                  .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+              }
+              .width(40)
+              .height(40)
+              .padding(0)
+              .borderRadius(20)
+              .backgroundColor($r('app.color.media_overlay'))
+              .accessibilityDescription(this.screenLocked ? '解锁屏幕' : '锁定屏幕')
+              .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
+              .onClick(() => this.toggleScreenLock())
+            }
+            .width('100%')
+            .height('100%')
+            .padding({ right: 12 })
+            .alignContent(Alignment.End)
+            .hitTestBehavior(HitTestMode.Transparent)
+            .zIndex(30)
+          }
+
+          // 选集悬浮弹框：从底部控制栏正上方弹出，无遮罩，保留播放器 UI（适配深/浅色）
+          if (this.showEpisodes) {
+            Column() {
+              Column() {
+                if (this.vodInfo && this.vodInfo.seriesFlags.length > 1) {
+                  Scroll() {
+                    Row({ space: 6 }) {
+                      ForEach(this.vodInfo.seriesFlags, (flag: VodSeriesFlag, index: number) => {
+                        Text(flag.name)
+                          .fontSize(12)
+                          .fontColor(index === this.currentFlagIndex ? Palette.accent() : Palette.textPrimary(this.isDark))
+                          .backgroundColor(index === this.currentFlagIndex
+                            ? ($r('app.color.overlay_subtle'))
+                            : (this.isDark ? $r('app.color.media_border') : $r('app.color.interactive_select')))
+                          .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+                          .borderRadius(16)
+                          .stateStyles({
+                            pressed: { opacity: 0.6 },
+                            disabled: { opacity: 0.4 }
+                          })
+                          .onClick(() => this.onFlagClick(index))
+                      }, (flag: VodSeriesFlag, index: number): string => flag.name + index)
+                    }
+                    .padding({ left: 12, right: 12 })
+                  }
+                  .scrollable(ScrollDirection.Horizontal)
+                  .scrollBar(BarState.Off)
+                  .width('100%')
+                  .height(32)
+                  .margin({ top: 4, bottom: 6 })
+                }
+
+                Text('剧集列表')
+                  .fontSize(14)
+                  .fontColor(Palette.textSecondary(this.isDark))
+                  .fontWeight(FontWeight.Medium)
+                  .height(28)
+                  .textAlign(TextAlign.Center)
+                  .width('100%')
+
+                if (this.getCurrentSeries().length > 0) {
+                  Scroll() {
+                    GridRow({
+                      columns: { xs: 2, sm: 3, md: this.vbp === VB_MD ? 3 : 4, lg: this.vbp === VB_SM ? 6 : 5, xl: 6 },
+                      breakpoints: { value: ['320vp', '600vp', '840vp', '1440vp'], reference: BreakpointsReference.WindowSize },
+                      gutter: { x: 6, y: 6 }
+                    }) {
+                      LazyForEach(this.seriesDS, (series: VodSeries, index: number) => {
+                        GridCol({ span: 1 }) {
+                          Text(series.name)
+                            .fontSize(12)
+                            .fontColor(index === this.epIndex
+                              ? Palette.accent()
+                              : (this.watchedEps.has(this.watchedKey(this.flag, index))
+                                  ? Palette.textSecondary(this.isDark)
+                                  : Palette.textPrimary(this.isDark)))
+                            .backgroundColor(index === this.epIndex
+                              ? ($r('app.color.overlay_subtle'))
+                              : ($r('app.color.overlay_subtle')))
+                            .borderRadius(4)
+                            .padding({ top: 6, bottom: 6, left: 4, right: 4 })
+                            .width('100%')
+                            .textAlign(TextAlign.Center)
+                            .maxLines(1)
+                            .textOverflow({ overflow: TextOverflow.Ellipsis })
+                        }
+                        .stateStyles({
+                          pressed: { opacity: 0.6 },
+                          disabled: { opacity: 0.4 }
+                        })
+                        .onClick(() => this.playEpisode(index))
+                      }, (series: VodSeries, index: number): string => series.name + index)
+                    }
+                    .width('100%')
+                  }
+                  .scrollBar(BarState.Off)
+                  .constraintSize({ maxHeight: 260 })
+                  .edgeEffect(EdgeEffect.Spring)
+                  .width('100%')
+                  .padding({ left: 8, right: 8, bottom: 8 })
+                }
+              }
+              .width(this.bp === BP_SM ? 320 : 420)
+              .backgroundColor(tintFor(GlassScene.PANEL))
+              .backgroundBlurStyle(blurStyleFor(GlassScene.PANEL), blurOptions(this.isDark))
+              .border({ width: 1, color: Palette.glassBorder(this.isDark) })
+              .borderRadius(16)
+              .shadow({ radius: 16, color: $r('app.color.shadow_medium'), offsetX: 0, offsetY: 4 })
+              .padding({ top: 4, bottom: 6 })
+              .margin({ bottom: 90 + this.bottomSafe, right: 40 })
+              .onClick(() => {})
+            }
+            .width('100%')
+            .height('100%')
+            .justifyContent(FlexAlign.End)
+            .alignItems(HorizontalAlign.End)
+            .hitTestBehavior(HitTestMode.Transparent)
+            .transition(TransitionEffect.OPACITY.combine(TransitionEffect.translate({ y: 16 })).animation({ duration: 220, curve: Curve.EaseOut }))
+          }
+          // 鍊嶉€熸偓娴姘綔锛氬彸涓婃偓娴紝鏃犻伄缃╋紝淇濈暀鎾斁鍣?UI
+          if (this.showSpeedMenu) {
+            Column() {
+              Row({ space: 6 }) {
+                ForEach(SPEED_OPTIONS, (speed: number, index: number) => {
+                  Text('x' + speed.toFixed(1))
+                    .fontSize(14)
+                    .fontColor(speed === this.playbackSpeed ? Palette.accent() : $r('app.color.media_text'))
+                    .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+                    .borderRadius(16)
+                    .backgroundColor($r('app.color.media_overlay'))
+                    .border({ width: 1, color: speed === this.playbackSpeed ? Palette.accent() : $r('app.color.media_text_tertiary') })
+                    .maxLines(1)
+                    .stateStyles({
+                      pressed: { opacity: 0.6 },
+                      disabled: { opacity: 0.4 }
+                    })
+                    .onClick(() => this.onSpeedSelect(speed))
+                }, (speed: number, index: number): string => 'speed' + index + speed.toFixed(1))
+              }
+              .margin({ bottom: 90 + this.bottomSafe, right: 40 })
+              .onClick(() => {})
+            }
+            .width('100%')
+            .height('100%')
+            .justifyContent(FlexAlign.End)
+            .alignItems(HorizontalAlign.End)
+            .hitTestBehavior(HitTestMode.Transparent)
+            .transition(TransitionEffect.OPACITY.combine(TransitionEffect.translate({ y: 16 })).animation({ duration: 220, curve: Curve.EaseOut }))
+          }
+          if (this.showSubtitleMenu) {
+            Stack({ alignContent: Alignment.Center }) {
+              Column()
+                .width('100%')
+                .height('100%')
+                .backgroundColor($r('app.color.media_overlay_strong'))
+                .onClick(() => { this.showSubtitleMenu = false; })
+              Column({ space: 10 }) {
+                Row() {
+                  Text('字幕').fontSize(18).fontColor($r('app.color.media_text')).fontWeight(FontWeight.Medium).layoutWeight(1)
+                  Text('✕').fontSize(18).fontColor($r('app.color.media_text'))
+                    .width(36).height(36).textAlign(TextAlign.Center).borderRadius(999)
+                    .responseRegion({ x: 0, y: -4, width: '100%', height: 44 })
+                    .backgroundColor($r('app.color.media_overlay'))
+                    .onClick(() => { this.showSubtitleMenu = false; })
+                }.width('100%')
+                Row({ space: 8 }) {
+                  Text('在线自动匹配').fontSize(14).fontColor(Palette.accent())
+                    .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+                    .backgroundColor($r('app.color.media_overlay')).borderRadius(16)
+                    .onClick(() => this.searchOnlineSubtitle())
+                  Text('本地文件').fontSize(14).fontColor(Palette.accent())
+                    .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+                    .backgroundColor($r('app.color.media_overlay')).borderRadius(16)
+                    .onClick(() => this.pickLocalSubtitle())
+                  if (this.subtitlePath.length > 0) {
+                    Text('关闭字幕').fontSize(14).fontColor($r('app.color.media_text'))
+                      .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+                      .backgroundColor($r('app.color.media_overlay')).borderRadius(16)
+                      .onClick(() => this.closeSubtitle())
+                  }
+                }
+                if (this.subtitleBusy) {
+                  LoadingProgress().width(28).height(28)
+                }
+                if (this.subtitleCandidates.length > 0) {
+                  Scroll() {
+                    Column({ space: 6 }) {
+                      ForEach(this.subtitleCandidates, (item: SubtitleCandidate): void => {
+                        Text(item.label)
+                          .fontSize(12)
+                          .fontColor($r('app.color.media_text'))
+                          .maxLines(2)
+                          .textOverflow({ overflow: TextOverflow.Ellipsis })
+                          .padding(10)
+                          .backgroundColor($r('app.color.media_overlay'))
+                          .borderRadius(16)
+                          .onClick(() => this.downloadSubtitle(item))
+                      }, (item: SubtitleCandidate): string => 'sub' + item.id)
+                    }
+                  }.height(200).width('100%')
+                }
+                Text('在线源：TheSubtitleDB（无需登录）')
+                  .fontSize(12).fontColor($r('app.color.media_text_secondary'))
+              }
+              .width('86%')
+              .constraintSize({ maxWidth: DS.dialogMaxWidth(this.bp) })
+              .padding(20)
+              .backgroundColor($r('app.color.media_panel'))
+              .backdropBlur(30)
+              .borderRadius(20)
+              .border({ width: 1, color: $r('app.color.media_border_light') })
+              .onClick(() => {})
+            }
+            .width('100%').height('100%')
+            .zIndex(40)
+            .hitTestBehavior(HitTestMode.Transparent)
+          }
+          if (this.showSkipSettings) {
+            Stack({ alignContent: Alignment.Center }) {
+              Column() {
+                Text('片头片尾（当前影片/剧集）')
+                  .fontSize(18)
+                  .fontColor($r('app.color.media_text'))
+                  .fontWeight(FontWeight.Medium)
+                  .margin({ bottom: 12 })
+                Text(this.videoSkipEnabled ? '跳过：已开启（点击关闭）' : '跳过：已关闭（点击开启）')
+                  .fontSize(14)
+                  .fontColor(this.videoSkipEnabled ? Palette.accent() : $r('app.color.media_text_secondary'))
+                  .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+                  .borderRadius(16)
+                  .backgroundColor($r('app.color.media_overlay'))
+                  .onClick(() => this.toggleVideoSkip())
+
+                Text('片头时间（分 / 秒）').fontSize(14).fontColor($r('app.color.media_text_secondary')).margin({ top: 12, bottom: 6 })
+                Text('预设').fontSize(12).fontColor($r('app.color.media_text_secondary')).margin({ bottom: 4 })
+                Row({ space: 6 }) {
+                  ForEach([0, 10, 30, 60, 90, 120], (sec: number): void => {
+                    Text(sec === 0 ? '关闭' : sec + '秒')
+                      .fontSize(12)
+                      .fontColor(sec === this.videoSkipIntroSec ? Palette.accent() : $r('app.color.media_text'))
+                      .padding({ left: 8, right: 8, top: 5, bottom: 5 })
+                      .borderRadius(16)
+                      .backgroundColor($r('app.color.media_overlay'))
+                      .border({ width: 1, color: sec === this.videoSkipIntroSec ? Palette.accent() : $r('app.color.media_text_tertiary') })
+                      .onClick(() => this.setVideoIntroSec(sec))
+                  }, (sec: number): string => 'intro' + sec)
+                }
+                .width('100%')
+                .justifyContent(this.isLand ? FlexAlign.Center : FlexAlign.Start)
+                Row({ space: 6 }) {
+                  Text('−').fontSize(16).fontColor($r('app.color.media_text')).width(26).height(28)
+                  .responseRegion({ x: 0, y: -8, width: '100%', height: 44 })
+                    .textAlign(TextAlign.Center).borderRadius(8).backgroundColor($r('app.color.media_overlay'))
+                    .onClick(() => this.adjustIntroMin(-1))
+                TextInput({ text: String(this.videoSkipIntroMin) })
+                    .fontSize(12)
+                    .fontColor($r('app.color.media_text'))
+                    .placeholderColor($r('app.color.media_text_tertiary'))
+                    .caretColor($r('app.color.media_text'))
+                    .backgroundColor($r('app.color.media_overlay'))
+                    .borderRadius(8)
+                    .width(46)
+                    .height(34)
+                    .textAlign(TextAlign.Center)
+                    .onChange((v: string): void => {
+                      const n: number = Number.parseInt(v, 10);
+                      if (!isFinite(n)) { return; }
+                      this.videoSkipIntroMin = Math.max(0, Math.min(99, n));
+                      this.commitIntroTime();
+                    })
+                  Text('+').fontSize(16).fontColor($r('app.color.media_text')).width(26).height(28)
+                  .responseRegion({ x: 0, y: -8, width: '100%', height: 44 })
+                    .textAlign(TextAlign.Center).borderRadius(8).backgroundColor($r('app.color.media_overlay'))
+                    .onClick(() => this.adjustIntroMin(1))
+                  Text('分').fontSize(12).fontColor($r('app.color.media_text_secondary'))
+                  Text('−').fontSize(16).fontColor($r('app.color.media_text')).width(26).height(28)
+                  .responseRegion({ x: 0, y: -8, width: '100%', height: 44 })
+                    .textAlign(TextAlign.Center).borderRadius(8).backgroundColor($r('app.color.media_overlay'))
+                    .onClick(() => this.adjustIntroSec(-1))
+                TextInput({ text: String(this.videoSkipIntroSecPart) })
+                    .fontSize(12)
+                    .fontColor($r('app.color.media_text'))
+                    .placeholderColor($r('app.color.media_text_tertiary'))
+                    .caretColor($r('app.color.media_text'))
+                    .backgroundColor($r('app.color.media_overlay'))
+                    .borderRadius(8)
+                    .width(46)
+                    .height(34)
+                    .textAlign(TextAlign.Center)
+                    .onChange((v: string): void => {
+                      const n: number = Number.parseInt(v, 10);
+                      if (!isFinite(n)) { return; }
+                      this.videoSkipIntroSecPart = Math.max(0, Math.min(59, n));
+                      this.commitIntroTime();
+                    })
+                  Text('+').fontSize(16).fontColor($r('app.color.media_text')).width(26).height(28)
+                  .responseRegion({ x: 0, y: -8, width: '100%', height: 44 })
+                    .textAlign(TextAlign.Center).borderRadius(8).backgroundColor($r('app.color.media_overlay'))
+                    .onClick(() => this.adjustIntroSec(1))
+                  Text('秒').fontSize(12).fontColor($r('app.color.media_text_secondary'))
+                }
+                .width('100%')
+                .justifyContent(this.isLand ? FlexAlign.Center : FlexAlign.Start)
+                .margin({ top: 8 })
+
+                Text('片尾时间（分 / 秒）').fontSize(14).fontColor($r('app.color.media_text_secondary')).margin({ top: 12, bottom: 6 })
+                Text('预设').fontSize(12).fontColor($r('app.color.media_text_secondary')).margin({ bottom: 4 })
+                Row({ space: 6 }) {
+                  ForEach([0, 10, 30, 60, 90, 120], (sec: number): void => {
+                    Text(sec === 0 ? '关闭' : sec + '秒')
+                      .fontSize(12)
+                      .fontColor(sec === this.videoSkipOutroSec ? Palette.accent() : $r('app.color.media_text'))
+                      .padding({ left: 8, right: 8, top: 5, bottom: 5 })
+                      .borderRadius(16)
+                      .backgroundColor($r('app.color.media_overlay'))
+                      .border({ width: 1, color: sec === this.videoSkipOutroSec ? Palette.accent() : $r('app.color.media_text_tertiary') })
+                      .onClick(() => this.setVideoOutroSec(sec))
+                  }, (sec: number): string => 'outro' + sec)
+                }
+                .width('100%')
+                .justifyContent(this.isLand ? FlexAlign.Center : FlexAlign.Start)
+                Row({ space: 6 }) {
+                  Text('−').fontSize(16).fontColor($r('app.color.media_text')).width(26).height(28)
+                  .responseRegion({ x: 0, y: -8, width: '100%', height: 44 })
+                    .textAlign(TextAlign.Center).borderRadius(8).backgroundColor($r('app.color.media_overlay'))
+                    .onClick(() => this.adjustOutroMin(-1))
+                TextInput({ text: String(this.videoSkipOutroMin) })
+                    .fontSize(12)
+                    .fontColor($r('app.color.media_text'))
+                    .placeholderColor($r('app.color.media_text_tertiary'))
+                    .caretColor($r('app.color.media_text'))
+                    .backgroundColor($r('app.color.media_overlay'))
+                    .borderRadius(8)
+                    .width(46)
+                    .height(34)
+                    .textAlign(TextAlign.Center)
+                    .onChange((v: string): void => {
+                      const n: number = Number.parseInt(v, 10);
+                      if (!isFinite(n)) { return; }
+                      this.videoSkipOutroMin = Math.max(0, Math.min(99, n));
+                      this.commitOutroTime();
+                    })
+                  Text('+').fontSize(16).fontColor($r('app.color.media_text')).width(26).height(28)
+                  .responseRegion({ x: 0, y: -8, width: '100%', height: 44 })
+                    .textAlign(TextAlign.Center).borderRadius(8).backgroundColor($r('app.color.media_overlay'))
+                    .onClick(() => this.adjustOutroMin(1))
+                  Text('分').fontSize(12).fontColor($r('app.color.media_text_secondary'))
+                  Text('−').fontSize(16).fontColor($r('app.color.media_text')).width(26).height(28)
+                  .responseRegion({ x: 0, y: -8, width: '100%', height: 44 })
+                    .textAlign(TextAlign.Center).borderRadius(8).backgroundColor($r('app.color.media_overlay'))
+                    .onClick(() => this.adjustOutroSec(-1))
+                TextInput({ text: String(this.videoSkipOutroSecPart) })
+                    .fontSize(12)
+                    .fontColor($r('app.color.media_text'))
+                    .placeholderColor($r('app.color.media_text_tertiary'))
+                    .caretColor($r('app.color.media_text'))
+                    .backgroundColor($r('app.color.media_overlay'))
+                    .borderRadius(8)
+                    .width(46)
+                    .height(34)
+                    .textAlign(TextAlign.Center)
+                    .onChange((v: string): void => {
+                      const n: number = Number.parseInt(v, 10);
+                      if (!isFinite(n)) { return; }
+                      this.videoSkipOutroSecPart = Math.max(0, Math.min(59, n));
+                      this.commitOutroTime();
+                    })
+                  Text('+').fontSize(16).fontColor($r('app.color.media_text')).width(26).height(28)
+                  .responseRegion({ x: 0, y: -8, width: '100%', height: 44 })
+                    .textAlign(TextAlign.Center).borderRadius(8).backgroundColor($r('app.color.media_overlay'))
+                    .onClick(() => this.adjustOutroSec(1))
+                  Text('秒').fontSize(12).fontColor($r('app.color.media_text_secondary'))
+                }
+                .width('100%')
+                .justifyContent(this.isLand ? FlexAlign.Center : FlexAlign.Start)
+                .margin({ top: 8 })
+
+                Text('本剧所有集共用此设置，已落盘')
+                  .fontSize(12)
+                  .fontColor($r('app.color.media_text_secondary'))
+                  .margin({ top: 14 })
+              }
+              .alignItems(this.isLand ? HorizontalAlign.Center : HorizontalAlign.Start)
+              .width('86%')
+              .constraintSize({ maxWidth: DS.dialogMaxWidth(this.bp) })
+              .padding(20)
+              .backgroundColor($r('app.color.media_panel'))
+              .backdropBlur(30)
+              .borderRadius(20)
+              .border({ width: 1, color: $r('app.color.media_border_light') })
+              .onClick(() => {})
+            }
+            .width('100%')
+            .height('100%')
+            .backgroundColor($r('app.color.media_overlay_strong'))
+            .zIndex(40)
+            .hitTestBehavior(HitTestMode.Transparent)
+            .transition(TransitionEffect.OPACITY.combine(TransitionEffect.scale({ x: 0.94, y: 0.94 })).animation({ duration: 220, curve: Curve.EaseOut }))
+          }
+          if (this.showResumeDialog) {
+            Stack({ alignContent: Alignment.Center }) {
+              Column() {
+                Text('继续观看')
+                  .fontSize(18)
+                  .fontColor($r('app.color.media_text'))
+                  .fontWeight(FontWeight.Medium)
+                  .margin({ bottom: 12 })
+                Text('是否从上次播放位置继续？')
+                  .fontSize(14)
+                  .fontColor($r('app.color.media_text_secondary'))
+                  .margin({ bottom: 20 })
+                Row() {
+                  Button('从头开始')
+                    .fontSize(14)
+                    .fontColor($r('app.color.media_text'))
+                    .backgroundColor($r('app.color.media_border'))
+                    .borderRadius(8)
+                    .layoutWeight(1)
+                    .stateStyles({
+                      pressed: { opacity: 0.6 },
+                      disabled: { opacity: 0.4 }
+                    })
+                    .onClick(() => this.dismissResume())
+                  Button('继续播放')
+                    .fontSize(14)
+                    .fontColor($r('app.color.media_text'))
+                    .backgroundColor(Palette.accent())
+                    .borderRadius(8)
+                    .layoutWeight(1)
+                    .margin({ left: 12 })
+                    .stateStyles({
+                      pressed: { opacity: 0.6 },
+                      disabled: { opacity: 0.4 }
+                    })
+                    .onClick(() => this.resumeFromPosition())
+                }
+                .width('100%')
+              }
+              .width('80%')
+              .constraintSize({ maxWidth: DS.dialogMaxWidth(this.bp) })
+              .padding(24)
+              .backgroundColor($r('app.color.media_panel'))
+              .backdropBlur(30)
+              .borderRadius(20)
+              .border({ width: 1, color: $r('app.color.media_border_light') })
+            }
+            .width('100%')
+            .height('100%')
+            .backgroundColor($r('app.color.media_overlay_strong'))
+            .hitTestBehavior(HitTestMode.Block)
+            .transition(TransitionEffect.OPACITY.combine(TransitionEffect.scale({ x: 0.94, y: 0.94 })).animation({ duration: 220, curve: Curve.EaseOut }))
+          }
           }
         }
         .width('100%')
         .height('100%')
         .backgroundColor($r('app.color.media_background'))
-        .justifyContent(FlexAlign.Center)
-        .alignItems(HorizontalAlign.Center)
-      } else {
-      Stack({ alignContent: Alignment.Center }) {
-        if (this.playUrl.length > 0) {
-          XComponent({
-            id: 'player_surface',
-            type: XComponentType.SURFACE,
-            controller: this.xComponentController
-          })
-            .onLoad(() => {
-              try {
-                this.surfaceId = this.xComponentController.getXComponentSurfaceId();
-                if (this.avPlayer && this.surfaceId.length > 0) {
-                  const state: string = this.avPlayer.state;
-                  // prepare 统一交给 stateChange �?initialized 分支处理，避免双�?prepare 卡死�?
-                  // onLoad 仅负责补�?surfaceId，并在已就绪状�?返回页面恢复)时续播�?
-                  if (state === 'initialized') {
-                    this.avPlayer.surfaceId = this.surfaceId;
-                    this.tryPrepare();
-                  } else if (state === 'prepared' || state === 'playing' || state === 'paused' || state === 'completed') {
-                    this.avPlayer.surfaceId = this.surfaceId;
-                    this.avPlayer.play().then(() => {
-                    }).catch((err: Error) => {
-                      console.error('[Player] AVPlayer play failed from onLoad');
-                    });
-                  }
-                }
-              } catch (e) {
-                console.error('[Player] getXComponentSurfaceId failed');
-              }
-            })
-            .width(this.getVideoLayerSize().w)
-            .height(this.getVideoLayerSize().h)
-        }
-        if (this.danmakuEnabled && this.danmakuItems.length > 0) {
-          DanmakuView({
-            items: this.danmakuItems,
-            mediaPosition: this.danmakuPosition,
-            playing: this.danmakuPlaying,
-            visible: true,
-            dmOpacity: this.danmakuOpacity,
-            dmFontSize: this.danmakuFontSize,
-            dmSpeed: this.danmakuSpeed,
-            dmArea: this.danmakuArea,
-            dmRandomColor: this.danmakuRandomColor,
-            playbackSpeed: this.playbackSpeed
-          })
-            .width('100%')
-            .height('100%')
-        }
-      }
-      .width('100%')
-      .height('100%')
-      .backgroundColor($r('app.color.media_background'))
-      .clip(true)
-      .onAreaChange((_o: Area, n: Area): void => {
-        this.containerW = n.width as number;
-        this.containerH = n.height as number;
-      })
-      .gesture(
-        GestureGroup(GestureMode.Parallel,
-          TapGesture({ count: 2 })
-            .onAction((_e: GestureEvent): void => { this.onPlayerDoubleClick(); }),
-          TapGesture({ count: 1 })
-            .onAction((_e: GestureEvent): void => { this.onPlayerClick(); }),
-          LongPressGesture({ repeat: false, duration: 400 })
-            .onAction((_e: GestureEvent): void => { this.onLongPressStart(); })
-            .onActionEnd((_e: GestureEvent): void => { this.onLongPressEnd(); })
-            .onActionCancel((): void => { this.onLongPressEnd(); }),
-          PanGesture({ direction: PanDirection.Vertical, distance: 8 })
-            .onActionStart((e: GestureEvent): void => { this.onVerticalPanStart(e.fingerList[0]?.localX ?? 0, e.fingerList[0]?.localY ?? -1); })
-            .onActionUpdate((e: GestureEvent): void => { this.onVerticalPanUpdate(e.offsetY); })
-            .onActionEnd((_e: GestureEvent): void => { if (this.panAxis === 'v') { this.panAxis = ''; this.lastPanEndTime = Date.now(); } })
-            .onActionCancel((): void => { if (this.panAxis === 'v') { this.panAxis = ''; this.lastPanEndTime = Date.now(); } }),
-          PanGesture({ direction: PanDirection.Horizontal, distance: 12 })
-            .onActionStart((_e: GestureEvent): void => { this.onHorizPanStart(); })
-            .onActionUpdate((e: GestureEvent): void => { this.onHorizPanUpdate(e.offsetX); })
-            .onActionEnd((_e: GestureEvent): void => { this.onHorizPanEnd(); })
-            .onActionCancel((): void => { this.onHorizPanEnd(); })
-        )
-      )
-
-
-
-      if (this.loading && !this.hasError && this.vodInfo !== null && this.vodInfo.pic.length > 0) {
-        Image(this.vodInfo.pic)
-          .width('100%')
-          .height('100%')
-          .objectFit(ImageFit.Cover)
-          .opacity(0.45)
-          .hitTestBehavior(HitTestMode.Transparent)
-      }
-
-      if (this.loading && !this.hasError) {
-        LoadingProgress()
-          .width(50)
-          .height(50)
-          .color($r('app.color.media_text'))
-      }
-
-      // 手势反馈 HUD（亮�?音量/播放暂停�?
-      if (this.showGestureHud) {
-        Column() {
-          Text(this.gestureHudText)
-            .fontSize(16)
-            .fontColor($r('app.color.media_text'))
-        }
-        .padding({ left: 22, right: 22, top: 12, bottom: 12 })
-        .backgroundColor($r('app.color.media_overlay_strong'))
-        .borderRadius(16)
-      }
-
-      if (this.hasError) {
-        Column() {
-          Text('播放失败')
-            .fontSize(16)
-            .fontColor($r('app.color.warning'))
-          Text(this.errorMsg)
-            .fontSize(12)
-            .fontColor($r('app.color.media_text_secondary'))
-            .margin({ top: 8 })
-          Text('重试')
-            .fontSize(14)
-            .fontColor($r('app.color.media_text'))
-            .backgroundColor(Palette.accent())
-            .borderRadius(8)
-            .padding({ left: 20, right: 20, top: 8, bottom: 8 })
-            .margin({ top: 16 })
-            .stateStyles({
-              pressed: { opacity: 0.6 },
-              disabled: { opacity: 0.4 }
-            })
-            .onClick(() => this.loadPlayUrl())
-          Text('用 mpv 播放')
-            .fontSize(14)
-            .fontColor($r('app.color.media_text'))
-            .backgroundColor(Palette.accent())
-            .borderRadius(8)
-            .padding({ left: 20, right: 20, top: 8, bottom: 8 })
-            .margin({ top: 10 })
-            .onClick(() => this.openMpvPage())
-        }
-      }
-
-      Column() {
-          // 顶部栏
-          Row() {
-            Row() {
-              SymbolGlyph($r('sys.symbol.chevron_left'))
-                .fontSize(24)
-                .fontColor([$r('app.color.media_text')])
-                .renderingStrategy(SymbolRenderingStrategy.SINGLE)
-            }
-            .width(40)
-            .height(40)
-            .borderRadius(20)
-            .backgroundColor($r('app.color.media_overlay'))
-            .justifyContent(FlexAlign.Center)
-            .alignItems(VerticalAlign.Center)
-            .responseRegion({ x: 0, y: -2, width: '100%', height: 44 })
-            .accessibilityDescription('返回上一页')
-            .stateStyles({
-              pressed: { opacity: 0.6 },
-              disabled: { opacity: 0.4 }
-            })
-            .onClick(() => this.goBack())
-
-            Column() {
-              Text(this.name)
-                .fontSize(16)
-                .fontColor($r('app.color.media_text'))
-                .fontWeight(FontWeight.Medium)
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-              Row() {
-                Text(this.epName)
-                  .fontSize(14)
-                  .fontColor($r('app.color.media_text_secondary'))
-                  .maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-                if (this.videoWidth > 0 && this.videoHeight > 0) {
-                  Text('[' + this.videoWidth + ' X ' + this.videoHeight + ']')
-                    .fontSize(12)
-                    .fontColor(Palette.accent())
-                    .margin({ left: 8 })
-                }
-              }
-              .margin({ top: 2 })
-            }
-            .layoutWeight(1)
-            .margin({ left: 8 })
-            .alignItems(HorizontalAlign.Start)
-
-            if (!this.isNarrowScreen()) {
-              Text(this.netSpeed)
-                .fontSize(14)
-                .fontColor($r('app.color.media_text_secondary'))
-                .margin({ right: 12 })
-            }
-            Text('弹幕')
-              .fontSize(12)
-              .fontColor(this.danmakuEnabled ? Palette.accent() : $r('app.color.media_text'))
-              .height(32)
-              .padding({ left: 8, right: 8 })
-              .textAlign(TextAlign.Center)
-              .borderRadius(16)
-              .backgroundColor($r('app.color.media_overlay'))
-              .border({ width: 1, color: this.danmakuEnabled ? Palette.accent() : $r('app.color.media_text_tertiary') })
-              .margin({ right: 8 })
-              .onClick(() => this.toggleDanmaku())
-
-            // 横竖屏切换：与投屏按钮放在一起
-            Stack() {
-              SymbolGlyph(this.orientationMode === 'portrait'
-                ? $r('sys.symbol.rectangle_portrait')
-                : this.orientationMode === 'landscape'
-                  ? $r('sys.symbol.rectangle_portrait_rotate')
-                  : $r('sys.symbol.auto_mode'))
-                .fontSize(20)
-                .fontColor([$r('app.color.media_text')])
-                .renderingStrategy(SymbolRenderingStrategy.SINGLE)
-            }
-            .width(32)
-            .height(32)
-            .borderRadius(16)
-            .alignContent(Alignment.Center)
-            .accessibilityDescription(this.orientationMode === 'portrait' ? '当前强制竖屏，点击切换强制横屏'
-              : this.orientationMode === 'landscape' ? '当前强制横屏，点击切换自适应' : '当前自适应横竖屏，点击切换强制竖屏')
-            .hitTestBehavior(HitTestMode.Block)
-            .onClick(() => this.toggleOrientation())
-            .margin({ right: 8 })
-            // 投屏按钮（AVCastPicker）：系统默认投播图标，支持 DLNA / Cast+
-            AVCastPicker({
-              normalColor: ColorHex.white,
-              activeColor: this.isDark ? ColorHex.brandDark : ColorHex.brand,
-              sessionType: 'video',
-              onStateChange: (state: AVCastPickerState): void => {
-                if (state === AVCastPickerState.STATE_APPEARING) {
-                  this.getUIContext()?.animateTo({ duration: 200, curve: Curve.EaseOut }, () => { this.closeOtherPopups(''); });
-                  this.castPickerOpen = true;
-                  this.showControls = true;
-                  if (this.hideTimerId !== -1) { clearTimeout(this.hideTimerId); this.hideTimerId = -1; }
-                } else if (state === AVCastPickerState.STATE_DISAPPEARING) {
-                  this.castPickerOpen = false;
-                  this.showControlsAutoHide();
-                }
-              }
-            })
-              .width(24)
-              .height(24)
-              .margin({ right: 8 })
-              .onTouch((e: TouchEvent): void => { if (e.type === TouchType.Down) { this.showControlsAutoHide(); } })
-            if (!this.isNarrowScreen()) {
-              Text(this.sysTime)
-                .fontSize(14)
-                .fontColor($r('app.color.media_text'))
-                .margin({ right: 12 })
-            }
-          }
-          .width('100%')
-          .height(56 + this.topSafe)
-          .padding({ left: 12 + this.leftSafe, right: 16 + this.rightSafe, top: this.topSafe })
-          .alignItems(VerticalAlign.Center)
-          .linearGradient({
-            direction: GradientDirection.Bottom,
-            colors: [[$r('app.color.media_scrim'), 0.0], [$r('app.color.media_overlay'), 0.55], [$r('app.color.transparent'), 1.0]]
-          })
-
-          Blank()
-
-          // 底部控制�?
-          Column() {
-            // 按钮行：播放/上一集/下一集已移到屏幕中央悬浮按钮，这里只保留次要控制并水平居中
-            Row() {
-              Scroll() {
-                Row() {
-                  Text('重播')
-                    .fontSize(14)
-                    .fontColor($r('app.color.media_text'))
-                    .height(36)
-                    .padding({ left: 12, right: 12 })
-                    .borderRadius(999)
-                    .backgroundColor($r('app.color.media_overlay'))
-                    .border({ width: 1, color: this.restartFromZero ? Palette.accent() : $r('app.color.media_text_tertiary') })
-                    .margin({ left: 8 })
-                    .stateStyles({
-                      pressed: { opacity: 0.6 },
-                      disabled: { opacity: 0.4 }
-                    })
-                    .onClick(() => {
-                      if (this.restartFromZero) { this.resumeSavedPosition(); } else { this.restartCurrentEpisode(); }
-                    })
-
-                  Text('选集')
-                    .fontSize(14)
-                    .fontColor(this.showEpisodes ? Palette.accent() : $r('app.color.media_text'))
-                    .height(36)
-                    .padding({ left: 12, right: 12 })
-                    .borderRadius(999)
-                    .backgroundColor($r('app.color.media_overlay'))
-                    .border({ width: 1, color: this.showEpisodes ? Palette.accent() : $r('app.color.media_text_tertiary') })
-                    .margin({ left: 8 })
-                    .stateStyles({
-                      pressed: { opacity: 0.6 },
-                      disabled: { opacity: 0.4 }
-                    })
-                    .onClick(() => this.toggleEpisodes())
-
-                  Text(this.getSpeedText())
-                    .fontSize(14)
-                    .fontColor(this.showSpeedMenu ? Palette.accent() : $r('app.color.media_text'))
-                    .height(36)
-                    .padding({ left: 12, right: 12 })
-                    .borderRadius(999)
-                    .backgroundColor($r('app.color.media_overlay'))
-                    .border({ width: 1, color: this.showSpeedMenu ? Palette.accent() : $r('app.color.media_text_tertiary') })
-                    .margin({ left: 8 })
-                    .stateStyles({
-                      pressed: { opacity: 0.6 },
-                      disabled: { opacity: 0.4 }
-                    })
-                    .onClick(() => this.toggleSpeedMenu())
-
-                  if (isWide(this.bp)) {
-                  Text(this.getScaleModeText())
-                    .fontSize(14)
-                    .fontColor($r('app.color.media_text'))
-                    .height(36)
-                    .padding({ left: 12, right: 12 })
-                    .borderRadius(999)
-                    .backgroundColor($r('app.color.media_overlay'))
-                    .border({ width: 1, color: $r('app.color.media_text_tertiary') })
-                    .margin({ left: 8 })
-                    .stateStyles({
-                      pressed: { opacity: 0.6 },
-                      disabled: { opacity: 0.4 }
-                    })
-                    .onClick(() => this.onScaleModeClick())
-
-                  Text(this.subtitleLabel)
-                    .fontSize(14)
-                    .fontColor(this.showSubtitleMenu || this.subtitlePath.length > 0 ? Palette.accent() : $r('app.color.media_text'))
-                    .height(36)
-                    .padding({ left: 12, right: 12 })
-                    .borderRadius(999)
-                    .backgroundColor($r('app.color.media_overlay'))
-                    .border({ width: 1, color: this.showSubtitleMenu || this.subtitlePath.length > 0 ? Palette.accent() : $r('app.color.media_text_tertiary') })
-                    .margin({ left: 8 })
-                    .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
-                    .onClick(() => {
-                      const willOpen = !this.showSubtitleMenu;
-                      this.closeOtherPopups('subtitle');
-                      this.showSubtitleMenu = willOpen;
-                    })
-
-                  Text('片头片尾')
-                    .fontSize(14)
-                    .fontColor(this.showSkipSettings || this.videoSkipEnabled ? Palette.accent() : $r('app.color.media_text'))
-                    .height(36)
-                    .padding({ left: 12, right: 12 })
-                    .borderRadius(999)
-                    .backgroundColor($r('app.color.media_overlay'))
-                    .border({ width: 1, color: this.showSkipSettings || this.videoSkipEnabled ? Palette.accent() : $r('app.color.media_text_tertiary') })
-                    .margin({ left: 8 })
-                    .stateStyles({
-                      pressed: { opacity: 0.6 },
-                      disabled: { opacity: 0.4 }
-                    })
-                    .onClick(() => this.toggleSkipSettings())
-                  }
-                }
-              }
-              .scrollable(ScrollDirection.Horizontal)
-              .scrollBar(BarState.Off)
-              .align(Alignment.Center)
-            }
-            .width('100%')
-            .justifyContent(FlexAlign.Center)
-            .alignItems(VerticalAlign.Center)
-            .margin({ bottom: 4 })
-
-            // 杩涘害鏉¤�?
-            Row() {
-              Text(this.formatTime(this.currentTime))
-                .fontSize(14)
-                .fontColor($r('app.color.media_text'))
-                .width(60)
-                .textAlign(TextAlign.End)
-
-              Slider({
-                value: this.sliderValue,
-                min: 0,
-                max: this.duration > 0 ? this.duration : 1,
-                step: 1,
-                style: SliderStyle.OutSet
-              })
-                .systemMaterial(materialFor(GlassScene.FLOATING_PILL))
-                .layoutWeight(1)
-                .blockColor($r('app.color.media_text'))
-                .trackColor($r('app.color.media_track'))
-                .selectedColor(Palette.accent())
-                .onChange((value: number, mode: SliderChangeMode) => this.onSliderChange(value, mode))
-
-              Text(this.formatTime(this.duration))
-                .fontSize(14)
-                .fontColor($r('app.color.media_text_secondary'))
-                .width(60)
-                .textAlign(TextAlign.Start)
-
-            }
-            .width('100%')
-          }
-          .width('100%')
-          .padding({ left: 16 + this.leftSafe, right: 16 + this.rightSafe, top: 16, bottom: 4 + this.bottomSafe })
-          .linearGradient({
-            direction: GradientDirection.Top,
-            colors: [[$r('app.color.media_scrim'), 0.0], [$r('app.color.media_overlay'), 0.55], [$r('app.color.transparent'), 1.0]]
-          })
-
-          // 鍊嶉€熻彍鍗?
-          // (鍊嶉€熻彍鍗曞凡绉诲埌鍙充笂鎮诞寮规锛屾涓嶅啀娓叉�?
-        }
-        .width('100%')
-        .height('100%')
-        .alignItems(HorizontalAlign.Start)
-        .hitTestBehavior(this.showControls ? HitTestMode.Transparent : HitTestMode.None)
-        .onTouch((e: TouchEvent): void => { if (e.type === TouchType.Down) { this.showControlsAutoHide(); } })
-        .visibility(this.showControls ? Visibility.Visible : Visibility.None)
-
-      // 屏幕中央悬浮播控：播放/暂停、上一集、下一集（仅图标，跟随控制栏显隐，锁屏时隐藏）
-      if (this.showControls && !this.screenLocked && !this.showSkipSettings && !this.mpvBridge && this.engineResolved) {
-        Row({ space: 24 }) {
-          Button() {
-            SymbolGlyph($r('sys.symbol.backward_end_fill'))
-              .fontSize(24)
-              .fontColor([$r('app.color.media_text')])
-              .renderingStrategy(SymbolRenderingStrategy.SINGLE)
-          }
-          .width(52)
-          .height(52)
-          .padding(0)
-          .borderRadius(999)
-          .backgroundColor($r('app.color.media_overlay'))
-          .accessibilityDescription('上一集')
-          .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
-          .onClick(() => this.prevEpisode())
-
-          Button() {
-            SymbolGlyph(this.isPlaying ? $r('sys.symbol.pause_fill') : $r('sys.symbol.play_fill'))
-              .fontSize(30)
-              .fontColor([$r('app.color.media_text')])
-              .renderingStrategy(SymbolRenderingStrategy.SINGLE)
-          }
-          .width(64)
-          .height(64)
-          .padding(0)
-          .borderRadius(32)
-          .backgroundColor($r('app.color.media_overlay_strong'))
-          .accessibilityDescription(this.isPlaying ? '暂停' : '播放')
-          .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
-          .onClick(() => this.togglePlayPause())
-
-          Button() {
-            SymbolGlyph($r('sys.symbol.forward_end_fill'))
-              .fontSize(24)
-              .fontColor([$r('app.color.media_text')])
-              .renderingStrategy(SymbolRenderingStrategy.SINGLE)
-          }
-          .width(52)
-          .height(52)
-          .padding(0)
-          .borderRadius(999)
-          .backgroundColor($r('app.color.media_overlay'))
-          .accessibilityDescription('下一集')
-          .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
-          .onClick(() => this.nextEpisode())
-        }
-        .zIndex(20)
-      }
-
-      // 锁屏按钮：垂直居中、贴屏幕最右侧
-      if (!this.mpvBridge && this.engineResolved) {
-        Stack() {
-          Button() {
-            SymbolGlyph(this.screenLocked ? $r('sys.symbol.lock') : $r('sys.symbol.lock_open'))
-              .fontSize(20)
-              .fontColor([$r('app.color.media_text')])
-              .renderingStrategy(SymbolRenderingStrategy.SINGLE)
-          }
-          .width(40)
-          .height(40)
-          .padding(0)
-          .borderRadius(20)
-          .backgroundColor($r('app.color.media_overlay'))
-          .accessibilityDescription(this.screenLocked ? '解锁屏幕' : '锁定屏幕')
-          .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
-          .onClick(() => this.toggleScreenLock())
-        }
-        .width('100%')
-        .height('100%')
-        .padding({ right: 12 })
-        .alignContent(Alignment.End)
-        .hitTestBehavior(HitTestMode.Transparent)
-        .zIndex(30)
-      }
-
-      // 选集悬浮弹框：从底部控制栏正上方弹出，无遮罩，保留播放器 UI（适配深/浅色）
-      if (this.showEpisodes) {
-        Column() {
-          Column() {
-            if (this.vodInfo && this.vodInfo.seriesFlags.length > 1) {
-              Scroll() {
-                Row({ space: 6 }) {
-                  ForEach(this.vodInfo.seriesFlags, (flag: VodSeriesFlag, index: number) => {
-                    Text(flag.name)
-                      .fontSize(12)
-                      .fontColor(index === this.currentFlagIndex ? Palette.accent() : Palette.textPrimary(this.isDark))
-                      .backgroundColor(index === this.currentFlagIndex
-                        ? ($r('app.color.overlay_subtle'))
-                        : (this.isDark ? $r('app.color.media_border') : $r('app.color.interactive_select')))
-                      .padding({ left: 10, right: 10, top: 5, bottom: 5 })
-                      .borderRadius(16)
-                      .stateStyles({
-                        pressed: { opacity: 0.6 },
-                        disabled: { opacity: 0.4 }
-                      })
-                      .onClick(() => this.onFlagClick(index))
-                  }, (flag: VodSeriesFlag, index: number): string => flag.name + index)
-                }
-                .padding({ left: 12, right: 12 })
-              }
-              .scrollable(ScrollDirection.Horizontal)
-              .scrollBar(BarState.Off)
-              .width('100%')
-              .height(32)
-              .margin({ top: 4, bottom: 6 })
-            }
-
-            Text('剧集列表')
-              .fontSize(14)
-              .fontColor(Palette.textSecondary(this.isDark))
-              .fontWeight(FontWeight.Medium)
-              .height(28)
-              .textAlign(TextAlign.Center)
-              .width('100%')
-
-            if (this.getCurrentSeries().length > 0) {
-              Scroll() {
-                GridRow({
-                  columns: { xs: 2, sm: 3, md: this.vbp === VB_MD ? 3 : 4, lg: this.vbp === VB_SM ? 6 : 5, xl: 6 },
-                  breakpoints: { value: ['320vp', '600vp', '840vp', '1440vp'], reference: BreakpointsReference.WindowSize },
-                  gutter: { x: 6, y: 6 }
-                }) {
-                  LazyForEach(this.seriesDS, (series: VodSeries, index: number) => {
-                    GridCol({ span: 1 }) {
-                      Text(series.name)
-                        .fontSize(12)
-                        .fontColor(index === this.epIndex
-                          ? Palette.accent()
-                          : (this.watchedEps.has(this.watchedKey(this.flag, index))
-                              ? Palette.textSecondary(this.isDark)
-                              : Palette.textPrimary(this.isDark)))
-                        .backgroundColor(index === this.epIndex
-                          ? ($r('app.color.overlay_subtle'))
-                          : ($r('app.color.overlay_subtle')))
-                        .borderRadius(4)
-                        .padding({ top: 6, bottom: 6, left: 4, right: 4 })
-                        .width('100%')
-                        .textAlign(TextAlign.Center)
-                        .maxLines(1)
-                        .textOverflow({ overflow: TextOverflow.Ellipsis })
-                    }
-                    .stateStyles({
-                      pressed: { opacity: 0.6 },
-                      disabled: { opacity: 0.4 }
-                    })
-                    .onClick(() => this.playEpisode(index))
-                  }, (series: VodSeries, index: number): string => series.name + index)
-                }
-                .width('100%')
-              }
-              .scrollBar(BarState.Off)
-              .constraintSize({ maxHeight: 260 })
-              .edgeEffect(EdgeEffect.Spring)
-              .width('100%')
-              .padding({ left: 8, right: 8, bottom: 8 })
-            }
-          }
-          .width(this.bp === BP_SM ? 320 : 420)
-          .backgroundColor(tintFor(GlassScene.PANEL))
-          .backgroundBlurStyle(blurStyleFor(GlassScene.PANEL), blurOptions(this.isDark))
-          .border({ width: 1, color: Palette.glassBorder(this.isDark) })
-          .borderRadius(16)
-          .shadow({ radius: 16, color: $r('app.color.shadow_medium'), offsetX: 0, offsetY: 4 })
-          .padding({ top: 4, bottom: 6 })
-          .margin({ bottom: 90 + this.bottomSafe, right: 40 })
-          .onClick(() => {})
-        }
-        .width('100%')
-        .height('100%')
-        .justifyContent(FlexAlign.End)
-        .alignItems(HorizontalAlign.End)
-        .hitTestBehavior(HitTestMode.Transparent)
-        .transition(TransitionEffect.OPACITY.combine(TransitionEffect.translate({ y: 16 })).animation({ duration: 220, curve: Curve.EaseOut }))
-      }
-      // 鍊嶉€熸偓娴姘綔锛氬彸涓婃偓娴紝鏃犻伄缃╋紝淇濈暀鎾斁鍣?UI
-      if (this.showSpeedMenu) {
-        Column() {
-          Row({ space: 6 }) {
-            ForEach(SPEED_OPTIONS, (speed: number, index: number) => {
-              Text('x' + speed.toFixed(1))
-                .fontSize(14)
-                .fontColor(speed === this.playbackSpeed ? Palette.accent() : $r('app.color.media_text'))
-                .padding({ left: 10, right: 10, top: 6, bottom: 6 })
-                .borderRadius(16)
-                .backgroundColor($r('app.color.media_overlay'))
-                .border({ width: 1, color: speed === this.playbackSpeed ? Palette.accent() : $r('app.color.media_text_tertiary') })
-                .maxLines(1)
-                .stateStyles({
-                  pressed: { opacity: 0.6 },
-                  disabled: { opacity: 0.4 }
-                })
-                .onClick(() => this.onSpeedSelect(speed))
-            }, (speed: number, index: number): string => 'speed' + index + speed.toFixed(1))
-          }
-          .margin({ bottom: 90 + this.bottomSafe, right: 40 })
-          .onClick(() => {})
-        }
-        .width('100%')
-        .height('100%')
-        .justifyContent(FlexAlign.End)
-        .alignItems(HorizontalAlign.End)
-        .hitTestBehavior(HitTestMode.Transparent)
-        .transition(TransitionEffect.OPACITY.combine(TransitionEffect.translate({ y: 16 })).animation({ duration: 220, curve: Curve.EaseOut }))
-      }
-      if (this.showSubtitleMenu) {
-        Stack({ alignContent: Alignment.Center }) {
-          Column()
-            .width('100%')
-            .height('100%')
-            .backgroundColor($r('app.color.media_overlay_strong'))
-            .onClick(() => { this.showSubtitleMenu = false; })
-          Column({ space: 10 }) {
-            Row() {
-              Text('字幕').fontSize(18).fontColor($r('app.color.media_text')).fontWeight(FontWeight.Medium).layoutWeight(1)
-              Text('✕').fontSize(18).fontColor($r('app.color.media_text'))
-                .width(36).height(36).textAlign(TextAlign.Center).borderRadius(999)
-                .responseRegion({ x: 0, y: -4, width: '100%', height: 44 })
-                .backgroundColor($r('app.color.media_overlay'))
-                .onClick(() => { this.showSubtitleMenu = false; })
-            }.width('100%')
-            Row({ space: 8 }) {
-              Text('在线自动匹配').fontSize(14).fontColor(Palette.accent())
-                .padding({ left: 12, right: 12, top: 8, bottom: 8 })
-                .backgroundColor($r('app.color.media_overlay')).borderRadius(16)
-                .onClick(() => this.searchOnlineSubtitle())
-              Text('本地文件').fontSize(14).fontColor(Palette.accent())
-                .padding({ left: 12, right: 12, top: 8, bottom: 8 })
-                .backgroundColor($r('app.color.media_overlay')).borderRadius(16)
-                .onClick(() => this.pickLocalSubtitle())
-              if (this.subtitlePath.length > 0) {
-                Text('关闭字幕').fontSize(14).fontColor($r('app.color.media_text'))
-                  .padding({ left: 12, right: 12, top: 8, bottom: 8 })
-                  .backgroundColor($r('app.color.media_overlay')).borderRadius(16)
-                  .onClick(() => this.closeSubtitle())
-              }
-            }
-            if (this.subtitleBusy) {
-              LoadingProgress().width(28).height(28)
-            }
-            if (this.subtitleCandidates.length > 0) {
-              Scroll() {
-                Column({ space: 6 }) {
-                  ForEach(this.subtitleCandidates, (item: SubtitleCandidate): void => {
-                    Text(item.label)
-                      .fontSize(12)
-                      .fontColor($r('app.color.media_text'))
-                      .maxLines(2)
-                      .textOverflow({ overflow: TextOverflow.Ellipsis })
-                      .padding(10)
-                      .backgroundColor($r('app.color.media_overlay'))
-                      .borderRadius(16)
-                      .onClick(() => this.downloadSubtitle(item))
-                  }, (item: SubtitleCandidate): string => 'sub' + item.id)
-                }
-              }.height(200).width('100%')
-            }
-            Text('在线源：TheSubtitleDB（无需登录）')
-              .fontSize(12).fontColor($r('app.color.media_text_secondary'))
-          }
-          .width('86%')
-          .constraintSize({ maxWidth: DS.dialogMaxWidth(this.bp) })
-          .padding(20)
-          .backgroundColor($r('app.color.media_panel'))
-          .backdropBlur(30)
-          .borderRadius(20)
-          .border({ width: 1, color: $r('app.color.media_border_light') })
-          .onClick(() => {})
-        }
-        .width('100%').height('100%')
-        .zIndex(40)
-        .hitTestBehavior(HitTestMode.Transparent)
-      }
-      if (this.showSkipSettings) {
-        Stack({ alignContent: Alignment.Center }) {
-          Column() {
-            Text('片头片尾（当前影片/剧集）')
-              .fontSize(18)
-              .fontColor($r('app.color.media_text'))
-              .fontWeight(FontWeight.Medium)
-              .margin({ bottom: 12 })
-            Text(this.videoSkipEnabled ? '跳过：已开启（点击关闭）' : '跳过：已关闭（点击开启）')
-              .fontSize(14)
-              .fontColor(this.videoSkipEnabled ? Palette.accent() : $r('app.color.media_text_secondary'))
-              .padding({ left: 12, right: 12, top: 6, bottom: 6 })
-              .borderRadius(16)
-              .backgroundColor($r('app.color.media_overlay'))
-              .onClick(() => this.toggleVideoSkip())
-
-            Text('片头时间（分 / 秒）').fontSize(14).fontColor($r('app.color.media_text_secondary')).margin({ top: 12, bottom: 6 })
-            Text('预设').fontSize(12).fontColor($r('app.color.media_text_secondary')).margin({ bottom: 4 })
-            Row({ space: 6 }) {
-              ForEach([0, 10, 30, 60, 90, 120], (sec: number): void => {
-                Text(sec === 0 ? '关闭' : sec + '秒')
-                  .fontSize(12)
-                  .fontColor(sec === this.videoSkipIntroSec ? Palette.accent() : $r('app.color.media_text'))
-                  .padding({ left: 8, right: 8, top: 5, bottom: 5 })
-                  .borderRadius(16)
-                  .backgroundColor($r('app.color.media_overlay'))
-                  .border({ width: 1, color: sec === this.videoSkipIntroSec ? Palette.accent() : $r('app.color.media_text_tertiary') })
-                  .onClick(() => this.setVideoIntroSec(sec))
-              }, (sec: number): string => 'intro' + sec)
-            }
-            .width('100%')
-            .justifyContent(this.isLand ? FlexAlign.Center : FlexAlign.Start)
-            Row({ space: 6 }) {
-              Text('−').fontSize(16).fontColor($r('app.color.media_text')).width(26).height(28)
-              .responseRegion({ x: 0, y: -8, width: '100%', height: 44 })
-                .textAlign(TextAlign.Center).borderRadius(8).backgroundColor($r('app.color.media_overlay'))
-                .onClick(() => this.adjustIntroMin(-1))
-            TextInput({ text: String(this.videoSkipIntroMin) })
-                .fontSize(12)
-                .fontColor($r('app.color.media_text'))
-                .placeholderColor($r('app.color.media_text_tertiary'))
-                .caretColor($r('app.color.media_text'))
-                .backgroundColor($r('app.color.media_overlay'))
-                .borderRadius(8)
-                .width(46)
-                .height(34)
-                .textAlign(TextAlign.Center)
-                .onChange((v: string): void => {
-                  const n: number = Number.parseInt(v, 10);
-                  if (!isFinite(n)) { return; }
-                  this.videoSkipIntroMin = Math.max(0, Math.min(99, n));
-                  this.commitIntroTime();
-                })
-              Text('+').fontSize(16).fontColor($r('app.color.media_text')).width(26).height(28)
-              .responseRegion({ x: 0, y: -8, width: '100%', height: 44 })
-                .textAlign(TextAlign.Center).borderRadius(8).backgroundColor($r('app.color.media_overlay'))
-                .onClick(() => this.adjustIntroMin(1))
-              Text('分').fontSize(12).fontColor($r('app.color.media_text_secondary'))
-              Text('−').fontSize(16).fontColor($r('app.color.media_text')).width(26).height(28)
-              .responseRegion({ x: 0, y: -8, width: '100%', height: 44 })
-                .textAlign(TextAlign.Center).borderRadius(8).backgroundColor($r('app.color.media_overlay'))
-                .onClick(() => this.adjustIntroSec(-1))
-            TextInput({ text: String(this.videoSkipIntroSecPart) })
-                .fontSize(12)
-                .fontColor($r('app.color.media_text'))
-                .placeholderColor($r('app.color.media_text_tertiary'))
-                .caretColor($r('app.color.media_text'))
-                .backgroundColor($r('app.color.media_overlay'))
-                .borderRadius(8)
-                .width(46)
-                .height(34)
-                .textAlign(TextAlign.Center)
-                .onChange((v: string): void => {
-                  const n: number = Number.parseInt(v, 10);
-                  if (!isFinite(n)) { return; }
-                  this.videoSkipIntroSecPart = Math.max(0, Math.min(59, n));
-                  this.commitIntroTime();
-                })
-              Text('+').fontSize(16).fontColor($r('app.color.media_text')).width(26).height(28)
-              .responseRegion({ x: 0, y: -8, width: '100%', height: 44 })
-                .textAlign(TextAlign.Center).borderRadius(8).backgroundColor($r('app.color.media_overlay'))
-                .onClick(() => this.adjustIntroSec(1))
-              Text('秒').fontSize(12).fontColor($r('app.color.media_text_secondary'))
-            }
-            .width('100%')
-            .justifyContent(this.isLand ? FlexAlign.Center : FlexAlign.Start)
-            .margin({ top: 8 })
-
-            Text('片尾时间（分 / 秒）').fontSize(14).fontColor($r('app.color.media_text_secondary')).margin({ top: 12, bottom: 6 })
-            Text('预设').fontSize(12).fontColor($r('app.color.media_text_secondary')).margin({ bottom: 4 })
-            Row({ space: 6 }) {
-              ForEach([0, 10, 30, 60, 90, 120], (sec: number): void => {
-                Text(sec === 0 ? '关闭' : sec + '秒')
-                  .fontSize(12)
-                  .fontColor(sec === this.videoSkipOutroSec ? Palette.accent() : $r('app.color.media_text'))
-                  .padding({ left: 8, right: 8, top: 5, bottom: 5 })
-                  .borderRadius(16)
-                  .backgroundColor($r('app.color.media_overlay'))
-                  .border({ width: 1, color: sec === this.videoSkipOutroSec ? Palette.accent() : $r('app.color.media_text_tertiary') })
-                  .onClick(() => this.setVideoOutroSec(sec))
-              }, (sec: number): string => 'outro' + sec)
-            }
-            .width('100%')
-            .justifyContent(this.isLand ? FlexAlign.Center : FlexAlign.Start)
-            Row({ space: 6 }) {
-              Text('−').fontSize(16).fontColor($r('app.color.media_text')).width(26).height(28)
-              .responseRegion({ x: 0, y: -8, width: '100%', height: 44 })
-                .textAlign(TextAlign.Center).borderRadius(8).backgroundColor($r('app.color.media_overlay'))
-                .onClick(() => this.adjustOutroMin(-1))
-            TextInput({ text: String(this.videoSkipOutroMin) })
-                .fontSize(12)
-                .fontColor($r('app.color.media_text'))
-                .placeholderColor($r('app.color.media_text_tertiary'))
-                .caretColor($r('app.color.media_text'))
-                .backgroundColor($r('app.color.media_overlay'))
-                .borderRadius(8)
-                .width(46)
-                .height(34)
-                .textAlign(TextAlign.Center)
-                .onChange((v: string): void => {
-                  const n: number = Number.parseInt(v, 10);
-                  if (!isFinite(n)) { return; }
-                  this.videoSkipOutroMin = Math.max(0, Math.min(99, n));
-                  this.commitOutroTime();
-                })
-              Text('+').fontSize(16).fontColor($r('app.color.media_text')).width(26).height(28)
-              .responseRegion({ x: 0, y: -8, width: '100%', height: 44 })
-                .textAlign(TextAlign.Center).borderRadius(8).backgroundColor($r('app.color.media_overlay'))
-                .onClick(() => this.adjustOutroMin(1))
-              Text('分').fontSize(12).fontColor($r('app.color.media_text_secondary'))
-              Text('−').fontSize(16).fontColor($r('app.color.media_text')).width(26).height(28)
-              .responseRegion({ x: 0, y: -8, width: '100%', height: 44 })
-                .textAlign(TextAlign.Center).borderRadius(8).backgroundColor($r('app.color.media_overlay'))
-                .onClick(() => this.adjustOutroSec(-1))
-            TextInput({ text: String(this.videoSkipOutroSecPart) })
-                .fontSize(12)
-                .fontColor($r('app.color.media_text'))
-                .placeholderColor($r('app.color.media_text_tertiary'))
-                .caretColor($r('app.color.media_text'))
-                .backgroundColor($r('app.color.media_overlay'))
-                .borderRadius(8)
-                .width(46)
-                .height(34)
-                .textAlign(TextAlign.Center)
-                .onChange((v: string): void => {
-                  const n: number = Number.parseInt(v, 10);
-                  if (!isFinite(n)) { return; }
-                  this.videoSkipOutroSecPart = Math.max(0, Math.min(59, n));
-                  this.commitOutroTime();
-                })
-              Text('+').fontSize(16).fontColor($r('app.color.media_text')).width(26).height(28)
-              .responseRegion({ x: 0, y: -8, width: '100%', height: 44 })
-                .textAlign(TextAlign.Center).borderRadius(8).backgroundColor($r('app.color.media_overlay'))
-                .onClick(() => this.adjustOutroSec(1))
-              Text('秒').fontSize(12).fontColor($r('app.color.media_text_secondary'))
-            }
-            .width('100%')
-            .justifyContent(this.isLand ? FlexAlign.Center : FlexAlign.Start)
-            .margin({ top: 8 })
-
-            Text('本剧所有集共用此设置，已落盘')
-              .fontSize(12)
-              .fontColor($r('app.color.media_text_secondary'))
-              .margin({ top: 14 })
-          }
-          .alignItems(this.isLand ? HorizontalAlign.Center : HorizontalAlign.Start)
-          .width('86%')
-          .constraintSize({ maxWidth: DS.dialogMaxWidth(this.bp) })
-          .padding(20)
-          .backgroundColor($r('app.color.media_panel'))
-          .backdropBlur(30)
-          .borderRadius(20)
-          .border({ width: 1, color: $r('app.color.media_border_light') })
-          .onClick(() => {})
-        }
-        .width('100%')
-        .height('100%')
-        .backgroundColor($r('app.color.media_overlay_strong'))
-        .zIndex(40)
-        .hitTestBehavior(HitTestMode.Transparent)
-        .transition(TransitionEffect.OPACITY.combine(TransitionEffect.scale({ x: 0.94, y: 0.94 })).animation({ duration: 220, curve: Curve.EaseOut }))
-      }
-      if (this.showResumeDialog) {
-        Stack({ alignContent: Alignment.Center }) {
-          Column() {
-            Text('继续观看')
-              .fontSize(18)
-              .fontColor($r('app.color.media_text'))
-              .fontWeight(FontWeight.Medium)
-              .margin({ bottom: 12 })
-            Text('是否从上次播放位置继续？')
-              .fontSize(14)
-              .fontColor($r('app.color.media_text_secondary'))
-              .margin({ bottom: 20 })
-            Row() {
-              Button('从头开始')
-                .fontSize(14)
-                .fontColor($r('app.color.media_text'))
-                .backgroundColor($r('app.color.media_border'))
-                .borderRadius(8)
-                .layoutWeight(1)
-                .stateStyles({
-                  pressed: { opacity: 0.6 },
-                  disabled: { opacity: 0.4 }
-                })
-                .onClick(() => this.dismissResume())
-              Button('继续播放')
-                .fontSize(14)
-                .fontColor($r('app.color.media_text'))
-                .backgroundColor(Palette.accent())
-                .borderRadius(8)
-                .layoutWeight(1)
-                .margin({ left: 12 })
-                .stateStyles({
-                  pressed: { opacity: 0.6 },
-                  disabled: { opacity: 0.4 }
-                })
-                .onClick(() => this.resumeFromPosition())
-            }
-            .width('100%')
-          }
-          .width('80%')
-          .constraintSize({ maxWidth: DS.dialogMaxWidth(this.bp) })
-          .padding(24)
-          .backgroundColor($r('app.color.media_panel'))
-          .backdropBlur(30)
-          .borderRadius(20)
-          .border({ width: 1, color: $r('app.color.media_border_light') })
-        }
-        .width('100%')
-        .height('100%')
-        .backgroundColor($r('app.color.media_overlay_strong'))
-        .hitTestBehavior(HitTestMode.Block)
-        .transition(TransitionEffect.OPACITY.combine(TransitionEffect.scale({ x: 0.94, y: 0.94 })).animation({ duration: 220, curve: Curve.EaseOut }))
-      }
       }
     }
     .width('100%')
     .height('100%')
-    .backgroundColor($r('app.color.media_background'))
   }
 }
 

@@ -10,6 +10,7 @@ import common from '@ohos.app.ability.common';
 import { SafeAreaBinding } from '../utils/SafeAreaHelper';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import jvm from 'libjvm_napi.so';
+import { PageNav } from '../components/PageNav';
 
 @Entry
 @Component
@@ -176,79 +177,85 @@ struct JvmTestPage {
   }
 
   build() {
-    Column() {
-      Text('JVM Spider 诊断').fontSize(24).fontWeight(FontWeight.Bold).margin({ bottom: 16 })
-      Text('侧载专用 · 验证内嵌 JVM 能否跑 TVBox spider')
-        .fontSize(14).fontColor($r('app.color.font_secondary')).margin({ bottom: 20 })
+    Stack() {
+      PageNav({ hideTitleBar: true, showBack: false }) {
+        Column() {
+          Text('JVM Spider 诊断').fontSize(24).fontWeight(FontWeight.Bold).margin({ bottom: 16 })
+          Text('侧载专用 · 验证内嵌 JVM 能否跑 TVBox spider')
+            .fontSize(14).fontColor($r('app.color.font_secondary')).margin({ bottom: 20 })
 
-      Button('⓪ 探测 RWX 内存权限（先测这个）')
-        .width('100%').height(44).margin({ bottom: 12 })
-        .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } }).onClick(() => {
-          try { this.result = 'RWX 探测（仅证明可 mmap RWX，不代表 JIT 一定成功）:\n' + jvm.probeExecMem(); }
-          catch (e) { this.result = 'RWX 探测异常: ' + JSON.stringify(e); }
-        })
+          Button('⓪ 探测 RWX 内存权限（先测这个）')
+            .width('100%').height(44).margin({ bottom: 12 })
+            .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } }).onClick(() => {
+              try { this.result = 'RWX 探测（仅证明可 mmap RWX，不代表 JIT 一定成功）:\n' + jvm.probeExecMem(); }
+              catch (e) { this.result = 'RWX 探测异常: ' + JSON.stringify(e); }
+            })
 
-      Button('① 启动 JVM + 跑花卷 home (JIT)')
-        .width('100%').height(44).margin({ bottom: 12 })
-        .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } }).onClick(() => this.runTest(0))
+          Button('① 启动 JVM + 跑花卷 home (JIT)')
+            .width('100%').height(44).margin({ bottom: 12 })
+            .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } }).onClick(() => this.runTest(0))
 
-      Button('② 纯解释模式 -Xint (绕开JIT权限)')
-        .width('100%').height(44).margin({ bottom: 12 })
-        .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } }).onClick(() => this.runTest(1))
+          Button('② 纯解释模式 -Xint (绕开JIT权限)')
+            .width('100%').height(44).margin({ bottom: 12 })
+            .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } }).onClick(() => this.runTest(1))
 
-      Button('③ 读 JVM 启动/致命日志 (vfprintf/hs_err)')
-        .width('100%').height(44).margin({ bottom: 12 })
-        .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } }).onClick(() => {
-          try { this.result = 'JVM 致命/启动日志（读取 jvm_vfprintf.log，回退 jvm_boot.log；非 hs_err_pid 文件）:\n' + jvm.readCrashLog(); }
-          catch (e) { this.result = '读日志异常: ' + JSON.stringify(e); }
-        })
+          Button('③ 读 JVM 启动/致命日志 (vfprintf/hs_err)')
+            .width('100%').height(44).margin({ bottom: 12 })
+            .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } }).onClick(() => {
+              try { this.result = 'JVM 致命/启动日志（读取 jvm_vfprintf.log，回退 jvm_boot.log；非 hs_err_pid 文件）:\n' + jvm.readCrashLog(); }
+              catch (e) { this.result = '读日志异常: ' + JSON.stringify(e); }
+            })
 
-      Button('④ 列出已加载 .so (诊断依赖)')
-        .width('100%').height(44).margin({ bottom: 12 })
-        .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } }).onClick(() => {
-          try { this.result = '已加载 .so: ' + jvm.diagSoList(); }
-          catch (e) { this.result = '列so异常: ' + JSON.stringify(e); }
-        })
+          Button('④ 列出已加载 .so (诊断依赖)')
+            .width('100%').height(44).margin({ bottom: 12 })
+            .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } }).onClick(() => {
+              try { this.result = '已加载 .so: ' + jvm.diagSoList(); }
+              catch (e) { this.result = '列so异常: ' + JSON.stringify(e); }
+            })
 
-      Button('⑤ 探测 JRE 文件可读性 (modules/libjvm)')
-        .width('100%').height(44).margin({ bottom: 12 })
-        .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } }).onClick(() => {
-          this.result = 'JRE 真实路径探测:\n' + this.probeRealJre();
-        })
+          Button('⑤ 探测 JRE 文件可读性 (modules/libjvm)')
+            .width('100%').height(44).margin({ bottom: 12 })
+            .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } }).onClick(() => {
+              this.result = 'JRE 真实路径探测:\n' + this.probeRealJre();
+            })
 
-      Scroll() {
-        Text(this.result)
-          .fontSize(12).fontFamily('monospace')
-          .textAlign(TextAlign.Start).width('100%')
-          .copyOption(CopyOptions.InApp)
-          .fontColor($r('app.color.diagnostic_text_primary'))
+          Scroll() {
+            Text(this.result)
+              .fontSize(12).fontFamily('monospace')
+              .textAlign(TextAlign.Start).width('100%')
+              .copyOption(CopyOptions.InApp)
+              .fontColor($r('app.color.diagnostic_text_primary'))
+          }
+          .width('100%').layoutWeight(1)
+          .backgroundColor($r('app.color.diagnostic_bg'))
+          .padding(12)
+          .margin({ top: 8 })
+          .border({ width: 1, color: $r('app.color.diagnostic_border'), radius: 6 })
+
+          Row() {
+            Button(this.lightMode ? '🌙 深色' : '☀️ 浅色')
+              .fontSize(12).height(36).layoutWeight(1)
+              .responseRegion({ x: 0, y: -4, width: '100%', height: 44 })
+              .margin({ right: 6 })
+              .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } }).onClick(() => { this.lightMode = !this.lightMode; })
+            Button('📋 复制结果')
+              .fontSize(12).height(36).layoutWeight(1)
+              .responseRegion({ x: 0, y: -4, width: '100%', height: 44 })
+              .margin({ right: 6 })
+              .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } }).onClick(() => this.copyResult())
+            Button('📤 导出诊断')
+              .fontSize(12).height(36).layoutWeight(1)
+              .responseRegion({ x: 0, y: -4, width: '100%', height: 44 })
+              .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } }).onClick(() => this.exportDiag())
+          }
+          .width('100%').margin({ top: 8 })
+          Text(this.copyHint).fontSize(12).fontColor($r('app.color.success')).height(16)
+        }
+        .width('100%').height('100%')
+        .padding({ top: this.topInset, bottom: this.bottomInset, left: 16 + this.leftInset, right: 16 + this.rightInset })
       }
-      .width('100%').layoutWeight(1)
-      .backgroundColor($r('app.color.diagnostic_bg'))
-      .padding(12)
-      .margin({ top: 8 })
-      .border({ width: 1, color: $r('app.color.diagnostic_border'), radius: 6 })
-
-      Row() {
-        Button(this.lightMode ? '🌙 深色' : '☀️ 浅色')
-          .fontSize(12).height(36).layoutWeight(1)
-          .responseRegion({ x: 0, y: -4, width: '100%', height: 44 })
-          .margin({ right: 6 })
-          .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } }).onClick(() => { this.lightMode = !this.lightMode; })
-        Button('📋 复制结果')
-          .fontSize(12).height(36).layoutWeight(1)
-          .responseRegion({ x: 0, y: -4, width: '100%', height: 44 })
-          .margin({ right: 6 })
-          .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } }).onClick(() => this.copyResult())
-        Button('📤 导出诊断')
-          .fontSize(12).height(36).layoutWeight(1)
-          .responseRegion({ x: 0, y: -4, width: '100%', height: 44 })
-          .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } }).onClick(() => this.exportDiag())
-      }
-      .width('100%').margin({ top: 8 })
-      Text(this.copyHint).fontSize(12).fontColor($r('app.color.success')).height(16)
     }
-    .width('100%').height('100%')
-    .padding({ top: this.topInset, bottom: this.bottomInset, left: 16 + this.leftInset, right: 16 + this.rightInset })
+    .width('100%')
+    .height('100%')
   }
 }

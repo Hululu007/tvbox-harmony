@@ -14,6 +14,7 @@ import { GlassScene, blurStyleFor, blurOptions, tintFor, materialFor } from '../
 import { display } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
 import { window } from '@kit.ArkUI';
+import { PageNav } from '../components/PageNav';
 
 interface ToastOptions {
   message: string;
@@ -147,101 +148,79 @@ struct FavoritePage {
   }
 
   build() {
-    Column() {
-      // 顶部栏
-      Row() {
-        Text('返回')
-          .fontSize(DS.smallFont(this.bp) + 2)
-          .fontColor(Palette.textPrimary(this.isDark))
-          .padding({ left: 16, right: 8 })
-          .onClick(() => router.back())
-
-        Text('我的收藏')
-          .fontSize(DS.bodyFont(this.bp) + 2)
-          .fontColor(Palette.textPrimary(this.isDark))
-          .fontWeight(FontWeight.Bold)
-          .layoutWeight(1)
-          .textAlign(TextAlign.Center)
-
-        Text('清空')
-          .fontSize(DS.smallFont(this.bp) + 2)
-          .fontColor(Palette.textPrimary(this.isDark))
-          .padding({ left: 8, right: 16 })
-          .onClick(() => this.clearAll())
-      }
-      .width('100%')
-      .height(56 + this.topSafe)
-      .padding({ top: this.topSafe })
-      .backgroundColor(tintFor(GlassScene.APP_TOP_BAR))
-      .backgroundBlurStyle(blurStyleFor(GlassScene.APP_TOP_BAR), blurOptions(this.isDark))
-      .alignItems(VerticalAlign.Center)
-
-      if (this.records.length > 0) {
-        Scroll() {
-          GridRow({
-          columns: { xs: 2, sm: 3, md: this.vbp === VB_MD ? 3 : 4, lg: this.vbp === VB_SM ? 6 : 5, xl: 6 },
-          breakpoints: { value: ['320vp', '600vp', '840vp', '1440vp'], reference: BreakpointsReference.WindowSize },
-          gutter: { x: 10, y: 12 }
-        }) {
-          ForEach(this.records, (rec: CollectRecord, index: number) => {
-            GridCol({ span: 1 }) {
-              Column() {
-                Stack() {
-                  if (rec.pic.length > 0) {
-                    NetworkImage({ imageUrl: rec.pic, radius: 4, imageFit: ImageFit.Cover })
-                  } else {
-                    Column()
-                      .width('100%')
-                      .height('100%')
-                      .backgroundColor(Palette.surface(this.isDark))
-                      .borderRadius(4)
-                  }
-                }
-                .width('100%')
-                .aspectRatio(0.72)
-
-                Text(rec.name)
-                  .fontSize(14)
-                  .fontColor(Palette.textPrimary(this.isDark))
-                  .maxLines(1)
-                  .textAlign(TextAlign.Center)
-                  .textOverflow({ overflow: TextOverflow.MARQUEE })
-                  .width('100%')
-                  .margin({ top: 4 })
-              }
-              .width('100%')
-              .alignItems(HorizontalAlign.Center)
-              .clickEffect({ level: ClickEffectLevel.MIDDLE, scale: 0.96 })
-              .onClick(() => this.openDetail(rec))
-              .gesture(
-                LongPressGesture({ repeat: false, duration: 500 })
-                  .onAction((): void => { this.deleteOne(rec); })
-              )
-            }
-          }, (rec: CollectRecord, index: number): string => index + '_' + rec.vodId + '_' + rec.sourceKey)
-          }
-          .padding({ left: 12, right: 12, top: 12, bottom: 12 + this.bottomSafe })
-          .width('100%')
-        }
-        .layoutWeight(1)
-        .width('100%')
-        .scrollBar(BarState.Off)
-        .edgeEffect(EdgeEffect.Spring)
-      } else {
+    Stack() {
+      PageNav({ title: '我的收藏', topInset: this.topSafe, isDark: this.isDark, actionText: '清空', onAction: () => { this.clearAll(); } }) {
         Column() {
-          Text(this.loading ? '加载中...' : '暂无收藏')
-            .fontSize(16)
-            .fontColor(Palette.textSecondary(this.isDark))
+          if (this.records.length > 0) {
+            Scroll() {
+              GridRow({
+              columns: { xs: 2, sm: 3, md: this.vbp === VB_MD ? 3 : 4, lg: this.vbp === VB_SM ? 6 : 5, xl: 6 },
+              breakpoints: { value: ['320vp', '600vp', '840vp', '1440vp'], reference: BreakpointsReference.WindowSize },
+              gutter: { x: 10, y: 12 }
+            }) {
+              ForEach(this.records, (rec: CollectRecord, index: number) => {
+                GridCol({ span: 1 }) {
+                  Column() {
+                    Stack() {
+                      if (rec.pic.length > 0) {
+                        NetworkImage({ imageUrl: rec.pic, radius: 4, imageFit: ImageFit.Cover })
+                      } else {
+                        Column()
+                          .width('100%')
+                          .height('100%')
+                          .backgroundColor(Palette.surface(this.isDark))
+                          .borderRadius(4)
+                      }
+                    }
+                    .width('100%')
+                    .aspectRatio(0.72)
+
+                    Text(rec.name)
+                      .fontSize(14)
+                      .fontColor(Palette.textPrimary(this.isDark))
+                      .maxLines(1)
+                      .textAlign(TextAlign.Center)
+                      .textOverflow({ overflow: TextOverflow.MARQUEE })
+                      .width('100%')
+                      .margin({ top: 4 })
+                  }
+                  .width('100%')
+                  .alignItems(HorizontalAlign.Center)
+                  .clickEffect({ level: ClickEffectLevel.MIDDLE, scale: 0.96 })
+                  .onClick(() => this.openDetail(rec))
+                  .gesture(
+                    LongPressGesture({ repeat: false, duration: 500 })
+                      .onAction((): void => { this.deleteOne(rec); })
+                  )
+                }
+              }, (rec: CollectRecord, index: number): string => index + '_' + rec.vodId + '_' + rec.sourceKey)
+              }
+              .padding({ left: 12, right: 12, top: 12, bottom: 12 + this.bottomSafe })
+              .width('100%')
+            }
+            .layoutWeight(1)
+            .width('100%')
+            .scrollBar(BarState.Off)
+            .edgeEffect(EdgeEffect.Spring)
+          } else {
+            Column() {
+              Text(this.loading ? '加载中...' : '暂无收藏')
+                .fontSize(16)
+                .fontColor(Palette.textSecondary(this.isDark))
+            }
+            .width('100%')
+            .layoutWeight(1)
+            .justifyContent(FlexAlign.Center)
+            .alignItems(HorizontalAlign.Center)
+          }
         }
         .width('100%')
-        .layoutWeight(1)
-        .justifyContent(FlexAlign.Center)
-        .alignItems(HorizontalAlign.Center)
+        .height('100%')
+        .padding({ left: this.leftSafe, right: this.rightSafe })
+        .backgroundColor(Palette.bg(this.isDark))
       }
     }
     .width('100%')
     .height('100%')
-    .padding({ left: this.leftSafe, right: this.rightSafe })
-    .backgroundColor(Palette.bg(this.isDark))
   }
 }

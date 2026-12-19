@@ -18,6 +18,7 @@ import { Palette } from '../utils/ThemeManager';
 import { GlassScene, blurStyleFor, blurOptions, tintFor, materialFor } from '../utils/MaterialSpec';
 import { getTopSafeAreaVp, getTopSafeAreaSync, getBottomSafeAreaVp, getLeftSafeAreaVp, getRightSafeAreaVp } from '../utils/ScreenAdapter';
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import { PageNav } from '../components/PageNav';
 
 interface ToastOpt { message: string; duration?: number; }
 interface RouteParams { kind?: string; }
@@ -321,102 +322,71 @@ struct PanLoginPage {
   }
 
   build() {
-    Column() {
-      Row() {
-        Row() {
-          SymbolGlyph($r('sys.symbol.chevron_left'))
-            .fontSize(24)
-            .fontColor([Palette.textPrimary(this.isDark)])
-            .renderingStrategy(SymbolRenderingStrategy.SINGLE)
-        }
-        .width(44).height(44)
-        .justifyContent(FlexAlign.Center)
-        .clickEffect({ level: ClickEffectLevel.LIGHT })
-        .accessibilityDescription('返回上一页')
-        .onClick(() => this.goBack())
-
-        Text('登录 ' + PanConfig.kindLabel(this.kind))
-          .fontSize(18)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(Palette.textPrimary(this.isDark))
-          .layoutWeight(1)
-          .margin({ left: 4 })
-
-        Text('抓取凭证')
-          .fontSize(14)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(Palette.textPrimary(this.isDark))
-          .backgroundColor($r('app.color.glass_border'))
-          .borderRadius(8)
-          .padding({ left: 12, right: 12, top: 6, bottom: 6 })
-          .clickEffect({ level: ClickEffectLevel.LIGHT })
-          .onClick(() => this.doCapture())
-      }
-      .width('100%')
-      .height(52 + this.topSafe)
-      .padding({ left: 8 + this.leftSafe, right: 12 + this.rightSafe, top: this.topSafe })
-      .alignItems(VerticalAlign.Center)
-      .backgroundColor(tintFor(GlassScene.APP_TOP_BAR))
-      .backgroundBlurStyle(blurStyleFor(GlassScene.APP_TOP_BAR), blurOptions(this.isDark))
-
-      Text(this.currentUrl)
-        .fontSize(12)
-        .fontColor(Palette.textTertiary(this.isDark))
-        .maxLines(1)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
-        .width('100%')
-        .padding({ left: 12 + this.leftSafe, right: 12 + this.rightSafe, top: 2, bottom: 4 })
-
-      Web({ src: this.meta().loginUrl, controller: this.controller })
-        .javaScriptAccess(true)
-        .domStorageAccess(true)
-        .fileAccess(true)
-        .onlineImageAccess(true)
-        .userAgent(this.meta().ua)
-        .width('100%')
-        .layoutWeight(1)
-        .onPageBegin((e) => {
-          if (e && e.url) this.currentUrl = e.url;
-        })
-        .onPageEnd((e) => {
-          if (e && e.url) this.currentUrl = e.url;
-        })
-
-      Row({ space: 12 }) {
-        Text('清 Cookie')
-          .fontSize(14)
-          .fontColor(Palette.textPrimary(this.isDark))
-          .backgroundColor($r('app.color.overlay_subtle'))
-          .borderRadius(8)
-          .padding({ left: 16, right: 16, top: 8, bottom: 8 })
-          .clickEffect({ level: ClickEffectLevel.LIGHT })
-          .onClick(() => this.doClearCookies())
-
-        Text('重新加载')
-          .fontSize(14)
-          .fontColor(Palette.textPrimary(this.isDark))
-          .backgroundColor($r('app.color.overlay_subtle'))
-          .borderRadius(8)
-          .padding({ left: 16, right: 16, top: 8, bottom: 8 })
-          .clickEffect({ level: ClickEffectLevel.LIGHT })
-          .onClick(() => {
-            try { this.controller.loadUrl(this.meta().loginUrl); } catch (_e) {}
-          })
-
-        Blank()
-
-        if (this.captured) {
-          Text('已捕获')
+    Stack() {
+      PageNav({ title: '登录 ' + PanConfig.kindLabel(this.kind), topInset: this.topSafe, isDark: this.isDark, actionText: '抓取凭证', onAction: () => { this.doCapture(); }, onBack: () => { this.goBack(); } }) {
+        Column() {
+          Text(this.currentUrl)
             .fontSize(12)
-            .fontColor(Palette.textPrimary(this.isDark))
+            .fontColor(Palette.textTertiary(this.isDark))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .width('100%')
+            .padding({ left: 12 + this.leftSafe, right: 12 + this.rightSafe, top: 2, bottom: 4 })
+
+          Web({ src: this.meta().loginUrl, controller: this.controller })
+            .javaScriptAccess(true)
+            .domStorageAccess(true)
+            .fileAccess(true)
+            .onlineImageAccess(true)
+            .userAgent(this.meta().ua)
+            .width('100%')
+            .layoutWeight(1)
+            .onPageBegin((e) => {
+              if (e && e.url) this.currentUrl = e.url;
+            })
+            .onPageEnd((e) => {
+              if (e && e.url) this.currentUrl = e.url;
+            })
+
+          Row({ space: 12 }) {
+            Text('清 Cookie')
+              .fontSize(14)
+              .fontColor(Palette.textPrimary(this.isDark))
+              .backgroundColor($r('app.color.overlay_subtle'))
+              .borderRadius(8)
+              .padding({ left: 16, right: 16, top: 8, bottom: 8 })
+              .clickEffect({ level: ClickEffectLevel.LIGHT })
+              .onClick(() => this.doClearCookies())
+
+            Text('重新加载')
+              .fontSize(14)
+              .fontColor(Palette.textPrimary(this.isDark))
+              .backgroundColor($r('app.color.overlay_subtle'))
+              .borderRadius(8)
+              .padding({ left: 16, right: 16, top: 8, bottom: 8 })
+              .clickEffect({ level: ClickEffectLevel.LIGHT })
+              .onClick(() => {
+                try { this.controller.loadUrl(this.meta().loginUrl); } catch (_e) {}
+              })
+
+            Blank()
+
+            if (this.captured) {
+              Text('已捕获')
+                .fontSize(12)
+                .fontColor(Palette.textPrimary(this.isDark))
+            }
+          }
+          .width('100%')
+          .padding({ left: 12 + this.leftSafe, right: 12 + this.rightSafe, top: 8, bottom: 8 + this.bottomSafe })
+          .alignItems(VerticalAlign.Center)
         }
+        .width('100%')
+        .height('100%')
+        .backgroundColor(Palette.bg(this.isDark))
       }
-      .width('100%')
-      .padding({ left: 12 + this.leftSafe, right: 12 + this.rightSafe, top: 8, bottom: 8 + this.bottomSafe })
-      .alignItems(VerticalAlign.Center)
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(Palette.bg(this.isDark))
   }
 }
