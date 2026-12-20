@@ -11,6 +11,7 @@ import { md5 } from '../util/AESUtil';
 import { fileIo } from '@kit.CoreFileKit';
 import { buffer } from '@kit.ArkTS';
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import { deviceInfo } from '@kit.BasicServicesKit';
 
 const PORT: number = 18988;
 const SUB_DIR: string = 'catvod';
@@ -43,6 +44,11 @@ class CatVodNodeRuntime {
   }
 
   private async doStart(md5Url: string): Promise<string> {
+    // 真机实测：phone 上 libnode.so 的 dlopen 被命名空间策略拒绝，且引导件会直接 exit(1)
+    // 导致整个 App 闪退。phone 上明确拒绝，不进入原生启动路径；平板/2in1 仍可用。
+    if (deviceInfo.deviceType === 'phone') {
+      throw new Error('当前设备不支持内嵌 Node 运行时（phone 的 dlopen 受限），请改用平板/2in1 或外部桥接源');
+    }
     const ctx = getInjectedContext();
     if (ctx === null) { throw new Error('CatVod Node: 应用上下文尚未初始化'); }
     const dir: string = ctx.filesDir + '/' + SUB_DIR;
