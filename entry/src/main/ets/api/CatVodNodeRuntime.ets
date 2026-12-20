@@ -3,15 +3,17 @@
  *
  * 只处理以 .js.md5 结尾的订阅地址，不影响现有 TVBox JSON / JS / jar 源。
  * .md5 是 32 字节校验值，真正的服务端是同目录 index.js（Node bundle）。
+ *
+ * 启动用 entry 模块自编译的 libcatvod_node_napi.so（裸名 dlopen libnode.so），
+ * 与 libjvm_napi.so 同 namespace；不用 HAR 的 libnode_bridge.so（真机闪退）。
  */
-import { NodeRuntime, NodeState } from '@fellow99/node-bridge';
-import { httpGet, httpGetBytes, httpPost, formatError } from '../utils/HttpUtil';
+import { httpGet, httpGetBytes, formatError } from '../utils/HttpUtil';
 import { getInjectedContext } from '../utils/PreferencesUtil';
 import { md5 } from '../util/AESUtil';
 import { fileIo } from '@kit.CoreFileKit';
 import { buffer } from '@kit.ArkTS';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { deviceInfo } from '@kit.BasicServicesKit';
+import { startNode, isNodeStarted, lastNodeError } from 'libcatvod_node_napi.so';
 
 const PORT: number = 18988;
 const SUB_DIR: string = 'catvod';
@@ -22,7 +24,6 @@ class CatVodNodeRuntime {
   private starting: Promise<string> | null = null;
   private base: string = 'http://127.0.0.1:' + PORT.toString();
 
-  /** 该 api 是否由本运行时提供（用于 ApiConfig 选择 CatVodNodeSpider） */
   isCatVodApi(api: string): boolean {
     return api.startsWith(this.base + '/spider/');
   }
@@ -31,7 +32,6 @@ class CatVodNodeRuntime {
     return this.base;
   }
 
-  /** 启动（幂等）并返回本地服务基地址 */
   async ensure(md5Url: string): Promise<string> {
     if (this.started) { return this.base; }
     if (this.starting !== null) { return await this.starting; }
@@ -44,11 +44,6 @@ class CatVodNodeRuntime {
   }
 
   private async doStart(md5Url: string): Promise<string> {
-    // 真机实测：phone 上 libnode.so 的 dlopen 被命名空间策略拒绝，且引导件会直接 exit(1)
-    // 导致整个 App 闪退。phone 上明确拒绝，不进入原生启动路径；平板/2in1 仍可用。
-    if (deviceInfo.deviceType === 'phone') {
-      throw new Error('当前设备不支持内嵌 Node 运行时（phone 的 dlopen 受限），请改用平板/2in1 或外部桥接源');
-    }
     const ctx = getInjectedContext();
     if (ctx === null) { throw new Error('CatVod Node: 应用上下文尚未初始化'); }
     const dir: string = ctx.filesDir + '/' + SUB_DIR;
@@ -73,33 +68,14 @@ class CatVodNodeRuntime {
       }
     }
 
-    const runtime = NodeRuntime.getInstance();
-    const state: NodeState = runtime.getState();
-    if (state !== NodeState.IDLE && !this.started) {
-      if (state === NodeState.RUNNING) {
-        this.started = true;
-        await this.waitHealth();
-        return this.base;
-      }
-      throw new Error('CatVod Node: 运行时状态为 ' + state + '，无法启动（每进程只能启动一次）');
+    const logPath: string = dir + '/node.log';
+    if (!isNodeStarted()) {
+      const err: string = startNode(jsPath, dir, logPath, true);
+      hilog.info(DOMAIN, 'CatVodNode', 'startNode err=%{public}s native=%{public}s',
+        err, lastNodeError());
+      if (err.length > 0) { throw new Error('CatVod Node 启动失败: ' + err); }
     }
-
-    const result = runtime.start(ctx, {
-      scriptPath: jsPath,
-      cwd: dir,
-      homeDir: dir,
-      logPath: dir + '/node.log',
-      // 无 ALLOW_WRITABLE_CODE_MEMORY ACL 时用 jitless 兜底；WebAssembly 会失效
-      jitless: true,
-      env: { 'PORT': PORT.toString(), 'HOST': '127.0.0.1' }
-    });
-    hilog.info(DOMAIN, 'CatVodNode', 'start result ok=%{public}s msg=%{public}s state=%{public}s',
-      String(result.ok), result.message, String(runtime.getState()));
-    if (!result.ok) { throw new Error('CatVod Node 启动失败: ' + result.message); }
-    await runtime.waitUntilRunning(30000);
     this.started = true;
-    hilog.info(DOMAIN, 'CatVodNode', 'running state=%{public}s lastError=%{public}s',
-      String(runtime.getState()), runtime.getLastError());
     await this.waitHealth();
     return this.base;
   }
@@ -109,21 +85,35 @@ class CatVodNodeRuntime {
     const base: string = await this.ensure(md5Url);
     const text: string = await httpGet(base + '/full-config', undefined, 20000, 1);
     const rewritten: string = text.replace(/"api"\s*:\s*"\/spider\//g, '"api":"' + base + '/spider/');
-    hilog.info(DOMAIN, 'CatVodNode', 'full-config raw=%{public}d rewritten=%{public}d head=%{public}s',
-      text.length, rewritten.length, rewritten.substring(0, 120));
-    return rewritten;
+    // /full-config 的 sites 在 video 子对象里；本 App 的 parseConfigJson 只读顶层 sites。
+    const raw: Record<string, Object> = JSON.parse(rewritten) as Record<string, Object>;
+    const video: Record<string, Object> = (raw['video'] !== undefined ? raw['video'] : {}) as Record<string, Object>;
+    const flat: Record<string, Object> = {};
+    for (const k of ['spider', 'jarCache', 'wallpaper', 'homepage', 'sites', 'danmuSearchUrl']) {
+      const v: Object | undefined = video[k];
+      if (v !== undefined) { flat[k] = v; }
+    }
+    // 顶层同名项优先（若猫源以后直接给标准 TVBox 配置）
+    for (const k of ['spider', 'jarCache', 'wallpaper', 'homepage', 'sites']) {
+      const v: Object | undefined = raw[k];
+      if (v !== undefined) { flat[k] = v; }
+    }
+    const out: string = JSON.stringify(flat);
+    const siteArr: Object[] = flat['sites'] !== undefined ? flat['sites'] as Object[] : [];
+    hilog.info(DOMAIN, 'CatVodNode', 'full-config raw=%{public}d rewritten=%{public}d sites=%{public}d',
+      text.length, rewritten.length, siteArr.length);
+    return out;
   }
 
   private async waitHealth(): Promise<void> {
-    for (let i: number = 0; i < 60; i++) {
+    for (let i: number = 0; i < 80; i++) {
       try {
         const body: string = await httpGet(this.base + '/health', undefined, 2000, 0);
         if (body.length > 0) { return; }
       } catch (_e) {}
       await new Promise<void>((resolve): void => { setTimeout(resolve, 500); });
     }
-    const runtime = NodeRuntime.getInstance();
-    hilog.error(DOMAIN, 'CatVodNode', 'health timeout, lastError=%{public}s', runtime.getLastError());
+    hilog.error(DOMAIN, 'CatVodNode', 'health timeout native=%{public}s', lastNodeError());
     throw new Error('CatVod Node: /health 探活超时');
   }
 }

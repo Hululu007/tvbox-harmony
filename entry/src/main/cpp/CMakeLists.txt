@@ -64,3 +64,12 @@ set_target_properties(dexvm_napi PROPERTIES
     SKIP_BUILD_RPATH TRUE
     BUILD_WITH_INSTALL_RPATH TRUE
     INSTALL_RPATH "")
+
+
+# ===== CatVod Node 引导件（libcatvod_node_napi.so）=====
+# 编进 entry 模块，与 libjvm_napi.so 同 namespace；用裸名 dlopen("libnode.so")
+# 命中应用 libs/arm64-v8a 下的运行时，规避 HAR bridge 的命名空间闪退。
+add_library(catvod_node_napi SHARED catvod_node_napi.c)
+target_link_libraries(catvod_node_napi PUBLIC libace_napi.z.so libhilog_ndk.z.so ${CMAKE_DL_LIBS})
+target_compile_definitions(catvod_node_napi PRIVATE _GNU_SOURCE)
+set_target_properties(catvod_node_napi PROPERTIES PREFIX "lib" SUFFIX ".so")

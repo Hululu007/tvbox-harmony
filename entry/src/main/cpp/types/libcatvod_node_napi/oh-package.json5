@@ -1,0 +1,7 @@
+{
+  "name": "libcatvod_node_napi.so",
+  "types": "./index.d.ts",
+  "version": "1.0.0",
+  "description": "CatVod Node NAPI bootstrap compiled into entry module",
+  "main": ""
+}
