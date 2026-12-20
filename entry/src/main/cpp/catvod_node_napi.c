@@ -128,6 +128,9 @@ static void *node_thread(void *p) {
     fwrite(kCatvodFetchPolyfill, 1, strlen(kCatvodFetchPolyfill), pf);
     fclose(pf);
   }
+  // 关掉猫源内置 pino 请求日志：真机上每条 /spider 请求都会打完整 JSON，
+  // 每次全源解析几百条，hilog 与文件 I/O 都很贵。
+  setenv("NODE_ENV", "development", 1);
   setenv("PORT", "18988", 1);
   setenv("HOST", "127.0.0.1", 1);
   setenv("UV_USE_IO_URING", "0", 1);

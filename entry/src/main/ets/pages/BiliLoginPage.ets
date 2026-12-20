@@ -16,6 +16,7 @@ import { Palette } from '../utils/ThemeManager';
 import { GlassScene, blurStyleFor, blurOptions, tintFor, materialFor } from '../utils/MaterialSpec';
 import { getTopSafeAreaVp, getTopSafeAreaSync, getBottomSafeAreaVp, getLeftSafeAreaVp, getRightSafeAreaVp } from '../utils/ScreenAdapter';
 import { PageNav } from '../components/PageNav';
+import { syncCatVodCredentials } from '../api/CatVodNodeRuntime';
 
 interface ToastOpt { message: string; duration?: number; }
 
@@ -112,6 +113,7 @@ struct BiliLoginPage {
         return;
       }
       await BiliConfig.set(cookie);
+      await syncCatVodCredentials();
       resetPanCredentialSync();
       await syncPanCredentialsToJvm();
       this.captured = true;

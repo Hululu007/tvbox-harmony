@@ -19,6 +19,7 @@ import { GlassScene, blurStyleFor, blurOptions, tintFor, materialFor } from '../
 import { getTopSafeAreaVp, getTopSafeAreaSync, getBottomSafeAreaVp, getLeftSafeAreaVp, getRightSafeAreaVp } from '../utils/ScreenAdapter';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { PageNav } from '../components/PageNav';
+import { syncCatVodCredentials } from '../api/CatVodNodeRuntime';
 
 interface ToastOpt { message: string; duration?: number; }
 interface RouteParams { kind?: string; }
@@ -275,6 +276,7 @@ struct PanLoginPage {
         cred.accessToken = '';
         cred.accessExpireAt = 0;
         await PanConfig.set(cred);
+        await syncCatVodCredentials();
         this.captured = true;
         const sourceAli: PanCredentialSource = await PanConfig.getCredentialSource('ali');
         if (sourceAli === 'app') {
@@ -299,6 +301,7 @@ struct PanLoginPage {
       cred.cookie = value;
       cred.ua = this.meta().ua;
       await PanConfig.set(cred);
+      await syncCatVodCredentials();
       this.captured = true;
       const source: PanCredentialSource = await PanConfig.getCredentialSource(this.kind);
       if (source === 'app') {

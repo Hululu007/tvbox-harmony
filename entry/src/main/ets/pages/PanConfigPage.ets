@@ -15,6 +15,7 @@ import { BiliConfig } from '../utils/BiliConfig';
 import { NetDriveConfig, NetDriveConfigData } from '../utils/NetDriveConfig';
 import { resetPanCredentialSync, syncPanCredentialsToJvm } from '../utils/PanCredentialBridge';
 import { PageNav } from '../components/PageNav';
+import { syncCatVodCredentials } from '../api/CatVodNodeRuntime';
 
 interface ToastOpt { message: string; duration?: number; }
 
@@ -269,6 +270,7 @@ struct PanConfigPage {
     cred.accessExpireAt = 0;
     if (!(await PanConfig.set(cred))) { this.toast('阿里云盘凭证保存失败（存储写入失败）'); return; }
     this.ali = cred;
+    await syncCatVodCredentials();
     let suffix: string = '';
     if (this.sourceAli === 'app' && cred.token.length > 0) {
       const synced: boolean = await syncCredentialToBackend('ali', cred.token);
@@ -286,6 +288,7 @@ struct PanConfigPage {
     if (!(await PanConfig.set(cred))) { this.toast('保存失败（存储写入失败，请缩短 Cookie 后重试）'); return; }
     this.setStateByKind(kind, cred);
     resetPanCredentialSync();
+    await syncCatVodCredentials();
     let suffix: string = '';
     if (this.getSourceByKind(kind) === 'app' && cred.cookie.length > 0) {
       const synced: boolean = await syncCredentialToBackend(kind, cred.cookie);
@@ -858,6 +861,7 @@ struct PanConfigPage {
                 .clickEffect({ level: ClickEffectLevel.LIGHT })
                 .onClick(async () => {
                   await BiliConfig.set(this.biliCookie);
+                  await syncCatVodCredentials();
                   this.biliTime = await BiliConfig.getTime();
                   resetPanCredentialSync();
                   await syncPanCredentialsToJvm();

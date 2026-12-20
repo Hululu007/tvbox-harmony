@@ -6,10 +6,13 @@
  *
  * 启动用 entry 模块自编译的 libcatvod_node_napi.so（裸名 dlopen libnode.so），
  * 与 libjvm_napi.so 同 namespace；不用 HAR 的 libnode_bridge.so（真机闪退）。
+ * 网盘 / B 站 Cookie 从 App 设置读取后通过猫源本地管理接口写进去。
  */
-import { httpGet, httpGetBytes, formatError } from '../utils/HttpUtil';
+import { httpGet, httpGetBytes, httpPut, formatError } from '../utils/HttpUtil';
 import { getInjectedContext } from '../utils/PreferencesUtil';
 import { md5 } from '../util/AESUtil';
+import { PanConfig, PanCredential, PanKind } from '../utils/PanConfig';
+import { BiliConfig } from '../utils/BiliConfig';
 import { fileIo } from '@kit.CoreFileKit';
 import { buffer } from '@kit.ArkTS';
 import { hilog } from '@kit.PerformanceAnalysisKit';
@@ -23,6 +26,9 @@ class CatVodNodeRuntime {
   private started: boolean = false;
   private starting: Promise<string> | null = null;
   private base: string = 'http://127.0.0.1:' + PORT.toString();
+  private configCache: string | null = null;
+  private credsSynced: boolean = false;
+  private syncing: Promise<void> | null = null;
 
   isCatVodApi(api: string): boolean {
     return api.startsWith(this.base + '/spider/');
@@ -30,6 +36,10 @@ class CatVodNodeRuntime {
 
   getBase(): string {
     return this.base;
+  }
+
+  isStarted(): boolean {
+    return this.started;
   }
 
   async ensure(md5Url: string): Promise<string> {
@@ -60,13 +70,16 @@ class CatVodNodeRuntime {
       if (actual !== expected) {
         throw new Error('CatVod Node: index.js 校验失败（期望 ' + expected + '，实际 ' + actual + '）');
       }
-      const f = fileIo.openSync(jsPath, fileIo.OpenMode.CREATE | fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.TRUNC);
-      try {
-        fileIo.writeSync(f.fd, bytes.buffer);
-      } finally {
-        fileIo.closeSync(f);
-      }
+      this.writeText(dir, 'index.js', text);
     }
+
+    // 环境变量在 Node 启动前落盘，垫片会读进 process.env（B 站 Cookie 等）
+    const biliCookie: string = await BiliConfig.get();
+    const envObj: Record<string, string> = {
+      'NODE_ENV': 'development',
+      'BILIBILI_COOKIE': biliCookie
+    };
+    this.writeText(dir, 'catvod_env.json', JSON.stringify(envObj));
 
     const logPath: string = dir + '/node.log';
     if (!isNodeStarted()) {
@@ -80,9 +93,21 @@ class CatVodNodeRuntime {
     return this.base;
   }
 
+  private writeText(dir: string, name: string, text: string): void {
+    const path: string = dir + '/' + name;
+    const f = fileIo.openSync(path, fileIo.OpenMode.CREATE | fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.TRUNC);
+    try {
+      fileIo.writeSync(f.fd, buffer.from(text, 'utf8').buffer);
+    } finally {
+      fileIo.closeSync(f);
+    }
+  }
+
   /** 读取 Node 服务生成的 TVBox 配置，并把相对 api 改写为本地绝对地址 */
   async loadConfigJson(md5Url: string): Promise<string> {
     const base: string = await this.ensure(md5Url);
+    if (this.configCache !== null) { return this.configCache; }
+    await this.syncCredentials(true);
     const text: string = await httpGet(base + '/full-config', undefined, 20000, 1);
     const rewritten: string = text.replace(/"api"\s*:\s*"\/spider\//g, '"api":"' + base + '/spider/');
     // /full-config 的 sites 在 video 子对象里；本 App 的 parseConfigJson 只读顶层 sites。
@@ -93,16 +118,71 @@ class CatVodNodeRuntime {
       const v: Object | undefined = video[k];
       if (v !== undefined) { flat[k] = v; }
     }
-    // 顶层同名项优先（若猫源以后直接给标准 TVBox 配置）
     for (const k of ['spider', 'jarCache', 'wallpaper', 'homepage', 'sites']) {
       const v: Object | undefined = raw[k];
       if (v !== undefined) { flat[k] = v; }
     }
     const out: string = JSON.stringify(flat);
     const siteArr: Object[] = flat['sites'] !== undefined ? flat['sites'] as Object[] : [];
-    hilog.info(DOMAIN, 'CatVodNode', 'full-config raw=%{public}d rewritten=%{public}d sites=%{public}d',
-      text.length, rewritten.length, siteArr.length);
+    hilog.info(DOMAIN, 'CatVodNode', 'full-config raw=%{public}d sites=%{public}d',
+      text.length, siteArr.length);
+    this.configCache = out;
     return out;
+  }
+
+  /** 设置页保存 Cookie 后调用，立即刷新到 Node 服务 */
+  async syncCredentials(force: boolean = false): Promise<void> {
+    if (this.syncing !== null) { return await this.syncing; }
+    if (this.credsSynced && !force) { return; }
+    this.syncing = this.doSyncCredentials();
+    try {
+      await this.syncing;
+    } finally {
+      this.syncing = null;
+    }
+  }
+
+  private async doSyncCredentials(): Promise<void> {
+    await PanConfig.loadAll();
+    const headers: Map<string, string> = new Map();
+    headers.set('Content-Type', 'application/json');
+    const putJson = async (path: string, body: Record<string, string>): Promise<void> => {
+      try {
+        await httpPut(this.base + path, JSON.stringify(body), headers, 5000, 0);
+      } catch (e) {
+        hilog.warn(DOMAIN, 'CatVodNode', 'credential write failed path=%{public}s err=%{public}s',
+          path, formatError(e));
+      }
+    };
+    const generic = async (provider: string, field: string, value: string): Promise<void> => {
+      if (value.length === 0) { return; }
+      await putJson('/website/api/credential/' + provider + '/' + field, { 'value': value });
+    };
+    const kinds: PanKind[] = PanConfig.kinds();
+    for (const kind of kinds) {
+      const cred: PanCredential = PanConfig.getSync(kind);
+      if (kind === 'quark') { await generic('quark', 'cookie', cred.cookie); }
+      else if (kind === 'baidu') { await generic('baidu', 'cookie', cred.cookie); }
+      else if (kind === 'uc') {
+        await generic('uc', 'cookie', cred.cookie);
+        await generic('uc', 'token', cred.token);
+        await generic('uc', 'refreshtoken', cred.accessToken);
+      } else if (kind === 's115') {
+        if (cred.cookie.length > 0) {
+          await putJson('/website/api/pan115/cookie', { 'value': cred.cookie });
+        }
+      } else if (kind === 'guangya') {
+        if (cred.cookie.length > 0) {
+          await putJson('/website/api/guangya/token', { 'value': cred.cookie });
+        }
+      }
+    }
+    const bili: string = await BiliConfig.get();
+    if (bili.length > 0) {
+      await putJson('/website/api/bili/cookie', { 'cookie': bili });
+    }
+    this.credsSynced = true;
+    hilog.info(DOMAIN, 'CatVodNode', 'credentials synced from app settings');
   }
 
   private async waitHealth(): Promise<void> {
@@ -130,4 +210,10 @@ export function isCatVodMd5Url(url: string): boolean {
 
 export function catVodError(e: Object): string {
   return formatError(e);
+}
+
+/** 设置页保存凭证后调用；Node 未启动时无需同步 */
+export async function syncCatVodCredentials(): Promise<void> {
+  if (!instance.isStarted()) { return; }
+  await instance.syncCredentials(true);
 }

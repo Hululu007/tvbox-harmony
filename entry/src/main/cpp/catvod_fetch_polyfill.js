@@ -1,4 +1,12 @@
 'use strict';
+// 读取 App 设置里同步过来的环境变量（B 站 Cookie 等）
+try {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const envFile = path.join(process.cwd(), 'catvod_env.json');
+  const envObj = JSON.parse(fs.readFileSync(envFile, 'utf8'));
+  for (const k of Object.keys(envObj)) process.env[k] = String(envObj[k]);
+} catch (_e) {}
 // phone 上 --jitless 会禁用 WebAssembly，Node 24 的全局 fetch(undici) 需要 WebAssembly，
 // 因此在 Node 启动前替换成基于 node:http/https 的轻量实现。仅用于 CatVod 源。
 delete globalThis.fetch;

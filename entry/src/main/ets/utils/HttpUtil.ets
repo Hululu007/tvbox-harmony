@@ -263,6 +263,13 @@ export async function httpPost(url: string, body?: string, headers?: Map<string,
   return await httpRequest(encodeUrl(url), http.RequestMethod.POST, body ?? '', headers, timeoutMs, retries, dnsOverHttps);
 }
 
+/** PUT 请求（CatVod 配置/凭证写入接口） */
+export async function httpPut(url: string, body?: string, headers?: Map<string, string>,
+  timeoutMs: number = DEFAULT_TIMEOUT, retries: number = DEFAULT_RETRY,
+  dnsOverHttps?: string): Promise<string> {
+  return await httpRequest(encodeUrl(url), http.RequestMethod.PUT, body ?? '', headers, timeoutMs, retries, dnsOverHttps);
+}
+
 /**
  * 多源并发请求：任一域名先返回成功即 resolve，并立刻 destroy 其余请求。
  * 用于镜像域名/备用接口竞速，避免串行等待造成网络抖动时详情页长时间卡顿。
