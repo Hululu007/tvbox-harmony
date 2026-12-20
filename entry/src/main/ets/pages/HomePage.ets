@@ -85,7 +85,6 @@ struct HomePage {
   @State filterVersion: number = 0;
   // 面板内暂存的筛选选择，点击 完成 后才会提交到 sd.filterSelect 并触发拉取
   @State pendingFilterSelect: Map<string, string> = new Map();
-  private scrollAccum: number = 0;
   private headerAccum: number = 0;
   private categoryScroller: Scroller = new Scroller();
   private clockTimer: number = -1;
@@ -319,35 +318,6 @@ struct HomePage {
     } catch (e) {
     }
     return true;
-  }
-
-  // 滚动方向控制底部 Tab 栏显隐：向下滚动累计超阈值隐藏，向上则显示
-  private onContentScroll(dy: number, curY: number): void {
-    // curY 为累计滚动位置（约等于 scroller.currentOffset().yOffset），
-    // dy 为 onDidScroll 回调给的每帧增量（不是位置）
-    if (curY <= 20) {
-      this.scrollAccum = 0;
-      if (!this.showTabBar) {
-        this.showTabBar = true;
-      }
-      return;
-    }
-    if (Math.abs(dy) < 1) {
-      return;
-    }
-    // 方向反转时清零累计，避免抖动
-    if ((dy > 0 && this.scrollAccum < 0) || (dy < 0 && this.scrollAccum > 0)) {
-      this.scrollAccum = 0;
-    }
-    this.scrollAccum += dy;
-    const threshold = 12;
-    if (this.scrollAccum > threshold && this.showTabBar) {
-      this.showTabBar = false;
-      this.scrollAccum = 0;
-    } else if (this.scrollAccum < -threshold && !this.showTabBar) {
-      this.showTabBar = true;
-      this.scrollAccum = 0;
-    }
   }
 
   private onHeaderScroll(dy: number, curY: number): void {
@@ -1450,7 +1420,6 @@ struct HomePage {
     .onDidScroll((scrollOffset: number, scrollState: ScrollState): void => {
       // scrollOffset 是相对上一帧的增量（正=内容上滑、向下滚），累计成本地滚动位置
       this.scrollPos = Math.max(0, this.scrollPos + scrollOffset);
-      this.onContentScroll(scrollOffset, this.scrollPos);
       this.onHeaderScroll(scrollOffset, this.scrollPos);
     })
     .onScrollStop((): void => {
