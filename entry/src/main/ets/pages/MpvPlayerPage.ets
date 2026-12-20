@@ -272,7 +272,6 @@ struct MpvPlayerPage {
       if (this.disposed) { return; }
       this.playing = value;
       this.actualPlaying = value;
-      if (value) { this.hasStarted = true; }
       this.danmakuPlaying = value;
       this.setMpvPiPAutoStart(value);
       if (value) {
@@ -294,6 +293,8 @@ struct MpvPlayerPage {
     };
     sink.onPosition = (value: number): void => {
       if (this.disposed) { return; }
+      // 首帧真正开始播放（播放位置推进）后才撤掉封面；打开文件即上报 playing=true 时会误撤
+      if (value > 0.05) { this.hasStarted = true; }
       this.currentPositionSec = value;
       // 至少显示 600ms，避免 seek 过快时提示一闪而过根本看不见
       if (this.seekBuffering && !this.isSeeking && this.seekBufferTargetSec >= 0
