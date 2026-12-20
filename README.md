@@ -170,6 +170,8 @@ hvigorw assembleHap --no-daemon
 
 产物：`entry/build/default/outputs/default/entry-default-signed.hap`。按项目约定复制到 `/vol2/1000/DevEco/hap/`，命名 `包名-版本-时间-标签.hap` 并 `chmod 644`。
 
+> `@fellow99/node-runtime` 与 `@fellow99/node-bridge` 的 HAR 默认只声明 `tablet / 2in1`；根 `oh-package.json5` 的 `postInstall` 钩子会自动给两个 HAR 补上 `phone` 声明（脚本 `scripts/patch-node-device-types.js`），重装依赖后无需手工处理。
+
 > 不要把 `/vol2/1000/DevEco/scripts/build.sh` 用于本工程：它硬编码了另一个项目的路径。
 
 ### 签名

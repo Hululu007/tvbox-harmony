@@ -11,5 +11,11 @@
     "@fellow99/node-bridge": "0.2.0"
   },
   "devDependencies": {},
-  "dynamicDependencies": {}
+  "dynamicDependencies": {},
+  "scripts": {
+    "patch-node-devicetypes": "node scripts/patch-node-device-types.js"
+  },
+  "hooks": {
+    "postInstall": "node scripts/patch-node-device-types.js"
+  }
 }
