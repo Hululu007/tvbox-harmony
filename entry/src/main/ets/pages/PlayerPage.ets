@@ -1668,7 +1668,7 @@ struct PlayerPage {
           return;
         }
       }
-      const auto: boolean = await PreferencesUtil.getBool('danmaku_auto', true);
+      const auto: boolean = await PreferencesUtil.getBool('danmaku_auto', false);
       if (!auto) { return; }
       let api: string = await PreferencesUtil.get('danmaku_api_url', DEFAULT_DANMAKU_API);
       if (api.trim().length === 0) { api = DEFAULT_DANMAKU_API; }

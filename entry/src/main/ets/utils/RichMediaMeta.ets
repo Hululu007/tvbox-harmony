@@ -1031,7 +1031,7 @@ const metaCache: Map<string, RichMediaMeta> = new Map<string, RichMediaMeta>();
 export async function fetchRichMediaMeta(title: string, year: number, hint: string = ''): Promise<RichMediaMeta | null> {
   const cleanTitle: string = title.trim();
   if (cleanTitle.length === 0) return null;
-  const masterEnabled: boolean = await PreferencesUtil.getBool(KEY_META_FETCH, true);
+  const masterEnabled: boolean = await PreferencesUtil.getBool(KEY_META_FETCH, false);
   if (!masterEnabled) { return null; }
   const key: string = cacheKey(cleanTitle, year);
   const cached: RichMediaMeta | undefined = metaCache.get(key);
@@ -1048,10 +1048,10 @@ export async function fetchRichMediaMeta(title: string, year: number, hint: stri
   const tmdbKey: string = (await PreferencesUtil.get(KEY_TMDB, '')).trim();
   const omdbKey: string = (await PreferencesUtil.get(KEY_OMDB, '')).trim();
   const bangumiToken: string = (await PreferencesUtil.get(KEY_BANGUMI, '')).trim();
-  const doubanEnabled: boolean = await PreferencesUtil.getBool(KEY_SRC_DOUBANINFO, true);
-  const tmdbEnabled: boolean = await PreferencesUtil.getBool(KEY_SRC_TMDB, true);
-  const omdbEnabled: boolean = await PreferencesUtil.getBool(KEY_SRC_OMDB, true);
-  const bangumiEnabled: boolean = await PreferencesUtil.getBool(KEY_SRC_BANGUMI, true);
+  const doubanEnabled: boolean = await PreferencesUtil.getBool(KEY_SRC_DOUBANINFO, false);
+  const tmdbEnabled: boolean = await PreferencesUtil.getBool(KEY_SRC_TMDB, false);
+  const omdbEnabled: boolean = await PreferencesUtil.getBool(KEY_SRC_OMDB, false);
+  const bangumiEnabled: boolean = await PreferencesUtil.getBool(KEY_SRC_BANGUMI, false);
   let doubanId: string = extractDoubanId(hint);
   let result: RichMediaMeta | null = null;
 

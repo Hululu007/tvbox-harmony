@@ -591,7 +591,7 @@ struct MpvPlayerPage {
       if (!enabled) { return; }
       const prefResults: (string | boolean)[] = await Promise.all([
         PreferencesUtil.get('danmaku_local_path', ''),
-        PreferencesUtil.getBool('danmaku_auto', true),
+        PreferencesUtil.getBool('danmaku_auto', false),
         PreferencesUtil.get('danmaku_api_url', DEFAULT_DANMAKU_API)
       ]);
       const local: string = prefResults[0] as string;

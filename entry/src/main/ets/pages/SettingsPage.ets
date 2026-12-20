@@ -228,7 +228,7 @@ struct SettingsPage {
   @State floatPlayEnabled: boolean = false;
   @State audioEffectEnabled: boolean = true;
   @State danmakuEnabled: boolean = false;
-  @State danmakuAuto: boolean = true;
+  @State danmakuAuto: boolean = false;
   @State danmakuApiUrl: string = DEFAULT_DANMAKU_API;
   @State danmakuLocalPath: string = '';
   @State danmakuFontSize: number = 25;
@@ -241,11 +241,11 @@ struct SettingsPage {
   @State tmdbKey: string = '';
   @State omdbKey: string = '';
   @State bangumiToken: string = '';
-  @State metaFetchEnabled: boolean = true;
-  @State srcDoubaninfoEnabled: boolean = true;
-  @State srcTmdbEnabled: boolean = true;
-  @State srcOmdbEnabled: boolean = true;
-  @State srcBangumiEnabled: boolean = true;
+  @State metaFetchEnabled: boolean = false;
+  @State srcDoubaninfoEnabled: boolean = false;
+  @State srcTmdbEnabled: boolean = false;
+  @State srcOmdbEnabled: boolean = false;
+  @State srcBangumiEnabled: boolean = false;
   @State showMetaKeyDialog: boolean = false;
   @State metaKeyTarget: string = 'douban';
   @State inputMetaKey: string = '';
@@ -364,7 +364,7 @@ struct SettingsPage {
     PreferencesUtil.getBool('float_play_enabled', true).then((v: boolean): void => { this.floatPlayEnabled = v; }).catch((): void => {});
     PreferencesUtil.getBool('audio_effect_enabled', true).then((v: boolean): void => { this.audioEffectEnabled = v; }).catch((): void => {});
     PreferencesUtil.getBool('danmaku_enabled', false).then((v: boolean): void => { this.danmakuEnabled = v; }).catch((): void => {});
-    PreferencesUtil.getBool('danmaku_auto', true).then((v: boolean): void => { this.danmakuAuto = v; }).catch((): void => {});
+    PreferencesUtil.getBool('danmaku_auto', false).then((v: boolean): void => { this.danmakuAuto = v; }).catch((): void => {});
     PreferencesUtil.get('danmaku_api_url', DEFAULT_DANMAKU_API).then((v: string): void => {
       this.danmakuApiUrl = v.trim().length > 0 ? v : DEFAULT_DANMAKU_API;
       if (v.trim().length === 0) { PreferencesUtil.put('danmaku_api_url', DEFAULT_DANMAKU_API).catch((): void => {}); }
@@ -383,11 +383,11 @@ struct SettingsPage {
     PreferencesUtil.get(KEY_TMDB, '').then((v: string): void => { this.tmdbKey = v; }).catch((): void => {});
     PreferencesUtil.get(KEY_OMDB, '').then((v: string): void => { this.omdbKey = v; }).catch((): void => {});
     PreferencesUtil.get(KEY_BANGUMI, '').then((v: string): void => { this.bangumiToken = v; }).catch((): void => {});
-    PreferencesUtil.getBool(KEY_META_FETCH, true).then((v: boolean): void => { this.metaFetchEnabled = v; }).catch((): void => {});
-    PreferencesUtil.getBool(KEY_SRC_DOUBANINFO, true).then((v: boolean): void => { this.srcDoubaninfoEnabled = v; }).catch((): void => {});
-    PreferencesUtil.getBool(KEY_SRC_TMDB, true).then((v: boolean): void => { this.srcTmdbEnabled = v; }).catch((): void => {});
-    PreferencesUtil.getBool(KEY_SRC_OMDB, true).then((v: boolean): void => { this.srcOmdbEnabled = v; }).catch((): void => {});
-    PreferencesUtil.getBool(KEY_SRC_BANGUMI, true).then((v: boolean): void => { this.srcBangumiEnabled = v; }).catch((): void => {});
+    PreferencesUtil.getBool(KEY_META_FETCH, false).then((v: boolean): void => { this.metaFetchEnabled = v; }).catch((): void => {});
+    PreferencesUtil.getBool(KEY_SRC_DOUBANINFO, false).then((v: boolean): void => { this.srcDoubaninfoEnabled = v; }).catch((): void => {});
+    PreferencesUtil.getBool(KEY_SRC_TMDB, false).then((v: boolean): void => { this.srcTmdbEnabled = v; }).catch((): void => {});
+    PreferencesUtil.getBool(KEY_SRC_OMDB, false).then((v: boolean): void => { this.srcOmdbEnabled = v; }).catch((): void => {});
+    PreferencesUtil.getBool(KEY_SRC_BANGUMI, false).then((v: boolean): void => { this.srcBangumiEnabled = v; }).catch((): void => {});
     BackupService.getBackupStatus().then((s: BackupStatus): void => {
       this.backupScheduleEnabled = s.scheduleEnabled;
       this.backupIntervalHours = s.intervalHours;
