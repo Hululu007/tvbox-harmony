@@ -333,7 +333,7 @@ export async function stopJvmForNode(): Promise<boolean> {
   if (!started) { return true; }
   let ok: boolean = false;
   try {
-    ok = jvm.jreStop();
+    ok = await jvm.jreStopAsync();
   } catch (e) {
     console.error('[JvmBoot] jreStop exception: ' + String(e));
   }
