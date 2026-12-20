@@ -34,6 +34,8 @@ import { BottomSheet } from '../components/BottomSheet';
 import { RichMediaMeta, RichCast, RichCompany, RichSimilar, RichParental, fetchRichMediaMeta, clearRichMetaCache } from '../utils/RichMediaMeta';
 
 const AGG_ALL_SOURCES: string = '__ALL__';
+/** 剧集分页：每页行数（列数按屏幕断点自动变化） */
+const EP_ROWS_PER_PAGE: number = 6;
 
 interface DetailParams {
   vodId: string;
@@ -83,6 +85,7 @@ struct DetailPage {
   @State seriesResumeMs: number = 0;
   @State epProgress: Map<string, string> = new Map<string, string>();
   @State reverseSort: boolean = false;
+  @State epPage: number = 0;
   // 聚合搜索（豆瓣等推荐源无播放源时，按片名跨源搜索可播放结果）
   @State aggregateMode: boolean = false;
   @State searching: boolean = false;
@@ -164,12 +167,14 @@ struct DetailPage {
       this.seriesResumeMs = resolved !== null && resolved.position > 10000 ? resolved.position : 0;
       const set: Set<string> = new Set<string>();
       if (resolved) {
-        this.watchedCurrentEpIndex = resolved.epIndex;
-        if (byName && resolved.flag.length > 0 && this.vodInfo !== null) {
+        // 播放记录里的 flag 优先：换源/换线路后也能定位到当时看的线路
+        if (resolved.flag.length > 0 && this.vodInfo !== null) {
           const wantedFlag: string = resolved.flag;
           const idx: number = this.vodInfo.seriesFlags.findIndex((f: VodSeriesFlag): boolean => f.name === wantedFlag);
           if (idx >= 0) { this.currentFlagIndex = idx; }
         }
+        // 记录里存的是原始集数下标，倒序显示时要换算成排序后的显示位
+        this.watchedCurrentEpIndex = this.epRealToSorted(resolved.epIndex);
         const raw: string = resolved.watchedEps ?? '';
         if (raw.length > 0) {
           try {
@@ -343,7 +348,7 @@ struct DetailPage {
         this.rankFlags(info);
         this.vodInfo = info;
         this.currentFlagIndex = 0;
-        this.seriesDS.setData(this.getCurrentSeries());
+        this.refreshEpisodePage();
         this.fetchDoubanRating(info).catch((): void => {});
         startMeta = info;
       } else {
@@ -351,7 +356,7 @@ struct DetailPage {
         // 自动跳搜索会让用户以为"点详情变成搜索"，且搜索词固定来自列表页 name。
         if (info) {
           this.vodInfo = info;
-          this.seriesDS.setData(this.getCurrentSeries());
+          this.refreshEpisodePage();
           this.loading = false;
           this.fetchDoubanRating(info).catch((): void => {});
           startMeta = info;
@@ -375,7 +380,13 @@ struct DetailPage {
       }
     } finally {
       this.loading = false;
-      if (startMeta !== null) { this.loadRichMeta(startMeta); }
+      if (startMeta !== null) {
+        // 详情异步完成后再读一次播放记录：此时 vodInfo 已就位，能按线路/剧名定位续播集数
+        await this.loadWatched();
+        this.jumpToWatchedPage();
+        this.refreshEpisodePage();
+        this.loadRichMeta(startMeta);
+      }
     }
   }
 
@@ -726,12 +737,19 @@ struct DetailPage {
 
   onFlagClick(index: number) {
     this.currentFlagIndex = index;
-    this.seriesDS.setData(this.getCurrentSeries());
+    // 换线路后旧记录属于另一条线路，不再套用当前线路集数
+    this.watchedCurrentEpIndex = -1;
+    this.seriesResumeMs = 0;
+    this.epPage = 0;
+    this.refreshEpisodePage();
   }
 
   toggleReverse() {
+    const real: number = this.epSortedIndexToReal(this.watchedCurrentEpIndex);
     this.reverseSort = !this.reverseSort;
-    this.seriesDS.setData(this.getCurrentSeries());
+    this.watchedCurrentEpIndex = this.epRealToSorted(real);
+    this.jumpToWatchedPage();
+    this.refreshEpisodePage();
   }
 
   private async resolveDownloadEpisode(flagName: string, ep: VodSeries): Promise<ResolvedDownload | null> {
@@ -971,6 +989,65 @@ struct DetailPage {
     return series;
   }
 
+  /** 当前页容量：列数 × 每页行数 */
+  private epPageSize(): number {
+    return this.getGridColumns() * EP_ROWS_PER_PAGE;
+  }
+
+  private epPageCount(): number {
+    const total: number = this.getCurrentSeries().length;
+    return Math.max(1, Math.ceil(total / this.epPageSize()));
+  }
+
+  private epPageStart(): number {
+    return this.epPage * this.epPageSize();
+  }
+
+  /** 显示位（排序后下标）→ 播放记录里的真实下标 */
+  private epSortedIndexToReal(index: number): number {
+    if (index < 0) return -1;
+    const len: number = this.getCurrentSeries().length;
+    return this.reverseSort ? len - 1 - index : index;
+  }
+
+  /** 播放记录里的真实下标 → 显示位（排序后下标） */
+  private epRealToSorted(index: number): number {
+    if (index < 0) return -1;
+    const len: number = this.getCurrentSeries().length;
+    return this.reverseSort ? len - 1 - index : index;
+  }
+
+  private watchedRealEpIndex(): number {
+    return this.epSortedIndexToReal(this.watchedCurrentEpIndex);
+  }
+
+  private canResume(): boolean {
+    return this.watchedCurrentEpIndex >= 0 && this.seriesResumeMs > 0;
+  }
+
+  /** 把当前页数据交给 LazyForEach；页数越界时自动收敛 */
+  private refreshEpisodePage(): void {
+    const all: VodSeries[] = this.getCurrentSeries();
+    const size: number = this.epPageSize();
+    const count: number = Math.max(1, Math.ceil(all.length / size));
+    if (this.epPage >= count) this.epPage = count - 1;
+    if (this.epPage < 0) this.epPage = 0;
+    const start: number = this.epPage * size;
+    this.seriesDS.setData(all.slice(start, start + size));
+  }
+
+  private jumpToWatchedPage(): void {
+    if (this.watchedCurrentEpIndex < 0) return;
+    this.epPage = Math.floor(this.watchedCurrentEpIndex / this.epPageSize());
+  }
+
+  private changeEpPage(delta: number): void {
+    const next: number = this.epPage + delta;
+    if (next < 0 || next >= this.epPageCount()) return;
+    this.epPage = next;
+    this.refreshEpisodePage();
+  }
+
   getSourceDisplayName(): string {
     const bean: SourceBean | null = getApiConfig().getSource(this.sourceKey);
     if (bean && bean.name.length > 0) return bean.name;
@@ -995,8 +1072,10 @@ struct DetailPage {
   }
 
   private getGridHeight(): number {
-    const count = this.getCurrentSeries().length;
-    if (count === 0) return 0;
+    const total: number = this.getCurrentSeries().length;
+    if (total === 0) return 0;
+    const start: number = this.epPageStart();
+    const count: number = Math.min(this.epPageSize(), total - start);
     const cols = this.getGridColumns();
     const rows = Math.ceil(count / cols);
     const cellH = 50;
@@ -1551,7 +1630,7 @@ struct DetailPage {
               Text('▶')
                 .fontSize(15)
                 .fontColor($r('app.color.font_on_brand'))
-              Text('播放')
+              Text(this.canResume() ? '继续播放' : '播放')
                 .fontSize(15)
                 .fontWeight(FontWeight.Medium)
                 .fontColor($r('app.color.font_on_brand'))
@@ -2187,10 +2266,10 @@ struct DetailPage {
                   .height('100%')
                   .backgroundColor($r('app.color.comp_background_chip'))
                   .borderRadius(8)
-                if (this.getEpProgressFraction(this.reverseSort ? this.getCurrentSeries().length - 1 - index : index) > 0) {
+                if (this.getEpProgressFraction(this.epSortedIndexToReal(this.epPageStart() + index)) > 0) {
                   Row() {
                     Row()
-                      .width((this.getEpProgressFraction(this.reverseSort ? this.getCurrentSeries().length - 1 - index : index) * 100) + '%')
+                      .width((this.getEpProgressFraction(this.epSortedIndexToReal(this.epPageStart() + index)) * 100) + '%')
                       .height('100%')
                       .backgroundColor($r('app.color.brand_container'))
                       .borderRadius(8)
@@ -2201,7 +2280,7 @@ struct DetailPage {
                 }
                 Text(series.name)
                   .fontSize(DS.smallFont(this.breakpoint))
-                  .fontColor(this.isWatchedEp(this.reverseSort ? this.getCurrentSeries().length - 1 - index : index) ? Palette.accent() : Palette.textPrimary(this.isDark))
+                  .fontColor(this.isWatchedEp(this.epSortedIndexToReal(this.epPageStart() + index)) ? Palette.accent() : Palette.textPrimary(this.isDark))
                   .textAlign(TextAlign.Center)
                   .maxLines(2)
                   .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -2211,10 +2290,13 @@ struct DetailPage {
               .width('100%')
               .height(50)
               .borderRadius(8)
+              .border(this.epPageStart() + index === this.watchedCurrentEpIndex
+                ? { width: 2, color: Palette.accent() }
+                : { width: 0, color: Color.Transparent })
               .clip(true)
               .onClick(() => {
-                const realIndex = this.reverseSort ? this.getCurrentSeries().length - 1 - index : index;
-                this.goPlayer(realIndex);
+                const realIndex = this.epSortedIndexToReal(this.epPageStart() + index);
+                this.goPlayer(realIndex, realIndex === this.watchedRealEpIndex() ? this.seriesResumeMs : 0);
               })
             }
           }, (series: VodSeries, index: number): string => series.name + index)
@@ -2222,6 +2304,34 @@ struct DetailPage {
         .padding({ left: 16, right: 16, top: 6, bottom: 10 })
         .height(this.getGridHeight())
         .width('100%')
+
+        Row({ space: 14 }) {
+          Text('◀ 上一页')
+            .fontSize(DS.smallFont(this.breakpoint))
+            .fontColor(this.epPage > 0 ? Palette.accent() : Palette.textSecondary(this.isDark))
+            .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+            .backgroundColor($r('app.color.comp_background_chip'))
+            .borderRadius(8)
+            .enabled(this.epPage > 0)
+            .onClick(() => this.changeEpPage(-1))
+          Text('第 ' + (this.epPage + 1) + ' / ' + this.epPageCount() + ' 页')
+            .fontSize(DS.smallFont(this.breakpoint))
+            .fontColor(Palette.textSecondary(this.isDark))
+          Text('下一页 ▶')
+            .fontSize(DS.smallFont(this.breakpoint))
+            .fontColor(this.epPage < this.epPageCount() - 1 ? Palette.accent() : Palette.textSecondary(this.isDark))
+            .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+            .backgroundColor($r('app.color.comp_background_chip'))
+            .borderRadius(8)
+            .enabled(this.epPage < this.epPageCount() - 1)
+            .onClick(() => this.changeEpPage(1))
+          Text('共 ' + this.getCurrentSeries().length + ' 集')
+            .fontSize(DS.smallFont(this.breakpoint))
+            .fontColor(Palette.textSecondary(this.isDark))
+        }
+        .width('100%')
+        .justifyContent(FlexAlign.Center)
+        .padding({ left: 16, right: 16, bottom: 12 })
       }
       if (this.vodInfo !== null && this.vodInfo.seriesFlags.length === 0 && !this.aggregateMode) {
         Column() {
