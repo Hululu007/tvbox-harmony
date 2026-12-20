@@ -12,6 +12,7 @@ import { PreferencesUtil } from '../utils/PreferencesUtil';
 import { findResult, isJson } from '../util/AESUtil';
 import { safeJsonString, safeJsonInt, safeJsonStringList, safeJsonObject, safeJsonArray, trimJsonObject, fixContentPath } from '../util/DefaultConfig';
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import { common, Want } from '@kit.AbilityKit';
 import { Spider } from './Spider';
 import { JsSpider, clearEngineCache } from './JsSpider';
 import { T4Spider } from './T4Spider';
@@ -28,7 +29,6 @@ import { regenerateAllGuardRules, loadPersistedRules, hasRuntimeRuleFor, cleanup
 import { loadUserRules, GuardRuleStoreResult } from './GuardRuleStore';
 import { getInjectedContext } from '../utils/PreferencesUtil';
 import { getLocalPackageManager } from '../utils/LocalPackageManager';
-import { common } from '@kit.AbilityKit';
 
 interface WarehouseLine {
   name: string;
@@ -345,15 +345,45 @@ export class ApiConfig {
    *  正在被检测/播放使用的 spider。单线程事件循环下 await 会让出，故需显式锁。 */
   private configLoading: boolean = false;
 
-  /** Node 猫源与 TVBox/JVM 运行时互斥：加载普通 TVBox 配置前让 Node 退出并按需拉起 JVM */
+  /** 当前配置需要的运行时是否与已记录运行时不同（UI 用它显示等待提示） */
+  isRuntimeSwitchNeeded(url: string): boolean {
+    const active: string = PreferencesUtil.getSync('active_runtime', '');
+    if (active.length === 0) { return false; }
+    const wantNode: boolean = isCatVodMd5Url(this.configUrl(url));
+    return wantNode ? active !== 'node' : active !== 'jvm';
+  }
+
+  /** 运行时互斥：不同运行时通过 restartApp 干净切换，绝不同进程驻留两套 native 运行时。 */
   private async prepareRuntimeForConfig(url: string): Promise<void> {
-    if (isCatVodMd5Url(this.configUrl(url))) { return; }
+    const wantNode: boolean = isCatVodMd5Url(this.configUrl(url));
+    const mode: string = wantNode ? 'node' : 'jvm';
+    const active: string = PreferencesUtil.getSync('active_runtime', '');
     await stopCatVodNodeRuntime();
-    try {
-      await ensureJvmForTvbox();
-    } catch (e) {
-      hilog.warn(0x0001, 'YSC', 'prepareRuntimeForConfig: JVM 拉起失败 %{public}s', formatError(e));
+    if (active === mode) {
+      if (!wantNode) {
+        try { await ensureJvmForTvbox(); } catch (e) {
+          hilog.warn(0x0001, 'YSC', 'prepareRuntimeForConfig: JVM 拉起失败 %{public}s', formatError(e));
+        }
+      }
+      return;
     }
+    // 记录目标模式 + 待加载源，重启后由首页自动续跑
+    await PreferencesUtil.put('pending_runtime_url', url);
+    await PreferencesUtil.put('active_runtime', mode);
+    hilog.info(0x0001, 'YSC', 'runtime switch: %{public}s, restart app', mode);
+    try {
+      const ctx = getInjectedContext() as common.UIAbilityContext;
+      const want: Want = {
+        bundleName: 'com.wyf.tvbox',
+        moduleName: 'entry',
+        abilityName: 'EntryAbility'
+      };
+      await ctx.restartApp(want);
+    } catch (e) {
+      hilog.error(0x0001, 'YSC', 'restartApp failed %{public}s', formatError(e));
+      throw new Error('切换运行环境失败，请手动重启应用');
+    }
+    throw new Error('正在切换运行环境，应用即将重启…');
   }
 
   /** 加载配置 (主入 */
