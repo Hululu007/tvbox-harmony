@@ -328,6 +328,23 @@ async function bootJvmInner(ctx: common.UIAbilityContext): Promise<void> {
  * 2) 通过则先尝试 JIT，失败由 native 返回错误后回落 -Xint；
  * 3) 探测不通过直接 -Xint 解释模式。
  */
+/** 切到 Node 猫源时销毁 JVM；两个 native 运行时不能同时驻留 */
+export async function stopJvmForNode(): Promise<boolean> {
+  if (!started) { return true; }
+  let ok: boolean = false;
+  try {
+    ok = jvm.jreStop();
+  } catch (e) {
+    console.error('[JvmBoot] jreStop exception: ' + String(e));
+  }
+  started = false;
+  bootDone = false;
+  bootOk = false;
+  notifyBootDone(false);
+  console.info('[JvmBoot] JVM stopped for Node runtime, ok=' + ok);
+  return ok;
+}
+
 /** 从 Node 猫源切回 TVBox/JVM 源时调用；Node 必须先 stop。 */
 export async function ensureJvmForTvbox(): Promise<boolean> {
   if (started) { return true; }

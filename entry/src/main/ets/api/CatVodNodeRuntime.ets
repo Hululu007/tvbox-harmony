@@ -13,7 +13,7 @@ import { getInjectedContext } from '../utils/PreferencesUtil';
 import { md5 } from '../util/AESUtil';
 import { PanConfig, PanCredential, PanKind } from '../utils/PanConfig';
 import { BiliConfig } from '../utils/BiliConfig';
-import { isJvmStarted } from './JvmBoot';
+import { isJvmStarted, stopJvmForNode } from './JvmBoot';
 import { fileIo } from '@kit.CoreFileKit';
 import { buffer } from '@kit.ArkTS';
 import { hilog } from '@kit.PerformanceAnalysisKit';
@@ -67,7 +67,10 @@ class CatVodNodeRuntime {
   private async doStart(md5Url: string): Promise<string> {
     // JVM 与 Node 两个 native 运行时同时驻留会互相踩信号/符号，真机已复现闪退。
     if (isJvmStarted()) {
-      throw new Error('当前 JVM 已在运行，无法启动 Node 猫源；请重新打开应用后再加载猫源配置');
+      const ok: boolean = await stopJvmForNode();
+      if (!ok) {
+        throw new Error('JVM 关闭失败，无法切换 Node 猫源；请重新打开应用');
+      }
     }
     const ctx = getInjectedContext();
     if (ctx === null) { throw new Error('CatVod Node: 应用上下文尚未初始化'); }

@@ -1239,9 +1239,33 @@ static napi_value ConvertDexToJarNapi(napi_env env, napi_callback_info info) {
     return out;
 }
 
+/** jreStop —— 切到 Node 猫源前销毁 JVM，避免两个 native 运行时同时驻留。 */
+static napi_value JreStop(napi_env env, napi_callback_info info) {
+    (void)info;
+    std::lock_guard<std::mutex> lk(g_jvmStartMutex);
+    if (g_jvm == nullptr) {
+        napi_value out; napi_get_boolean(env, false, &out); return out;
+    }
+    JavaVM *vm = g_jvm;
+    g_jvm = nullptr;
+    g_bootEnv = nullptr;
+    if (g_runnerClass != nullptr) {
+        vm->DetachCurrentThread();
+        g_runnerClass = nullptr;
+    }
+    {
+        std::lock_guard<std::mutex> lk2(g_methodCacheMutex);
+        g_methodCache.clear();
+    }
+    jint rc = vm->DestroyJavaVM();
+    vmLogWrite(rc == JNI_OK ? "[jvm] destroyed for Node switch" : "[jvm] DestroyJavaVM failed");
+    napi_value out; napi_get_boolean(env, rc == JNI_OK, &out); return out;
+}
+
 napi_value Init(napi_env env, napi_value exports) {
     napi_property_descriptor desc[] = {
         {"jreStart", nullptr, JreStart, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"jreStop", nullptr, JreStop, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"call", nullptr, Call, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"convert", nullptr, Convert, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"callJar", nullptr, CallJar, nullptr, nullptr, nullptr, napi_default, nullptr},
