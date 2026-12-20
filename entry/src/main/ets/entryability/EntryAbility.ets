@@ -10,7 +10,6 @@ import { bootJvmAsync } from '../api/JvmBoot';
 import { PlaybackManager } from '../utils/PlaybackManager';
 import { showLaunchNotices } from '../utils/LaunchNotice';
 import { MaterialPrefs } from '../utils/MaterialPrefs';
-import { MpvPlayerHolder } from '../utils/MpvPlayerHolder';
 import { PanConfig } from '../utils/PanConfig';
 import { BackupService } from '../utils/BackupService';
 import { fileIo } from '@kit.CoreFileKit';
@@ -47,17 +46,26 @@ export default class EntryAbility extends UIAbility {
     BackupService.runScheduledIfDue().catch((_e: Object): void => {});
     AppStorage.setOrCreate('currentColorMode', this.context.config.colorMode);
     ThemeManager.refreshIsDark(this.context.config.colorMode ?? ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET);
-    // mpv native 必须在 JVM native 加载前创建，否则 mpv_create() 返回 null。
-    // 个别机型/系统版本原生初始化可能失败，不能让它把整个应用启动打崩。
-    try {
-      MpvPlayerHolder.ensure();
-    } catch (e) {
-      hilog.error(DOMAIN, 'EntryAbility', 'MpvPlayerHolder.ensure failed: %{public}s', String(e));
-    }
     // 应用已保存的主题模式（需先初始化 Preferences）
-    // 首帧后异步启动 JVM（独立模块 JvmBoot，无循环依赖）；csp_ Java spider 需要它。
-    bootJvmAsync(this.context, 1500);
+    // 没有本地配置（首次安装）时不要启动 mpv/JVM 原生库：
+    // 个别机型上 JVM/mpv 原生初始化会直接 _exit/段错误，导致首次启动闪退。
+    this.bootstrapNativeAfterConfig();
     this.initCaBundle();
+  }
+
+  /** 仅当存在本地配置时才启动原生 mpv/JVM，避免首次安装空配置时原生库崩溃 */
+  private async bootstrapNativeAfterConfig(): Promise<void> {
+    try {
+      const cfg: string = await PreferencesUtil.get('config_json', '');
+      if (cfg.length === 0) {
+        hilog.info(DOMAIN, 'EntryAbility', 'no local config, skip native bootstrap');
+        return;
+      }
+      // 首帧后异步启动 JVM（内部会先确保 mpv 在 JVM 之前创建）
+      bootJvmAsync(this.context, 1500);
+    } catch (e) {
+      hilog.error(DOMAIN, 'EntryAbility', 'bootstrapNativeAfterConfig failed: %{public}s', String(e));
+    }
   }
 
   /**

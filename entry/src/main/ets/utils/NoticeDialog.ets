@@ -92,8 +92,9 @@ export function NoticeDialogContent(params: NoticeDialogParams): void {
         .padding({ left: 20, right: 20, top: 10, bottom: 10 })
         .height(44)
         .onClick(() => {
-          params.onDone();
+          // 先关闭当前弹窗，再打开下一个；先 onDone 会在旧弹窗未关闭时叠加新弹窗，部分机型会闪退
           params.controller.close();
+          params.onDone();
         })
     }
     .width('100%')

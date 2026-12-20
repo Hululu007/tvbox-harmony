@@ -12,6 +12,7 @@ import jvm from 'libjvm_napi.so';
 import { fileIo } from '@kit.CoreFileKit';
 import { common } from '@kit.AbilityKit';
 import { syncPanCredentialsToJvm } from '../utils/PanCredentialBridge';
+import { MpvPlayerHolder } from '../utils/MpvPlayerHolder';
 import { getLocalProxyServer } from '../util/LocalProxyServer';
 
 let started: boolean = false;
@@ -42,6 +43,8 @@ export function bootJvmAsync(ctx: common.UIAbilityContext, delayMs: number = 150
   setTimeout((): void => {
     if (started) return;
     try {
+      // mpv native 必须在 JVM native 加载前创建，否则 mpv_create() 返回 null
+      try { MpvPlayerHolder.ensure(); } catch (e) { console.error('[JvmBoot] mpv init failed: ' + String(e)); }
       const resfile: string = ctx.resourceDir;
       const host: string = resfile + '/jvm-host';
       const jars: string = host + '/lib/lmw-classes.jar:' + host + '/lib/json.jar:' +

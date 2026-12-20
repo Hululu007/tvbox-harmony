@@ -6,7 +6,7 @@ import { NetworkImage } from '../components/NetworkImage';
 import { router, promptAction } from '@kit.ArkUI';
 import { curves } from '@kit.ArkUI';
 import { getApiConfig } from '../api/ApiConfig';
-import { waitJvmBoot } from '../api/JvmBoot';
+import { waitJvmBoot, bootJvmAsync } from '../api/JvmBoot';
 import { DoubanRecommend, DoubanCategory, DOUBAN_SOURCE_KEY } from '../utils/DoubanRecommend';
 import { SourceViewModel } from '../viewmodel/SourceViewModel';
 import { AbsXml, VodItem, emptyAbsXml, HomeResult } from '../model/Movie';
@@ -211,6 +211,9 @@ struct HomePage {
     const sortDirty: boolean = PreferencesUtil.getSync('home_sort_dirty_' + currentKey, '') === '1';
     if (sortDirty) { PreferencesUtil.put('home_sort_dirty_' + currentKey, ''); }
     if (keyChanged || notLoaded || sortDirty) {
+      try {
+        bootJvmAsync(this.getUIContext().getHostContext() as common.UIAbilityContext, 0);
+      } catch (e) {}
       this.configLoaded = true;
       this.hasHomeSource = true;
       this.sourceKey = currentKey;
@@ -395,6 +398,10 @@ struct HomePage {
       promptAction.showToast({ message: '本地配置读取失败，请到设置页重新导入配置' });
     }
     if (restored) {
+      // 首次安装无配置时 EntryAbility 跳过了原生启动；配置恢复后补启 mpv/JVM
+      try {
+        bootJvmAsync(this.getUIContext().getHostContext() as common.UIAbilityContext, 0);
+      } catch (e) {}
       this.sourceKey = config.getHomeSourceKey();
       const bean = config.getHomeSource();
       this.sourceName = bean ? bean.name : '';
