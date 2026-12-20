@@ -6,7 +6,7 @@ import { NetworkImage } from '../components/NetworkImage';
 import { router, promptAction } from '@kit.ArkUI';
 import { curves } from '@kit.ArkUI';
 import { getApiConfig } from '../api/ApiConfig';
-import { waitJvmBoot, bootJvmAsync, isJvmBootDone, getRecordedJvmMode } from '../api/JvmBoot';
+import { waitJvmBoot, bootJvmAsync, isJvmBootDone, getRecordedJvmMode, startJvmWithChoice, getLastJvmError, isLastJitPending } from '../api/JvmBoot';
 import { DoubanRecommend, DoubanCategory, DOUBAN_SOURCE_KEY } from '../utils/DoubanRecommend';
 import { SourceViewModel } from '../viewmodel/SourceViewModel';
 import { AbsXml, VodItem, emptyAbsXml, HomeResult } from '../model/Movie';
@@ -65,6 +65,9 @@ struct HomePage {
   @State bootGateDone: boolean = false;
   @State bootGateResult: string = '';
   @State bootGatePassed: boolean = false;
+  @State bootChoiceError: string = '';
+  @State bootStarting: boolean = false;
+  @State bootLastJitCrashed: boolean = false;
   @State configLoaded: boolean = false;
   @State hasHomeSource: boolean = false;
   @State currentDate: string = '';
@@ -208,10 +211,58 @@ struct HomePage {
           if (!this.bootGatePassed) { this.afterBootGate(); }
         }, 15000);
       } else {
-        this.showBootGateDetection();
+        // 首次运行（运行模式未落盘）：弹用户选择对话框
+        this.showBootGateChoice();
       }
     }).catch((_e: Object): void => {
-      this.showBootGateDetection();
+      this.showBootGateChoice();
+    });
+  }
+
+  /** 首次运行：弹出运行模式选择对话框（JIT 推荐 / 解释模式） */
+  private showBootGateChoice(): void {
+    this.bootGateVisible = true;
+    this.bootGateDone = false;
+    this.bootGateResult = '';
+    this.bootChoiceError = '';
+    this.bootStarting = false;
+    // 上次 JIT 启动是否闪退（pending 标记残留）→ 提示用户选解释模式
+    isLastJitPending().then((crashed: boolean): void => {
+      this.bootLastJitCrashed = crashed;
+    }).catch((_e: Object): void => {
+      this.bootLastJitCrashed = false;
+    });
+  }
+
+  /** 用户选择运行模式：启动成功才落盘；失败留在弹窗并提示重选 */
+  private onChooseBootMode(choice: string): void {
+    if (this.bootStarting || this.bootGateDone) return;
+    this.bootStarting = true;
+    this.bootChoiceError = '';
+    let ctx: common.UIAbilityContext;
+    try {
+      ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    } catch (e) {
+      this.bootStarting = false;
+      this.bootChoiceError = '启动异常: ' + String(e);
+      return;
+    }
+    startJvmWithChoice(ctx, choice).then((ok: boolean): void => {
+      this.bootStarting = false;
+      if (ok) {
+        const modeTxt: string = AppStorage.get<string>('jvmRunMode') ?? '';
+        this.bootGateResult = '运行模式: ' + modeTxt + '\n（已保存，后续启动自动使用）';
+        this.bootGateDone = true;
+        setTimeout((): void => { this.afterBootGate(); }, 800);
+      } else {
+        const errTxt: string = getLastJvmError();
+        this.bootChoiceError = (choice === 'jit' ? 'JIT 启动失败' : '解释模式启动失败') +
+          (errTxt.length > 0 ? '：' + errTxt : '') +
+          (choice === 'jit' ? '\n请选择「解释模式」重试' : '');
+      }
+    }).catch((e: Object): void => {
+      this.bootStarting = false;
+      this.bootChoiceError = '启动异常: ' + String(e);
     });
   }
 
@@ -1810,20 +1861,62 @@ struct HomePage {
       if (this.bootGateVisible) {
         Column() {
           Column() {
-            Text('运行模式检测')
+            Text(this.bootGateDone ? '运行模式' : '选择运行模式')
               .fontSize(18)
               .fontWeight(FontWeight.Medium)
               .fontColor(Palette.textPrimary(this.isDark))
             if (!this.bootGateDone) {
-              LoadingProgress()
-                .width(36)
-                .height(36)
-                .color(Palette.accent())
-                .margin({ top: 18 })
-              Text('正在检测 JIT / 启动 JVM…')
+              Text('推荐 JIT 模式（速度更快）。\n若选择 JIT 后应用闪退，请重新打开并选择「解释模式」。')
                 .fontSize(14)
+                .lineHeight(22)
                 .fontColor(Palette.textSecondary(this.isDark))
-                .margin({ top: 12 })
+                .margin({ top: 14 })
+                .textAlign(TextAlign.Center)
+              if (this.bootLastJitCrashed) {
+                Text('检测到上次 JIT 启动闪退，建议选择「解释模式」')
+                  .fontSize(13)
+                  .fontColor('#FF9F0A')
+                  .margin({ top: 10 })
+                  .textAlign(TextAlign.Center)
+              }
+              if (this.bootChoiceError.length > 0) {
+                Text(this.bootChoiceError)
+                  .fontSize(13)
+                  .lineHeight(20)
+                  .fontColor('#FF9F0A')
+                  .margin({ top: 10 })
+                  .textAlign(TextAlign.Center)
+              }
+              if (this.bootStarting) {
+                LoadingProgress()
+                  .width(30)
+                  .height(30)
+                  .color(Palette.accent())
+                  .margin({ top: 16 })
+                Text('正在启动 JVM…')
+                  .fontSize(13)
+                  .fontColor(Palette.textSecondary(this.isDark))
+                  .margin({ top: 8 })
+              } else {
+                Button('JIT 模式（推荐）')
+                  .fontSize(15)
+                  .fontColor(Palette.textPrimary(this.isDark))
+                  .backgroundColor(tintFor(GlassScene.FLOATING_PILL, this.materialRevision))
+                  .borderRadius(18)
+                  .border({ width: 1, color: $r('app.color.glass_border_bright') })
+                  .padding({ left: 26, right: 26, top: 10, bottom: 10 })
+                  .margin({ top: 18 })
+                  .onClick(() => { this.onChooseBootMode('jit'); })
+                Button('解释模式')
+                  .fontSize(15)
+                  .fontColor(Palette.textPrimary(this.isDark))
+                  .backgroundColor(tintFor(GlassScene.FLOATING_PILL, this.materialRevision))
+                  .borderRadius(18)
+                  .border({ width: 1, color: Palette.glassBorder(this.isDark) })
+                  .padding({ left: 26, right: 26, top: 10, bottom: 10 })
+                  .margin({ top: 10 })
+                  .onClick(() => { this.onChooseBootMode('interp'); })
+              }
             } else {
               Text(this.bootGateResult)
                 .fontSize(14)
