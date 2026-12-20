@@ -30,6 +30,7 @@
 #include <mutex>
 #include <pthread.h>
 #include <sys/syscall.h>
+#include <time.h>
 
 // 纯 Go dex2jar（javajive, MIT）——用 openharmony-sig ohos_golang_go fork 编的
 // c-shared 库，TLSDESC 动态 TLS，musl 可 dlopen。绕过 Zero VM 解释器。
@@ -250,20 +251,63 @@ static volatile sig_atomic_t g_createSig = 0;
 static pid_t g_createTid = 0;
 static char g_createFail[192] = {0};
 static const int kGuardSigs[5] = {SIGSEGV, SIGILL, SIGBUS, SIGABRT, SIGFPE};
+// 用实时信号把「非启动线程 fatal」/「create 超时」转发给启动线程，
+// 由启动线程统一 siglongjmp 回收（跨线程 longjmp 是未定义行为）
+static const int kForwardSig = SIGRTMIN + 2;
+static const int kCreateTimeoutSec = 30;
 static struct sigaction g_oldSigAct[5];
+static struct sigaction g_oldForwardAct;
 static bool g_sigGuardInstalled = false;
 static unsigned char g_altStackBuf[65536];
+static volatile sig_atomic_t g_watchdogActive = 0;
+static pthread_t g_watchdogTid;
 
 static pid_t currentTid() {
     return static_cast<pid_t>(syscall(SYS_gettid));
 }
 
+// 非启动线程发生 fatal / create 超时：把原因写进 g_createFail，再给启动线程发信号，
+// 让启动线程在 sigsetjmp 处统一回收；当前线程挂起，绝不 _exit 杀掉整个 App。
+static void forwardFatalToBootThread(const char *reason) {
+    snprintf(g_createFail, sizeof(g_createFail), "%s", reason);
+    g_createSig = 99;
+    pthread_kill(g_createTid, kForwardSig);
+    while (g_inCreate) { pause(); }
+    pthread_exit(nullptr);
+}
+
+/** 启动看门狗：JNI_CreateJavaVM 卡住 30s 时唤醒启动线程返回错误，避免弹窗永久等待 */
+static void *jvmCreateWatchdog(void *) {
+    struct timespec ts{};
+    ts.tv_sec = 0;
+    ts.tv_nsec = 200 * 1000 * 1000; // 200ms
+    for (int i = 0; i < kCreateTimeoutSec * 5 && g_watchdogActive; i++) {
+        if (!g_inCreate) return nullptr;
+        nanosleep(&ts, nullptr);
+    }
+    if (g_watchdogActive && g_inCreate) {
+        snprintf(g_createFail, sizeof(g_createFail), "JNI_CreateJavaVM timeout after %ds", kCreateTimeoutSec);
+        g_createSig = 98;
+        pthread_kill(g_createTid, kForwardSig);
+    }
+    return nullptr;
+}
+
 static void jvmCreateSigHandler(int sig, siginfo_t *info, void *uctx) {
     (void) info; (void) uctx;
+    if (sig == kForwardSig) {
+        // 启动线程收到转发信号：统一 longjmp 回收；非启动线程忽略
+        if (g_inCreate && currentTid() == g_createTid) siglongjmp(g_createJmp, 1);
+        return;
+    }
     if (g_inCreate && currentTid() == g_createTid) {
         g_createSig = sig;
         snprintf(g_createFail, sizeof(g_createFail), "fatal signal %d during JVM create", sig);
         siglongjmp(g_createJmp, 1);
+    }
+    if (g_inCreate) {
+        // JVM 内部线程崩溃：转发给启动线程，不在这里 _exit
+        forwardFatalToBootThread("fatal signal on non-boot thread during JVM create");
     }
     // 非启动期崩溃：还原默认处理并重新抛出，保持系统原生行为
     struct sigaction sa{};
@@ -287,20 +331,27 @@ static void installCreateGuards() {
         for (int i = 0; i < 5; i++) {
             sigaction(kGuardSigs[i], &sa, &g_oldSigAct[i]);
         }
+        sigaction(kForwardSig, &sa, &g_oldForwardAct);
         g_sigGuardInstalled = true;
     }
     g_createSig = 0;
     g_createFail[0] = '\0';
     g_createTid = currentTid();
     g_inCreate = 1;
+    g_watchdogActive = 1;
+    if (pthread_create(&g_watchdogTid, nullptr, jvmCreateWatchdog, nullptr) == 0) {
+        pthread_detach(g_watchdogTid);
+    }
 }
 
 static void uninstallCreateGuards(bool restoreOld) {
     g_inCreate = 0;
+    g_watchdogActive = 0;
     if (restoreOld && g_sigGuardInstalled) {
         for (int i = 0; i < 5; i++) {
             sigaction(kGuardSigs[i], &g_oldSigAct[i], nullptr);
         }
+        sigaction(kForwardSig, &g_oldForwardAct, nullptr);
         g_sigGuardInstalled = false;
     }
 }
@@ -309,17 +360,23 @@ static void uninstallCreateGuards(bool restoreOld) {
 static void JNICALL VmExit(jint code) {
     char b[64]; snprintf(b, sizeof(b), "[jvm] exit(%d)", code);
     vmLogWrite(b);
-    if (g_inCreate && currentTid() == g_createTid) {
-        snprintf(g_createFail, sizeof(g_createFail), "JVM exit hook code=%d", static_cast<int>(code));
-        siglongjmp(g_createJmp, 1);
+    if (g_inCreate) {
+        if (currentTid() == g_createTid) {
+            snprintf(g_createFail, sizeof(g_createFail), "JVM exit hook code=%d", static_cast<int>(code));
+            siglongjmp(g_createJmp, 1);
+        }
+        forwardFatalToBootThread("JVM exit hook on non-boot thread");
     }
     _exit(code == 0 ? 1 : code);
 }
 static void JNICALL VmAbort() {
     vmLogWrite("[jvm] abort()");
-    if (g_inCreate && currentTid() == g_createTid) {
-        snprintf(g_createFail, sizeof(g_createFail), "JVM abort hook");
-        siglongjmp(g_createJmp, 1);
+    if (g_inCreate) {
+        if (currentTid() == g_createTid) {
+            snprintf(g_createFail, sizeof(g_createFail), "JVM abort hook");
+            siglongjmp(g_createJmp, 1);
+        }
+        forwardFatalToBootThread("JVM abort hook on non-boot thread");
     }
     _exit(134);
 }
