@@ -1752,7 +1752,12 @@ struct MpvPlayerPage {
                 .margin({ left: 8 })
               }
               .width('100%')
-              .padding({ left: 8, right: 12, top: 10, bottom: 8 })
+              .padding({ left: 8 + this.leftInset, right: 12 + this.rightInset, top: 10 + this.topInset, bottom: 8 })
+              // 沉浸光感：顶栏渐变蒙层（顶部压暗 -> 向下渐隐透明），内容可读
+              .linearGradient({
+                direction: GradientDirection.Bottom,
+                colors: [[$r('app.color.media_scrim'), 0.0], [$r('app.color.media_overlay'), 0.5], [$r('app.color.transparent'), 1.0]]
+              })
 
               Blank()
 
@@ -1854,12 +1859,15 @@ struct MpvPlayerPage {
 
               }
               .width('100%')
-              .padding({ left: 16, right: 16, top: 16, bottom: 18 })
-              .backgroundColor($r('app.color.media_gradient_start'))
+              .padding({ left: 16 + this.leftInset, right: 16 + this.rightInset, top: 16, bottom: 18 + this.bottomInset })
+              // 沉浸光感：底栏渐变蒙层（底部压暗 -> 向上渐隐透明），全宽铺满延展内容空间
+              .linearGradient({
+                direction: GradientDirection.Top,
+                colors: [[$r('app.color.media_scrim'), 0.0], [$r('app.color.media_overlay'), 0.55], [$r('app.color.transparent'), 1.0]]
+              })
             }
             .width('100%')
             .height('100%')
-            .padding({ left: this.leftInset, right: this.rightInset, top: this.landscapeLayout() ? 0 : this.topInset, bottom: this.landscapeLayout() ? 0 : this.bottomInset })
             .justifyContent(FlexAlign.SpaceBetween)
           }
 
