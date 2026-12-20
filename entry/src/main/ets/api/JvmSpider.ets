@@ -41,6 +41,25 @@ function shortHash(s: string): string {
  */
 const jarTasks: Map<string, Promise<string>> = new Map();
 
+/** dex2jar 包装：记录耗时 + 180s 硬超时，避免 Zero VM 首次转换时界面永久卡住 */
+async function convertWithWatchdog(key: string, input: string, output: string): Promise<string> {
+  const t0: number = Date.now();
+  let timer: number = -1;
+  const timeout: Promise<string> = new Promise<string>((resolve): void => {
+    timer = setTimeout((): void => {
+      resolve('{"ok":false,"error":"dex2jar timeout 180s"}');
+    }, 180000);
+  });
+  try {
+    const r: string = await Promise.race<string>([jvm.convertAsync(input, output), timeout]);
+    console.info('[JvmSpider] dex2jar key=' + key + ' ms=' + (Date.now() - t0) +
+      ' r=' + r.substring(0, 120));
+    return r;
+  } finally {
+    if (timer >= 0) clearTimeout(timer);
+  }
+}
+
 /** 连续 JVM 超时计数，达到阈值清缓存自恢复 */
 let jvmTimeoutStreak: number = 0;
 
@@ -213,7 +232,7 @@ export class JvmSpider extends Spider {
       SourceStage.set(this.siteKey, 'dex2jar 转换…');
       const tmpJar: string = outJar + '.tmp';
       try { fileIo.unlinkSync(tmpJar); } catch (_e) {}
-      const r: string = await jvm.convertAsync(zipPath, tmpJar);
+      const r: string = await convertWithWatchdog(key, zipPath, tmpJar);
       if (r.indexOf('"ok":true') >= 0) {
         try { fileIo.unlinkSync(outJar); } catch (_e) {}
         fileIo.renameSync(tmpJar, outJar);
@@ -321,7 +340,7 @@ export class JvmSpider extends Spider {
       SourceStage.set(this.siteKey, 'dex2jar 转换…');
       const tmpJar: string = outJar + '.tmp';
       try { fileIo.unlinkSync(tmpJar); } catch (_e) {}
-      const r: string = await jvm.convertAsync(dexPath, tmpJar);
+      const r: string = await convertWithWatchdog(key, dexPath, tmpJar);
       if (r.indexOf('"ok":true') >= 0) {
         try { fileIo.unlinkSync(outJar); } catch (_e) {}
         fileIo.renameSync(tmpJar, outJar);
