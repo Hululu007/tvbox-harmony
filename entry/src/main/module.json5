@@ -55,6 +55,7 @@
         "label": "$string:EntryAbility_label",
         "startWindowIcon": "$media:startIcon_v2",
         "startWindowBackground": "$color:start_window_background",
+        "startWindow": "$profile:start_window_mpv",
         "exported": true,
         "process": ":mpv",
         "orientation": "auto_rotation_restricted"
