@@ -1078,15 +1078,14 @@ struct DetailPage {
     if (total === 0) return 0;
     const start: number = this.epPageStart();
     const count: number = Math.min(this.epPageSize(), total - start);
-    const cols = this.getGridColumns();
-    const rows = Math.ceil(count / cols);
-    const cellH = 50;
-    const gap = 10;
-    // top padding 10 + rows*cellH + (rows-1)*gap + bottom padding
-    const full: number = 10 + rows * cellH + (rows - 1) * gap + 10 + this.bottomInset;
-    // 限制 Grid 视口高度，超过时由 Grid 内部滚动，LazyForEach 只挂载可见行
-    const maxH: number = this.breakpoint === BP_SM ? 300 : 420;
-    return Math.min(full, maxH);
+    if (count === 0) return 0;
+    const cols: number = this.getGridColumns();
+    const rows: number = Math.ceil(count / cols);
+    const cellH: number = 50;
+    const gap: number = 10;
+    // 分页模式下必须让当前页所有行都完整显示，不能再按旧上限截断，
+    // 否则最后一两行会压到翻页栏上。
+    return 10 + rows * cellH + (rows - 1) * gap + 10;
   }
 
   @Builder
@@ -2307,6 +2306,7 @@ struct DetailPage {
         .height(this.getGridHeight())
         .width('100%')
 
+        if (this.epPageCount() > 1) {
         Row({ space: 14 }) {
           Text('◀ 上一页')
             .fontSize(DS.smallFont(this.breakpoint))
@@ -2334,6 +2334,7 @@ struct DetailPage {
         .width('100%')
         .justifyContent(FlexAlign.Center)
         .padding({ left: 16, right: 16, bottom: 12 })
+        }
       }
       if (this.vodInfo !== null && this.vodInfo.seriesFlags.length === 0 && !this.aggregateMode) {
         Column() {
