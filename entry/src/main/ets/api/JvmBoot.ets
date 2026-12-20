@@ -28,6 +28,8 @@ let started: boolean = false;
 let bootDone: boolean = false;
 let bootOk: boolean = false;
 let lastStartError: string = '';
+/** native 捕获到 JVM fatal 后同进程禁止再次 JNI_CreateJavaVM（半初始化状态不可重试） */
+let jvmFatalNoRetry: boolean = false;
 const bootWaiters: Array<(ok: boolean) => void> = [];
 
 /** 已记录的运行模式：'jit' / 'interp' / ''（未记录=安装后首次运行，需要用户选择） */
@@ -75,22 +77,36 @@ function notifyBootDone(ok: boolean): void {
   bootWaiters.length = 0;
 }
 
-async function readProbeSync(): Promise<string> {
+function readProbeSync(): string {
   let probeRaw: string = '';
   try { probeRaw = PreferencesUtil.getSync('jvm_probe', ''); } catch (_ePr) { probeRaw = ''; }
   return probeRaw;
 }
 
-async function saveMode(mode: string, probeRaw: string): Promise<void> {
+async function saveMode(mode: string, probeRaw: string): Promise<boolean> {
   AppStorage.setOrCreate<string>('jvmProbe', probeRaw);
   try {
-    await PreferencesUtil.put('jvm_run_mode', mode);
-    await PreferencesUtil.put('jvm_probe', probeRaw);
-  } catch (_e) {}
+    const okMode: boolean = await PreferencesUtil.put('jvm_run_mode', mode);
+    const okProbe: boolean = await PreferencesUtil.put('jvm_probe', probeRaw);
+    if (!okMode || !okProbe) {
+      console.error('[JvmBoot] 运行模式落盘失败 mode=' + mode + ' okMode=' + okMode + ' okProbe=' + okProbe);
+      return false;
+    }
+    return true;
+  } catch (e) {
+    console.error('[JvmBoot] 运行模式落盘异常: ' + String(e));
+    return false;
+  }
 }
 
 async function setJitPending(val: string): Promise<void> {
   try { await PreferencesUtil.put('jvm_jit_pending', val); } catch (_e) {}
+}
+
+async function checkSave(saved: boolean): Promise<void> {
+  if (!saved) {
+    AppStorage.setOrCreate<string>('jvmStartError', '运行模式保存失败，下次启动可能仍会弹出选择框');
+  }
 }
 
 /** JVM 起来后的收尾：同步网盘凭证 + 启动本地代理服务 */
@@ -149,9 +165,13 @@ function buildJvmEnv(ctx: common.UIAbilityContext): JvmEnv {
  */
 async function startJvmCore(ctx: common.UIAbilityContext, mode: string, persist: boolean): Promise<boolean> {
   if (started) return true;
+  if (jvmFatalNoRetry) {
+    lastStartError = 'JVM 发生致命错误，请重新打开应用后选择解释模式';
+    return false;
+  }
   try {
     const env: JvmEnv = buildJvmEnv(ctx);
-    const probeRaw: string = await readProbeSync();
+    const probeRaw: string = readProbeSync();
     AppStorage.setOrCreate<string>('jvmProbe', probeRaw);
     let ok: boolean = false;
     let r: string = '';
@@ -163,12 +183,11 @@ async function startJvmCore(ctx: common.UIAbilityContext, mode: string, persist:
       if (ok) {
         AppStorage.setOrCreate<string>('jvmRunMode', 'JIT（HotSpot，-Xshare:off）');
         await setJitPending('');
-        if (persist) await saveMode('jit', probeRaw);
+        if (persist) await checkSave(await saveMode('jit', probeRaw));
         console.info('[JvmBoot] JIT 启动成功' + (persist ? '，已落盘运行模式' : ''));
       } else {
         console.error('[JvmBoot] JIT 启动失败: ' + r);
         await setJitPending('');
-        env.clearJvmLogs();
       }
     } else {
       console.info('[JvmBoot] 启动解释模式');
@@ -182,11 +201,17 @@ async function startJvmCore(ctx: common.UIAbilityContext, mode: string, persist:
       }
       if (ok) {
         AppStorage.setOrCreate<string>('jvmRunMode', '解释模式（-Xint）');
-        if (persist) await saveMode('interp', probeRaw);
+        if (persist) await checkSave(await saveMode('interp', probeRaw));
         console.info('[JvmBoot] 解释模式启动成功' + (persist ? '，已落盘运行模式' : ''));
       } else {
         console.error('[JvmBoot] 解释模式启动失败: ' + r);
       }
+    }
+    // native fatal（钩子/signal 被守卫回收）后同进程不可重试：HotSpot 处于半初始化状态
+    if (!ok && (r.indexOf('fatal=') >= 0 || r.indexOf(' sig=') >= 0)) {
+      jvmFatalNoRetry = true;
+      AppStorage.setOrCreate<string>('jvmStartError', 'JVM 启动发生致命错误，请重新打开应用后选择解释模式');
+      console.error('[JvmBoot] JVM fatal，已禁止本进程内再次启动 JVM');
     }
     started = ok;
     if (!ok) {
@@ -199,7 +224,7 @@ async function startJvmCore(ctx: common.UIAbilityContext, mode: string, persist:
     return ok;
   } catch (e) {
     lastStartError = String(e);
-    console.error('[JvmBoot] exception: ' + JSON.stringify(e));
+    console.error('[JvmBoot] exception: ' + String(e) + ' stack=' + (e instanceof Error ? e.stack : ''));
     return false;
   }
 }
@@ -209,7 +234,7 @@ async function startJvmCore(ctx: common.UIAbilityContext, mode: string, persist:
  * choice: 'jit' | 'interp'
  */
 export async function startJvmWithChoice(ctx: common.UIAbilityContext, choice: string): Promise<boolean> {
-  if (bootDone) return bootOk;
+  if (started) return true;
   const mode: string = choice === 'jit' ? 'jit' : 'interp';
   console.info('[JvmBoot] 用户选择运行模式: ' + mode);
   const ok: boolean = await startJvmCore(ctx, mode, true);
@@ -225,7 +250,7 @@ export function bootJvmAsync(ctx: common.UIAbilityContext, delayMs: number = 150
     if (started) return;
     bootJvmInner(ctx).catch((e: Error): void => {
       notifyBootDone(false);
-      console.error('[JvmBoot] exception: ' + JSON.stringify(e));
+      console.error('[JvmBoot] exception: ' + String(e) + ' stack=' + (e instanceof Error ? e.stack : ''));
     });
   }, delayMs);
 }
@@ -244,7 +269,7 @@ async function bootJvmInner(ctx: common.UIAbilityContext): Promise<void> {
       console.info('[JvmBoot] 无已记录运行模式，等待用户选择');
       return;
     }
-    const probeRaw: string = await readProbeSync();
+    const probeRaw: string = readProbeSync();
     // 上次 JIT 启动中途进程死亡（标记残留）→ 视为 JIT 不可用，改用解释模式并更新记录
     let jitPending: string = '';
     try { jitPending = await PreferencesUtil.get('jvm_jit_pending', ''); } catch (_ePend) { jitPending = ''; }
@@ -256,11 +281,27 @@ async function bootJvmInner(ctx: common.UIAbilityContext): Promise<void> {
     }
     console.info('[JvmBoot] 使用已记录模式: ' + recorded);
     const ok: boolean = await startJvmCore(ctx, recorded, false);
+    if (!ok && recorded === 'jit') {
+      // 已落盘 jit 但本次启动失败：改记 interp 并（非 fatal 时）同进程回落解释模式
+      // fatal 后同进程状态不可信，只能改记录、提示用户重新打开应用（P1-1/P1-2）
+      await saveMode('interp', probeRaw);
+      const errTxt: string = getLastJvmError();
+      const fatal: boolean = errTxt.indexOf('fatal=') >= 0 || errTxt.indexOf(' sig=') >= 0;
+      if (!fatal) {
+        console.error('[JvmBoot] 已记录 JIT 启动失败，回落解释模式');
+        const okInterp: boolean = await startJvmCore(ctx, 'interp', false);
+        notifyBootDone(okInterp);
+        if (okInterp) afterJvmStarted();
+        return;
+      }
+      AppStorage.setOrCreate<string>('jvmStartError', 'JIT 启动失败，已切换解释模式，请重新打开应用');
+      console.error('[JvmBoot] 已记录 JIT fatal，改记 interp，请重新打开应用');
+    }
     notifyBootDone(ok);
     if (ok) afterJvmStarted();
   } catch (e) {
     notifyBootDone(false);
-    console.error('[JvmBoot] exception: ' + JSON.stringify(e));
+    console.error('[JvmBoot] exception: ' + String(e) + ' stack=' + (e instanceof Error ? e.stack : ''));
   }
 }
 
@@ -390,6 +431,6 @@ async function bootJvmAutoDetect(ctx: common.UIAbilityContext): Promise<void> {
       if (started) afterJvmStarted();
   } catch (e) {
     notifyBootDone(false);
-    console.error('[JvmBoot] exception: ' + JSON.stringify(e));
+    console.error('[JvmBoot] exception: ' + String(e) + ' stack=' + (e instanceof Error ? e.stack : ''));
   }
 }

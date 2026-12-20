@@ -300,6 +300,12 @@ struct HomePage {
     if (this.bootGatePassed) return;
     this.bootGatePassed = true;
     this.bootGateVisible = false;
+    // JVM 自动回落/落盘失败等场景下把原因显示出来，不静默卡在首页
+    const bootErr: string = AppStorage.get<string>('jvmStartError') ?? '';
+    if (bootErr.length > 0) {
+      AppStorage.setOrCreate<string>('jvmStartError', '');
+      promptAction.showToast({ message: bootErr, duration: 5000 });
+    }
     this.initApp();
     try {
       showLaunchNotices(this.getUIContext()).catch((e: Object): void => {
