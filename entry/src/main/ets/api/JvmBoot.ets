@@ -77,7 +77,10 @@ export function bootJvmAsync(ctx: common.UIAbilityContext, delayMs: number = 150
         }
       };
       // 新机型/新系统对 RWX JIT 内存限制更严，JIT 可能直接失败或启动后类加载异常。
-      // 先走 -Xint 纯解释模式保证兼容，失败后再尝试 JIT 兜底。
+      // 先走 -Xint 纯解释模式保证兼容；只有 RWX 探测通过时才允许尝试 JIT 兜底。
+      let rwxOk: boolean = false;
+      try { rwxOk = String(jvm.probeExecMem()).indexOf('"ok":true') >= 0; } catch (_eRwx) {}
+      if (!rwxOk) console.info('[JvmBoot] RWX 不可用，禁用 JIT，仅使用 -Xint');
       let r: string = tryStart(1);
       started = r.indexOf('"ok":true') >= 0;
       if (started) console.info('[JvmBoot] -Xint 纯解释模式启动成功');
@@ -87,7 +90,7 @@ export function bootJvmAsync(ctx: common.UIAbilityContext, delayMs: number = 150
         r = tryStart(1);
         started = r.indexOf('"ok":true') >= 0;
         if (started) console.info('[JvmBoot] -Xint 清缓存后重试启动成功');
-        if (!started) {
+        if (!started && rwxOk) {
           console.error('[JvmBoot] -Xint 启动失败，尝试 JIT: ' + r);
           clearJvmLogs();
           r = tryStart(0);
@@ -100,6 +103,8 @@ export function bootJvmAsync(ctx: common.UIAbilityContext, delayMs: number = 150
             started = r.indexOf('"ok":true') >= 0;
             if (started) console.info('[JvmBoot] JIT 清缓存后重试启动成功');
           }
+        } else if (!started) {
+          console.error('[JvmBoot] -Xint 启动失败，且 RWX 不可用，跳过 JIT');
         }
       }
       if (!started) console.error('[JvmBoot] JVM 启动最终失败: ' + r);
