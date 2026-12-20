@@ -7,6 +7,35 @@ try {
   const envObj = JSON.parse(fs.readFileSync(envFile, 'utf8'));
   for (const k of Object.keys(envObj)) process.env[k] = String(envObj[k]);
 } catch (_e) {}
+
+// 关停通道：App 切换到 TVBox/JVM 源时，native 连这个端口让 Node 主动关掉监听。
+// 必须在 patch net.createServer 之前创建，避免把自己收进待关列表。
+const net = require('node:net');
+const shutdownServer = net.createServer((sock) => {
+  sock.once('data', () => {
+    for (const srv of globalThis.__catvodServers || []) {
+      try { srv.close(); } catch (_e) {}
+    }
+    sock.end('ok');
+    setTimeout(() => { try { shutdownServer.close(); } catch (_e) {} }, 30);
+  });
+});
+shutdownServer.listen(18989, '127.0.0.1', () => {
+  console.log('[catvod_fetch_polyfill] shutdown channel ready');
+});
+const catvodServers = [];
+globalThis.__catvodServers = catvodServers;
+for (const mod of [require('node:http'), require('node:https'), net]) {
+  if (typeof mod.createServer === 'function') {
+    const orig = mod.createServer;
+    mod.createServer = function () {
+      const srv = orig.apply(this, arguments);
+      catvodServers.push(srv);
+      return srv;
+    };
+  }
+}
+
 // phone 上 --jitless 会禁用 WebAssembly，Node 24 的全局 fetch(undici) 需要 WebAssembly，
 // 因此在 Node 启动前替换成基于 node:http/https 的轻量实现。仅用于 CatVod 源。
 delete globalThis.fetch;

@@ -7,6 +7,7 @@ import { router, promptAction } from '@kit.ArkUI';
 import { curves } from '@kit.ArkUI';
 import { getApiConfig } from '../api/ApiConfig';
 import { waitJvmBoot, bootJvmAsync, isJvmBootDone, getRecordedJvmMode, startJvmWithChoice, getLastJvmError, isLastJitPending } from '../api/JvmBoot';
+import { getCatVodNodeRuntime } from '../api/CatVodNodeRuntime';
 import { DoubanRecommend, DoubanCategory, DOUBAN_SOURCE_KEY } from '../utils/DoubanRecommend';
 import { SourceViewModel } from '../viewmodel/SourceViewModel';
 import { AbsXml, VodItem, emptyAbsXml, HomeResult } from '../model/Movie';
@@ -84,6 +85,7 @@ struct HomePage {
   @State rightInset: number = AppStorage.get<number>('SAFE_RIGHT') ?? 0;
   @State showTabBar: boolean = true;
   @State headerHidden: boolean = false;
+  @State runtimeLabel: string = '';
   @State showFilter: boolean = false;
   @State filterVersion: number = 0;
   // 面板内暂存的筛选选择，点击 完成 后才会提交到 sd.filterSelect 并触发拉取
@@ -186,8 +188,22 @@ struct HomePage {
   private avoidWin: window.Window | null = null;
 
 
+  /** 首页标题后的小字：当前实际在跑 Node.js 猫源还是 JVM（含模式） */
+  private async refreshRuntimeLabel(): Promise<void> {
+    if (getCatVodNodeRuntime().isStarted()) {
+      this.runtimeLabel = 'Node.js';
+      return;
+    }
+    let mode: string = '';
+    try { mode = await getRecordedJvmMode(); } catch (_e) { mode = ''; }
+    if (mode === 'jit') { this.runtimeLabel = 'JVM · JIT'; }
+    else if (mode === 'interp') { this.runtimeLabel = 'JVM · 解释'; }
+    else { this.runtimeLabel = 'JVM'; }
+  }
+
   async aboutToAppear() {
     this.initBreakpoint();
+    this.refreshRuntimeLabel();
     this.refreshSourceMenuList();
     try { display.on('change', this.displayListener); display.on('foldStatusChange', this.foldListener); } catch (e) {}
     // 安全区初始化不能拦住首页数据加载（冷启动偶发 window API 未就绪会抛错）
@@ -318,6 +334,7 @@ struct HomePage {
 
   // 从设置页返回时，如果订阅源发生变化（或此前未配置），重新加载首页数据
   onPageShow(): void {
+    this.refreshRuntimeLabel();
     if (this.bootGateVisible || !this.bootGatePassed) return;
     this.refreshSourceMenuList();
     const config = getApiConfig();
@@ -1003,6 +1020,15 @@ struct HomePage {
           .fontColor(Palette.textPrimary(this.isDark))
           .fontWeight(FontWeight.Bold)
           .maxLines(1)
+        if (this.runtimeLabel.length > 0) {
+          Text(this.runtimeLabel)
+            .fontSize(10)
+            .fontColor(Palette.textTertiary(this.isDark))
+            .maxLines(1)
+            .padding({ left: 4, right: 5, top: 2, bottom: 2 })
+            .borderRadius(4)
+            .backgroundColor(Palette.glassBorder(this.isDark))
+        }
       }
 
       Blank()

@@ -16,7 +16,7 @@ import { BiliConfig } from '../utils/BiliConfig';
 import { fileIo } from '@kit.CoreFileKit';
 import { buffer } from '@kit.ArkTS';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { startNode, isNodeStarted, lastNodeError } from 'libcatvod_node_napi.so';
+import { startNode, stopNode, isNodeStarted, lastNodeError } from 'libcatvod_node_napi.so';
 
 const PORT: number = 18988;
 const SUB_DIR: string = 'catvod';
@@ -40,6 +40,16 @@ class CatVodNodeRuntime {
 
   isStarted(): boolean {
     return this.started;
+  }
+
+  /** 切回 TVBox/JVM 源前必须调用：Node 与 JVM 不共享运行时，同时跑会互相踩信号/符号 */
+  async stop(): Promise<void> {
+    if (!this.started) { return; }
+    hilog.info(DOMAIN, 'CatVodNode', 'stopping Node runtime before switching to TVBox/JVM');
+    stopNode();
+    this.started = false;
+    this.configCache = null;
+    this.credsSynced = false;
   }
 
   async ensure(md5Url: string): Promise<string> {
@@ -210,6 +220,11 @@ export function isCatVodMd5Url(url: string): boolean {
 
 export function catVodError(e: Object): string {
   return formatError(e);
+}
+
+/** 加载非猫源配置前调用，确保 Node 已让位给 TVBox/JVM */
+export async function stopCatVodNodeRuntime(): Promise<void> {
+  await instance.stop();
 }
 
 /** 设置页保存凭证后调用；Node 未启动时无需同步 */
