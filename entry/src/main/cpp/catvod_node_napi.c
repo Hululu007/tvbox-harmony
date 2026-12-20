@@ -29,8 +29,6 @@
 #include <unistd.h>
 
 typedef int (*node_start_fn)(int argc, char **argv);
-typedef void *(*uv_default_loop_fn)(void);
-typedef void (*uv_stop_fn)(void *);
 
 #define PATH_LEN 1024
 #define ERR_LEN 512
@@ -42,8 +40,8 @@ static int g_started = 0;
 static int g_log_fd = -1;
 static int g_pipe_fd = -1;
 static unsigned long g_page_mask = 0xFFFu;
-static uv_default_loop_fn g_uv_default_loop = NULL;
-static uv_stop_fn g_uv_stop = NULL;
+static struct sigaction g_old_sigsys;
+static int g_sigsys_installed = 0;
 static int g_saved_stdout = -1;
 static int g_saved_stderr = -1;
 static volatile int g_node_loop_done = 0;
@@ -125,7 +123,8 @@ static void install_sigsys_shim(void) {
   sa.sa_sigaction = sigsys_handler;
   sa.sa_flags = SA_SIGINFO | SA_NODEFER;
   sigemptyset(&sa.sa_mask);
-  sigaction(SIGSYS, &sa, NULL);
+  sigaction(SIGSYS, &sa, &g_old_sigsys);
+  g_sigsys_installed = 1;
 }
 
 static void *node_thread(void *p) {
@@ -206,8 +205,6 @@ static napi_value js_start(napi_env env, napi_callback_info info) {
       set_err("dlopen libnode.so failed: %s", dlerror());
       napi_value out; napi_create_string_utf8(env, g_last_error, NAPI_AUTO_LENGTH, &out); return out;
     }
-    g_uv_default_loop = (uv_default_loop_fn)dlsym(g_handle, "uv_default_loop");
-    g_uv_stop = (uv_stop_fn)dlsym(g_handle, "uv_stop");
     g_start = (node_start_fn)dlsym(g_handle, "_ZN4node5StartEiPPc");
     if (g_start == NULL) {
       set_err("dlsym node::Start failed: %s", dlerror());
@@ -263,15 +260,13 @@ static napi_value js_stop(napi_env env, napi_callback_info info) {
     close(fd);
   }
   for (int i = 0; i < 60 && !g_node_loop_done; i++) { usleep(50000); }
-  // 兜底：若还有定时器吊住事件循环，主动 uv_stop 让 Start 返回。
-  if (!g_node_loop_done && g_uv_default_loop != NULL && g_uv_stop != NULL) {
-    void *loop = g_uv_default_loop();
-    if (loop != NULL) { g_uv_stop(loop); }
-    for (int i = 0; i < 40 && !g_node_loop_done; i++) { usleep(50000); }
-  }
   // 恢复 App 自己的 stdout/stderr（node_thread 曾 dup2 到日志管道）
   if (g_saved_stdout >= 0) { dup2(g_saved_stdout, STDOUT_FILENO); close(g_saved_stdout); g_saved_stdout = -1; }
   if (g_saved_stderr >= 0) { dup2(g_saved_stderr, STDERR_FILENO); close(g_saved_stderr); g_saved_stderr = -1; }
+  if (g_sigsys_installed) {
+    sigaction(SIGSYS, &g_old_sigsys, NULL);
+    g_sigsys_installed = 0;
+  }
   if (g_log_fd >= 0) { close(g_log_fd); g_log_fd = -1; }
   g_pipe_fd = -1;
   g_node_loop_done = 0;

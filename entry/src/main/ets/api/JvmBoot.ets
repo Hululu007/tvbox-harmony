@@ -61,6 +61,11 @@ export function isJvmBootDone(): boolean {
   return bootDone;
 }
 
+/** JVM native 层是否已经启动（互斥检测用） */
+export function isJvmStarted(): boolean {
+  return started;
+}
+
 /** 等待 JVM 启动完成（冷启动首屏数据加载要用）。已启动则立即返回。 */
 export function waitJvmBoot(): Promise<boolean> {
   if (bootDone) return Promise.resolve(bootOk);
