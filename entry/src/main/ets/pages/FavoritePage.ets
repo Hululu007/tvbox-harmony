@@ -113,7 +113,7 @@ struct FavoritePage {
   }
 
   private async repairCovers(): Promise<void> {
-    const targets: CollectRecord[] = this.records.filter((r: CollectRecord): boolean => r.pic.length === 0).slice(0, 12);
+    const targets: CollectRecord[] = this.records.filter((r: CollectRecord): boolean => CoverRepairService.needsRepair(r.pic));
     if (targets.length === 0) return;
     await CoverRepairService.repairCollect(targets, (rec: CollectRecord): void => {
       const idx: number = this.records.findIndex((r: CollectRecord): boolean => r.vodId === rec.vodId && r.sourceKey === rec.sourceKey);
@@ -147,7 +147,8 @@ struct FavoritePage {
       params: {
         vodId: rec.vodId,
         sourceKey: rec.sourceKey,
-        name: rec.name
+        name: rec.name,
+        pic: rec.pic
       }
     });
   }

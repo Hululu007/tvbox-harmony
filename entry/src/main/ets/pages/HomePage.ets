@@ -877,7 +877,8 @@ struct HomePage {
       params: {
         vodId: item.id,
         sourceKey: item.sourceKey,
-        name: item.name
+        name: item.name,
+        pic: item.pic
       }
     });
   }

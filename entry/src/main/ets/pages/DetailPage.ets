@@ -39,6 +39,7 @@ interface DetailParams {
   vodId: string;
   sourceKey: string;
   name: string;
+  pic?: string;
 }
 
 interface MpvEpisodeParam {
@@ -57,6 +58,7 @@ struct DetailPage {
   @State vodId: string = '';
   @State sourceKey: string = '';
   @State name: string = '';
+  @State pic: string = '';
   @State vodInfo: VodInfo | null = null;
   @State loading: boolean = false;
   @State hasError: boolean = false;
@@ -130,6 +132,7 @@ struct DetailPage {
       this.vodId = params.vodId;
       this.sourceKey = params.sourceKey;
       this.name = params.name;
+      this.pic = params.pic !== undefined ? params.pic : '';
     }
     this.initAdaptation();
     this.loadDetail();
@@ -327,6 +330,15 @@ struct DetailPage {
     let startMeta: VodInfo | null = null;
     try {
       const info = await SourceViewModel.getDetailContent(this.sourceKey, [this.vodId]);
+      if (info) {
+        // 部分源（XBPQ / Guard 等）详情解析不到标题或封面：用列表页带来的 name/pic 兜底
+        if ((info.name.length === 0 || info.name === '片名') && this.name.trim().length > 0) {
+          info.name = this.name;
+        }
+        if (info.pic.length === 0 && this.pic.length > 0) {
+          info.pic = this.pic;
+        }
+      }
       if (info && info.seriesFlags.length > 0) {
         this.rankFlags(info);
         this.vodInfo = info;
@@ -680,7 +692,8 @@ struct DetailPage {
       params: {
         vodId: item.id,
         sourceKey: item.sourceKey,
-        name: item.name
+        name: item.name,
+        pic: item.pic
       }
     });
   }
@@ -932,6 +945,7 @@ struct DetailPage {
         epIndex: epIndex,
         epName: series[epIndex].name,
         epUrl: series[epIndex].url,
+        pic: info.pic,
         resumeMs: resumeMs
       }
     });

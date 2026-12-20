@@ -104,7 +104,7 @@ export class XbpqSpider extends Spider {
     url = xbpqFill(url, ctx);
     try {
       const html = await this.req(url);
-      const vids: XbpqVideo[] = xbpqParseList(html, rule);
+      const vids: XbpqVideo[] = this.normalizePics(xbpqParseList(html, rule));
       recordOk(this.siteKey, 'home', t0);
       return xbpqHomeJson(this.cats, vids);
     } catch (e) {
@@ -128,7 +128,7 @@ export class XbpqSpider extends Spider {
     const url = xbpqFill(tpl, ctx);
     try {
       const html = await this.req(url);
-      const vids = xbpqParseList(html, this.rule);
+      const vids = this.normalizePics(xbpqParseList(html, this.rule));
       recordOk(this.siteKey, 'category', t0);
       return xbpqListJson(vids, pg);
     } catch (e) {
@@ -154,7 +154,7 @@ export class XbpqSpider extends Spider {
     const url = xbpqFill(tpl, ctx);
     try {
       const html = await this.req(url);
-      const vids = xbpqParseList(html, this.rule);
+      const vids = this.normalizePics(xbpqParseList(html, this.rule));
       recordOk(this.siteKey, 'search', t0);
       return xbpqListJson(vids, page);
     } catch (e) {
@@ -179,6 +179,17 @@ export class XbpqSpider extends Spider {
       base = slash >= 0 ? base.substring(0, slash + 1) : '';
     }
     return base.length > 0 ? base + u : '';
+  }
+
+  /** 列表封面常是相对路径/协议相对，补全后才可被 NetworkImage 加载 */
+  private normalizePics(vids: XbpqVideo[]): XbpqVideo[] {
+    for (const v of vids) {
+      if (v.pic.length > 0) {
+        const fixed: string = this.absolutize(v.pic);
+        if (fixed.length > 0) v.pic = fixed;
+      }
+    }
+    return vids;
   }
 
   async detailContent(ids: string[]): Promise<string> {

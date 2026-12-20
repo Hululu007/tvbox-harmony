@@ -63,6 +63,7 @@ interface PlayerParams {
   epIndex: number;
   epName: string;
   epUrl: string;
+  pic?: string;
   resumeMs?: number;
   directUrl?: string;
   directTitle?: string;
@@ -135,6 +136,7 @@ struct PlayerPage {
   @State savedResumeEpIndex: number = -1;
   private incomingResumeMs: number = 0;
   private directUrl: string = '';
+  private paramPic: string = '';
   @State restartFromZero: boolean = false;
   private progressSaveTimerId: number = -1;
   private historySaver: PlayerHistorySaver = new PlayerHistorySaver();
@@ -319,6 +321,7 @@ struct PlayerPage {
       this.epName = params.epName;
       this.epUrl = params.epUrl;
       this.incomingResumeMs = params.resumeMs !== undefined ? params.resumeMs : 0;
+      this.paramPic = params.pic !== undefined ? params.pic : '';
       this.directUrl = params.directUrl !== undefined ? params.directUrl : '';
       if (this.directUrl.length > 0) {
         this.name = params.directTitle !== undefined ? params.directTitle : this.name;
@@ -1687,6 +1690,12 @@ struct PlayerPage {
     try {
       const info = await SourceViewModel.getDetailContent(this.sourceKey, [this.vodId]);
       if (info) {
+        if ((info.name.length === 0 || info.name === '片名') && this.name.trim().length > 0) {
+          info.name = this.name;
+        }
+        if (info.pic.length === 0 && this.paramPic.length > 0) {
+          info.pic = this.paramPic;
+        }
         this.vodInfo = info;
         this.seriesDS.setData(this.getCurrentSeries());
         this.updateCastMetadata();
@@ -1707,11 +1716,12 @@ struct PlayerPage {
     if (this.vodId.length === 0 || this.sourceKey.length === 0) return;
     const savedPosition: number = position >= 0 ? position : this.progress.currentMs;
     const savedDuration: number = duration > 0 ? duration : this.duration;
+    const currentPic: string = this.vodInfo !== null && this.vodInfo.pic.length > 0 ? this.vodInfo.pic : this.paramPic;
     this.historySaver.save({
       vodId: this.vodId,
       sourceKey: this.sourceKey,
       name: this.name,
-      pic: this.vodInfo ? this.vodInfo.pic : '',
+      pic: currentPic,
       epName: this.epName,
       epIndex: this.epIndex,
       flag: this.flag,

@@ -279,7 +279,7 @@ struct SearchPage {
   totalHits(): number { return this.searchResults.length; }
 
   goDetail(item: VodItem) {
-    router.pushUrl({ url: 'pages/DetailPage', params: { vodId: item.id, sourceKey: item.sourceKey, name: item.name } });
+    router.pushUrl({ url: 'pages/DetailPage', params: { vodId: item.id, sourceKey: item.sourceKey, name: item.name, pic: item.pic } });
   }
 
   goBack() { router.back(); }

@@ -120,7 +120,7 @@ struct HistoryPage {
   }
 
   private async repairCovers(): Promise<void> {
-    const targets: HistoryRecord[] = this.records.filter((r: HistoryRecord): boolean => r.pic.length === 0).slice(0, 12);
+    const targets: HistoryRecord[] = this.records.filter((r: HistoryRecord): boolean => CoverRepairService.needsRepair(r.pic));
     if (targets.length === 0) return;
     await CoverRepairService.repairHistory(targets, (rec: HistoryRecord): void => {
       const idx: number = this.records.findIndex((r: HistoryRecord): boolean => r.vodId === rec.vodId && r.sourceKey === rec.sourceKey);
@@ -189,6 +189,7 @@ struct HistoryPage {
         vodId: rec.vodId,
         sourceKey: rec.sourceKey,
         name: rec.name,
+        pic: rec.pic,
         flag: rec.flag,
         epIndex: rec.epIndex,
         epName: rec.epName,

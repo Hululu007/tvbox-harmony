@@ -88,6 +88,7 @@ struct MpvPlayerPage {
   @Local duration: number = 0;
   @Local speed: number = 1.0;
   @Local error: string = '';
+  @Local hasStarted: boolean = false;
   @Local inputUrl: string = '';
   @Local showControls: boolean = true;
   @Local topInset: number = 0;
@@ -138,7 +139,7 @@ struct MpvPlayerPage {
   private baseTitle: string = 'mpv 播放';
   private vodId: string = '';
   private videoName: string = '';
-  private pic: string = '';
+  @Local pic: string = '';
   private historyTimer: number = -1;
   private lastHistorySave: number = 0;
   private historySaver: PlayerHistorySaver = new PlayerHistorySaver();
@@ -271,6 +272,7 @@ struct MpvPlayerPage {
       if (this.disposed) { return; }
       this.playing = value;
       this.actualPlaying = value;
+      if (value) { this.hasStarted = true; }
       this.danmakuPlaying = value;
       this.setMpvPiPAutoStart(value);
       if (value) {
@@ -404,6 +406,7 @@ struct MpvPlayerPage {
       }
       this.error = '';
       this.actualPlaying = false;
+      this.hasStarted = false;
       this.pendingError = '';
       this.clearErrorTimer();
       this.autoRetryKey = '';
@@ -580,6 +583,7 @@ struct MpvPlayerPage {
     this.historySaver.reset();
     this.error = '';
     this.actualPlaying = false;
+    this.hasStarted = false;
     this.pendingError = '';
     this.clearErrorTimer();
     this.progress.currentSec = 0;
@@ -1670,6 +1674,16 @@ struct MpvPlayerPage {
             .height('100%')
             .justifyContent(FlexAlign.Center)
             .alignItems(HorizontalAlign.Center)
+          }
+
+          // 拉起至起播前（mpv 首帧未出）显示封面，避免黑屏；与 AVPlayer 播放器一致
+          if (!this.hasStarted && this.url.length > 0 && this.error.length === 0 && this.pic.length > 0) {
+            Image(this.pic)
+              .width('100%')
+              .height('100%')
+              .objectFit(ImageFit.Cover)
+              .opacity(0.45)
+              .hitTestBehavior(HitTestMode.None)
           }
 
           if ((this.buffering || this.seekBuffering) && this.url.length > 0 && this.error.length === 0) {
