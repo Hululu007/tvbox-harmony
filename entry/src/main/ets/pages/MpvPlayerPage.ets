@@ -3,6 +3,8 @@
  * 控件布局对齐 AVPlayer：播放/暂停、从头/恢复、选集、上一集/下一集、倍速、比例、进度。
  */
 import { router, promptAction, PiPWindow, display, window } from '@kit.ArkUI';
+import { AVCastPicker } from '@kit.AVSessionKit';
+import { AVCastPickerState } from '@ohos.multimedia.avCastPickerParam';
 import { audio } from '@kit.AudioKit';
 import { statistics } from '@kit.NetworkKit';
 import { common, bundleManager } from '@kit.AbilityKit';
@@ -39,6 +41,7 @@ import { PiPStopWatcher } from '../utils/PiPStopWatcher';
 import { PlayerHistorySaver } from '../utils/PlayerHistorySaver';
 import { decideSkipSeek, SkipSeekDecision } from '../utils/VideoSkipDecision';
 import { SubtitleSession } from '../utils/SubtitleSession';
+import { CastSessionHelper } from '../utils/CastSessionHelper';
 
 interface MpvXComponentContext {
   getXComponentSurfaceId(): string;
@@ -115,6 +118,9 @@ struct MpvPlayerPage {
   private safeArea: SafeAreaBinding = new SafeAreaBinding();
   @Local screenLocked: boolean = false;
   @Local bp: Breakpoint = BP_SM;
+  /** 投屏（AVCastPicker + AVSession，样式与 AVPlayer 一致） */
+  @Local castPickerOpen: boolean = false;
+  private castHelper: CastSessionHelper = new CastSessionHelper();
   // 左右半屏滑动：左侧调亮度，右侧调系统媒体音量（与 AVPlayer 一致）
   @Local screenBrightness: number = 0.5;
   @Local sysVolume: number = 0;
@@ -511,6 +517,7 @@ struct MpvPlayerPage {
       if (seq !== this.playRequestSeq || this.disposed) { return; }
       this.url = playUrl;
       this.headers = playHeaders;
+      this.updateCastMetadata();
       this.pipCropDetected = false;
       this.videoDisplayAspect = 0;
       this.loadVideoSkipConfig().catch((): void => {});
@@ -795,6 +802,7 @@ struct MpvPlayerPage {
     this.forceBlackSystemBars().catch((): void => {});
     this.reloadDanmakuStyle();
     this.initSystemVolume();
+    this.castHelper.ensure(this.getUIContext().getHostContext() as common.UIAbilityContext).catch((): void => {});
   }
 
   /** 监听系统媒体音量，保证手势起点取到当前真实音量 */
@@ -892,8 +900,18 @@ struct MpvPlayerPage {
     }, 900);
   }
 
+  /** 与 AVPlayer 一致：把标题/封面/播放地址写入投播会话 */
+  private updateCastMetadata(): void {
+    if (this.url.length === 0) { return; }
+    const title: string = this.videoName.length > 0 ? this.videoName : this.title;
+    this.castHelper.updateMetadata(title, this.pic, this.title, this.url).catch((e: Object): void => {
+      hilog.warn(0x0001, 'MpvPlayerPage', 'updateCastMetadata failed: %{public}s', String(e));
+    });
+  }
+
   aboutToDisappear(): void {
     this.disposed = true;
+    if (!this.castHelper.isCasting) { this.castHelper.release(); }
     if (this.brightTouched && this.brightWin) {
       try { this.brightWin.setWindowBrightness(-1).catch((e: Object): void => {}); } catch (_eBr) {}
       this.brightTouched = false;
@@ -1973,6 +1991,23 @@ struct MpvPlayerPage {
                 .hitTestBehavior(HitTestMode.Block)
                 .onClick(() => this.toggleOrientation())
                 .margin({ left: 8 })
+              // 投屏按钮（AVCastPicker）：与 AVPlayer 同款，支持 DLNA / Cast+
+              AVCastPicker({
+                normalColor: ColorHex.white,
+                activeColor: this.isDark ? ColorHex.brandDark : ColorHex.brand,
+                sessionType: 'video',
+                onStateChange: (state: AVCastPickerState): void => {
+                  if (state === AVCastPickerState.STATE_APPEARING) {
+                    this.castPickerOpen = true;
+                    this.showControls = true;
+                  } else if (state === AVCastPickerState.STATE_DISAPPEARING) {
+                    this.castPickerOpen = false;
+                  }
+                }
+              })
+                .width(24)
+                .height(24)
+                .margin({ left: 8 })
               }
               .width('100%')
               .padding({ left: 8 + this.leftInset, right: 12 + this.rightInset, top: 10 + this.topInset, bottom: 8 })
@@ -2498,6 +2533,7 @@ struct MpvPlayerPage {
           }
         })
         .onClick(() => {
+          if (this.castPickerOpen) { return; }
           if (this.showSpeedMenu) { this.showSpeedMenu = false; return; }
           if (this.showSubtitleMenu) { this.showSubtitleMenu = false; return; }
           if (this.showSkipSettings) { this.showSkipSettings = false; return; }
