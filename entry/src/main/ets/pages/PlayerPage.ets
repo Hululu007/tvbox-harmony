@@ -51,6 +51,7 @@ import { VideoSkipConfig, loadVideoSkipConfig as loadSkipCfg, saveVideoSkipConfi
 import { FloatPlayerService, FloatPlayParams, FloatEpisode } from '../utils/FloatPlayerService';
 import { registerPanProxy, getLocalProxyServer } from '../util/LocalProxyServer';
 import fs from '@ohos.file.fs';
+import { image } from '@kit.ImageKit';
 import { SubtitleService, SubtitleCandidate } from '../utils/SubtitleService';
 import { PageNav } from '../components/PageNav';
 import { BottomSheet } from '../components/BottomSheet';
@@ -137,6 +138,10 @@ struct PlayerPage {
   private incomingResumeMs: number = 0;
   private directUrl: string = '';
   private paramPic: string = '';
+  @State transCoverOpacity: number = 1;
+  @State transCoverVisible: boolean = false;
+  @State transCoverPixel: image.PixelMap | null = null;
+  private transTimer: number = -1;
   @State restartFromZero: boolean = false;
   private progressSaveTimerId: number = -1;
   private historySaver: PlayerHistorySaver = new PlayerHistorySaver();
@@ -323,6 +328,8 @@ struct PlayerPage {
       this.incomingResumeMs = params.resumeMs !== undefined ? params.resumeMs : 0;
       this.paramPic = params.pic !== undefined ? params.pic : '';
       this.directUrl = params.directUrl !== undefined ? params.directUrl : '';
+      this.transCoverPixel = this.loadCachedCover(this.coverPicUrl());
+      this.startCoverTransition();
       if (this.directUrl.length > 0) {
         this.name = params.directTitle !== undefined ? params.directTitle : this.name;
         this.playUrl = this.directUrl;
@@ -2540,6 +2547,73 @@ struct PlayerPage {
     }
   }
 
+  private coverPicUrl(): string {
+    if (this.vodInfo !== null && this.vodInfo.pic.length > 0) return this.vodInfo.pic;
+    return this.paramPic;
+  }
+
+  private coverCacheKey(raw: string): string {
+    let h1: number = 0x811c9dc5;
+    let h2: number = 0x01000193;
+    for (let i: number = 0; i < raw.length; i++) {
+      const c: number = raw.charCodeAt(i);
+      h1 = ((h1 ^ c) * 0x01000193) >>> 0;
+      h2 = ((h2 + c) * 0x85ebca6b) >>> 0;
+    }
+    return ('00000000' + h1.toString(16)).slice(-8) + ('00000000' + h2.toString(16)).slice(-8);
+  }
+
+  private loadCachedCover(raw: string): image.PixelMap | null {
+    try {
+      const ctx: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      const path: string = ctx.cacheDir + '/network_image_cache/' + this.coverCacheKey(raw) + '.img';
+      if (!fs.accessSync(path)) return null;
+      const stat = fs.statSync(path);
+      if (stat.size <= 0) return null;
+      const file = fs.openSync(path, fs.OpenMode.READ_ONLY);
+      try {
+        const buf: ArrayBuffer = new ArrayBuffer(stat.size);
+        fs.readSync(file.fd, buf);
+        const src: image.ImageSource = image.createImageSource(buf);
+        try { return src.createPixelMapSync(); } finally {
+          try { src.release(); } catch (_eSrc) {}
+        }
+      } finally {
+        fs.closeSync(file);
+      }
+    } catch (_e) {
+      return null;
+    }
+  }
+
+  /** 进入时封面全屏淡出，返回时先淡入封面再退场 */
+  private startCoverTransition(): void {
+    if (this.transTimer !== -1) { clearTimeout(this.transTimer); this.transTimer = -1; }
+    this.transCoverVisible = this.coverPicUrl().length > 0;
+    this.transCoverOpacity = 1;
+    if (!this.transCoverVisible) return;
+    this.transTimer = setTimeout((): void => {
+      this.transTimer = -1;
+      this.getUIContext()?.animateTo({ duration: 280, curve: Curve.EaseOut }, (): void => {
+        this.transCoverOpacity = 0;
+      });
+      setTimeout((): void => { this.transCoverVisible = false; }, 300);
+    }, 120);
+  }
+
+  private fadeThenLeave(action: () => void): void {
+    if (this.coverPicUrl().length === 0 || this.transCoverVisible) {
+      action();
+      return;
+    }
+    this.transCoverVisible = true;
+    this.transCoverOpacity = 0;
+    this.getUIContext()?.animateTo({ duration: 220, curve: Curve.EaseIn }, (): void => {
+      this.transCoverOpacity = 1;
+    });
+    setTimeout(action, 240);
+  }
+
   private leavePlayerPage(): void {
     if (this.canRouterBack()) {
       router.back();
@@ -2575,12 +2649,9 @@ struct PlayerPage {
       return true;
     }
     if (this.maybeEnterFloatPlay()) { return true; }
-    if (!this.canRouterBack()) {
-      this.saveHistory();
-      this.leavePlayerPage();
-      return true;
-    }
-    return false;
+    this.saveHistory();
+    this.fadeThenLeave((): void => { this.leavePlayerPage(); });
+    return true;
   }
 
   /** Start playback with AVPlayer */
@@ -3742,6 +3813,28 @@ struct PlayerPage {
         .width('100%')
         .height('100%')
         .backgroundColor($r('app.color.media_background'))
+      }
+
+      // 封面转场层：进入淡出 / 返回淡入，独立于播放器画面
+      if (this.transCoverVisible && this.coverPicUrl().length > 0) {
+        if (this.transCoverPixel !== null) {
+          Image(this.transCoverPixel)
+            .width('100%')
+            .height('100%')
+            .objectFit(ImageFit.Cover)
+            .opacity(this.transCoverOpacity)
+            .hitTestBehavior(HitTestMode.None)
+            .zIndex(1000)
+        } else {
+          Image(this.coverPicUrl())
+            .width('100%')
+            .height('100%')
+            .objectFit(ImageFit.Cover)
+            .opacity(this.transCoverOpacity)
+            .syncLoad(true)
+            .hitTestBehavior(HitTestMode.None)
+            .zIndex(1000)
+        }
       }
     }
     .width('100%')

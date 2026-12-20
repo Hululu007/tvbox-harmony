@@ -102,6 +102,9 @@ struct MpvPlayerPage {
   @Local error: string = '';
   @Local hasStarted: boolean = false;
   @Local coverPixel: image.PixelMap | null = null;
+  @Local transCoverOpacity: number = 1;
+  @Local transCoverVisible: boolean = false;
+  private transTimer: number = -1;
   @Local inputUrl: string = '';
   @Local showControls: boolean = true;
   @Local topInset: number = 0;
@@ -443,6 +446,7 @@ struct MpvPlayerPage {
       if (this.pic.length > 0) {
         this.coverPixel = this.loadCachedCover(this.pic);
       }
+      this.startCoverTransition();
       this.headers = new Map<string, string>();
       if (p.headers !== undefined) {
         const record: Record<string, string> = p.headers;
@@ -967,10 +971,40 @@ struct MpvPlayerPage {
     });
   }
 
+  /** 进入时封面全屏淡出，返回时先淡入封面再退场 */
+  private startCoverTransition(): void {
+    if (this.transTimer !== -1) { clearTimeout(this.transTimer); this.transTimer = -1; }
+    this.transCoverVisible = this.pic.length > 0;
+    this.transCoverOpacity = 1;
+    if (!this.transCoverVisible) return;
+    this.transTimer = setTimeout((): void => {
+      this.transTimer = -1;
+      this.getUIContext()?.animateTo({ duration: 280, curve: Curve.EaseOut }, (): void => {
+        this.transCoverOpacity = 0;
+      });
+      setTimeout((): void => { this.transCoverVisible = false; }, 300);
+    }, 120);
+  }
+
+  private fadeThen(action: () => void): void {
+    if (this.pic.length === 0 || this.transCoverVisible) {
+      action();
+      return;
+    }
+    this.transCoverVisible = true;
+    this.transCoverOpacity = 0;
+    this.getUIContext()?.animateTo({ duration: 220, curve: Curve.EaseIn }, (): void => {
+      this.transCoverOpacity = 1;
+    });
+    setTimeout(action, 240);
+  }
+
   /** 退出播放页：PiP 由系统播放器负责，mpv 直接关闭 */
   private exitWithFloat(): void {
-    this.maybeEnterFloatPlay();
-    this.closePage();
+    this.fadeThen((): void => {
+      this.maybeEnterFloatPlay();
+      this.closePage();
+    });
   }
 
   private subtitleTitle(): string {
@@ -2337,6 +2371,28 @@ struct MpvPlayerPage {
           if (this.screenLocked) { return; }
           this.showControls = !this.showControls;
         })
+      }
+
+      // 封面转场层：进入淡出 / 返回淡入，独立于播放器画面
+      if (this.transCoverVisible && this.pic.length > 0) {
+        if (this.coverPixel !== null) {
+          Image(this.coverPixel)
+            .width('100%')
+            .height('100%')
+            .objectFit(ImageFit.Cover)
+            .opacity(this.transCoverOpacity)
+            .hitTestBehavior(HitTestMode.None)
+            .zIndex(1000)
+        } else {
+          Image(this.pic)
+            .width('100%')
+            .height('100%')
+            .objectFit(ImageFit.Cover)
+            .opacity(this.transCoverOpacity)
+            .syncLoad(true)
+            .hitTestBehavior(HitTestMode.None)
+            .zIndex(1000)
+        }
       }
     }
     .width('100%')
