@@ -230,6 +230,9 @@ struct MpvPlayerPage {
   private appUid: number = -1;
   private netTimerId: number = -1;
   private lastRxBytes: number = -1;
+  private lastSurfaceW: number = -1;
+  private lastSurfaceH: number = -1;
+  private surfaceTimerId: number = -1;
   private lastNetReadAt: number = 0;
   private netReadInFlight: boolean = false;
   private seekBufferingShownAt: number = 0;
@@ -586,7 +589,14 @@ struct MpvPlayerPage {
       const enabled: boolean = await PreferencesUtil.getBool('danmaku_enabled', false);
       this.danmakuEnabled = enabled;
       if (!enabled) { return; }
-      const local: string = await PreferencesUtil.get('danmaku_local_path', '');
+      const prefResults: (string | boolean)[] = await Promise.all([
+        PreferencesUtil.get('danmaku_local_path', ''),
+        PreferencesUtil.getBool('danmaku_auto', true),
+        PreferencesUtil.get('danmaku_api_url', DEFAULT_DANMAKU_API)
+      ]);
+      const local: string = prefResults[0] as string;
+      const auto: boolean = prefResults[1] as boolean;
+      const apiRaw: string = prefResults[2] as string;
       if (local.length > 0) {
         const localItems: DanmakuItem[] = DanmakuService.loadLocal(local);
         if (localItems.length > 0) {
@@ -594,9 +604,8 @@ struct MpvPlayerPage {
           return;
         }
       }
-      const auto: boolean = await PreferencesUtil.getBool('danmaku_auto', true);
       if (!auto) { return; }
-      let api: string = await PreferencesUtil.get('danmaku_api_url', DEFAULT_DANMAKU_API);
+      let api: string = apiRaw;
       if (api.trim().length === 0) { api = DEFAULT_DANMAKU_API; }
       const title: string = DanmakuService.cleanTitle(this.videoName.length > 0 ? this.videoName : this.baseTitle);
       if (title.length === 0) { return; }
@@ -709,9 +718,19 @@ struct MpvPlayerPage {
     SourceViewModel.prefetchPlayContent(this.sourceKey, this.flag, url);
   }
 
+  private episodesJsonCache: string = '';
+  private episodesJsonKey: string = '';
+
   private saveHistory(force: boolean = false): void {
     if (this.vodId.length === 0 || this.sourceKey.length === 0) { return; }
     const ep: MpvEpisode | undefined = this.episodes[this.epIndex];
+    const epKey: string = this.episodes.length + '|' +
+      (this.episodes.length > 0 ? this.episodes[0].url : '') + '|' +
+      (this.episodes.length > 0 ? this.episodes[this.episodes.length - 1].url : '');
+    if (epKey !== this.episodesJsonKey) {
+      this.episodesJsonKey = epKey;
+      this.episodesJsonCache = JSON.stringify(this.episodes);
+    }
     this.historySaver.save({
       vodId: this.vodId,
       sourceKey: this.sourceKey,
@@ -724,7 +743,7 @@ struct MpvPlayerPage {
       duration: Math.round(this.currentDurationSec * 1000),
       position: Math.round(this.currentPositionSec * 1000),
       epUrl: ep !== undefined ? ep.url : this.url,
-      episodes: JSON.stringify(this.episodes),
+      episodes: this.episodesJsonCache,
       playerEngine: 'mpv 内核'
     }, force);
   }
@@ -935,6 +954,7 @@ struct MpvPlayerPage {
 
   aboutToDisappear(): void {
     this.disposed = true;
+    if (this.surfaceTimerId !== -1) { clearTimeout(this.surfaceTimerId); this.surfaceTimerId = -1; }
     if (!this.castHelper.isCasting) { this.castHelper.release(); }
     if (this.brightTouched && this.brightWin) {
       try { this.brightWin.setWindowBrightness(-1).catch((e: Object): void => {}); } catch (_eBr) {}
@@ -1841,11 +1861,18 @@ struct MpvPlayerPage {
               .onAreaChange((_o: Area, n: Area): void => {
                 const wPx: number = Math.round(vp2px(n.width as number));
                 const hPx: number = Math.round(vp2px(n.height as number));
-                if (wPx > 0 && hPx > 0) {
-                  try {
-                    this.player.native.setProperty('ohos-surface-size', `${wPx}x${hPx}`);
-                    hilog.info(0x0001, 'MpvPlayerPage', 'xcomponent area %{public}dx%{public}d px', wPx, hPx);
-                  } catch (_e) {}
+                if (wPx > 0 && hPx > 0 && (wPx !== this.lastSurfaceW || hPx !== this.lastSurfaceH)) {
+                  this.lastSurfaceW = wPx;
+                  this.lastSurfaceH = hPx;
+                  if (this.surfaceTimerId !== -1) { clearTimeout(this.surfaceTimerId); }
+                  this.surfaceTimerId = setTimeout((): void => {
+                    this.surfaceTimerId = -1;
+                    if (this.disposed) { return; }
+                    try {
+                      this.player.native.setProperty('ohos-surface-size', `${wPx}x${hPx}`);
+                      hilog.info(0x0001, 'MpvPlayerPage', 'xcomponent area %{public}dx%{public}d px', wPx, hPx);
+                    } catch (_e) {}
+                  }, 100);
                 }
               })
             if (this.danmakuEnabled && this.danmakuItems.length > 0) {
