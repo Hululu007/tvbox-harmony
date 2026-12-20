@@ -1780,7 +1780,7 @@ struct MpvPlayerPage {
                         .padding({ left: 12, right: 12 })
                         .borderRadius(999)
                         .backgroundColor($r('app.color.media_overlay'))
-                        .border({ width: 1, color: this.hasResume ? Palette.accent() : $r('app.color.media_text_tertiary') })
+                        .border({ width: 1, color: $r('app.color.media_text_tertiary') })
                         .margin({ left: 8 })
                         .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
                         .onClick(() => this.toggleResume())
