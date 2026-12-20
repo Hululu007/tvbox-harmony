@@ -73,6 +73,11 @@ async function convertWithWatchdog(key: string, input: string, output: string): 
   }
 }
 
+/** 当前是否解释模式（无 JIT，JVM 调用更慢） */
+function interpMode(): boolean {
+  return (AppStorage.get<string>('jvmRunMode') ?? '').indexOf('解释模式') >= 0;
+}
+
 /** 连续 JVM 超时计数，达到阈值清缓存自恢复 */
 let jvmTimeoutStreak: number = 0;
 
@@ -242,7 +247,7 @@ export class JvmSpider extends Spider {
       }
       // 2) dex2jar 转换：Dex2jar.from(File) 可直接吃含 classes.dex 的 jar（不必先解压）
       // 写 .tmp 成功后再 rename —— 失败/OOM 留半成品 jar 会被当「已转换」永久坏掉
-      SourceStage.set(this.siteKey, 'dex2jar 转换…');
+      SourceStage.set(this.siteKey, 'Go 原生转换 jar…');
       const tmpJar: string = outJar + '.tmp';
       try { fileIo.unlinkSync(tmpJar); } catch (_e) {}
       const r: string = await convertWithWatchdog(key, zipPath, tmpJar);
@@ -350,7 +355,7 @@ export class JvmSpider extends Spider {
       const dexPath: string = payloadOut + '/classes.dex';
       fileIo.accessSync(dexPath);
       // 3) dex2jar → class jar（.tmp → rename 原子落盘）
-      SourceStage.set(this.siteKey, 'dex2jar 转换…');
+      SourceStage.set(this.siteKey, 'Go 原生转换 jar…');
       const tmpJar: string = outJar + '.tmp';
       try { fileIo.unlinkSync(tmpJar); } catch (_e) {}
       const r: string = await convertWithWatchdog(key, dexPath, tmpJar);
@@ -399,9 +404,12 @@ export class JvmSpider extends Spider {
     }
   }
 
-  /** JVM 调用硬超时：卡死的第三方 jar 不能无限占住 ArkTS worker */
+  /** JVM 调用硬超时：卡死的第三方 jar 不能无限占住 ArkTS worker。
+   *  解释模式（无 JIT）下单次调用明显更慢，超时放宽 2 倍，避免误判为死站。 */
   private async jvmCall(p: Promise<string>, method: string): Promise<string> {
-    const ms: number = method === 'play' ? 25000 : (method === 'search' ? 16000 : 22000);
+    const interp: boolean = (AppStorage.get<string>('jvmRunMode') ?? '').indexOf('解释模式') >= 0;
+    const scale: number = interp ? 2 : 1;
+    const ms: number = (method === 'play' ? 25000 : (method === 'search' ? 16000 : 22000)) * scale;
     let timer: number = -1;
     const timeoutP: Promise<string> = new Promise<string>((_resolve, reject): void => {
       timer = setTimeout((): void => { reject(new Error('JVM 调用超时(' + ms / 1000 + 's)')); }, ms);
@@ -432,7 +440,7 @@ export class JvmSpider extends Spider {
           if (!guardWarmed.has(this.jarPath)) {
             guardWarmed.add(this.jarPath);
             try {
-              const warm: string = await jvm.guardWarmupAsync(this.jarPath, '15000');
+              const warm: string = await jvm.guardWarmupAsync(this.jarPath, interpMode() ? '30000' : '15000');
               // 预热失败要允许下次重试，别永久钉死在 warmed 集合里
               if (warm !== 'ready' && warm !== 'cached') guardWarmed.delete(this.jarPath);
             } catch (_e) {}

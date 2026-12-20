@@ -89,6 +89,7 @@ export function bootJvmAsync(ctx: common.UIAbilityContext, delayMs: number = 150
       try {
         const probeRaw: string = String(jvm.probeExecMem());
         console.info('[JvmBoot] execmem probe: ' + probeRaw);
+        AppStorage.setOrCreate<string>('jvmProbe', probeRaw);
         rwxOk = probeRaw.indexOf('"ok":true') >= 0;
       } catch (_eRwx) {
         console.error('[JvmBoot] probe exception: ' + String(_eRwx));
@@ -98,7 +99,10 @@ export function bootJvmAsync(ctx: common.UIAbilityContext, delayMs: number = 150
         console.info('[JvmBoot] RWX 可用，先尝试 JIT');
         r = tryStart('hotspot');
         started = r.indexOf('"ok":true') >= 0;
-        if (started) console.info('[JvmBoot] JIT 启动成功');
+        if (started) {
+          AppStorage.setOrCreate<string>('jvmRunMode', 'JIT（HotSpot，-Xshare:off）');
+          console.info('[JvmBoot] JIT 启动成功');
+        }
         if (!started) {
           console.error('[JvmBoot] JIT 启动失败，回落解释模式: ' + r);
           clearJvmLogs();
@@ -109,15 +113,22 @@ export function bootJvmAsync(ctx: common.UIAbilityContext, delayMs: number = 150
       if (!started) {
         r = tryStart('zero');
         started = r.indexOf('"ok":true') >= 0;
-        if (started) console.info('[JvmBoot] 解释模式启动成功');
+        if (started) {
+          AppStorage.setOrCreate<string>('jvmRunMode', '解释模式（-Xint）');
+          console.info('[JvmBoot] 解释模式启动成功');
+        }
         if (!started) {
           console.error('[JvmBoot] 解释模式首次失败，清缓存后重试: ' + r);
           clearJvmLogs();
           r = tryStart('zero');
           started = r.indexOf('"ok":true') >= 0;
-          if (started) console.info('[JvmBoot] 解释模式清缓存后重试启动成功');
+          if (started) {
+            AppStorage.setOrCreate<string>('jvmRunMode', '解释模式（-Xint，清缓存重试）');
+            console.info('[JvmBoot] 解释模式清缓存后重试启动成功');
+          }
         }
       }
+      if (!started) AppStorage.setOrCreate<string>('jvmRunMode', '未启动');
       if (!started) console.error('[JvmBoot] JVM 启动最终失败: ' + r);
       notifyBootDone(started);
       // JVM 起来后立刻同步网盘凭证：首帧那次调用发生在 JVM 启动前，必须是 ok:true 才算同步

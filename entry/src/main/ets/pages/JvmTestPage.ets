@@ -69,6 +69,9 @@ struct JvmTestPage {
         bundleManager.getBundleInfoForSelfSync(bundleManager.BundleFlag.GET_BUNDLE_INFO_DEFAULT);
       lines.push('应用版本: ' + info.versionName + ' (' + info.versionCode + ')');
     } catch (_e) {}
+    lines.push('运行模式: ' + (AppStorage.get<string>('jvmRunMode') ?? '未知'));
+    lines.push('RWX 探测: ' + (AppStorage.get<string>('jvmProbe') ?? '未探测'));
+    lines.push('jar 转换: Go 原生 (javajive)');
     lines.push('bundleCodeDir: ' + this.context.bundleCodeDir);
     lines.push('resourceDir: ' + this.context.resourceDir);
     lines.push('filesDir: ' + this.context.filesDir);
@@ -125,6 +128,73 @@ struct JvmTestPage {
     try { clsOk = fs.accessSync(host + '/SpiderRunner.class'); } catch (_e) { clsOk = false; }
     lines.push((clsOk ? '✓ ' : '✗ ') + host + '/SpiderRunner.class');
     return lines.join('\n');
+  }
+
+  /** jar 缓存诊断：按新机制看「缓存 jar → 解压 dex → Go 转换产物」 */
+  private probeJarCache(): string {
+    const lines: string[] = [];
+    const dir: string = this.context.filesDir;
+    try {
+      let jars: number = 0;
+      let jarBytes: number = 0;
+      let dex: number = 0;
+      let converted: number = 0;
+      const names: string[] = fs.listFileSync(dir);
+      for (const n of names) {
+        const full: string = dir + '/' + n;
+        if (n.startsWith('cspjar_') && n.endsWith('.zip')) {
+          jars++;
+          try { jarBytes += fs.statSync(full).size; } catch (_e) {}
+        }
+        if ((n.startsWith('godex_') || n.startsWith('jvmguard_')) && n.endsWith('.jar')) { converted++; }
+        if (n.startsWith('csp_')) {
+          try {
+            if (fs.statSync(full).isDirectory() && fs.accessSync(full + '/classes.dex')) { dex++; }
+          } catch (_e) {}
+        }
+      }
+      lines.push('缓存 jar(zip): ' + jars + ' 个 / ' + Math.round(jarBytes / 1024) + ' KB');
+      lines.push('已解压 classes.dex: ' + dex + ' 份');
+      lines.push('已转换 class jar: ' + converted + ' 个');
+      lines.push('运行模式: ' + (AppStorage.get<string>('jvmRunMode') ?? '未知'));
+      lines.push('RWX 探测: ' + (AppStorage.get<string>('jvmProbe') ?? '未探测'));
+      lines.push('dex2jar 引擎: Go 原生 (javajive)');
+    } catch (e) {
+      lines.push('读取缓存失败: ' + JSON.stringify(e));
+    }
+    return lines.join('\n');
+  }
+
+  /** 用已缓存的 classes.dex 直接自测 Go dex2jar（不走 JVM Java 路径） */
+  private testGoDex2Jar(): void {
+    const dir: string = this.context.filesDir;
+    let dexPath: string = '';
+    try {
+      const names: string[] = fs.listFileSync(dir);
+      for (const n of names) {
+        if (n.startsWith('csp_')) {
+          const full: string = dir + '/' + n;
+          try {
+            if (fs.statSync(full).isDirectory() && fs.accessSync(full + '/classes.dex')) {
+              dexPath = full + '/classes.dex';
+              break;
+            }
+          } catch (_e) {}
+        }
+      }
+    } catch (_e) {}
+    if (dexPath.length === 0) {
+      this.result = '未找到缓存 classes.dex。请先跑一次源检测，生成 csp_* 目录后再自测。';
+      return;
+    }
+    try {
+      const out: string = dir + '/diag_godex.jar';
+      const r: string = jvm.convertDexToJar(dexPath, out);
+      this.result = 'Go dex2jar 自测（新机制）\n输入: ' + dexPath +
+        '\n输出: ' + out + '\n结果: ' + r.substring(0, 800);
+    } catch (e) {
+      this.result = 'Go dex2jar 异常: ' + JSON.stringify(e);
+    }
   }
 
   /** native 探测真实 JRE 位置：JRE 随包在 libs/<abi>/jre，不在 resfile/jre */
@@ -192,18 +262,23 @@ struct JvmTestPage {
           Text('侧载专用 · 验证内嵌 JVM 能否跑 TVBox spider')
             .fontSize(14).fontColor($r('app.color.font_secondary')).margin({ bottom: 20 })
 
-          Button('⓪ 探测 RWX 内存权限（先测这个）')
+          Button('⓪ 探测 RWX + 运行模式（先测这个）')
             .width('100%').height(44).margin({ bottom: 12 })
             .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } }).onClick(() => {
-              try { this.result = 'RWX 探测（仅证明可 mmap RWX，不代表 JIT 一定成功）:\n' + jvm.probeExecMem(); }
-              catch (e) { this.result = 'RWX 探测异常: ' + JSON.stringify(e); }
+              try {
+                const raw: string = String(jvm.probeExecMem());
+                AppStorage.setOrCreate<string>('jvmProbe', raw);
+                this.result = 'RWX 探测: ' + raw +
+                  '\n当前运行模式: ' + (AppStorage.get<string>('jvmRunMode') ?? '未知') +
+                  '\n说明: 探测通过则启动 JIT，失败自动回落 -Xint';
+              } catch (e) { this.result = 'RWX 探测异常: ' + JSON.stringify(e); }
             })
 
-          Button('① 启动 JVM + 跑花卷 home (JIT)')
+          Button('① 启动 JVM + 跑花卷 home（JIT 优先）')
             .width('100%').height(44).margin({ bottom: 12 })
             .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } }).onClick(() => this.runTest(0))
 
-          Button('② 纯解释模式 -Xint (绕开JIT权限)')
+          Button('② 强制 -Xint（仅诊断，不改启动流程）')
             .width('100%').height(44).margin({ bottom: 12 })
             .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } }).onClick(() => this.runTest(1))
 
@@ -226,6 +301,16 @@ struct JvmTestPage {
             .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } }).onClick(() => {
               this.result = 'JRE 真实路径探测:\n' + this.probeRealJre();
             })
+
+          Button('⑥ jar 缓存诊断（jar → dex → Go 转换产物）')
+            .width('100%').height(44).margin({ bottom: 12 })
+            .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } }).onClick(() => {
+              this.result = this.probeJarCache();
+            })
+
+          Button('⑦ Go dex2jar 自测（用已缓存 classes.dex）')
+            .width('100%').height(44).margin({ bottom: 12 })
+            .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } }).onClick(() => this.testGoDex2Jar())
 
           Scroll() {
             Text(this.result)

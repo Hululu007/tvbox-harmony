@@ -2071,6 +2071,9 @@ struct SettingsPage {
         '\n源: ' + config.getSourceKeys().length + ' 个（可用 ' + config.getSources().length + '）' +
         '\n解析: ' + config.getParseBeanList().length + ' 个' +
         '\n方向: ' + OrientationManager.modeLabel(this.orientMode) +
+        '\n运行模式: ' + (AppStorage.get<string>('jvmRunMode') ?? '读取中…') +
+        '\nRWX 探测: ' + (AppStorage.get<string>('jvmProbe') ?? '未探测') +
+        '\njar 转换: Go 原生 (javajive)' +
         '\n数据目录: ' + ctx.filesDir;
     } catch (e) {
       this.aboutDiag = '读取诊断数据失败: ' + formatError(e);
@@ -2090,6 +2093,9 @@ struct SettingsPage {
       lines.push('源总数: ' + keys.length + '，可用: ' + config.getSources().length);
       lines.push('解析数量: ' + config.getParseBeanList().length);
       lines.push('方向设置: ' + OrientationManager.modeLabel(this.orientMode));
+      lines.push('运行模式: ' + (AppStorage.get<string>('jvmRunMode') ?? '未知'));
+      lines.push('RWX 探测: ' + (AppStorage.get<string>('jvmProbe') ?? '未探测'));
+      lines.push('jar 转换: Go 原生 (javajive, MIT)');
       lines.push('数据目录: ' + ctx.filesDir);
       lines.push('配置地址: ' + this.configUrl);
       lines.push('当前源: ' + this.currentSourceKey);
