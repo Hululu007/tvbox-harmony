@@ -117,18 +117,31 @@ async function bootJvmInner(ctx: common.UIAbilityContext): Promise<void> {
       };
       let probeRaw: string = '';
       try { probeRaw = PreferencesUtil.getSync('jvm_probe', ''); } catch (_ePr) { probeRaw = ''; }
+      // 上次 JIT 启动中途进程死亡（未正常收尾）→ 视为 JIT 不可用，本次直接用解释模式并把记录改回 interp
+      let jitPending: string = '';
+      try { jitPending = await PreferencesUtil.get('jvm_jit_pending', ''); } catch (_ePend) { jitPending = ''; }
+      if (jitPending === '1') {
+        console.error('[JvmBoot] 上次 JIT 启动未正常完成(进程曾退出)，改用解释模式');
+        recorded = 'interp';
+        saveMode('interp', probeRaw);
+        PreferencesUtil.put('jvm_jit_pending', '').catch((_eP: Error): void => {});
+      }
       let r: string = '';
       if (recorded === 'jit') {
         console.info('[JvmBoot] 使用已记录模式: JIT');
         AppStorage.setOrCreate<string>('jvmProbe', probeRaw);
+        PreferencesUtil.put('jvm_jit_pending', '1').catch((_eP: Error): void => {});
         r = tryStart('hotspot');
         started = r.indexOf('"ok":true') >= 0;
         if (started) {
           AppStorage.setOrCreate<string>('jvmRunMode', 'JIT（HotSpot，-Xshare:off）');
+          PreferencesUtil.put('jvm_jit_pending', '').catch((_eP: Error): void => {});
           console.info('[JvmBoot] JIT 启动成功（已记录模式）');
         }
         if (!started) {
           console.error('[JvmBoot] 记录模式 JIT 启动失败，回落解释模式: ' + r);
+          saveMode('interp', probeRaw);
+          PreferencesUtil.put('jvm_jit_pending', '').catch((_eP: Error): void => {});
           clearJvmLogs();
         }
       } else if (recorded === 'interp') {
@@ -147,15 +160,19 @@ async function bootJvmInner(ctx: common.UIAbilityContext): Promise<void> {
         }
         if (rwxOk) {
           console.info('[JvmBoot] RWX 可用，先尝试 JIT');
+          PreferencesUtil.put('jvm_jit_pending', '1').catch((_eP: Error): void => {});
           r = tryStart('hotspot');
           started = r.indexOf('"ok":true') >= 0;
           if (started) {
             AppStorage.setOrCreate<string>('jvmRunMode', 'JIT（HotSpot，-Xshare:off）');
             saveMode('jit', probeRaw);
+            PreferencesUtil.put('jvm_jit_pending', '').catch((_eP: Error): void => {});
             console.info('[JvmBoot] JIT 启动成功，已记录运行模式');
           }
           if (!started) {
             console.error('[JvmBoot] JIT 启动失败，回落解释模式: ' + r);
+            saveMode('interp', probeRaw);
+            PreferencesUtil.put('jvm_jit_pending', '').catch((_eP: Error): void => {});
             clearJvmLogs();
           }
         } else {

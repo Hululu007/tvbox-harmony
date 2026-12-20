@@ -28,6 +28,8 @@
 #include <jni.h>
 #include <string>
 #include <mutex>
+#include <pthread.h>
+#include <sys/syscall.h>
 
 // 纯 Go dex2jar（javajive, MIT）——用 openharmony-sig ohos_golang_go fork 编的
 // c-shared 库，TLSDESC 动态 TLS，musl 可 dlopen。绕过 Zero VM 解释器。
@@ -238,15 +240,87 @@ static int vmLogAppend(const char *fmt, va_list args) {
 static jint JNICALL VmVfprintf(FILE *, const char *fmt, va_list args) {
     return vmLogAppend(fmt, args);
 }
-// jadx 源码：exit/abort 钩子记录后必须 _exit，否则 JVM fatal 后继续往下走，
-// 崩溃点被覆盖、日志停在半途。_exit 不 flush 其它流（日志已同步 fopen/fputs）。
+// ===== 启动期 JVM fatal 可恢复守卫 =====
+// 不支持 JIT 的设备上 JNI_CreateJavaVM 会 fatal（HotSpot 调 exit/abort 钩子或直接致命信号），
+// 原实现 _exit() 会整个 App 闪退。启动期用 sigsetjmp 兜住：钩子/致命信号只跳出本次启动并
+// 返回错误，由上层回落解释模式，绝不杀进程。
+static sigjmp_buf g_createJmp;
+static volatile sig_atomic_t g_inCreate = 0;
+static volatile sig_atomic_t g_createSig = 0;
+static pid_t g_createTid = 0;
+static char g_createFail[192] = {0};
+static const int kGuardSigs[5] = {SIGSEGV, SIGILL, SIGBUS, SIGABRT, SIGFPE};
+static struct sigaction g_oldSigAct[5];
+static bool g_sigGuardInstalled = false;
+static unsigned char g_altStackBuf[65536];
+
+static pid_t currentTid() {
+    return static_cast<pid_t>(syscall(SYS_gettid));
+}
+
+static void jvmCreateSigHandler(int sig, siginfo_t *info, void *uctx) {
+    (void) info; (void) uctx;
+    if (g_inCreate && currentTid() == g_createTid) {
+        g_createSig = sig;
+        snprintf(g_createFail, sizeof(g_createFail), "fatal signal %d during JVM create", sig);
+        siglongjmp(g_createJmp, 1);
+    }
+    // 非启动期崩溃：还原默认处理并重新抛出，保持系统原生行为
+    struct sigaction sa{};
+    sa.sa_handler = SIG_DFL;
+    sigemptyset(&sa.sa_mask);
+    sigaction(sig, &sa, nullptr);
+    raise(sig);
+}
+
+static void installCreateGuards() {
+    if (!g_sigGuardInstalled) {
+        stack_t ss{};
+        ss.ss_sp = g_altStackBuf;
+        ss.ss_size = sizeof(g_altStackBuf);
+        ss.ss_flags = 0;
+        sigaltstack(&ss, nullptr);
+        struct sigaction sa{};
+        sa.sa_sigaction = jvmCreateSigHandler;
+        sigemptyset(&sa.sa_mask);
+        sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
+        for (int i = 0; i < 5; i++) {
+            sigaction(kGuardSigs[i], &sa, &g_oldSigAct[i]);
+        }
+        g_sigGuardInstalled = true;
+    }
+    g_createSig = 0;
+    g_createFail[0] = '\0';
+    g_createTid = currentTid();
+    g_inCreate = 1;
+}
+
+static void uninstallCreateGuards(bool restoreOld) {
+    g_inCreate = 0;
+    if (restoreOld && g_sigGuardInstalled) {
+        for (int i = 0; i < 5; i++) {
+            sigaction(kGuardSigs[i], &g_oldSigAct[i], nullptr);
+        }
+        g_sigGuardInstalled = false;
+    }
+}
+
+// jadx 源码：exit/abort 钩子必须记录；启动期改为 siglongjmp 回收，运行期仍 _exit。
 static void JNICALL VmExit(jint code) {
     char b[64]; snprintf(b, sizeof(b), "[jvm] exit(%d)", code);
     vmLogWrite(b);
+    if (g_inCreate && currentTid() == g_createTid) {
+        snprintf(g_createFail, sizeof(g_createFail), "JVM exit hook code=%d", static_cast<int>(code));
+        siglongjmp(g_createJmp, 1);
+    }
     _exit(code == 0 ? 1 : code);
 }
 static void JNICALL VmAbort() {
     vmLogWrite("[jvm] abort()");
+    if (g_inCreate && currentTid() == g_createTid) {
+        snprintf(g_createFail, sizeof(g_createFail), "JVM abort hook");
+        siglongjmp(g_createJmp, 1);
+    }
     _exit(134);
 }
 
@@ -442,8 +516,21 @@ napi_value JreStart(napi_env env, napi_callback_info info) {
                 int savedOut = dup(1), savedErr = dup(2);
                 int logFd = open(logPath.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0666);
                 if (logFd >= 0) { dup2(logFd, 1); dup2(logFd, 2); }
-                // HotSpot 自己接管 SIGSEGV，不装自定义 handler
-                jint rc = create(&g_jvm, reinterpret_cast<void **>(&g_bootEnv), &vmArgs);
+                // 启动期守卫：JVM fatal(exit/abort 钩子或致命信号)只跳出本次启动，不杀进程
+                installCreateGuards();
+                g_jvm = nullptr;
+                g_bootEnv = nullptr;
+                jint rc = JNI_ERR;
+                if (sigsetjmp(g_createJmp, 1) == 0) {
+                    rc = create(&g_jvm, reinterpret_cast<void **>(&g_bootEnv), &vmArgs);
+                } else {
+                    vmLogWrite((std::string("[jvm] create aborted, recovered: ") + g_createFail).c_str());
+                    rc = JNI_ERR;
+                }
+                bool createFatal = (g_createSig != 0) || (g_createFail[0] != '\0');
+                bool createOk = (rc == JNI_OK && g_jvm != nullptr && g_bootEnv != nullptr && !createFatal);
+                // 成功则由 HotSpot 自己的信号处理器接管；失败才还原旧的
+                uninstallCreateGuards(!createOk);
                 // 恢复 fd（崩溃时不会执行这里，但日志已写进文件）
                 fflush(nullptr);
                 if (logFd >= 0) { dup2(savedOut, 1); dup2(savedErr, 2); close(logFd); }
@@ -459,9 +546,15 @@ napi_value JreStart(napi_env env, napi_callback_info info) {
                     }
                     vmLogWrite(("[diag] -Djava.home=" + jreHomeActual).c_str());
                 }
-                if (rc != JNI_OK || g_env == nullptr) {
-                    ret = err("JNI_CreateJavaVM failed rc=" + std::to_string(rc));
+                if (rc != JNI_OK || g_env == nullptr || createFatal) {
+                    std::string fatalDetail;
+                    if (createFatal) {
+                        fatalDetail = " fatal=" + std::string(g_createFail[0] != '\0' ? g_createFail : "unknown");
+                        if (g_createSig != 0) fatalDetail += " sig=" + std::to_string(static_cast<int>(g_createSig));
+                    }
+                    ret = err("JNI_CreateJavaVM failed rc=" + std::to_string(rc) + fatalDetail);
                     g_jvm = nullptr;
+                    g_bootEnv = nullptr;
                 } else {
                     // worker 线程 FindClass() 可能找不到主 classpath 里的 SpiderRunner：
                     // 在启动线程先取一次并保存全局引用，异步调用统一复用。
