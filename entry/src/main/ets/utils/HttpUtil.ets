@@ -249,16 +249,18 @@ export function isPublicHttpUrl(raw: string): boolean {
  * GET 请求
  */
 export async function httpGet(url: string, headers?: Map<string, string>,
-  timeoutMs: number = DEFAULT_TIMEOUT, retries: number = DEFAULT_RETRY): Promise<string> {
-  return await httpRequest(encodeUrl(url), http.RequestMethod.GET, '', headers, timeoutMs, retries);
+  timeoutMs: number = DEFAULT_TIMEOUT, retries: number = DEFAULT_RETRY,
+  dnsOverHttps?: string): Promise<string> {
+  return await httpRequest(encodeUrl(url), http.RequestMethod.GET, '', headers, timeoutMs, retries, dnsOverHttps);
 }
 
 /**
  * POST 请求
  */
 export async function httpPost(url: string, body?: string, headers?: Map<string, string>,
-  timeoutMs: number = DEFAULT_TIMEOUT, retries: number = DEFAULT_RETRY): Promise<string> {
-  return await httpRequest(encodeUrl(url), http.RequestMethod.POST, body ?? '', headers, timeoutMs, retries);
+  timeoutMs: number = DEFAULT_TIMEOUT, retries: number = DEFAULT_RETRY,
+  dnsOverHttps?: string): Promise<string> {
+  return await httpRequest(encodeUrl(url), http.RequestMethod.POST, body ?? '', headers, timeoutMs, retries, dnsOverHttps);
 }
 
 /**
@@ -266,17 +268,17 @@ export async function httpPost(url: string, body?: string, headers?: Map<string,
  * 用于镜像域名/备用接口竞速，避免串行等待造成网络抖动时详情页长时间卡顿。
  */
 export async function httpRaceGet(urls: string[], headers?: Map<string, string>,
-  timeoutMs: number = 6000): Promise<string> {
-  return await httpRace(urls, http.RequestMethod.GET, '', headers, timeoutMs);
+  timeoutMs: number = 6000, dnsOverHttps?: string): Promise<string> {
+  return await httpRace(urls, http.RequestMethod.GET, '', headers, timeoutMs, dnsOverHttps);
 }
 
 export async function httpRacePost(urls: string[], body: string, headers?: Map<string, string>,
-  timeoutMs: number = 6000): Promise<string> {
-  return await httpRace(urls, http.RequestMethod.POST, body, headers, timeoutMs);
+  timeoutMs: number = 6000, dnsOverHttps?: string): Promise<string> {
+  return await httpRace(urls, http.RequestMethod.POST, body, headers, timeoutMs, dnsOverHttps);
 }
 
 async function httpRace(urls: string[], method: http.RequestMethod, body: string,
-  headers?: Map<string, string>, timeoutMs: number = 6000): Promise<string> {
+  headers?: Map<string, string>, timeoutMs: number = 6000, dnsOverHttps?: string): Promise<string> {
   if (urls.length === 0) throw new Error('httpRace: empty urls');
   const headerObj: Record<string, string> = {
     'User-Agent': DEFAULT_UA,
@@ -296,6 +298,7 @@ async function httpRace(urls: string[], method: http.RequestMethod, body: string
     usingCache: false,
     priority: 0
   };
+  if (dnsOverHttps !== undefined && dnsOverHttps.length > 0) options.dnsOverHttps = dnsOverHttps;
   const requests: http.HttpRequest[] = [];
   return new Promise<string>((resolve: (value: string) => void, reject: (reason: Object) => void): void => {
     let settled: boolean = false;
@@ -348,7 +351,8 @@ async function httpRequest(
   body: string,
   headers?: Map<string, string>,
   timeoutMs: number = DEFAULT_TIMEOUT,
-  retries: number = DEFAULT_RETRY
+  retries: number = DEFAULT_RETRY,
+  dnsOverHttps?: string
 ): Promise<string> {
   const headerObj: Record<string, string> = {
     'User-Agent': DEFAULT_UA,
@@ -372,6 +376,7 @@ async function httpRequest(
     usingCache: false,
     priority: 0
   };
+  if (dnsOverHttps !== undefined && dnsOverHttps.length > 0) options.dnsOverHttps = dnsOverHttps;
 
   let lastErr: string = '';
   for (let attempt = 0; attempt <= retries; attempt++) {

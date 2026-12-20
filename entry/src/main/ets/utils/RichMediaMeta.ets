@@ -3,9 +3,32 @@
  * 全部失败时返回 null，详情页仍展示原始解析结果。
  */
 import { httpGet, httpPost, formatError, httpRaceGet, httpRacePost } from './HttpUtil';
-
+import { META_DOH, bestEndpointSync } from './MetaNetworkProbe';
 import { PreferencesUtil } from './PreferencesUtil';
 import { hilog } from '@kit.PerformanceAnalysisKit';
+
+/** 元数据请求统一走 DoH，绕开本地 DNS 污染 */
+async function metaGet(url: string, headers?: Map<string, string>, timeoutMs: number = 20000,
+  retries: number = 2): Promise<string> {
+  return await httpGet(url, headers, timeoutMs, retries, META_DOH);
+}
+async function metaPost(url: string, body?: string, headers?: Map<string, string>, timeoutMs: number = 20000,
+  retries: number = 2): Promise<string> {
+  return await httpPost(url, body, headers, timeoutMs, retries, META_DOH);
+}
+async function metaRaceGet(urls: string[], headers?: Map<string, string>, timeoutMs: number = 6000): Promise<string> {
+  return await httpRaceGet(urls, headers, timeoutMs, META_DOH);
+}
+async function metaRacePost(urls: string[], body: string, headers?: Map<string, string>, timeoutMs: number = 6000): Promise<string> {
+  return await httpRacePost(urls, body, headers, timeoutMs, META_DOH);
+}
+
+function orderedHosts(key: string, defaults: string[]): string[] {
+  const best: string = bestEndpointSync(key, '');
+  if (best.length === 0) return defaults;
+  return [best].concat(defaults.filter((h: string): boolean => h !== best));
+}
+
 
 /** Bangumi 官方域名在国内常被 DNS 污染；按顺序尝试可达的公开镜像 */
 const BANGUMI_HOSTS: string[] = [
@@ -177,14 +200,15 @@ function tmdbHeaders(): Map<string, string> {
 
 async function tmdbGet(pathWithQuery: string, key: string, timeout: number): Promise<string> {
   // 按上次成功域名优先排序，避免每次都先撞不通的域名白等超时
+  const defaults: string[] = orderedHosts('tmdb', TMDB_HOSTS);
   const hosts: string[] = tmdbLastGoodHost.length > 0
-    ? [tmdbLastGoodHost].concat(TMDB_HOSTS.filter((h: string): boolean => h !== tmdbLastGoodHost))
-    : TMDB_HOSTS;
+    ? [tmdbLastGoodHost].concat(defaults.filter((h: string): boolean => h !== tmdbLastGoodHost))
+    : defaults;
   for (const host of hosts) {
     const url: string = host + pathWithQuery + (pathWithQuery.indexOf('?') >= 0 ? '&' : '?') +
       'api_key=' + encodeURIComponent(key.trim());
     try {
-      const body: string = await httpGet(url, tmdbHeaders(), timeout, 1);
+      const body: string = await metaGet(url, tmdbHeaders(), timeout, 1);
       tmdbLastGoodHost = host;  // 记住可用域名
       return body;
     } catch (_e) {
@@ -253,11 +277,12 @@ function firstDataObj(raw: Object): Record<string, Object> {
 
 async function fetchDoubanInfo(title: string, year: number, key: string): Promise<RichMediaMeta | null> {
   const query: string = title + (year > 0 ? ' ' + String(year) : '');
-  const url: string = 'https://doubaninfo.com/api/v1_douban.php?key=' + encodeURIComponent(key.trim()) +
+  const base: string = bestEndpointSync('doubaninfo', 'https://doubaninfo.com');
+  const url: string = base + '/api/v1_douban.php?key=' + encodeURIComponent(key.trim()) +
     '&url=' + encodeURIComponent(query);
   let body: string = '';
   try {
-    body = await httpGet(url, dbHeaders(), 12000, 1);
+    body = await metaGet(url, dbHeaders(), 12000, 1);
   } catch (e) {
     hilog.warn(DOMAIN, TAG, 'doubaninfo request failed: %{public}s', formatError(e));
     return null;
@@ -692,12 +717,13 @@ function splitNames(raw: string): string[] {
 
 async function fetchOmdb(title: string, year: number, key: string): Promise<RichMediaMeta | null> {
   if (key.trim().length === 0) return null;
-  let url: string = 'https://www.omdbapi.com/?t=' + encodeURIComponent(title) +
+  const base: string = bestEndpointSync('omdb', 'https://www.omdbapi.com');
+  let url: string = base + '/?t=' + encodeURIComponent(title) +
     '&apikey=' + encodeURIComponent(key.trim()) + '&plot=short';
   if (year > 0) url += '&y=' + String(year);
   let body: string = '';
   try {
-    body = await httpGet(url, new Map<string, string>(), 10000, 1);
+    body = await metaGet(url, new Map<string, string>(), 10000, 1);
   } catch (e) {
     hilog.warn(DOMAIN, TAG, 'omdb failed: %{public}s', formatError(e));
     return null;
@@ -820,14 +846,14 @@ async function bangumiRequest(path: string, method: 'GET' | 'POST', body: string
     throw new Error('Bangumi 网络抖动，冷却中');
   }
   const urls: string[] = [];
-  for (const host of BANGUMI_HOSTS) { urls.push(host + path); }
+  for (const host of orderedHosts('bangumi', BANGUMI_HOSTS)) { urls.push(host + path); }
   const headers: Map<string, string> = bangumiHeaders(token);
   if (method === 'POST') headers.set('Content-Type', 'application/json');
   try {
     // 多镜像并发竞速：谁先成功用谁，并立即取消其余请求
     const result: string = method === 'POST'
-      ? await httpRacePost(urls, body, headers, 6000)
-      : await httpRaceGet(urls, headers, 6000);
+      ? await metaRacePost(urls, body, headers, 6000)
+      : await metaRaceGet(urls, headers, 6000);
     bangumiFailedUntil = 0;
     return result;
   } catch (e) {
@@ -1144,8 +1170,8 @@ export async function checkMetaKey(target: string, key: string): Promise<string>
   if (target === 'bangumi') {
     try {
       const urls: string[] = [];
-      for (const host of BANGUMI_HOSTS) { urls.push(host + '/v0/me'); }
-      const body: string = await httpRaceGet(urls, bangumiHeaders(v), 6000);
+      for (const host of orderedHosts('bangumi', BANGUMI_HOSTS)) { urls.push(host + '/v0/me'); }
+      const body: string = await metaRaceGet(urls, bangumiHeaders(v), 6000);
       const me: Record<string, Object> = rec(JSON.parse(body) as Object);
       if (str(me['id']).length > 0 || str(me['username']).length > 0) return '';
       return 'Bangumi Token 无效：' + (str(me['message']) || '未返回用户信息');

@@ -16,6 +16,7 @@ import { SourceBean } from '../model/SourceBean';
 import { HomeResult } from '../model/Movie';
 import { ParseBean } from '../model/ParseBean';
 import { formatError } from '../utils/HttpUtil';
+import { probeMetaNetworks, MetaProbeResult, META_DOH } from '../utils/MetaNetworkProbe';
 import { clearEngineCaches, collectEngineDiagnostics } from '../utils/EngineCacheUtil';
 import { PreferencesUtil } from '../utils/PreferencesUtil';
 import { DanmakuService, DEFAULT_DANMAKU_API } from '../utils/DanmakuService';
@@ -221,6 +222,8 @@ struct SettingsPage {
   @State inputMetaKey: string = '';
   @State metaKeyChecking: boolean = false;
   @State metaKeyCheckMsg: string = '';
+  @State metaProbeRunning: boolean = false;
+  @State metaProbeText: string = '';
   @State backupScheduleEnabled: boolean = false;
   @State backupIntervalHours: number = 24;
   @State backupExitEnabled: boolean = false;
@@ -956,6 +959,30 @@ struct SettingsPage {
     this.metaKeyCheckMsg = '';
     this.metaKeyChecking = false;
     this.showMetaKeyDialog = true;
+  }
+
+  /** 并发探测各影片信息源域名，按可用性/延迟排序并保存最优域名 */
+  private async runMetaProbe(): Promise<void> {
+    if (this.metaProbeRunning) return;
+    this.metaProbeRunning = true;
+    promptAction.showToast({ message: '正在检测影片信息源网络…' } as ToastOptions);
+    try {
+      const results: MetaProbeResult[] = await probeMetaNetworks();
+      const lines: string[] = ['DNS：DoH（' + META_DOH + '）', ''];
+      for (const r of results) {
+        lines.push((r.ok ? '可用' : '不可用') + ' · ' + r.source + ' · ' + r.ms + 'ms · ' + r.endpoint +
+          (r.ok ? '' : ' · ' + r.message));
+      }
+      const okCount: number = results.filter((r: MetaProbeResult): boolean => r.ok).length;
+      lines.push('', '已记录每个源延迟最低的可用域名，详情页会优先使用。');
+      this.metaProbeText = lines.join('\n');
+      showTextDialog(this.getUIContext(), '影片信息源网络检测（' + okCount + '/' + results.length + ' 可用）',
+        this.metaProbeText, true);
+    } catch (e) {
+      showTextDialog(this.getUIContext(), '影片信息源网络检测', '检测失败：' + formatError(e), true);
+    } finally {
+      this.metaProbeRunning = false;
+    }
   }
 
   private async saveMetaKeyDialog(): Promise<void> {
@@ -3496,6 +3523,8 @@ struct SettingsPage {
                     onChange: (v: boolean): void => { this.srcOmdbEnabled = v; this.saveMetaToggle(KEY_SRC_OMDB, v); } })
                   this.RowDivider()
                   this.SettingRow({ label: 'OMDb API Key', subtitle: 'IMDb/烂番茄/Metacritic 评分兜底', value: this.metaKeyDisplay(this.omdbKey), isPill: false, action: (): void => { this.openMetaKeyDialog('omdb'); } })
+                  this.RowDivider()
+                  this.SettingRow({ label: '网络可用性检测', subtitle: 'DoH 解析 + 延迟排序，记录最优域名', value: this.metaProbeRunning ? '检测中…' : '开始', isPill: false, action: (): void => { this.runMetaProbe().catch((): void => {}); } })
                 }
                 .backgroundColor(Palette.surface(this.isDark))
                 .borderRadius(16)
