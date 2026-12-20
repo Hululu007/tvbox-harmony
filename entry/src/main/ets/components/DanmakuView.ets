@@ -60,6 +60,8 @@ export struct DanmakuView {
   private settings: RenderingContextSettings = new RenderingContextSettings(true);
   private ctx: CanvasRenderingContext2D = new CanvasRenderingContext2D(this.settings);
   private timerId: number = -1;
+  private idleTimerId: number = -1;
+  private clearedWhileIdle: boolean = false;
   private canvasW: number = 0;
   private canvasH: number = 0;
   private active: DanmakuActive[] = [];
@@ -71,18 +73,42 @@ export struct DanmakuView {
   private currentMedia: number = 0;
 
   aboutToAppear(): void {
-    this.timerId = setInterval((): void => { this.tick(); }, FRAME_MS);
+    this.startFrameTimer();
   }
 
   aboutToDisappear(): void {
-    if (this.timerId >= 0) {
-      clearInterval(this.timerId);
-      this.timerId = -1;
+    if (this.timerId >= 0) { clearInterval(this.timerId); this.timerId = -1; }
+    if (this.idleTimerId >= 0) { clearInterval(this.idleTimerId); this.idleTimerId = -1; }
+  }
+
+  private shouldAnimate(): boolean {
+    return this.visible && this.playing && this.items.length > 0 && this.canvasW > 0 && this.canvasH > 0;
+  }
+
+  /** 播放中：16ms 渲染；空闲时切到 200ms 探测，避免 60Hz 空转 */
+  private startFrameTimer(): void {
+    if (this.idleTimerId >= 0) { clearInterval(this.idleTimerId); this.idleTimerId = -1; }
+    if (this.timerId >= 0) return;
+    this.clearedWhileIdle = false;
+    this.timerId = setInterval((): void => { this.tick(); }, FRAME_MS);
+  }
+
+  private startIdleTimer(): void {
+    if (this.timerId >= 0) { clearInterval(this.timerId); this.timerId = -1; }
+    if (!this.clearedWhileIdle) {
+      this.active = [];
+      this.draw();
+      this.clearedWhileIdle = true;
     }
+    if (this.idleTimerId >= 0) return;
+    this.idleTimerId = setInterval((): void => {
+      if (this.shouldAnimate()) { this.startFrameTimer(); }
+    }, 200);
   }
 
   private tick(): void {
-    if (!this.visible || this.canvasW <= 0 || this.canvasH <= 0) return;
+    if (!this.shouldAnimate()) { this.startIdleTimer(); return; }
+    this.clearedWhileIdle = false;
     const now: number = Date.now();
     const incoming: number = this.usePlayerClock ? PlaybackClock.positionSec : this.mediaPosition;
     if (incoming !== this.lastMediaPos) {
