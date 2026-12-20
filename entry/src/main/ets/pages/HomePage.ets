@@ -187,7 +187,13 @@ struct HomePage {
     // 安全区初始化不能拦住首页数据加载（冷启动偶发 window API 未就绪会抛错）
     try { await this.initInset(); } catch (e) { hilog.warn(0x0001, 'YSC', 'initInset skipped: %{public}s', String(e)); }
     this.initApp();
-    showLaunchNotices(this.getUIContext());
+    try {
+      showLaunchNotices(this.getUIContext()).catch((e: Object): void => {
+        hilog.warn(0x0001, 'HomePage', 'showLaunchNotices failed: %{public}s', String(e));
+      });
+    } catch (e) {
+      hilog.warn(0x0001, 'HomePage', 'showLaunchNotices sync failed: %{public}s', String(e));
+    }
   }
 
   // 从设置页返回时，如果订阅源发生变化（或此前未配置），重新加载首页数据

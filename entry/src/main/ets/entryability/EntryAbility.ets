@@ -47,8 +47,13 @@ export default class EntryAbility extends UIAbility {
     BackupService.runScheduledIfDue().catch((_e: Object): void => {});
     AppStorage.setOrCreate('currentColorMode', this.context.config.colorMode);
     ThemeManager.refreshIsDark(this.context.config.colorMode ?? ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET);
-    // mpv native 必须在 JVM native 加载前创建，否则 mpv_create() 返回 null
-    MpvPlayerHolder.ensure();
+    // mpv native 必须在 JVM native 加载前创建，否则 mpv_create() 返回 null。
+    // 个别机型/系统版本原生初始化可能失败，不能让它把整个应用启动打崩。
+    try {
+      MpvPlayerHolder.ensure();
+    } catch (e) {
+      hilog.error(DOMAIN, 'EntryAbility', 'MpvPlayerHolder.ensure failed: %{public}s', String(e));
+    }
     // 应用已保存的主题模式（需先初始化 Preferences）
     // 首帧后异步启动 JVM（独立模块 JvmBoot，无循环依赖）；csp_ Java spider 需要它。
     bootJvmAsync(this.context, 1500);
@@ -131,7 +136,13 @@ export default class EntryAbility extends UIAbility {
       }
       hilog.info(DOMAIN, 'EntryAbility', 'Succeeded in loading content.');
       // 应用可能恢复到非首页（如设置页），提示必须在 Ability 层触发，不能依赖 HomePage.aboutToAppear
-      showLaunchNotices(windowStage.getMainWindowSync().getUIContext());
+      try {
+        showLaunchNotices(windowStage.getMainWindowSync().getUIContext()).catch((e: Object): void => {
+          hilog.error(DOMAIN, 'EntryAbility', 'showLaunchNotices failed: %{public}s', String(e));
+        });
+      } catch (e) {
+        hilog.error(DOMAIN, 'EntryAbility', 'showLaunchNotices sync failed: %{public}s', String(e));
+      }
     });
   }
 

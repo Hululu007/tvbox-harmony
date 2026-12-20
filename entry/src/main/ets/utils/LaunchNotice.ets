@@ -11,7 +11,20 @@ import { openNoticeDialog } from './NoticeDialog';
  * 使用 v2 确认键：旧版写入的 license_notice_seen / last_seen_version 不再作为依据，
  * 保证升级到带本逻辑的版本后能真正弹出一次。
  */
+let launchNoticeShowing: boolean = false;
+
 export async function showLaunchNotices(uiContext: UIContext): Promise<void> {
+  // Ability 与 HomePage 会同时触发；并发打开两个自定义弹窗在部分机型上会闪退
+  if (launchNoticeShowing) return;
+  launchNoticeShowing = true;
+  try {
+    await showLaunchNoticesInner(uiContext);
+  } finally {
+    launchNoticeShowing = false;
+  }
+}
+
+async function showLaunchNoticesInner(uiContext: UIContext): Promise<void> {
   let version: string = '';
   try {
     const info = bundleManager.getBundleInfoForSelfSync(bundleManager.BundleFlag.GET_BUNDLE_INFO_DEFAULT);
