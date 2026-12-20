@@ -48,6 +48,18 @@ interface MpvEpisode {
   url: string;
 }
 
+/** 与 NetworkImage 相同的磁盘缓存文件名哈希 */
+function coverCacheKey(raw: string): string {
+  let h1: number = 0x811c9dc5;
+  let h2: number = 0x01000193;
+  for (let i: number = 0; i < raw.length; i++) {
+    const c: number = raw.charCodeAt(i);
+    h1 = ((h1 ^ c) * 0x01000193) >>> 0;
+    h2 = ((h2 + c) * 0x85ebca6b) >>> 0;
+  }
+  return ('00000000' + h1.toString(16)).slice(-8) + ('00000000' + h2.toString(16)).slice(-8);
+}
+
 interface MpvPlayerParams {
   url: string;
   title?: string;
@@ -89,6 +101,7 @@ struct MpvPlayerPage {
   @Local speed: number = 1.0;
   @Local error: string = '';
   @Local hasStarted: boolean = false;
+  @Local coverPixel: image.PixelMap | null = null;
   @Local inputUrl: string = '';
   @Local showControls: boolean = true;
   @Local topInset: number = 0;
@@ -378,6 +391,32 @@ struct MpvPlayerPage {
     MpvPlayerEventHub.setSink(sink);
   }
 
+  /** 同步读取 NetworkImage 写下的封面磁盘缓存并解码，保证播放器首帧就能出封面 */
+  private loadCachedCover(raw: string): image.PixelMap | null {
+    try {
+      const ctx: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      const path: string = ctx.cacheDir + '/network_image_cache/' + coverCacheKey(raw) + '.img';
+      if (!fs.accessSync(path)) return null;
+      const stat = fs.statSync(path);
+      if (stat.size <= 0) return null;
+      const file = fs.openSync(path, fs.OpenMode.READ_ONLY);
+      try {
+        const buf: ArrayBuffer = new ArrayBuffer(stat.size);
+        fs.readSync(file.fd, buf);
+        const src: image.ImageSource = image.createImageSource(buf);
+        try {
+          return src.createPixelMapSync();
+        } finally {
+          try { src.release(); } catch (_eSrc) {}
+        }
+      } finally {
+        fs.closeSync(file);
+      }
+    } catch (_e) {
+      return null;
+    }
+  }
+
   private async applyParams(params: MpvPlayerParams | undefined): Promise<void> {
     if (params !== undefined) {
       this.lastParams = params;
@@ -400,6 +439,10 @@ struct MpvPlayerPage {
       this.vodId = p.vodId !== undefined ? p.vodId : '';
       this.videoName = p.name !== undefined ? p.name : this.baseTitle;
       this.pic = p.pic !== undefined ? p.pic : '';
+      this.coverPixel = null;
+      if (this.pic.length > 0) {
+        this.coverPixel = this.loadCachedCover(this.pic);
+      }
       this.headers = new Map<string, string>();
       if (p.headers !== undefined) {
         const record: Record<string, string> = p.headers;
@@ -1678,13 +1721,23 @@ struct MpvPlayerPage {
           }
 
           // 拉起至起播前（mpv 首帧未出）显示封面，避免黑屏；与 AVPlayer 播放器一致
-          if (!this.hasStarted && this.url.length > 0 && this.error.length === 0 && this.pic.length > 0) {
-            Image(this.pic)
-              .width('100%')
-              .height('100%')
-              .objectFit(ImageFit.Cover)
-              .opacity(0.45)
-              .hitTestBehavior(HitTestMode.None)
+          if (!this.hasStarted && this.url.length > 0 && this.error.length === 0 && (this.coverPixel !== null || this.pic.length > 0)) {
+            if (this.coverPixel !== null) {
+              Image(this.coverPixel)
+                .width('100%')
+                .height('100%')
+                .objectFit(ImageFit.Cover)
+                .opacity(0.45)
+                .hitTestBehavior(HitTestMode.None)
+            } else {
+              Image(this.pic)
+                .width('100%')
+                .height('100%')
+                .objectFit(ImageFit.Cover)
+                .opacity(0.45)
+                .syncLoad(true)
+                .hitTestBehavior(HitTestMode.None)
+            }
           }
 
           if ((this.buffering || this.seekBuffering) && this.url.length > 0 && this.error.length === 0) {
