@@ -416,7 +416,7 @@ struct MpvPlayerPage {
   }
 
   /** 同步读取 NetworkImage 写下的封面磁盘缓存并解码，保证播放器首帧就能出封面 */
-  private loadCachedCover(raw: string): image.PixelMap | null {
+  private async loadCachedCover(raw: string): Promise<image.PixelMap | null> {
     try {
       const ctx: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
       const path: string = ctx.cacheDir + '/network_image_cache/' + coverCacheKey(raw) + '.img';
@@ -429,7 +429,7 @@ struct MpvPlayerPage {
         fs.readSync(file.fd, buf);
         const src: image.ImageSource = image.createImageSource(buf);
         try {
-          return src.createPixelMapSync();
+          return await src.createPixelMap();
         } finally {
           try { src.release(); } catch (_eSrc) {}
         }
@@ -464,8 +464,12 @@ struct MpvPlayerPage {
       this.videoName = p.name !== undefined ? p.name : this.baseTitle;
       this.pic = p.pic !== undefined ? p.pic : '';
       this.coverPixel = null;
-      if (this.pic.length > 0) {
-        this.coverPixel = this.loadCachedCover(this.pic);
+      const coverRaw: string = this.pic;
+      if (coverRaw.length > 0) {
+        // 异步解码封面，避免同步读盘 + PixelMap 解码阻塞首帧
+        this.loadCachedCover(coverRaw).then((pm: image.PixelMap | null): void => {
+          if (!this.disposed && this.pic === coverRaw) { this.coverPixel = pm; }
+        }).catch((): void => {});
       }
       this.startCoverTransition();
       this.headers = new Map<string, string>();
