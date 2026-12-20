@@ -30,7 +30,6 @@ let bootOk: boolean = false;
 let lastStartError: string = '';
 /** native 捕获到 JVM fatal 后同进程禁止再次 JNI_CreateJavaVM（半初始化状态不可重试） */
 let jvmFatalNoRetry: boolean = false;
-let savedCtx: common.UIAbilityContext | null = null;
 const bootWaiters: Array<(ok: boolean) => void> = [];
 
 /** 已记录的运行模式：'jit' / 'interp' / ''（未记录=安装后首次运行，需要用户选择） */
@@ -59,11 +58,6 @@ export function getLastJvmError(): string {
 /** JVM 启动流程是否已结束（供启动门判断是否还需等待） */
 export function isJvmBootDone(): boolean {
   return bootDone;
-}
-
-/** JVM native 层是否已经启动（互斥检测用） */
-export function isJvmStarted(): boolean {
-  return started;
 }
 
 /** 等待 JVM 启动完成（冷启动首屏数据加载要用）。已启动则立即返回。 */
@@ -240,7 +234,6 @@ async function startJvmCore(ctx: common.UIAbilityContext, mode: string, persist:
  * choice: 'jit' | 'interp'
  */
 export async function startJvmWithChoice(ctx: common.UIAbilityContext, choice: string): Promise<boolean> {
-  savedCtx = ctx;
   if (started) return true;
   const mode: string = choice === 'jit' ? 'jit' : 'interp';
   console.info('[JvmBoot] 用户选择运行模式: ' + mode);
@@ -252,7 +245,6 @@ export async function startJvmWithChoice(ctx: common.UIAbilityContext, choice: s
 
 /** 在首帧后异步启动 JVM（幂等）。ctx 由 EntryAbility 传入。 */
 export function bootJvmAsync(ctx: common.UIAbilityContext, delayMs: number = 1500): void {
-  savedCtx = ctx;
   if (started) return;
   setTimeout((): void => {
     if (started) return;
@@ -265,15 +257,6 @@ export function bootJvmAsync(ctx: common.UIAbilityContext, delayMs: number = 150
 
 async function bootJvmInner(ctx: common.UIAbilityContext): Promise<void> {
   try {
-    // Node 猫源与 JVM 互斥：当前订阅是 .js.md5 时不启动 JVM，
-    // 避免两套 native 运行时同时占用进程（符号/信号冲突会闪退）。
-    let cfgUrl: string = '';
-    try { cfgUrl = await PreferencesUtil.get('config_url', ''); } catch (_eCfg) { cfgUrl = ''; }
-    if (/\.js\.md5(\?.*)?$/i.test(cfgUrl.trim())) {
-      console.info('[JvmBoot] 当前配置为 Node 猫源，跳过 JVM 启动');
-      notifyBootDone(true);
-      return;
-    }
     // 自动检测开关（默认关闭）：保留原自动探测实现，仅不执行
     if (AUTO_DETECT_ENABLED) {
       await bootJvmAutoDetect(ctx);
@@ -328,39 +311,6 @@ async function bootJvmInner(ctx: common.UIAbilityContext): Promise<void> {
  * 2) 通过则先尝试 JIT，失败由 native 返回错误后回落 -Xint；
  * 3) 探测不通过直接 -Xint 解释模式。
  */
-/** 切到 Node 猫源时销毁 JVM；两个 native 运行时不能同时驻留 */
-export async function stopJvmForNode(): Promise<boolean> {
-  if (!started) { return true; }
-  let ok: boolean = false;
-  try {
-    ok = await jvm.jreStopAsync();
-  } catch (e) {
-    console.error('[JvmBoot] jreStop exception: ' + String(e));
-  }
-  started = false;
-  bootDone = false;
-  bootOk = false;
-  notifyBootDone(false);
-  console.info('[JvmBoot] JVM stopped for Node runtime, ok=' + ok);
-  return ok;
-}
-
-/** 从 Node 猫源切回 TVBox/JVM 源时调用；Node 必须先 stop。 */
-export async function ensureJvmForTvbox(): Promise<boolean> {
-  if (started) { return true; }
-  if (savedCtx === null) {
-    console.error('[JvmBoot] 无法启动 JVM：应用上下文未初始化');
-    return false;
-  }
-  let mode: string = await getRecordedJvmMode();
-  if (mode !== 'jit' && mode !== 'interp') { mode = 'interp'; }
-  console.info('[JvmBoot] ensureJvmForTvbox mode=' + mode);
-  const ok: boolean = await startJvmCore(savedCtx, mode, true);
-  notifyBootDone(ok);
-  if (ok) { afterJvmStarted(); }
-  return ok;
-}
-
 async function bootJvmAutoDetect(ctx: common.UIAbilityContext): Promise<void> {
   try {
       // mpv native 必须在 JVM native 加载前创建，否则 mpv_create() 返回 null

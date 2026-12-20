@@ -13,11 +13,10 @@ import { getInjectedContext } from '../utils/PreferencesUtil';
 import { md5 } from '../util/AESUtil';
 import { PanConfig, PanCredential, PanKind } from '../utils/PanConfig';
 import { BiliConfig } from '../utils/BiliConfig';
-import { isJvmStarted } from './JvmBoot';
 import { fileIo } from '@kit.CoreFileKit';
 import { buffer } from '@kit.ArkTS';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { startNode, stopNode, isNodeStarted, lastNodeError } from 'libcatvod_node_napi.so';
+import { startNode, isNodeStarted, lastNodeError } from 'libcatvod_node_napi.so';
 
 const PORT: number = 18988;
 const SUB_DIR: string = 'catvod';
@@ -43,16 +42,6 @@ class CatVodNodeRuntime {
     return this.started;
   }
 
-  /** 切回 TVBox/JVM 源前必须调用：Node 与 JVM 不共享运行时，同时跑会互相踩信号/符号 */
-  async stop(): Promise<void> {
-    if (!this.started) { return; }
-    hilog.info(DOMAIN, 'CatVodNode', 'stopping Node runtime before switching to TVBox/JVM');
-    stopNode();
-    this.started = false;
-    this.configCache = null;
-    this.credsSynced = false;
-  }
-
   async ensure(md5Url: string): Promise<string> {
     if (this.started) { return this.base; }
     if (this.starting !== null) { return await this.starting; }
@@ -65,10 +54,6 @@ class CatVodNodeRuntime {
   }
 
   private async doStart(md5Url: string): Promise<string> {
-    // JVM 与 Node 两个 native 运行时同时驻留会互相踩信号/符号，真机已复现闪退。
-    if (isJvmStarted()) {
-      throw new Error('JVM 已在运行，请先加载 TVBox 源触发重启切换到 Node 运行环境');
-    }
     const ctx = getInjectedContext();
     if (ctx === null) { throw new Error('CatVod Node: 应用上下文尚未初始化'); }
     const dir: string = ctx.filesDir + '/' + SUB_DIR;
@@ -225,11 +210,6 @@ export function isCatVodMd5Url(url: string): boolean {
 
 export function catVodError(e: Object): string {
   return formatError(e);
-}
-
-/** 加载非猫源配置前调用，确保 Node 已让位给 TVBox/JVM */
-export async function stopCatVodNodeRuntime(): Promise<void> {
-  await instance.stop();
 }
 
 /** 设置页保存凭证后调用；Node 未启动时无需同步 */

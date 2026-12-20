@@ -1239,69 +1239,9 @@ static napi_value ConvertDexToJarNapi(napi_env env, napi_callback_info info) {
     return out;
 }
 
-/** jreStopAsync —— DestroyJavaVM 可能等待 JVM 内部线程退出（数秒），
- * 绝不能在 ArkTS 主线程同步调用，否则触发 THREAD_BLOCK_6S 被系统杀掉。 */
-struct JreStopWork {
-    napi_env env;
-    napi_deferred deferred;
-    napi_async_work work;
-    JavaVM *vm;
-    jint rc;
-};
-
-static void JreStopExecute(napi_env env, void *data) {
-    (void)env;
-    JreStopWork *w = static_cast<JreStopWork *>(data);
-    w->rc = w->vm->DestroyJavaVM();
-}
-
-static void JreStopComplete(napi_env env, napi_status status, void *data) {
-    JreStopWork *w = static_cast<JreStopWork *>(data);
-    if (status == napi_ok && w->deferred != nullptr) {
-        napi_value out;
-        napi_get_boolean(env, w->rc == JNI_OK, &out);
-        napi_resolve_deferred(env, w->deferred, out);
-        vmLogWrite(w->rc == JNI_OK ? "[jvm] destroyed for Node switch"
-                                   : "[jvm] DestroyJavaVM failed");
-    }
-    napi_delete_async_work(env, w->work);
-    delete w;
-}
-
-static napi_value JreStopAsync(napi_env env, napi_callback_info info) {
-    (void)info;
-    napi_value promise;
-    napi_deferred deferred;
-    if (napi_create_promise(env, &deferred, &promise) != napi_ok) { return nullptr; }
-    std::lock_guard<std::mutex> lk(g_jvmStartMutex);
-    if (g_jvm == nullptr) {
-        napi_value out; napi_get_boolean(env, false, &out);
-        napi_resolve_deferred(env, deferred, out);
-        return promise;
-    }
-    JreStopWork *w = new JreStopWork();
-    w->env = env; w->deferred = deferred; w->vm = g_jvm; w->rc = JNI_ERR;
-    g_jvm = nullptr;
-    g_bootEnv = nullptr;
-    g_runnerClass = nullptr;
-    {
-        std::lock_guard<std::mutex> lk2(g_methodCacheMutex);
-        g_methodCache.clear();
-    }
-    napi_value name;
-    napi_create_string_utf8(env, "jreStop", NAPI_AUTO_LENGTH, &name);
-    if (napi_create_async_work(env, nullptr, name, JreStopExecute, JreStopComplete, w, &w->work) != napi_ok
-        || napi_queue_async_work(env, w->work) != napi_ok) {
-        napi_value out; napi_get_boolean(env, false, &out);
-        napi_resolve_deferred(env, deferred, out);
-    }
-    return promise;
-}
-
 napi_value Init(napi_env env, napi_value exports) {
     napi_property_descriptor desc[] = {
         {"jreStart", nullptr, JreStart, nullptr, nullptr, nullptr, napi_default, nullptr},
-        {"jreStopAsync", nullptr, JreStopAsync, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"call", nullptr, Call, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"convert", nullptr, Convert, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"callJar", nullptr, CallJar, nullptr, nullptr, nullptr, napi_default, nullptr},

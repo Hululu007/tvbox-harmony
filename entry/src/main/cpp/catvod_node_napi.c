@@ -21,9 +21,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
-#include <sys/socket.h>
-#include <netinet/in.h>
-#include <arpa/inet.h>
 #include <time.h>
 #include <ucontext.h>
 #include <unistd.h>
@@ -40,11 +37,6 @@ static int g_started = 0;
 static int g_log_fd = -1;
 static int g_pipe_fd = -1;
 static unsigned long g_page_mask = 0xFFFu;
-static struct sigaction g_old_sigsys;
-static int g_sigsys_installed = 0;
-static int g_saved_stdout = -1;
-static int g_saved_stderr = -1;
-static volatile int g_node_loop_done = 0;
 #define SYS_SECCOMP_CODE 1
 #define SI_IDX_CODE 2
 #define SI_IDX_SYSCALL 6
@@ -123,8 +115,7 @@ static void install_sigsys_shim(void) {
   sa.sa_sigaction = sigsys_handler;
   sa.sa_flags = SA_SIGINFO | SA_NODEFER;
   sigemptyset(&sa.sa_mask);
-  sigaction(SIGSYS, &sa, &g_old_sigsys);
-  g_sigsys_installed = 1;
+  sigaction(SIGSYS, &sa, NULL);
 }
 
 static void *node_thread(void *p) {
@@ -177,7 +168,6 @@ static void *node_thread(void *p) {
   argv[argc++] = a->script;
   int rc = g_start(argc, argv);
   dprintf(STDERR_FILENO, "[catvod_node] node::Start returned %d\n", rc);
-  g_node_loop_done = 1;
   free(a);
   return NULL;
 }
@@ -194,13 +184,9 @@ static napi_value js_start(napi_env env, napi_callback_info info) {
     napi_value out; napi_create_string_utf8(env, "", NAPI_AUTO_LENGTH, &out); return out;
   }
   g_last_error[0] = 0;
-  if (g_saved_stdout < 0) { g_saved_stdout = dup(STDOUT_FILENO); }
-  if (g_saved_stderr < 0) { g_saved_stderr = dup(STDERR_FILENO); }
 
   if (g_handle == NULL) {
-    // RTLD_LOCAL：避免把 libnode.so 的上千符号注入全局命名空间，
-  // 否则随后 JVM（libjvm.so）解析同名 C++/libc++ 符号会错乱并闪退。
-  g_handle = dlopen("libnode.so", RTLD_NOW | RTLD_LOCAL);
+    g_handle = dlopen("libnode.so", RTLD_NOW | RTLD_GLOBAL);
     if (g_handle == NULL) {
       set_err("dlopen libnode.so failed: %s", dlerror());
       napi_value out; napi_create_string_utf8(env, g_last_error, NAPI_AUTO_LENGTH, &out); return out;
@@ -238,43 +224,6 @@ static napi_value js_start(napi_env env, napi_callback_info info) {
   napi_value out; napi_create_string_utf8(env, "", NAPI_AUTO_LENGTH, &out); return out;
 }
 
-
-/* 关停 Node：让 preload 里的关停通道关闭所有监听，再等 node::Start 返回。 */
-static napi_value js_stop(napi_env env, napi_callback_info info) {
-  (void)info;
-  napi_value out;
-  napi_get_boolean(env, true, &out);
-  if (!g_started) { return out; }
-
-  int fd = socket(AF_INET, SOCK_STREAM, 0);
-  if (fd >= 0) {
-    struct sockaddr_in addr;
-    memset(&addr, 0, sizeof(addr));
-    addr.sin_family = AF_INET;
-    addr.sin_port = htons((uint16_t)18989);
-    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) == 0) {
-      ssize_t w = write(fd, "stop", 4);
-      (void)w;
-    }
-    close(fd);
-  }
-  for (int i = 0; i < 60 && !g_node_loop_done; i++) { usleep(50000); }
-  // 恢复 App 自己的 stdout/stderr（node_thread 曾 dup2 到日志管道）
-  if (g_saved_stdout >= 0) { dup2(g_saved_stdout, STDOUT_FILENO); close(g_saved_stdout); g_saved_stdout = -1; }
-  if (g_saved_stderr >= 0) { dup2(g_saved_stderr, STDERR_FILENO); close(g_saved_stderr); g_saved_stderr = -1; }
-  if (g_sigsys_installed) {
-    sigaction(SIGSYS, &g_old_sigsys, NULL);
-    g_sigsys_installed = 0;
-  }
-  if (g_log_fd >= 0) { close(g_log_fd); g_log_fd = -1; }
-  g_pipe_fd = -1;
-  g_node_loop_done = 0;
-  g_started = 0;
-  g_last_error[0] = 0;
-  return out;
-}
-
 static napi_value js_is_started(napi_env env, napi_callback_info info) {
   napi_value out; napi_get_boolean(env, g_started ? true : false, &out); return out;
 }
@@ -286,7 +235,6 @@ static napi_value js_last_error(napi_env env, napi_callback_info info) {
 static napi_value Init(napi_env env, napi_value exports) {
   napi_property_descriptor desc[] = {
     {"startNode", NULL, js_start, NULL, NULL, NULL, napi_default, NULL},
-    {"stopNode", NULL, js_stop, NULL, NULL, NULL, napi_default, NULL},
     {"isNodeStarted", NULL, js_is_started, NULL, NULL, NULL, napi_default, NULL},
     {"lastNodeError", NULL, js_last_error, NULL, NULL, NULL, napi_default, NULL},
   };

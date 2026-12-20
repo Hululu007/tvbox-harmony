@@ -188,7 +188,7 @@ struct HomePage {
   private avoidWin: window.Window | null = null;
 
 
-  /** 首页标题后的小字：当前实际在跑 Node.js 猫源还是 JVM（含模式） */
+  /** 品牌名后小字：当前实际运行方式 */
   private async refreshRuntimeLabel(): Promise<void> {
     if (getCatVodNodeRuntime().isStarted()) {
       this.runtimeLabel = 'Node.js';
@@ -196,9 +196,7 @@ struct HomePage {
     }
     let mode: string = '';
     try { mode = await getRecordedJvmMode(); } catch (_e) { mode = ''; }
-    if (mode === 'jit') { this.runtimeLabel = 'JVM · JIT'; }
-    else if (mode === 'interp') { this.runtimeLabel = 'JVM · 解释'; }
-    else { this.runtimeLabel = 'JVM'; }
+    this.runtimeLabel = mode === 'jit' ? 'JVM · JIT' : (mode === 'interp' ? 'JVM · 解释' : 'JVM');
   }
 
   async aboutToAppear() {
@@ -208,32 +206,6 @@ struct HomePage {
     try { display.on('change', this.displayListener); display.on('foldStatusChange', this.foldListener); } catch (e) {}
     // 安全区初始化不能拦住首页数据加载（冷启动偶发 window API 未就绪会抛错）
     try { await this.initInset(); } catch (e) { hilog.warn(0x0001, 'YSC', 'initInset skipped: %{public}s', String(e)); }
-    // 运行时切换重启后，自动续跑用户上一次输入的源
-    try {
-      const pendingUrl: string = PreferencesUtil.getSync('pending_runtime_url', '');
-      if (pendingUrl.length > 0) {
-        await PreferencesUtil.put('pending_runtime_url', '');
-        await getApiConfig().loadConfig(pendingUrl);
-        this.refreshSourceMenuList();
-      }
-    } catch (e) {
-      hilog.warn(0x0001, 'YSC', 'pending runtime source load skipped: %{public}s', String(e));
-    }
-    // 当前订阅是 Node 猫源时直接跳过 JVM 启动门（两者互斥，避免运行时打架）
-    let cfgUrl: string = '';
-    try { cfgUrl = await PreferencesUtil.get('config_url', ''); } catch (_eCfg) { cfgUrl = ''; }
-    let activeRuntime: string = '';
-    try { activeRuntime = await PreferencesUtil.get('active_runtime', ''); } catch (_eRt) { activeRuntime = ''; }
-    if (activeRuntime.length === 0) {
-      await PreferencesUtil.put('active_runtime', /\.js\.md5(\?.*)?$/i.test(cfgUrl.trim()) ? 'node' : 'jvm');
-    }
-    if (/\.js\.md5(\?.*)?$/i.test(cfgUrl.trim())) {
-      this.bootGatePassed = true;
-      this.bootGateVisible = false;
-      this.runtimeLabel = 'Node.js';
-      this.afterBootGate();
-      return;
-    }
     if (isJvmBootDone()) {
       this.afterBootGate();
       return;

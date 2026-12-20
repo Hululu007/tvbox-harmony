@@ -1403,12 +1403,9 @@ struct SettingsPage {
     }
     this.loading = true;
     this.lastLoadErr = '';
-    const runtimeSwitch: boolean = urls.some((u: string): boolean => getApiConfig().isRuntimeSwitchNeeded(u));
-    this.loadHint = runtimeSwitch
-      ? '正在切换运行环境，应用即将重启，随后自动载入源…'
-      : (urls.length > 1
-        ? '正在加载第 1/' + urls.length + ' 个配置地址…'
-        : '正在连接配置地址…');
+    this.loadHint = urls.length > 1
+      ? '正在加载第 1/' + urls.length + ' 个配置地址…'
+      : '正在连接配置地址…';
     try {
       let successUrl: string = '';
       if (urls.length > 1) {
