@@ -59,13 +59,15 @@ export function bootJvmAsync(ctx: common.UIAbilityContext, delayMs: number = 150
       const classPath: string = host + ':' + jars;
       // 当前签名 profile 带 ALLOW_WRITABLE_CODE_MEMORY ACL，默认走 JIT（-Xshare:off）。
       // 若换回无 ACL 的 profile，把下面 useInterpreter 参数改为 1 使用 -Xint 纯解释模式。
-      let r: string = jvm.jreStart(resfile + '/jre', resfile + '/jre', classPath,
-        ctx.bundleCodeDir, 0, ctx.filesDir);
-      started = r.indexOf('"ok":true') >= 0;
-      // 首次失败很可能 filesDir 里的 JVM 日志/临时缓存写坏；清掉后原地重试一次
-      // （此时 g_jvm 仍为 null，native 允许再次 jreStart）。
-      if (!started) {
-        console.error('[JvmBoot] jreStart 首次失败，清缓存后重试: ' + r);
+      const tryStart = (useInterpreter: number): string => {
+        try {
+          return jvm.jreStart(resfile + '/jre', resfile + '/jre', classPath,
+            ctx.bundleCodeDir, useInterpreter, ctx.filesDir);
+        } catch (e) {
+          return 'exception: ' + String(e);
+        }
+      };
+      const clearJvmLogs = (): void => {
         const dir: string = ctx.filesDir;
         for (const name of ['jvm_vfprintf.log', 'jvm_boot.log']) {
           try {
@@ -73,20 +75,34 @@ export function bootJvmAsync(ctx: common.UIAbilityContext, delayMs: number = 150
             if (fileIo.accessSync(fp)) fileIo.unlinkSync(fp);
           } catch (_e) {}
         }
-        r = jvm.jreStart(resfile + '/jre', resfile + '/jre', classPath,
-          ctx.bundleCodeDir, 0, ctx.filesDir);
+      };
+      // 新机型/新系统对 RWX JIT 内存限制更严，JIT 可能直接失败或启动后类加载异常。
+      // 先走 -Xint 纯解释模式保证兼容，失败后再尝试 JIT 兜底。
+      let r: string = tryStart(1);
+      started = r.indexOf('"ok":true') >= 0;
+      if (started) console.info('[JvmBoot] -Xint 纯解释模式启动成功');
+      if (!started) {
+        console.error('[JvmBoot] -Xint 首次失败，清缓存后重试: ' + r);
+        clearJvmLogs();
+        r = tryStart(1);
         started = r.indexOf('"ok":true') >= 0;
-        if (started) console.info('[JvmBoot] 清缓存后重试启动成功');
-        // 仍失败：多半是 JIT 的 RWX mmap 权限不满足（签名 profile 换了/受限），
-        // 自动降级到 -Xint 纯解释模式再试一次，保证 JVM 系 spider 仍可用。
+        if (started) console.info('[JvmBoot] -Xint 清缓存后重试启动成功');
         if (!started) {
-          console.error('[JvmBoot] JIT 启动失败，降级 -Xint 纯解释模式: ' + r);
-          r = jvm.jreStart(resfile + '/jre', resfile + '/jre', classPath,
-            ctx.bundleCodeDir, 1, ctx.filesDir);
+          console.error('[JvmBoot] -Xint 启动失败，尝试 JIT: ' + r);
+          clearJvmLogs();
+          r = tryStart(0);
           started = r.indexOf('"ok":true') >= 0;
-          if (started) console.info('[JvmBoot] -Xint 纯解释模式启动成功');
+          if (started) console.info('[JvmBoot] JIT 启动成功');
+          if (!started) {
+            console.error('[JvmBoot] JIT 首次失败，清缓存后重试: ' + r);
+            clearJvmLogs();
+            r = tryStart(0);
+            started = r.indexOf('"ok":true') >= 0;
+            if (started) console.info('[JvmBoot] JIT 清缓存后重试启动成功');
+          }
         }
       }
+      if (!started) console.error('[JvmBoot] JVM 启动最终失败: ' + r);
       notifyBootDone(started);
       // JVM 起来后立刻同步网盘凭证：首帧那次调用发生在 JVM 启动前，必须是 ok:true 才算同步
       if (started) {
