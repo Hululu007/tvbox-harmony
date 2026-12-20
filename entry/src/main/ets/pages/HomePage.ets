@@ -7,7 +7,6 @@ import { router, promptAction } from '@kit.ArkUI';
 import { curves } from '@kit.ArkUI';
 import { getApiConfig } from '../api/ApiConfig';
 import { waitJvmBoot, bootJvmAsync, isJvmBootDone, getRecordedJvmMode, startJvmWithChoice, getLastJvmError, isLastJitPending } from '../api/JvmBoot';
-import { getCatVodNodeRuntime } from '../api/CatVodNodeRuntime';
 import { DoubanRecommend, DoubanCategory, DOUBAN_SOURCE_KEY } from '../utils/DoubanRecommend';
 import { SourceViewModel } from '../viewmodel/SourceViewModel';
 import { AbsXml, VodItem, emptyAbsXml, HomeResult } from '../model/Movie';
@@ -193,9 +192,11 @@ struct HomePage {
     this.refreshRuntimeLabel();
   }
 
-  /** 品牌名后小字：当前实际运行方式 */
+  /** 品牌名后小字：按当前配置地址判断实际使用的运行方式 */
   private async refreshRuntimeLabel(): Promise<void> {
-    if (getCatVodNodeRuntime().isStarted()) {
+    let cfgUrl: string = '';
+    try { cfgUrl = PreferencesUtil.getSync('config_url', ''); } catch (_eCfg) { cfgUrl = ''; }
+    if (/\.js\.md5(\?.*)?$/i.test(cfgUrl.trim())) {
       this.runtimeLabel = 'Node.js';
       return;
     }

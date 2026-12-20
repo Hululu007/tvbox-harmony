@@ -1510,6 +1510,7 @@ struct SettingsPage {
         }
         this.showConfigUrlDialog = false;
         this.showHistoryDialog = false;
+        AppStorage.setOrCreate<number>('runtime_version', Date.now());
         this.loadHint = '配置加载成功，正在检测可用源…';
         promptAction.showToast({ message: '配置加载成功，正在检测可用源' } as ToastOptions);
         // 加载配置后弹出全源检测界面，自动检测并记录正确的源（不再直接返回首页）
