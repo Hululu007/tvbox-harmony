@@ -1334,7 +1334,9 @@ struct SettingsPage {
   /** 尝试加载单个 URL。不额外重试：底层 httpGet 已内置 3 次×20s 重试，
    *  这里再套 3 次会把单 URL 拖到 190s，用户以为卡死。返回 '' 表示成功，否则为错误原因。 */
   private async tryLoadOnce(url: string): Promise<string> {
-    this.loadHint = '正在下载配置…（约几秒到几十秒，请勿退出）';
+    this.loadHint = getApiConfig().isRuntimeSwitchNeeded(url)
+      ? '正在切换运行环境，请稍候…'
+      : '正在下载配置…（约几秒到几十秒，请勿退出）';
     try {
       const ok: boolean = await getApiConfig().loadConfig(url);
       return ok ? '' : '配置返回空内容';
@@ -1403,9 +1405,12 @@ struct SettingsPage {
     }
     this.loading = true;
     this.lastLoadErr = '';
-    this.loadHint = urls.length > 1
-      ? '正在加载第 1/' + urls.length + ' 个配置地址…'
-      : '正在连接配置地址…';
+    const runtimeSwitch: boolean = urls.some((u: string): boolean => getApiConfig().isRuntimeSwitchNeeded(u));
+    this.loadHint = runtimeSwitch
+      ? '正在切换运行环境，请稍候…'
+      : (urls.length > 1
+        ? '正在加载第 1/' + urls.length + ' 个配置地址…'
+        : '正在连接配置地址…');
     try {
       let successUrl: string = '';
       if (urls.length > 1) {

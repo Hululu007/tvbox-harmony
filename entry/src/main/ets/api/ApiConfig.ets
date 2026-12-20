@@ -21,7 +21,8 @@ import { XbpqSpider } from './XbpqSpider';
 import { GuardRuleSpider, hasGuardRule, clearGuardSpiders } from './GuardRuleSpider';
 import { JvmSpider, clearJvmCaches } from './JvmSpider';
 import { CatVodNodeSpider } from './CatVodNodeSpider';
-import { getCatVodNodeRuntime, isCatVodMd5Url } from './CatVodNodeRuntime';
+import { getCatVodNodeRuntime, isCatVodMd5Url, stopCatVodNodeRuntime } from './CatVodNodeRuntime';
+import { ensureJvmForTvbox, isJvmStarted } from './JvmBoot';
 import { GuardDexEngine, GuardDexResult } from './GuardDexEngine';
 import { regenerateAllGuardRules, loadPersistedRules, hasRuntimeRuleFor, cleanupGuardWorkDir, AutoBatchResult } from './GuardAutoRule';
 import { loadUserRules, GuardRuleStoreResult } from './GuardRuleStore';
@@ -344,6 +345,24 @@ export class ApiConfig {
    *  正在被检测/播放使用的 spider。单线程事件循环下 await 会让出，故需显式锁。 */
   private configLoading: boolean = false;
 
+  /** 当前源需要的运行时是否与正在运行的运行时不同（UI 用来显示切换等待提示） */
+  isRuntimeSwitchNeeded(url: string): boolean {
+    const wantNode: boolean = isCatVodMd5Url(this.configUrl(url));
+    return wantNode ? isJvmStarted() : getCatVodNodeRuntime().isStarted();
+  }
+
+  /** 自动切换运行环境：Node 与 JVM 互斥，先停旧运行时再按需拉起新运行时 */
+  private async prepareRuntimeForConfig(url: string): Promise<void> {
+    const wantNode: boolean = isCatVodMd5Url(this.configUrl(url));
+    if (wantNode) { return; }
+    await stopCatVodNodeRuntime();
+    try {
+      await ensureJvmForTvbox();
+    } catch (e) {
+      hilog.warn(0x0001, 'YSC', 'prepareRuntimeForConfig: JVM 拉起失败 %{public}s', formatError(e));
+    }
+  }
+
   /** 加载配置 (主入 */
   async loadConfig(configUrlStr: string): Promise<boolean> {
     if (this.configLoading) {
@@ -354,6 +373,7 @@ export class ApiConfig {
     try {
       let jsonStr = '';
       const url = configUrlStr.trim();
+      await this.prepareRuntimeForConfig(url);
 
       if (url.startsWith('{') || url.startsWith('[')) {
         jsonStr = url;
@@ -758,6 +778,7 @@ export class ApiConfig {
       if (validUrls.length === 0) {
         throw new Error('请输入配置地址');
       }
+      await this.prepareRuntimeForConfig(validUrls[0]);
 
       this.lastFailedConfigUrls = [];
 

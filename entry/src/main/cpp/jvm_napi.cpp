@@ -68,7 +68,8 @@ static JNIEnv *getJniEnv() {
         t_jniEnv.env = env;
         return env;
     }
-    if (g_jvm->AttachCurrentThread(reinterpret_cast<void **>(&env), nullptr) == JNI_OK) {
+    // 必须以 daemon 线程 attach：否则 DestroyJavaVM 会等待这些常驻 worker 永挂
+    if (g_jvm->AttachCurrentThreadAsDaemon(reinterpret_cast<void **>(&env), nullptr) == JNI_OK) {
         t_jniEnv.env = env;
         return env;
     }
@@ -1239,9 +1240,73 @@ static napi_value ConvertDexToJarNapi(napi_env env, napi_callback_info info) {
     return out;
 }
 
+/** jreStopAsync —— 切到 Node 猫源时销毁 JVM。
+ * 关键：JVM 由主线程 CreateJavaVM，DestroyJavaVM 前必须先由主线程 DetachCurrentThread，
+ * 否则主线程作为唯一非 daemon Java 线程会让 DestroyJavaVM 永远等待。 */
+struct JreStopWork {
+    napi_env env;
+    napi_deferred deferred;
+    napi_async_work work;
+    JavaVM *vm;
+    jint rc;
+};
+
+static void JreStopExecute(napi_env env, void *data) {
+    (void)env;
+    JreStopWork *w = static_cast<JreStopWork *>(data);
+    w->rc = w->vm->DestroyJavaVM();
+}
+
+static void JreStopComplete(napi_env env, napi_status status, void *data) {
+    JreStopWork *w = static_cast<JreStopWork *>(data);
+    if (status == napi_ok && w->deferred != nullptr) {
+        napi_value out;
+        napi_get_boolean(env, w->rc == JNI_OK, &out);
+        napi_resolve_deferred(env, w->deferred, out);
+        vmLogWrite(w->rc == JNI_OK ? "[jvm] destroyed for Node switch"
+                                   : "[jvm] DestroyJavaVM failed");
+    }
+    napi_delete_async_work(env, w->work);
+    delete w;
+}
+
+static napi_value JreStopAsync(napi_env env, napi_callback_info info) {
+    (void)info;
+    napi_value promise;
+    napi_deferred deferred;
+    if (napi_create_promise(env, &deferred, &promise) != napi_ok) { return nullptr; }
+    std::lock_guard<std::mutex> lk(g_jvmStartMutex);
+    if (g_jvm == nullptr) {
+        napi_value out; napi_get_boolean(env, false, &out);
+        napi_resolve_deferred(env, deferred, out);
+        return promise;
+    }
+    JavaVM *vm = g_jvm;
+    // 主线程（CreateJavaVM 的线程）必须先脱离 VM，否则 DestroyJavaVM 会等它
+    vm->DetachCurrentThread();
+    g_jvm = nullptr;
+    g_bootEnv = nullptr;
+    g_runnerClass = nullptr;
+    {
+        std::lock_guard<std::mutex> lk2(g_methodCacheMutex);
+        g_methodCache.clear();
+    }
+    JreStopWork *w = new JreStopWork();
+    w->env = env; w->deferred = deferred; w->vm = vm; w->rc = JNI_ERR;
+    napi_value name;
+    napi_create_string_utf8(env, "jreStop", NAPI_AUTO_LENGTH, &name);
+    if (napi_create_async_work(env, nullptr, name, JreStopExecute, JreStopComplete, w, &w->work) != napi_ok
+        || napi_queue_async_work(env, w->work) != napi_ok) {
+        napi_value out; napi_get_boolean(env, false, &out);
+        napi_resolve_deferred(env, deferred, out);
+    }
+    return promise;
+}
+
 napi_value Init(napi_env env, napi_value exports) {
     napi_property_descriptor desc[] = {
         {"jreStart", nullptr, JreStart, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"jreStopAsync", nullptr, JreStopAsync, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"call", nullptr, Call, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"convert", nullptr, Convert, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"callJar", nullptr, CallJar, nullptr, nullptr, nullptr, napi_default, nullptr},

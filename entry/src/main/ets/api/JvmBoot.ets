@@ -25,6 +25,7 @@ import { PreferencesUtil } from '../utils/PreferencesUtil';
 const AUTO_DETECT_ENABLED: boolean = false;
 
 let started: boolean = false;
+let savedCtx: common.UIAbilityContext | null = null;
 let bootDone: boolean = false;
 let bootOk: boolean = false;
 let lastStartError: string = '';
@@ -56,6 +57,10 @@ export function getLastJvmError(): string {
 }
 
 /** JVM 启动流程是否已结束（供启动门判断是否还需等待） */
+export function isJvmStarted(): boolean {
+  return started;
+}
+
 export function isJvmBootDone(): boolean {
   return bootDone;
 }
@@ -234,6 +239,7 @@ async function startJvmCore(ctx: common.UIAbilityContext, mode: string, persist:
  * choice: 'jit' | 'interp'
  */
 export async function startJvmWithChoice(ctx: common.UIAbilityContext, choice: string): Promise<boolean> {
+  savedCtx = ctx;
   if (started) return true;
   const mode: string = choice === 'jit' ? 'jit' : 'interp';
   console.info('[JvmBoot] 用户选择运行模式: ' + mode);
@@ -245,6 +251,7 @@ export async function startJvmWithChoice(ctx: common.UIAbilityContext, choice: s
 
 /** 在首帧后异步启动 JVM（幂等）。ctx 由 EntryAbility 传入。 */
 export function bootJvmAsync(ctx: common.UIAbilityContext, delayMs: number = 1500): void {
+  savedCtx = ctx;
   if (started) return;
   setTimeout((): void => {
     if (started) return;
@@ -253,6 +260,31 @@ export function bootJvmAsync(ctx: common.UIAbilityContext, delayMs: number = 150
       console.error('[JvmBoot] exception: ' + String(e) + ' stack=' + (e instanceof Error ? e.stack : ''));
     });
   }, delayMs);
+}
+
+/** TVBox 源加载前按需拉起 JVM（不再等首页启动门） */
+export async function ensureJvmForTvbox(): Promise<boolean> {
+  if (started) { return true; }
+  if (savedCtx === null) { return false; }
+  await bootJvmInner(savedCtx);
+  return started;
+}
+
+/** 切到 Node 猫源时销毁 JVM；主线程已 Detach，DestroyJavaVM 在线程池执行 */
+export async function stopJvmForNode(): Promise<boolean> {
+  if (!started) { return true; }
+  let ok: boolean = false;
+  try {
+    ok = await jvm.jreStopAsync();
+  } catch (e) {
+    console.error('[JvmBoot] jreStopAsync exception: ' + String(e));
+  }
+  started = false;
+  bootDone = false;
+  bootOk = false;
+  notifyBootDone(false);
+  console.info('[JvmBoot] JVM stopped for Node switch, ok=' + ok);
+  return ok;
 }
 
 async function bootJvmInner(ctx: common.UIAbilityContext): Promise<void> {

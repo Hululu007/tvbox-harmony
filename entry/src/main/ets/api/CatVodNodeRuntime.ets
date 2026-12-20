@@ -16,7 +16,8 @@ import { BiliConfig } from '../utils/BiliConfig';
 import { fileIo } from '@kit.CoreFileKit';
 import { buffer } from '@kit.ArkTS';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { startNode, isNodeStarted, lastNodeError } from 'libcatvod_node_napi.so';
+import { startNode, isNodeStarted, lastNodeError, stopNode } from 'libcatvod_node_napi.so';
+import { isJvmStarted, stopJvmForNode } from './JvmBoot';
 
 const PORT: number = 18988;
 const SUB_DIR: string = 'catvod';
@@ -42,6 +43,20 @@ class CatVodNodeRuntime {
     return this.started;
   }
 
+  /** 切回 TVBox/JVM 前停止 Node（不 dlclose，先 uv_stop 让 libuv 线程退出） */
+  async stop(): Promise<void> {
+    if (!this.started) { return; }
+    try {
+      const ok: boolean = stopNode();
+      hilog.info(DOMAIN, 'CatVodNode', 'stopNode ok=%{public}s', String(ok));
+    } catch (e) {
+      hilog.warn(DOMAIN, 'CatVodNode', 'stopNode exception: %{public}s', formatError(e));
+    }
+    this.started = false;
+    this.configCache = null;
+    this.credsSynced = false;
+  }
+
   async ensure(md5Url: string): Promise<string> {
     if (this.started) { return this.base; }
     if (this.starting !== null) { return await this.starting; }
@@ -54,6 +69,11 @@ class CatVodNodeRuntime {
   }
 
   private async doStart(md5Url: string): Promise<string> {
+    // Node 与 JVM 不能同进程同时驻留：先销毁 JVM
+    if (isJvmStarted()) {
+      const okJvm: boolean = await stopJvmForNode();
+      if (!okJvm) { throw new Error('JVM 关闭失败，无法切换 Node 猫源'); }
+    }
     const ctx = getInjectedContext();
     if (ctx === null) { throw new Error('CatVod Node: 应用上下文尚未初始化'); }
     const dir: string = ctx.filesDir + '/' + SUB_DIR;
@@ -202,6 +222,10 @@ const instance: CatVodNodeRuntime = new CatVodNodeRuntime();
 
 export function getCatVodNodeRuntime(): CatVodNodeRuntime {
   return instance;
+}
+
+export async function stopCatVodNodeRuntime(): Promise<void> {
+  try { await getCatVodNodeRuntime().stop(); } catch (_e) {}
 }
 
 export function isCatVodMd5Url(url: string): boolean {

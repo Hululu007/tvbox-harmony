@@ -24,6 +24,7 @@
 #include <time.h>
 #include <ucontext.h>
 #include <unistd.h>
+#include <uv.h>
 
 typedef int (*node_start_fn)(int argc, char **argv);
 
@@ -37,6 +38,23 @@ static int g_started = 0;
 static int g_log_fd = -1;
 static int g_pipe_fd = -1;
 static unsigned long g_page_mask = 0xFFFu;
+static uv_async_t g_stop_async;
+static int g_stop_async_inited = 0;
+static volatile int g_node_exited = 0;
+static pthread_t g_node_tid;
+typedef int (*uv_async_init_fn)(uv_loop_t*, uv_async_t*, uv_async_cb);
+typedef int (*uv_async_send_fn)(uv_async_t*);
+typedef void (*uv_stop_fn)(uv_loop_t*);
+typedef uv_loop_t* (*uv_default_loop_fn)(void);
+static uv_async_init_fn g_uv_async_init = NULL;
+static uv_async_send_fn g_uv_async_send = NULL;
+static uv_stop_fn g_uv_stop = NULL;
+static uv_default_loop_fn g_uv_default_loop = NULL;
+
+static void on_stop_async(uv_async_t *h) {
+  (void)h;
+  if (g_uv_stop != NULL && h != NULL && h->loop != NULL) { g_uv_stop(h->loop); }
+}
 #define SYS_SECCOMP_CODE 1
 #define SI_IDX_CODE 2
 #define SI_IDX_SYSCALL 6
@@ -158,6 +176,17 @@ static void *node_thread(void *p) {
   dprintf(STDOUT_FILENO, "[catvod_node] start script=%s cwd=%s jitless=%d\n",
           a->script, a->cwd, a->jitless);
 
+  g_uv_default_loop = (uv_default_loop_fn)dlsym(g_handle, "uv_default_loop");
+  g_uv_async_init = (uv_async_init_fn)dlsym(g_handle, "uv_async_init");
+  g_uv_async_send = (uv_async_send_fn)dlsym(g_handle, "uv_async_send");
+  g_uv_stop = (uv_stop_fn)dlsym(g_handle, "uv_stop");
+  if (g_uv_default_loop && g_uv_async_init && g_uv_stop) {
+    uv_loop_t *loop = g_uv_default_loop();
+    if (loop != NULL && g_uv_async_init(loop, &g_stop_async, on_stop_async) == 0) {
+      g_stop_async_inited = 1;
+    }
+  }
+
   char *argv[12];
   int argc = 0;
   argv[argc++] = (char *)"node";
@@ -167,6 +196,7 @@ static void *node_thread(void *p) {
   argv[argc++] = preload;
   argv[argc++] = a->script;
   int rc = g_start(argc, argv);
+  g_node_exited = 1;
   dprintf(STDERR_FILENO, "[catvod_node] node::Start returned %d\n", rc);
   free(a);
   return NULL;
@@ -211,7 +241,7 @@ static napi_value js_start(napi_env env, napi_callback_info info) {
   pthread_attr_t attr;
   pthread_attr_init(&attr);
   pthread_attr_setstacksize(&attr, 32 * 1024 * 1024);
-  pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+  pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_JOINABLE);
   pthread_t tid;
   int rc = pthread_create(&tid, &attr, node_thread, a);
   pthread_attr_destroy(&attr);
@@ -220,6 +250,8 @@ static napi_value js_start(napi_env env, napi_callback_info info) {
     free(a);
     napi_value out; napi_create_string_utf8(env, g_last_error, NAPI_AUTO_LENGTH, &out); return out;
   }
+  g_node_tid = tid;
+  g_node_exited = 0;
   g_started = 1;
   napi_value out; napi_create_string_utf8(env, "", NAPI_AUTO_LENGTH, &out); return out;
 }
@@ -232,10 +264,31 @@ static napi_value js_last_error(napi_env env, napi_callback_info info) {
   napi_value out; napi_create_string_utf8(env, g_last_error, NAPI_AUTO_LENGTH, &out); return out;
 }
 
+static napi_value js_stop(napi_env env, napi_callback_info info) {
+  (void)info;
+  if (!g_started || g_node_exited) {
+    napi_value out; napi_get_boolean(env, false, &out); return out;
+  }
+  if (g_stop_async_inited && g_uv_async_send != NULL) {
+    g_uv_async_send(&g_stop_async);
+  }
+  for (int i = 0; i < 300 && !g_node_exited; i++) { usleep(10000); }
+  if (!g_node_exited) {
+    set_err("node stop timeout");
+    napi_value out; napi_get_boolean(env, false, &out); return out;
+  }
+  pthread_join(g_node_tid, NULL);
+  if (g_handle != NULL) { dlclose(g_handle); g_handle = NULL; g_start = NULL; }
+  g_started = 0;
+  g_stop_async_inited = 0;
+  napi_value out; napi_get_boolean(env, true, &out); return out;
+}
+
 static napi_value Init(napi_env env, napi_value exports) {
   napi_property_descriptor desc[] = {
     {"startNode", NULL, js_start, NULL, NULL, NULL, napi_default, NULL},
     {"isNodeStarted", NULL, js_is_started, NULL, NULL, NULL, napi_default, NULL},
+    {"stopNode", NULL, js_stop, NULL, NULL, NULL, napi_default, NULL},
     {"lastNodeError", NULL, js_last_error, NULL, NULL, NULL, napi_default, NULL},
   };
   napi_define_properties(env, exports, sizeof(desc) / sizeof(desc[0]), desc);

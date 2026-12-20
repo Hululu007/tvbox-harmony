@@ -4,6 +4,8 @@ declare module 'libcatvod_node_napi.so' {
   export function startNode(scriptPath: string, cwd: string, logPath: string, jitless: boolean): string;
   /** 是否已投递启动 */
   export function isNodeStarted(): boolean;
+  /** 优雅停止 Node（uv_async 触发 uv_stop 并 join 线程） */
+  export function stopNode(): boolean;
   /** 最近一次错误 */
   export function lastNodeError(): string;
 }
