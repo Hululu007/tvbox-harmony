@@ -51,7 +51,20 @@ async function convertWithWatchdog(key: string, input: string, output: string): 
     }, 180000);
   });
   try {
-    const r: string = await Promise.race<string>([jvm.convertAsync(input, output), timeout]);
+    // classes.dex 优先走纯 Go 原生转换（毫秒级）；失败则回退 Java dex2jar 保证可用性
+    let nativeConv: Promise<string>;
+    if (input.endsWith('classes.dex')) {
+      const goResult: string = String(jvm.convertDexToJar(input, output));
+      if (goResult.indexOf('"ok":true') >= 0) {
+        nativeConv = Promise.resolve(goResult);
+      } else {
+        console.warn('[JvmSpider] go dex2jar failed, fallback java: ' + goResult.substring(0, 80));
+        nativeConv = jvm.convertAsync(input, output);
+      }
+    } else {
+      nativeConv = jvm.convertAsync(input, output);
+    }
+    const r: string = await Promise.race<string>([nativeConv, timeout]);
     console.info('[JvmSpider] dex2jar key=' + key + ' ms=' + (Date.now() - t0) +
       ' r=' + r.substring(0, 120));
     return r;
@@ -261,7 +274,7 @@ export class JvmSpider extends Spider {
       } catch (_e) {
         return;
       }
-      const key: string = 'jvmguard_' + shortHash(bean.jar);
+      const key: string = 'godex_' + shortHash(bean.jar);
       const outJar: string = filesDir + '/' + key + '.jar';
       try {
         const st = fileIo.statSync(outJar);

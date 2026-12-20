@@ -28,6 +28,11 @@
 #include <jni.h>
 #include <string>
 #include <mutex>
+
+// 纯 Go dex2jar（javajive, MIT）——用 openharmony-sig ohos_golang_go fork 编的
+// c-shared 库，TLSDESC 动态 TLS，musl 可 dlopen。绕过 Zero VM 解释器。
+extern "C" char *ConvertDexToJar(const char *src, const char *dst);
+extern "C" void FreeString(char *p);
 #include <vector>
 #include <map>
 #include <cstdlib>
@@ -1060,6 +1065,30 @@ static napi_value SetPanCredentials(napi_env env, napi_callback_info info) {
     return napiRet(env, ret);
 }
 
+static napi_value ConvertDexToJarNapi(napi_env env, napi_callback_info info) {
+    size_t argc = 2;
+    napi_value argv[2] = {nullptr, nullptr};
+    napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+    napi_value out;
+    if (argc < 2 || argv[0] == nullptr || argv[1] == nullptr) {
+        napi_create_string_utf8(env, "{\"ok\":false,\"error\":\"need src,dst\"}", NAPI_AUTO_LENGTH, &out);
+        return out;
+    }
+    char src[4096] = {0};
+    char dst[4096] = {0};
+    size_t len = 0;
+    napi_get_value_string_utf8(env, argv[0], src, sizeof(src), &len);
+    napi_get_value_string_utf8(env, argv[1], dst, sizeof(dst), &len);
+    char *p = ConvertDexToJar(src, dst);
+    if (p != nullptr) {
+        napi_create_string_utf8(env, p, NAPI_AUTO_LENGTH, &out);
+        FreeString(p);
+    } else {
+        napi_create_string_utf8(env, "{\"ok\":false,\"error\":\"native returned null\"}", NAPI_AUTO_LENGTH, &out);
+    }
+    return out;
+}
+
 napi_value Init(napi_env env, napi_value exports) {
     napi_property_descriptor desc[] = {
         {"jreStart", nullptr, JreStart, nullptr, nullptr, nullptr, napi_default, nullptr},
@@ -1075,6 +1104,7 @@ napi_value Init(napi_env env, napi_value exports) {
         {"convertAsync", nullptr, ConvertAsync, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"guardWarmupAsync", nullptr, GuardWarmupAsync, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"callProxyAsync", nullptr, CallProxyAsync, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"convertDexToJar", nullptr, ConvertDexToJarNapi, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"version", nullptr, Version, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"probeExecMem", nullptr, ProbeExecMem, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"readCrashLog", nullptr, ReadCrashLog, nullptr, nullptr, nullptr, napi_default, nullptr},

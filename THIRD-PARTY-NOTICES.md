@@ -136,3 +136,16 @@
 - OpenJDK：`entry/libs/arm64-v8a/jre/legal/*/LICENSE`（含 `LICENSE`、`ADDITIONAL_LICENSE_INFO` 等）
 - dexlib2 系列 jar：jar 内 `META-INF 下的 LICENSE.txt` / `META-INF 下的 NOTICE.txt`
 - mpv-arkts：其 ohpm 包内自带 LICENSE（MIT）；仓库分发时以本节 `licenses/MIT.txt` 覆盖同一正文
+
+
+## 10. 纯 Go dex2jar（原生转换，替代 Java dex2jar）
+
+| 组件 | 许可 | 版权 | 位置 |
+|---|---|---|---|
+| `javajive`（dex2jar 的 Go 实现） | MIT | © 2026 VillanCh | 编译进 `entry/libs/arm64-v8a/libgo_dex2jar.so` |
+| Go runtime（含 `openharmony-sig/ohos_golang_go` 的 `GOOS=openharmony` 适配） | BSD-3-Clause | © 2009 The Go Authors | 同上，静态链接进 `libgo_dex2jar.so` |
+
+- 来源：`https://github.com/yaklang/javajive`（MIT）与 `https://atomgit.com/openharmony-sig/ohos_golang_go`（BSD-3-Clause，Go 官方许可）。
+- 用途：`classes.dex` → class jar 的原生转换，替代内嵌 JVM 中的 Java dex2jar。
+- 许可全文：MIT 见 `licenses/MIT.txt`；BSD-3-Clause 见 `licenses/BSD-3-Clause.txt`。
+- 转换失败时自动回退到内嵌 JVM 的 Java dex2jar，两条路径并存。
