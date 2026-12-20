@@ -9,7 +9,6 @@
  * 用 setTimeout 延后到首帧之后，且只启动一次（native 层 g_jvm 全局单例）。
  */
 import jvm from 'libjvm_napi.so';
-import { deviceInfo } from '@kit.BasicServicesKit';
 import { fileIo } from '@kit.CoreFileKit';
 import { common } from '@kit.AbilityKit';
 import { syncPanCredentialsToJvm } from '../utils/PanCredentialBridge';
@@ -18,47 +17,11 @@ import { getLocalProxyServer } from '../util/LocalProxyServer';
 
 
 /**
- * JIT 机型策略。
- * - ALLOW_WRITABLE_CODE_MEMORY 是受限 ACL 权限，新机型普遍拿不到可执行内存；
- *   HotSpot JIT 一旦尝试失败会直接 SIGSEGV 带崩 App，所以默认走 Zero VM 解释模式。
- * - 只有明确验证过能拿到 JIT 权限的机型才进白名单（可为空 = 全部解释模式）。
+ * JIT 策略：不写机型黑名单，运行时实测。
+ * 1) probeExecMem() 真申请 RWX 可执行内存；
+ * 2) 通过则先用 JIT 模式启动 JVM，失败/崩溃由 native 返回错误后回落 -Xint；
+ * 3) 探测不通过直接 -Xint 解释模式。
  */
-const JIT_ALLOW_MODELS: string[] = [];
-/**
- * HotSpot libjvm.so 是否随包。绝对路径 dlopen 双 JVM 方案在真机上会 signal 崩溃
- * （musl 不给绝对路径 dlopen 的库分配 shortname，libjava.so 的 DT_NEEDED:libjvm.so 解析失败），
- * 因此目前只随包 Zero VM；机型命中白名单也只记录日志，不真正切 HotSpot。
- */
-const HOTSPOT_BUNDLED: boolean = false;
-/** 已知拿不到 JIT 权限的机型/系统关键字，命中直接解释模式，连 RWX 探测都不做 */
-const JIT_BLOCK_KEYWORDS: string[] = ['Pura X Max'];
-
-function decideJit(): JitDecision {
-  let model: string = '';
-  let os: string = '';
-  try { model = deviceInfo.productModel; } catch (_e1) {}
-  try { model = model + ' ' + deviceInfo.marketName; } catch (_e1b) {}
-  try { os = deviceInfo.osFullName; } catch (_e2) {}
-  for (const k of JIT_BLOCK_KEYWORDS) {
-    if (model.indexOf(k) >= 0 || os.indexOf(k) >= 0) {
-      return { wantJit: false, reason: 'blocklist:' + k, model: model, os: os };
-    }
-  }
-  for (const k of JIT_ALLOW_MODELS) {
-    if (model.indexOf(k) >= 0) {
-      return { wantJit: true, reason: 'allowlist:' + k, model: model, os: os };
-    }
-  }
-  return { wantJit: false, reason: 'not-in-allowlist', model: model, os: os };
-}
-
-class JitDecision {
-  wantJit: boolean = false;
-  reason: string = '';
-  model: string = '';
-  os: string = '';
-}
-
 let started: boolean = false;
 let bootDone: boolean = false;
 let bootOk: boolean = false;
@@ -121,44 +84,38 @@ export function bootJvmAsync(ctx: common.UIAbilityContext, delayMs: number = 150
           } catch (_e) {}
         }
       };
-      // 机型决策优先：只有白名单机型才允许尝试 JIT，其余一律 Zero VM 解释模式。
-      const dec: JitDecision = decideJit();
-      console.info('[JvmBoot] model=' + dec.model + ' os=' + dec.os +
-        ' wantJit=' + dec.wantJit + ' reason=' + dec.reason);
+      // 不按机型写死：运行时探测可执行内存能力，能则 JIT，不能则解释。
       let rwxOk: boolean = false;
-      if (dec.wantJit) {
-        try {
-          const probeRaw: string = String(jvm.probeExecMem());
-          console.info('[JvmBoot] execmem probe: ' + probeRaw);
-          rwxOk = probeRaw.indexOf('"ok":true') >= 0;
-        } catch (_eRwx) {
-          console.error('[JvmBoot] probe exception: ' + String(_eRwx));
-        }
+      try {
+        const probeRaw: string = String(jvm.probeExecMem());
+        console.info('[JvmBoot] execmem probe: ' + probeRaw);
+        rwxOk = probeRaw.indexOf('"ok":true') >= 0;
+      } catch (_eRwx) {
+        console.error('[JvmBoot] probe exception: ' + String(_eRwx));
       }
       let r: string = '';
-      if (dec.wantJit && rwxOk && HOTSPOT_BUNDLED) {
-        console.info('[JvmBoot] 尝试 HotSpot JIT');
+      if (rwxOk) {
+        console.info('[JvmBoot] RWX 可用，先尝试 JIT');
         r = tryStart('hotspot');
         started = r.indexOf('"ok":true') >= 0;
-        if (started) console.info('[JvmBoot] HotSpot JIT 启动成功');
+        if (started) console.info('[JvmBoot] JIT 启动成功');
         if (!started) {
-          console.error('[JvmBoot] JIT 失败，回落 Zero VM: ' + r);
+          console.error('[JvmBoot] JIT 启动失败，回落解释模式: ' + r);
           clearJvmLogs();
         }
-      }
-      if (dec.wantJit && !HOTSPOT_BUNDLED) {
-        console.info('[JvmBoot] 机型允许 JIT，但 HotSpot 未随包，仍用 Zero VM 解释模式');
+      } else {
+        console.info('[JvmBoot] RWX 不可用，直接解释模式');
       }
       if (!started) {
         r = tryStart('zero');
         started = r.indexOf('"ok":true') >= 0;
-        if (started) console.info('[JvmBoot] Zero VM 解释模式启动成功');
+        if (started) console.info('[JvmBoot] 解释模式启动成功');
         if (!started) {
-          console.error('[JvmBoot] Zero VM 首次失败，清缓存后重试: ' + r);
+          console.error('[JvmBoot] 解释模式首次失败，清缓存后重试: ' + r);
           clearJvmLogs();
           r = tryStart('zero');
           started = r.indexOf('"ok":true') >= 0;
-          if (started) console.info('[JvmBoot] Zero VM 清缓存后重试启动成功');
+          if (started) console.info('[JvmBoot] 解释模式清缓存后重试启动成功');
         }
       }
       if (!started) console.error('[JvmBoot] JVM 启动最终失败: ' + r);
