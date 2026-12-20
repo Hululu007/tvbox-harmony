@@ -68,14 +68,28 @@ async function probeOne(target: ProbeTarget, endpoint: string): Promise<MetaProb
 }
 
 /** 并发探测全部域名，按可用性/延迟排序并保存每个源的最优域名 */
-export async function probeMetaNetworks(): Promise<MetaProbeResult[]> {
+export async function probeMetaNetworks(
+  onProgress?: (done: number, total: number, result: MetaProbeResult) => void
+): Promise<MetaProbeResult[]> {
   const tasks: Promise<MetaProbeResult>[] = [];
+  let total: number = 0;
   for (const target of TARGETS) {
     for (const endpoint of target.endpoints) {
       tasks.push(probeOne(target, endpoint));
+      total++;
     }
   }
-  const all: MetaProbeResult[] = await Promise.all(tasks);
+  let done: number = 0;
+  const wrapped: Promise<MetaProbeResult>[] = tasks.map((task: Promise<MetaProbeResult>): Promise<MetaProbeResult> => {
+    return task.then((r: MetaProbeResult): MetaProbeResult => {
+      done++;
+      if (onProgress !== undefined) {
+        try { onProgress(done, total, r); } catch (_e) {}
+      }
+      return r;
+    });
+  });
+  const all: MetaProbeResult[] = await Promise.all(wrapped);
   for (const target of TARGETS) {
     const candidates: MetaProbeResult[] = all.filter((r: MetaProbeResult): boolean =>
       r.sourceKey === target.sourceKey && r.ok).sort((a: MetaProbeResult, b: MetaProbeResult): number => a.ms - b.ms);

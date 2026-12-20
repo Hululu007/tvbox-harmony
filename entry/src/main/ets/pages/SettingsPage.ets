@@ -224,6 +224,9 @@ struct SettingsPage {
   @State metaKeyCheckMsg: string = '';
   @State metaProbeRunning: boolean = false;
   @State metaProbeText: string = '';
+  @State metaProbeDone: number = 0;
+  @State metaProbeTotal: number = 0;
+  @State metaProbeLines: string[] = [];
   @State backupScheduleEnabled: boolean = false;
   @State backupIntervalHours: number = 24;
   @State backupExitEnabled: boolean = false;
@@ -965,9 +968,19 @@ struct SettingsPage {
   private async runMetaProbe(): Promise<void> {
     if (this.metaProbeRunning) return;
     this.metaProbeRunning = true;
-    promptAction.showToast({ message: '正在检测影片信息源网络…' } as ToastOptions);
+    this.metaProbeDone = 0;
+    this.metaProbeTotal = 0;
+    this.metaProbeLines = [];
+    // 先让进度对话框渲染出来，再开始并发探测
+    await new Promise<void>((resolve: () => void): void => { setTimeout((): void => { resolve(); }, 50); });
     try {
-      const results: MetaProbeResult[] = await probeMetaNetworks();
+      const results: MetaProbeResult[] = await probeMetaNetworks(
+        (done: number, total: number, r: MetaProbeResult): void => {
+          this.metaProbeDone = done;
+          this.metaProbeTotal = total;
+          const line: string = (r.ok ? '✓ 可用' : '✗ 不可用') + ' · ' + r.source + ' · ' + r.ms + 'ms · ' + r.endpoint;
+          this.metaProbeLines = this.metaProbeLines.concat([line]);
+        });
       const lines: string[] = ['DNS：DoH（' + META_DOH + '）', ''];
       for (const r of results) {
         lines.push((r.ok ? '可用' : '不可用') + ' · ' + r.source + ' · ' + r.ms + 'ms · ' + r.endpoint +
@@ -976,13 +989,69 @@ struct SettingsPage {
       const okCount: number = results.filter((r: MetaProbeResult): boolean => r.ok).length;
       lines.push('', '已记录每个源延迟最低的可用域名，详情页会优先使用。');
       this.metaProbeText = lines.join('\n');
+      this.metaProbeRunning = false;
       showTextDialog(this.getUIContext(), '影片信息源网络检测（' + okCount + '/' + results.length + ' 可用）',
         this.metaProbeText, true);
     } catch (e) {
+      this.metaProbeRunning = false;
       showTextDialog(this.getUIContext(), '影片信息源网络检测', '检测失败：' + formatError(e), true);
     } finally {
       this.metaProbeRunning = false;
     }
+  }
+
+  @Builder
+  MetaProbeDialog() {
+    Stack() {
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor($r('app.color.media_overlay'))
+      Column({ space: 12 }) {
+        Row({ space: 10 }) {
+          LoadingProgress()
+            .width(22)
+            .height(22)
+            .color($r('app.color.brand'))
+          Text('正在检测影片信息源网络')
+            .fontSize(18)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(Palette.textPrimary(this.isDark))
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+        Text(this.metaProbeTotal > 0
+          ? ('已完成 ' + this.metaProbeDone + ' / ' + this.metaProbeTotal + ' 个地址，请稍候…')
+          : '正在准备探测地址…')
+          .fontSize(13)
+          .fontColor(Palette.textSecondary(this.isDark))
+          .width('100%')
+        Scroll() {
+          Column({ space: 6 }) {
+            ForEach(this.metaProbeLines, (line: string, idx: number) => {
+              Text(line)
+                .fontSize(12)
+                .fontColor(Palette.textSecondary(this.isDark))
+                .width('100%')
+                .textAlign(TextAlign.Start)
+            }, (line: string, idx: number): string => idx + '_' + line)
+          }
+          .width('100%')
+        }
+        .width('100%')
+        .constraintSize({ maxHeight: 260 })
+        .align(Alignment.TopStart)
+      }
+      .width('88%')
+      .constraintSize({ maxWidth: 560 })
+      .padding(20)
+      .backgroundColor($r('app.color.comp_background_card'))
+      .borderRadius(20)
+      .alignItems(HorizontalAlign.Start)
+    }
+    .width('100%')
+    .height('100%')
+    .zIndex(1000)
   }
 
   private async saveMetaKeyDialog(): Promise<void> {
@@ -4563,6 +4632,9 @@ struct SettingsPage {
         bottomInset: this.bottomSafe,
         show: true
       })
+      if (this.metaProbeRunning) {
+        this.MetaProbeDialog()
+      }
     }
     .width('100%')
     .height('100%')
