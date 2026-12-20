@@ -3109,7 +3109,11 @@ struct SettingsPage {
         Text('· dexvm 0.2.1 — Apache-2.0 — © tachibana-shin\n' +
           '· QuickJS（quickjs-ng）— MIT — © Fabrice Bellard 等\n' +
           '· mbedTLS 3.6.4 — Apache-2.0 — © Arm Limited\n' +
-          '· OpenJDK JRE — GPL-2.0 + Classpath Exception — © Oracle / OpenJDK 贡献者\n' +
+          '· OpenJDK JRE（17.0.19，含 Zero VM / HotSpot）— GPL-2.0 + Classpath Exception — © Oracle / OpenJDK 贡献者\n' +
+          '· ohos-zero 补丁（OpenJDK Zero 解释器适配）— Apache-2.0 — © ohos_netbeans 贡献者\n' +
+          '· libffi 3.4.8 — MIT — © 1996-2024 Anthony Green, Red Hat, Inc. and others\n' +
+          '· javajive（纯 Go dex2jar）— MIT — © 2026 VillanCh\n' +
+          '· Go runtime（ohos_golang_go，GOOS=openharmony）— BSD-3-Clause — © 2009 The Go Authors\n' +
           '· mpv-arkts（@mpv-ohos/mpv-arkts）— MIT — © 2026 ErBW_s\n' +
           '· libmpv / FFmpeg（mpv 播放内核，可选依赖）— LGPL-3.0-or-later — © mpv / FFmpeg 贡献者\n' +
           '· dexlib2（dex-translator / dex-reader / dex-ir）— Apache-2.0 — © Google / smali\n' +
@@ -3133,7 +3137,7 @@ struct SettingsPage {
           .width('100%')
           .lineHeight(20)
 
-        Text('Apache-2.0 全文见仓库 LICENSE；MIT / BSD-3-Clause / JSON License 见 licenses/；OpenJDK 各模块许可见 jre/legal；dexlib2 许可见对应 jar 的 META-INF。完整清单见仓库 THIRD-PARTY-NOTICES.md。')
+        Text('Apache-2.0 全文见仓库 LICENSE；MIT / BSD-3-Clause / JSON License / libffi 许可见 licenses/；OpenJDK 各模块许可见 jre/legal；dexlib2 许可见对应 jar 的 META-INF。完整清单见仓库 THIRD-PARTY-NOTICES.md。')
           .fontSize(DS.smallFont(this.bp))
           .fontColor(Palette.textTertiary(this.isDark))
           .width('100%')

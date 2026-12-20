@@ -27,6 +27,11 @@ let bootDone: boolean = false;
 let bootOk: boolean = false;
 const bootWaiters: Array<(ok: boolean) => void> = [];
 
+/** JVM 启动流程是否已结束（供启动门判断是否还需等待） */
+export function isJvmBootDone(): boolean {
+  return bootDone;
+}
+
 /** 等待 JVM 启动完成（冷启动首屏数据加载要用）。已启动则立即返回。 */
 export function waitJvmBoot(): Promise<boolean> {
   if (bootDone) return Promise.resolve(bootOk);

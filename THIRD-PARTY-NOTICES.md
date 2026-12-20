@@ -29,9 +29,13 @@
 
 | 组件 | 许可 | 版权 / 来源 | 位置 |
 |---|---|---|---|
-| OpenJDK JRE（ARM64） | GPL-2.0 + Classpath Exception | © Oracle、OpenJDK 贡献者 | `entry/libs/arm64-v8a/jre`（各模块许可全文随 `jre/legal/*/LICENSE` 附带） |
+| OpenJDK JRE（ARM64，17.0.19） | GPL-2.0 + Classpath Exception | © Oracle、OpenJDK 贡献者 | `entry/libs/arm64-v8a/jre`（各模块许可全文随 `jre/legal/*/LICENSE` 附带） |
+| OpenJDK Zero VM 解释器补丁（ohos-zero） | Apache-2.0（补丁文件） | © ohos_netbeans 项目贡献者 · https://atomgit.com/OpenHarmonyPCDeveloper/ohos_netbeans | 用于构建 `jre/lib/server/libjvm.so`（Zero 解释器）；补丁基于 OpenJDK 17.0.19 源码 |
+| libffi 3.4.8 | MIT | © 1996-2024 Anthony Green, Red Hat, Inc. and others | `entry/libs/arm64-v8a/jre/lib/libffi.so.8`（许可正文见 `licenses/libffi-LICENSE.txt`） |
 
 > Classpath Exception 允许将 JRE 与独立程序链接并按其他许可分发；`jre/legal` 下保留原始许可文本。
+> 内嵌 `libjvm.so` 由 OpenJDK 17.0.19 源码构建：HotSpot 版本用于支持 JIT 的机型；Zero VM 版本（应用 ohos-zero 补丁）用于无法申请可执行内存的机型。
+> OpenJDK 源码可从 https://hg.openjdk.org/jdk17u 获取（tag `jdk-17.0.19-ga`），ohos-zero 补丁见上述 ohos_netbeans 仓库。
 
 ## 4. JVM 依赖 jar（`entry/src/main/resources/resfile/jvm-host/lib/`）
 
@@ -136,6 +140,8 @@
 - OpenJDK：`entry/libs/arm64-v8a/jre/legal/*/LICENSE`（含 `LICENSE`、`ADDITIONAL_LICENSE_INFO` 等）
 - dexlib2 系列 jar：jar 内 `META-INF 下的 LICENSE.txt` / `META-INF 下的 NOTICE.txt`
 - mpv-arkts：其 ohpm 包内自带 LICENSE（MIT）；仓库分发时以本节 `licenses/MIT.txt` 覆盖同一正文
+- libffi 3.4.8：`licenses/libffi-LICENSE.txt`
+- ohos-zero 补丁（Apache-2.0）：仓库根 `LICENSE` 同正文
 
 
 ## 10. 纯 Go dex2jar（原生转换，替代 Java dex2jar）
@@ -145,7 +151,7 @@
 | `javajive`（dex2jar 的 Go 实现） | MIT | © 2026 VillanCh | 编译进 `entry/libs/arm64-v8a/libgo_dex2jar.so` |
 | Go runtime（含 `openharmony-sig/ohos_golang_go` 的 `GOOS=openharmony` 适配） | BSD-3-Clause | © 2009 The Go Authors | 同上，静态链接进 `libgo_dex2jar.so` |
 
-- 来源：`https://github.com/yaklang/javajive`（MIT）与 `https://atomgit.com/openharmony-sig/ohos_golang_go`（BSD-3-Clause，Go 官方许可）。
+- 来源：`https://github.com/yaklang/javajive`（MIT，v0.1.x）与 `https://atomgit.com/openharmony-sig/ohos_golang_go`（`release-branch.go1.26`，Go 官方 BSD-3-Clause 许可 + OpenHarmony `GOOS=openharmony` 适配）。
 - 用途：`classes.dex` → class jar 的原生转换，替代内嵌 JVM 中的 Java dex2jar。
 - 许可全文：MIT 见 `licenses/MIT.txt`；BSD-3-Clause 见 `licenses/BSD-3-Clause.txt`。
 - 转换失败时自动回退到内嵌 JVM 的 Java dex2jar，两条路径并存。

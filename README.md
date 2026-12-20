@@ -261,7 +261,11 @@ hvigorw assembleHap --no-daemon
 | dexvm（tachibana-shin/dexvm，fork 修改） | Apache-2.0 | © tachibana-shin |
 | QuickJS（quickjs-ng） | MIT | © Fabrice Bellard 等 |
 | mbedTLS 3.6.4 | Apache-2.0 | © Arm Limited |
-| OpenJDK JRE | GPL-2.0 + Classpath Exception | © Oracle / OpenJDK 贡献者 |
+| OpenJDK JRE（17.0.19，含 Zero VM 补丁 / HotSpot） | GPL-2.0 + Classpath Exception | © Oracle / OpenJDK 贡献者 |
+| ohos-zero 补丁（OpenJDK Zero 解释器适配） | Apache-2.0 | © ohos_netbeans 项目贡献者 |
+| libffi 3.4.8 | MIT | © 1996-2024 Anthony Green, Red Hat, Inc. and others |
+| javajive（纯 Go dex2jar 实现） | MIT | © 2026 VillanCh |
+| Go runtime（ohos_golang_go，GOOS=openharmony） | BSD-3-Clause | © 2009 The Go Authors |
 | mpv-arkts（`@mpv-ohos/mpv-arkts`，可选依赖） | MIT | © 2026 ErBW_s |
 | libmpv / FFmpeg（mpv 播放内核，可选依赖） | LGPL-3.0-or-later | © mpv / FFmpeg 贡献者 |
 | dexlib2（dex-translator/reader/ir） | Apache-2.0 | © Google / smali |

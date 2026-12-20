@@ -6,7 +6,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { window, KeyboardAvoidMode } from '@kit.ArkUI';
 import { backgroundTaskManager } from '@kit.BackgroundTasksKit';
 import { wantAgent } from '@kit.AbilityKit';
-import { bootJvmAsync } from '../api/JvmBoot';
+import { bootJvmAsync, isJvmBootDone } from '../api/JvmBoot';
 import { PlaybackManager } from '../utils/PlaybackManager';
 import { showLaunchNotices } from '../utils/LaunchNotice';
 import { MaterialPrefs } from '../utils/MaterialPrefs';
@@ -145,6 +145,10 @@ export default class EntryAbility extends UIAbility {
       hilog.info(DOMAIN, 'EntryAbility', 'Succeeded in loading content.');
       // 应用可能恢复到非首页（如设置页），提示必须在 Ability 层触发，不能依赖 HomePage.aboutToAppear
       try {
+        if (!isJvmBootDone()) {
+          // 冷启动由首页启动门（运行模式检测）结束后再弹版权/更新提示，避免两个弹窗抢焦点
+          return;
+        }
         showLaunchNotices(windowStage.getMainWindowSync().getUIContext()).catch((e: Object): void => {
           hilog.error(DOMAIN, 'EntryAbility', 'showLaunchNotices failed: %{public}s', String(e));
         });

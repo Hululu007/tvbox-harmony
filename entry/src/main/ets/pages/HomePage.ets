@@ -6,7 +6,7 @@ import { NetworkImage } from '../components/NetworkImage';
 import { router, promptAction } from '@kit.ArkUI';
 import { curves } from '@kit.ArkUI';
 import { getApiConfig } from '../api/ApiConfig';
-import { waitJvmBoot, bootJvmAsync } from '../api/JvmBoot';
+import { waitJvmBoot, bootJvmAsync, isJvmBootDone } from '../api/JvmBoot';
 import { DoubanRecommend, DoubanCategory, DOUBAN_SOURCE_KEY } from '../utils/DoubanRecommend';
 import { SourceViewModel } from '../viewmodel/SourceViewModel';
 import { AbsXml, VodItem, emptyAbsXml, HomeResult } from '../model/Movie';
@@ -61,6 +61,10 @@ struct HomePage {
   @State sourceName: string = '';
   /** 订阅源下拉菜单缓存：避免每次 build 都重新过滤 getSources() */
   private sourceMenuList: SourceBean[] = [];
+  @State bootGateVisible: boolean = false;
+  @State bootGateDone: boolean = false;
+  @State bootGateResult: string = '';
+  @State bootGatePassed: boolean = false;
   @State configLoaded: boolean = false;
   @State hasHomeSource: boolean = false;
   @State currentDate: string = '';
@@ -186,6 +190,42 @@ struct HomePage {
     try { display.on('change', this.displayListener); display.on('foldStatusChange', this.foldListener); } catch (e) {}
     // 安全区初始化不能拦住首页数据加载（冷启动偶发 window API 未就绪会抛错）
     try { await this.initInset(); } catch (e) { hilog.warn(0x0001, 'YSC', 'initInset skipped: %{public}s', String(e)); }
+    if (isJvmBootDone()) {
+      this.afterBootGate();
+    } else {
+      // 冷启动：先弹运行模式检测门，等 JVM 检测出结果再进首页，
+      // 避免后台探测期间用户操作源检测全部失败。
+      this.bootGateVisible = true;
+      try {
+        bootJvmAsync(this.getUIContext().getHostContext() as common.UIAbilityContext, 0);
+      } catch (e) {}
+      waitJvmBoot().then((ok: boolean): void => {
+        const mode: string = AppStorage.get<string>('jvmRunMode') ?? (ok ? '已启动' : '未启动');
+        const probe: string = AppStorage.get<string>('jvmProbe') ?? '未探测';
+        this.bootGateResult = '运行模式: ' + mode + '\nRWX 探测: ' + probe;
+        this.bootGateDone = true;
+        setTimeout((): void => { this.afterBootGate(); }, 1800);
+      }).catch((_e: Object): void => {
+        this.bootGateResult = '运行模式检测异常';
+        this.bootGateDone = true;
+        setTimeout((): void => { this.afterBootGate(); }, 1500);
+      });
+      // 兜底：检测长时间无结果也要能进首页
+      setTimeout((): void => {
+        if (!this.bootGateDone) {
+          this.bootGateResult = '检测超时，按解释模式进入';
+          this.bootGateDone = true;
+          setTimeout((): void => { this.afterBootGate(); }, 1200);
+        }
+      }, 30000);
+    }
+  }
+
+  /** 启动门结束：关闭弹窗，开始首页加载与启动提示 */
+  private afterBootGate(): void {
+    if (this.bootGatePassed) return;
+    this.bootGatePassed = true;
+    this.bootGateVisible = false;
     this.initApp();
     try {
       showLaunchNotices(this.getUIContext()).catch((e: Object): void => {
@@ -198,6 +238,7 @@ struct HomePage {
 
   // 从设置页返回时，如果订阅源发生变化（或此前未配置），重新加载首页数据
   onPageShow(): void {
+    if (this.bootGateVisible) return;
     this.refreshSourceMenuList();
     const config = getApiConfig();
     const currentKey: string = config.getHomeSourceKey();
@@ -1770,6 +1811,59 @@ struct HomePage {
         .height('100%')
 
   
+      }
+
+      // 启动门：冷启动先显示运行模式检测结果，再进入首页
+      if (this.bootGateVisible) {
+        Column() {
+          Column() {
+            Text('运行模式检测')
+              .fontSize(18)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(Palette.textPrimary(this.isDark))
+            if (!this.bootGateDone) {
+              LoadingProgress()
+                .width(36)
+                .height(36)
+                .color(Palette.accent())
+                .margin({ top: 18 })
+              Text('正在检测 JIT / 启动 JVM…')
+                .fontSize(14)
+                .fontColor(Palette.textSecondary(this.isDark))
+                .margin({ top: 12 })
+            } else {
+              Text(this.bootGateResult)
+                .fontSize(14)
+                .lineHeight(22)
+                .fontColor(Palette.textSecondary(this.isDark))
+                .margin({ top: 14 })
+                .textAlign(TextAlign.Center)
+              Button('进入首页')
+                .fontSize(15)
+                .fontColor(Palette.textPrimary(this.isDark))
+                .backgroundColor(tintFor(GlassScene.FLOATING_PILL, this.materialRevision))
+                .borderRadius(18)
+                .border({ width: 1, color: $r('app.color.glass_border_bright') })
+                .padding({ left: 28, right: 28, top: 10, bottom: 10 })
+                .margin({ top: 18 })
+                .onClick(() => { this.afterBootGate(); })
+            }
+          }
+          .width('82%')
+          .constraintSize({ maxWidth: 420 })
+          .padding(24)
+          .borderRadius(20)
+          .backgroundColor(tintFor(GlassScene.FLOATING_PILL, this.materialRevision))
+          .border({ width: 1, color: Palette.glassBorder(this.isDark) })
+          .alignItems(HorizontalAlign.Center)
+        }
+        .width('100%')
+        .height('100%')
+        .backgroundColor('#99000000')
+        .justifyContent(FlexAlign.Center)
+        .alignItems(HorizontalAlign.Center)
+        .zIndex(2000)
+        .onClick(() => {})
       }
     }
     .width('100%')
