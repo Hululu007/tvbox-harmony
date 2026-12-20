@@ -54,7 +54,7 @@
 ### 1. 内嵌 JVM：把 TVBox 的 Java spider 真正跑起来
 
 - JVM 以 `.so` 形式随 HAP 分发，通过 NAPI 在进程内 `JNI_CreateJavaVM` 启动，不 fork/exec；
-- 当前签名 profile 带 `ALLOW_WRITABLE_CODE_MEMORY` ACL，默认以 JIT 启动（`jreStart(..., 0, ...)`，对应 `-Xshare:off`）；无该 ACL 时需改用 `-Xint` 解释模式；
+- 内嵌 JVM 已换为 OpenJDK 17 Zero VM（纯 C++ 解释器），无需匿名可执行内存，新机型不受 `ALLOW_WRITABLE_CODE_MEMORY` / mmap RWX 限制；`libffi.so.8` 随 JRE 一起分发；
 - 启动固定加 `-Xverify:none`：站点 jar 大量由 dex 转 class，字节码不规范，默认验证器会误报 `VerifyError`；
 - 站点 jar 运行时 `dex2jar`（classes.dex → class jar），child-first `URLClassLoader` 优先加载站点类；
 - 修复 dex2jar 2.4 对 R8 优化 dex 的两处错误（匿名类/`TypeToken` 被错误实例化）；
@@ -120,7 +120,7 @@
 - Python 源不支持：`ApiConfig` 显式拒绝 `./py/*.py` 与 `.py` URL，鸿蒙侧没有 Python 运行时。
 - `csp_*Guard` 中规则驱动路线只覆盖部分源；JVM payload 路线对 dex 外部依赖和配置中心依赖仍敏感。
 - 部分源站本身已失效、反爬或返回畸形数据，属于订阅源问题，不是引擎分发失败。
-- 当前签名 profile 已包含 `ALLOW_WRITABLE_CODE_MEMORY` ACL，JVM 默认走 JIT（`jreStart(..., 0, ...)`）；若换用不含该 ACL 的 profile，需把参数改为 `1` 使用 `-Xint` 纯解释模式，dex2jar / JVM 密集场景会变慢。JVM 诊断页也提供一次性的 `-Xint` 按钮（重启应用后生效）。
+- 内嵌 JVM 已换为 OpenJDK 17 Zero VM（纯解释器），新机型无 RWX 权限也能启动；Zero VM 比 HotSpot JIT 慢，但不再因可执行内存被拦截而闪退/检测失败；
 - 实验性的 Rust dexvm（`DexVmEngine`）保留在仓库中，但默认解析链路是内嵌 JVM 与规则引擎。
 
 ---
