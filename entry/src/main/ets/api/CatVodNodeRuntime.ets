@@ -17,7 +17,6 @@ import { fileIo } from '@kit.CoreFileKit';
 import { buffer } from '@kit.ArkTS';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { startNode, isNodeStarted, lastNodeError, stopNode } from 'libcatvod_node_napi.so';
-import { isJvmStarted, stopJvmForNode } from './JvmBoot';
 
 const PORT: number = 18988;
 const SUB_DIR: string = 'catvod';
@@ -69,11 +68,6 @@ class CatVodNodeRuntime {
   }
 
   private async doStart(md5Url: string): Promise<string> {
-    // Node 与 JVM 不能同进程同时驻留：先销毁 JVM
-    if (isJvmStarted()) {
-      const okJvm: boolean = await stopJvmForNode();
-      if (!okJvm) { throw new Error('JVM 关闭失败，无法切换 Node 猫源'); }
-    }
     const ctx = getInjectedContext();
     if (ctx === null) { throw new Error('CatVod Node: 应用上下文尚未初始化'); }
     const dir: string = ctx.filesDir + '/' + SUB_DIR;

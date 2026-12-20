@@ -21,7 +21,7 @@ import { XbpqSpider } from './XbpqSpider';
 import { GuardRuleSpider, hasGuardRule, clearGuardSpiders } from './GuardRuleSpider';
 import { JvmSpider, clearJvmCaches } from './JvmSpider';
 import { CatVodNodeSpider } from './CatVodNodeSpider';
-import { getCatVodNodeRuntime, isCatVodMd5Url, stopCatVodNodeRuntime } from './CatVodNodeRuntime';
+import { getCatVodNodeRuntime, isCatVodMd5Url } from './CatVodNodeRuntime';
 import { ensureJvmForTvbox, isJvmStarted } from './JvmBoot';
 import { GuardDexEngine, GuardDexResult } from './GuardDexEngine';
 import { regenerateAllGuardRules, loadPersistedRules, hasRuntimeRuleFor, cleanupGuardWorkDir, AutoBatchResult } from './GuardAutoRule';
@@ -348,14 +348,13 @@ export class ApiConfig {
   /** 当前源需要的运行时是否与正在运行的运行时不同（UI 用来显示切换等待提示） */
   isRuntimeSwitchNeeded(url: string): boolean {
     const wantNode: boolean = isCatVodMd5Url(this.configUrl(url));
-    return wantNode ? isJvmStarted() : getCatVodNodeRuntime().isStarted();
+    return wantNode ? !getCatVodNodeRuntime().isStarted() : !isJvmStarted();
   }
 
   /** 自动切换运行环境：Node 与 JVM 互斥，先停旧运行时再按需拉起新运行时 */
   private async prepareRuntimeForConfig(url: string): Promise<void> {
     const wantNode: boolean = isCatVodMd5Url(this.configUrl(url));
     if (wantNode) { return; }
-    await stopCatVodNodeRuntime();
     try {
       await ensureJvmForTvbox();
     } catch (e) {

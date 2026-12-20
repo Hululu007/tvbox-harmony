@@ -11,6 +11,7 @@
  * 只接管 api 以 csp_ 开头、且类名符合 Java 命名的源。
  */
 import jvm from 'libjvm_napi.so';
+import { getCatVodNodeRuntime } from './CatVodNodeRuntime';
 import { fileIo } from '@kit.CoreFileKit';
 import zlib from '@ohos.zlib';
 import { common } from '@kit.AbilityKit';
@@ -437,7 +438,8 @@ export class JvmSpider extends Spider {
       if (this.guardMode) {
         if (this.jarPath.length === 0) await this.ensureGuardJar();
         if (this.jarPath.length > 0) {
-          if (!guardWarmed.has(this.jarPath)) {
+          const nodeBusy: boolean = getCatVodNodeRuntime().isStarted();
+          if (!guardWarmed.has(this.jarPath) && !nodeBusy) {
             guardWarmed.add(this.jarPath);
             try {
               const warm: string = await jvm.guardWarmupAsync(this.jarPath, interpMode() ? '30000' : '15000');
