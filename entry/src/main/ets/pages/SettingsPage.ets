@@ -39,7 +39,7 @@ import { ParseRecord, getSourceRecords, summarize, kindLabel, clearRecords, reco
 import { SourceStage } from '../api/SourceStage';
 import { LanConfigServer, getLanIp } from '../utils/LanConfigServer';
 import { appendCrashLog } from '../utils/CrashLog';
-import { FIRST_LICENSE_NOTICE, releaseNotesFor } from '../utils/ReleaseNotes';
+import { FIRST_LICENSE_NOTICE, releaseNotesFor, allReleaseNotes } from '../utils/ReleaseNotes';
 import { showTextDialog } from '../utils/LaunchNotice';
 import { QuietStartUpdate } from '../utils/QuietStartUpdate';
 import { resetAppData } from '../utils/AppReset';
@@ -2927,7 +2927,7 @@ struct SettingsPage {
           .padding({ left: 14, right: 14, top: 8, bottom: 8 })
           .backgroundColor(Palette.surface(this.isDark))
           .borderRadius(16)
-          .onClick(() => { showTextDialog(this.getUIContext(), '版本更新', this.releaseNote); })
+          .onClick(() => { showTextDialog(this.getUIContext(), '更新说明（全部版本）', allReleaseNotes(), true); })
         Text('检查更新')
           .fontSize(DS.smallFont(this.bp))
           .fontColor(Palette.accent())

@@ -8,14 +8,18 @@ export class NoticeDialogParams {
   title: string = '';
   subtitle: string = '';
   lines: string[] = [];
+  raw: boolean = false;
+  rawText: string = '';
   controller: promptAction.DialogController;
   onDone: () => void;
 
   constructor(title: string, subtitle: string, lines: string[],
-    controller: promptAction.DialogController, onDone?: () => void) {
+    controller: promptAction.DialogController, onDone?: () => void, raw: boolean = false, rawText: string = '') {
     this.title = title;
     this.subtitle = subtitle;
     this.lines = lines;
+    this.raw = raw;
+    this.rawText = rawText;
     this.controller = controller;
     this.onDone = onDone ?? ((): void => {});
   }
@@ -41,28 +45,37 @@ export function NoticeDialogContent(params: NoticeDialogParams): void {
     }
 
     Scroll() {
-      Column({ space: 10 }) {
-        ForEach(params.lines, (line: string, index: number) => {
-          Row({ space: 8 }) {
-            Text((index + 1) + '.')
-              .fontSize(14)
-              .fontWeight(FontWeight.Medium)
-              .fontColor($r('app.color.brand'))
-              .width(22)
-              .textAlign(TextAlign.Start)
-            Text(line)
-              .fontSize(14)
-              .fontColor($r('app.color.font_primary'))
-              .textAlign(TextAlign.Start)
-              .layoutWeight(1)
-          }
+      if (params.raw) {
+        Text(params.rawText)
+          .fontSize(14)
+          .fontColor($r('app.color.font_primary'))
+          .textAlign(TextAlign.Start)
+          .lineHeight(22)
           .width('100%')
-          .alignItems(VerticalAlign.Top)
-        }, (line: string, index: number): string => index + '_' + line)
+      } else {
+        Column({ space: 10 }) {
+          ForEach(params.lines, (line: string, index: number) => {
+            Row({ space: 8 }) {
+              Text((index + 1) + '.')
+                .fontSize(14)
+                .fontWeight(FontWeight.Medium)
+                .fontColor($r('app.color.brand'))
+                .width(22)
+                .textAlign(TextAlign.Start)
+              Text(line)
+                .fontSize(14)
+                .fontColor($r('app.color.font_primary'))
+                .textAlign(TextAlign.Start)
+                .layoutWeight(1)
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Top)
+          }, (line: string, index: number): string => index + '_' + line)
+        }
+        .width('100%')
+        .alignItems(HorizontalAlign.Start)
+        .padding({ right: 2 })
       }
-      .width('100%')
-      .alignItems(HorizontalAlign.Start)
-      .padding({ right: 2 })
     }
     .width('100%')
     .constraintSize({ maxHeight: 420 })
@@ -117,14 +130,15 @@ export function noticeLines(body: string, title: string): NoticeLineResult {
 
 /** 显示自定义说明弹窗；onDone 在关闭时触发，用于串联「版权声明 → 版本更新」 */
 export function openNoticeDialog(uiContext: UIContext, title: string, body: string,
-  onDone?: () => void): void {
+  onDone?: () => void, raw: boolean = false): void {
   try {
     const subtitle: string = /^\d+\.\d+\.\d+\s*更新内容/m.test(body)
       ? (body.split('\n').find((l: string): boolean => /更新内容/.test(l)) ?? '').trim()
       : '';
     const parsed = noticeLines(body, title);
     const controller: promptAction.DialogController = new promptAction.DialogController();
-    const params: NoticeDialogParams = new NoticeDialogParams(title, subtitle, parsed.lines, controller, onDone);
+    const params: NoticeDialogParams =
+      new NoticeDialogParams(title, subtitle, parsed.lines, controller, onDone, raw, body);
     const content: ComponentContent<NoticeDialogParams> =
       new ComponentContent<NoticeDialogParams>(uiContext, wrapBuilder(NoticeDialogContent), params);
     const options: promptAction.BaseDialogOptions = { autoCancel: false };

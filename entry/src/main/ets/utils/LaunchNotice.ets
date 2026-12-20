@@ -22,7 +22,7 @@ export async function showLaunchNotices(uiContext: UIContext): Promise<void> {
   if (version.length === 0) return;
 
   const licenseAck: boolean = await PreferencesUtil.getBool('license_ack_v2', false);
-  const versionAck: boolean = await PreferencesUtil.getBool('version_ack_' + version, false);
+  const versionAck: boolean = await PreferencesUtil.getBool('version_ack_v2_' + version, false);
   hilog.info(0x0001, 'LaunchNotice',
     'check version=%{public}s licenseAck=%{public}s versionAck=%{public}s',
     version, String(licenseAck), String(versionAck));
@@ -33,7 +33,7 @@ export async function showLaunchNotices(uiContext: UIContext): Promise<void> {
 
   // 先落确认标记，避免 Ability 与 HomePage 两个入口重复弹窗
   if (showLicense) await PreferencesUtil.putBool('license_ack_v2', true);
-  if (showVersion) await PreferencesUtil.putBool('version_ack_' + version, true);
+  if (showVersion) await PreferencesUtil.putBool('version_ack_v2_' + version, true);
 
   if (showLicense) {
     showNoticeDialog(uiContext, '版权声明', FIRST_LICENSE_NOTICE, (): void => {
@@ -44,11 +44,12 @@ export async function showLaunchNotices(uiContext: UIContext): Promise<void> {
   showNoticeDialog(uiContext, '版本更新', releaseNotesFor(version));
 }
 
-function showNoticeDialog(uiContext: UIContext, title: string, message: string, onDone?: () => void): void {
-  openNoticeDialog(uiContext, title, message, onDone);
+function showNoticeDialog(uiContext: UIContext, title: string, message: string,
+  onDone?: () => void, raw: boolean = false): void {
+  openNoticeDialog(uiContext, title, message, onDone, raw);
 }
 
-/** 手动入口：关于页重新查看版权声明 / 版本更新 */
-export function showTextDialog(uiContext: UIContext, title: string, message: string): void {
-  showNoticeDialog(uiContext, title, message);
+/** 手动入口：关于页重新查看版权声明 / 版本更新（raw=true 保留版本分段原文） */
+export function showTextDialog(uiContext: UIContext, title: string, message: string, raw: boolean = false): void {
+  showNoticeDialog(uiContext, title, message, undefined, raw);
 }
