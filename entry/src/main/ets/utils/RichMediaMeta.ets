@@ -1112,6 +1112,50 @@ export async function fetchRichMediaMeta(title: string, year: number, hint: stri
   return result;
 }
 
+/**
+ * 校验用户输入的影片信息 Key 是否可用。
+ * 返回空串表示可用；否则返回给用户的错误提示。
+ */
+export async function checkMetaKey(target: string, key: string): Promise<string> {
+  const v: string = key.trim();
+  if (v.length === 0) return '';
+  if (target === 'douban') {
+    const meta: RichMediaMeta | null = await fetchDoubanInfo('肖申克的救赎', 1994, v);
+    return meta === null ? '豆瓣信息 Key 无效或网络不可用' : '';
+  }
+  if (target === 'tmdb') {
+    try {
+      const body: string = await tmdbGet(
+        'search/multi?language=zh-CN&query=' + encodeURIComponent('肖申克的救赎') + '&include_adult=false', v, 8000);
+      const obj: Record<string, Object> = rec(JSON.parse(body) as Object);
+      if (obj['status_code'] !== undefined || str(obj['status_message']).length > 0) {
+        return 'TMDB Key 无效：' + (str(obj['status_message']) || String(obj['status_code']));
+      }
+      if (arr(obj['results']).length === 0) return 'TMDB Key 可用但未返回测试数据';
+      return '';
+    } catch (e) {
+      return 'TMDB 网络不可用或 Key 无效：' + formatError(e);
+    }
+  }
+  if (target === 'omdb') {
+    const meta: RichMediaMeta | null = await fetchOmdb('The Shawshank Redemption', 1994, v);
+    return meta === null ? 'OMDb Key 无效或网络不可用' : '';
+  }
+  if (target === 'bangumi') {
+    try {
+      const urls: string[] = [];
+      for (const host of BANGUMI_HOSTS) { urls.push(host + '/v0/me'); }
+      const body: string = await httpRaceGet(urls, bangumiHeaders(v), 6000);
+      const me: Record<string, Object> = rec(JSON.parse(body) as Object);
+      if (str(me['id']).length > 0 || str(me['username']).length > 0) return '';
+      return 'Bangumi Token 无效：' + (str(me['message']) || '未返回用户信息');
+    } catch (e) {
+      return 'Bangumi 网络不可用或 Token 无效：' + formatError(e);
+    }
+  }
+  return '未知的 Key 类型';
+}
+
 export async function clearRichMetaCache(): Promise<void> {
   metaCache.clear();
   metaMissUntil.clear();

@@ -49,7 +49,7 @@ import { BottomSheet } from '../components/BottomSheet';
 import {
   KEY_DOUBANINFO, KEY_TMDB, KEY_OMDB, KEY_BANGUMI,
   KEY_META_FETCH, KEY_SRC_DOUBANINFO, KEY_SRC_TMDB,
-  KEY_SRC_OMDB, KEY_SRC_BANGUMI, clearRichMetaCache
+  KEY_SRC_OMDB, KEY_SRC_BANGUMI, clearRichMetaCache, checkMetaKey
 } from '../utils/RichMediaMeta';
 interface SiteBreakerState {
   timeouts: number;
@@ -219,6 +219,8 @@ struct SettingsPage {
   @State showMetaKeyDialog: boolean = false;
   @State metaKeyTarget: string = 'douban';
   @State inputMetaKey: string = '';
+  @State metaKeyChecking: boolean = false;
+  @State metaKeyCheckMsg: string = '';
   @State backupScheduleEnabled: boolean = false;
   @State backupIntervalHours: number = 24;
   @State backupExitEnabled: boolean = false;
@@ -951,11 +953,25 @@ struct SettingsPage {
     this.closeOtherPopups('metaKey');
     this.metaKeyTarget = target;
     this.inputMetaKey = this.metaKeyValue(target);
+    this.metaKeyCheckMsg = '';
+    this.metaKeyChecking = false;
     this.showMetaKeyDialog = true;
   }
 
   private async saveMetaKeyDialog(): Promise<void> {
+    if (this.metaKeyChecking) return;
     const value: string = this.inputMetaKey.trim();
+    if (value.length > 0) {
+      this.metaKeyChecking = true;
+      this.metaKeyCheckMsg = '正在验证 Key…';
+      const err: string = await checkMetaKey(this.metaKeyTarget, value);
+      this.metaKeyChecking = false;
+      if (err.length > 0) {
+        this.metaKeyCheckMsg = '不可用：' + err;
+        promptAction.showToast({ message: 'Key 不可用，未保存' } as ToastOptions);
+        return;
+      }
+    }
     await PreferencesUtil.put(this.metaKeyPref(this.metaKeyTarget), value);
     await clearRichMetaCache();
     switch (this.metaKeyTarget) {
@@ -966,7 +982,8 @@ struct SettingsPage {
       default: break;
     }
     this.showMetaKeyDialog = false;
-    promptAction.showToast({ message: value.length > 0 ? 'API Key 已保存' : 'API Key 已清空' } as ToastOptions);
+    this.metaKeyCheckMsg = '';
+    promptAction.showToast({ message: value.length > 0 ? 'Key 验证通过，已保存' : 'API Key 已清空' } as ToastOptions);
   }
 
   openConfigUrlDialog(): void {
@@ -3609,7 +3626,16 @@ struct SettingsPage {
                   .fontColor(Palette.textPrimary(this.isDark))
                   .backgroundColor($r('app.color.comp_background_chip'))
                   .borderRadius(8)
-                  .onChange((v: string): void => { this.inputMetaKey = v; })
+                  .onChange((v: string): void => {
+                    this.inputMetaKey = v;
+                    this.metaKeyCheckMsg = '';
+                  })
+                if (this.metaKeyCheckMsg.length > 0) {
+                  Text(this.metaKeyCheckMsg)
+                    .fontSize(12)
+                    .fontColor(this.metaKeyCheckMsg.startsWith('不可用') ? $r('app.color.danger') : Palette.textSecondary(this.isDark))
+                    .width('100%')
+                }
                 Row({ space: 10 }) {
                   Button('取消')
                     .fontSize(14)
@@ -3619,7 +3645,8 @@ struct SettingsPage {
                     .height(40)
                     .layoutWeight(1)
                     .onClick(() => { this.showMetaKeyDialog = false; })
-                  Button('保存')
+                  Button(this.metaKeyChecking ? '验证中…' : '保存')
+                    .enabled(!this.metaKeyChecking)
                     .fontSize(14)
                     .fontColor($r('app.color.font_on_brand'))
                     .backgroundColor(Palette.accent())
