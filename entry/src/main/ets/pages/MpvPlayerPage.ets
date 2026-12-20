@@ -3,6 +3,7 @@
  * 控件布局对齐 AVPlayer：播放/暂停、从头/恢复、选集、上一集/下一集、倍速、比例、进度。
  */
 import { router, promptAction, PiPWindow, display, window } from '@kit.ArkUI';
+import { audio } from '@kit.AudioKit';
 import { statistics } from '@kit.NetworkKit';
 import { common, bundleManager } from '@kit.AbilityKit';
 import { Media, Player, PlayerSurface } from '@mpv-ohos/mpv-arkts';
@@ -114,6 +115,20 @@ struct MpvPlayerPage {
   private safeArea: SafeAreaBinding = new SafeAreaBinding();
   @Local screenLocked: boolean = false;
   @Local bp: Breakpoint = BP_SM;
+  // 左右半屏滑动：左侧调亮度，右侧调系统媒体音量（与 AVPlayer 一致）
+  @Local screenBrightness: number = 0.5;
+  @Local sysVolume: number = 0;
+  @Local sysMaxVolume: number = 15;
+  @Local showGestureHud: boolean = false;
+  @Local gestureHudText: string = '';
+  private gestureIsLeft: boolean = false;
+  private panAxis: string = '';
+  private gestureStartBrightness: number = 0.5;
+  private gestureStartVolume: number = 0;
+  private gestureHudTimer: number = -1;
+  private brightWin: window.Window | null = null;
+  private brightTouched: boolean = false;
+  private volumeCb: ((e: audio.VolumeEvent) => void) | null = null;
   private responsiveObserver = new ResponsiveWindowObserver((bp: Breakpoint, isLand: boolean, _vbp: VerticalBreakpoint): void => {
     this.bp = bp;
     this.isLand = isLand;
@@ -779,10 +794,116 @@ struct MpvPlayerPage {
   onPageShow(): void {
     this.forceBlackSystemBars().catch((): void => {});
     this.reloadDanmakuStyle();
+    this.initSystemVolume();
+  }
+
+  /** 监听系统媒体音量，保证手势起点取到当前真实音量 */
+  private initSystemVolume(): void {
+    try {
+      const am: audio.AudioManager = audio.getAudioManager();
+      const vgm: audio.AudioVolumeGroupManager = am.getVolumeManager().getVolumeGroupManagerSync(audio.DEFAULT_VOLUME_GROUP_ID);
+      this.sysMaxVolume = vgm.getMaxVolumeSync(audio.AudioVolumeType.MEDIA);
+      this.sysVolume = vgm.getVolumeSync(audio.AudioVolumeType.MEDIA);
+      const cb: (e: audio.VolumeEvent) => void = (e: audio.VolumeEvent): void => {
+        if (e.volumeType === audio.AudioVolumeType.MEDIA) { this.sysVolume = e.volume; }
+      };
+      this.volumeCb = cb;
+      am.getVolumeManager().on('volumeChange', cb);
+    } catch (e) {
+      hilog.warn(0x0001, 'MpvPlayerPage', 'initSystemVolume failed: %{public}s', String(e));
+    }
+  }
+
+  private setSystemVolume(level: number): void {
+    if (this.sysMaxVolume <= 0) return;
+    const clamped: number = level < 0 ? 0 : (level > this.sysMaxVolume ? this.sysMaxVolume : level);
+    try {
+      audio.getAudioManager().setVolume(audio.AudioVolumeType.MEDIA, clamped).catch((e: Object): void => {
+        hilog.warn(0x0001, 'MpvPlayerPage', 'setSystemVolume failed: %{public}s', JSON.stringify(e) ?? '');
+      });
+      this.sysVolume = clamped;
+    } catch (e) {
+      hilog.warn(0x0001, 'MpvPlayerPage', 'setSystemVolume failed: %{public}s', String(e));
+    }
+  }
+
+  private onMpvPanStart(fingerX: number, fingerY: number): void {
+    if (this.screenLocked || this.panAxis !== '') return;
+    if (fingerY >= 0 && (fingerY < 48 || (this.containerH > 0 && fingerY > this.containerH - 48))) return;
+    // 拖拽前收起浮层，避免误触
+    this.showSpeedMenu = false;
+    this.showSubtitleMenu = false;
+    this.showSkipSettings = false;
+    this.panAxis = 'v';
+    this.gestureIsLeft = this.containerW > 0 ? (fingerX < this.containerW / 2) : true;
+    this.gestureStartBrightness = this.screenBrightness;
+    this.gestureStartVolume = this.sysVolume;
+  }
+
+  /** dy 向上为负，向上滑增大 */
+  private onMpvPanUpdate(dy: number): void {
+    if (this.screenLocked || this.panAxis !== 'v') return;
+    const range: number = this.containerH > 0 ? this.containerH : 720;
+    const delta: number = -dy / range;
+    if (this.gestureIsLeft) {
+      let b: number = this.gestureStartBrightness + delta;
+      b = b < 0 ? 0 : (b > 1 ? 1 : b);
+      this.screenBrightness = b;
+      this.applyBrightness(b);
+      this.showGestureFeedback('亮度 ' + Math.round(b * 100) + '%');
+    } else {
+      const deltaSteps: number = Math.round(delta * this.sysMaxVolume);
+      let lvl: number = this.gestureStartVolume + deltaSteps;
+      lvl = lvl < 0 ? 0 : (lvl > this.sysMaxVolume ? this.sysMaxVolume : lvl);
+      this.setSystemVolume(lvl);
+      const pct: number = this.sysMaxVolume > 0 ? Math.round(lvl / this.sysMaxVolume * 100) : 0;
+      this.showGestureFeedback('音量 ' + pct + '%');
+    }
+  }
+
+  private onMpvPanEnd(): void {
+    if (this.panAxis === 'v') { this.panAxis = ''; }
+  }
+
+  private applyBrightness(b: number): void {
+    try {
+      this.brightTouched = true;
+      if (this.brightWin) {
+        this.brightWin.setWindowBrightness(b).catch((e: Object): void => {});
+        return;
+      }
+      const ctx: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      window.getLastWindow(ctx).then((win: window.Window): void => {
+        this.brightWin = win;
+        win.setWindowBrightness(b).catch((e: Object): void => {});
+      }).catch((e: Object): void => {});
+    } catch (e) {
+      hilog.warn(0x0001, 'MpvPlayerPage', 'applyBrightness failed: %{public}s', String(e));
+    }
+  }
+
+  private showGestureFeedback(text: string): void {
+    this.gestureHudText = text;
+    this.showGestureHud = true;
+    if (this.gestureHudTimer !== -1) { clearTimeout(this.gestureHudTimer); }
+    this.gestureHudTimer = setTimeout((): void => {
+      this.showGestureHud = false;
+      this.gestureHudTimer = -1;
+    }, 900);
   }
 
   aboutToDisappear(): void {
     this.disposed = true;
+    if (this.brightTouched && this.brightWin) {
+      try { this.brightWin.setWindowBrightness(-1).catch((e: Object): void => {}); } catch (_eBr) {}
+      this.brightTouched = false;
+      this.brightWin = null;
+    }
+    if (this.gestureHudTimer !== -1) { clearTimeout(this.gestureHudTimer); this.gestureHudTimer = -1; }
+    if (this.volumeCb) {
+      try { audio.getAudioManager().getVolumeManager().off('volumeChange', this.volumeCb); } catch (_e) {}
+      this.volumeCb = null;
+    }
     this.stopNetSpeedTimer();
     this.clearSeekDebounce();
     this.clearSeekBuffering();
@@ -2346,6 +2467,18 @@ struct MpvPlayerPage {
             .transition(TransitionEffect.translate({ x: 480 }).animation({ duration: 220, curve: Curve.EaseInOut }))
             .zIndex(60)
           }
+          // 手势反馈 HUD（亮度/音量）
+          if (this.showGestureHud) {
+            Column() {
+              Text(this.gestureHudText)
+                .fontSize(16)
+                .fontColor($r('app.color.media_text'))
+            }
+            .padding({ left: 22, right: 22, top: 12, bottom: 12 })
+            .backgroundColor($r('app.color.media_overlay_strong'))
+            .borderRadius(16)
+            .zIndex(90)
+          }
         }
         .width('100%')
         .height('100%')
@@ -2371,6 +2504,15 @@ struct MpvPlayerPage {
           if (this.screenLocked) { return; }
           this.showControls = !this.showControls;
         })
+        .gesture(
+          PanGesture({ direction: PanDirection.Vertical, distance: 8 })
+            .onActionStart((e: GestureEvent): void => {
+              this.onMpvPanStart(e.fingerList[0]?.localX ?? 0, e.fingerList[0]?.localY ?? -1);
+            })
+            .onActionUpdate((e: GestureEvent): void => { this.onMpvPanUpdate(e.offsetY); })
+            .onActionEnd((): void => { this.onMpvPanEnd(); })
+            .onActionCancel((): void => { this.onMpvPanEnd(); })
+        )
       }
 
       // 封面转场层：进入淡出 / 返回淡入，独立于播放器画面
