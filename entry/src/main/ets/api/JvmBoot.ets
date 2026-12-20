@@ -219,6 +219,7 @@ async function startJvmCore(ctx: common.UIAbilityContext, mode: string, persist:
       console.error('[JvmBoot] JVM fatal，已禁止本进程内再次启动 JVM');
     }
     started = ok;
+    if (ok) { AppStorage.setOrCreate<number>('runtime_version', Date.now()); }
     if (!ok) {
       lastStartError = r.length > 200 ? r.substring(0, 200) : r;
       AppStorage.setOrCreate<string>('jvmRunMode', '未启动');

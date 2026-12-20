@@ -86,6 +86,7 @@ struct HomePage {
   @State showTabBar: boolean = true;
   @State headerHidden: boolean = false;
   @State runtimeLabel: string = '';
+  @StorageLink('runtime_version') @Watch('onRuntimeVersion') runtimeVersion: number = 0;
   @State showFilter: boolean = false;
   @State filterVersion: number = 0;
   // 面板内暂存的筛选选择，点击 完成 后才会提交到 sd.filterSelect 并触发拉取
@@ -187,6 +188,10 @@ struct HomePage {
   /** 注册监听时用的窗口实例，供 aboutToDisappear 里 off 用 */
   private avoidWin: window.Window | null = null;
 
+
+  onRuntimeVersion(): void {
+    this.refreshRuntimeLabel();
+  }
 
   /** 品牌名后小字：当前实际运行方式 */
   private async refreshRuntimeLabel(): Promise<void> {

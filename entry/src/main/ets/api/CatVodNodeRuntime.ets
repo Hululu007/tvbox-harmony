@@ -54,6 +54,7 @@ class CatVodNodeRuntime {
     this.started = false;
     this.configCache = null;
     this.credsSynced = false;
+    AppStorage.setOrCreate<number>('runtime_version', Date.now());
   }
 
   async ensure(md5Url: string): Promise<string> {
@@ -103,6 +104,7 @@ class CatVodNodeRuntime {
       if (err.length > 0) { throw new Error('CatVod Node 启动失败: ' + err); }
     }
     this.started = true;
+    AppStorage.setOrCreate<number>('runtime_version', Date.now());
     await this.waitHealth();
     return this.base;
   }

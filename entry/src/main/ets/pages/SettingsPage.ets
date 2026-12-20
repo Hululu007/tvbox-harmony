@@ -279,6 +279,7 @@ struct SettingsPage {
   @State loading: boolean = false;
   /** 加载配置的实时进度文案（对话框内显示，避免只转圈让用户以为卡死） */
   @State loadHint: string = '';
+  @State showRuntimeDialog: boolean = false;
   /** 配置地址输入的即时校验提示 */
   @State inputUrlHint: string = '';
   @State localImportHint: string = '';
@@ -1030,6 +1031,31 @@ struct SettingsPage {
   }
 
   @Builder
+  RuntimeSwitchDialog() {
+    Stack() {
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor($r('app.color.media_overlay'))
+      Column({ space: 14 }) {
+        LoadingProgress()
+          .width(34)
+          .height(34)
+          .color($r('app.color.brand'))
+        Text('正在切换运行环境，请稍候…')
+          .fontSize(15)
+          .fontColor($r('app.color.font_primary'))
+          .textAlign(TextAlign.Center)
+      }
+      .padding({ left: 28, right: 28, top: 24, bottom: 24 })
+      .backgroundColor($r('app.color.background_secondary'))
+      .borderRadius(16)
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  @Builder
   MetaProbeDialog() {
     Stack() {
       Column()
@@ -1406,6 +1432,7 @@ struct SettingsPage {
     this.loading = true;
     this.lastLoadErr = '';
     const runtimeSwitch: boolean = urls.some((u: string): boolean => getApiConfig().isRuntimeSwitchNeeded(u));
+    this.showRuntimeDialog = runtimeSwitch;
     this.loadHint = runtimeSwitch
       ? '正在切换运行环境，请稍候…'
       : (urls.length > 1
@@ -1504,6 +1531,7 @@ struct SettingsPage {
       hilog.error(DOMAIN, TAG, 'loadConfig failed: %{public}s', emsg);
     } finally {
       this.loading = false;
+      this.showRuntimeDialog = false;
     }
   }
 
@@ -4560,6 +4588,9 @@ struct SettingsPage {
       })
       if (this.metaProbeRunning) {
         this.MetaProbeDialog()
+      }
+      if (this.showRuntimeDialog) {
+        this.RuntimeSwitchDialog()
       }
     }
     .width('100%')
