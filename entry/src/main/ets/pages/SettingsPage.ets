@@ -109,6 +109,35 @@ const MAIL: string = 'wyf1015@qq.com';
 const DOMAIN: number = 0x0007;
 const TAG: string = 'SettingsPage';
 
+@Extend(Button)
+function btnPrimarySettings(bp: Breakpoint) {
+  .fontSize(DS.smallFont(bp))
+  .fontWeight(FontWeight.Medium)
+  .fontColor($r('app.color.font_on_brand'))
+  .backgroundColor(Palette.accent())
+  .borderRadius(10)
+  .height(40)
+}
+
+@Extend(Button)
+function btnSecondarySettings(bp: Breakpoint, isDark: boolean) {
+  .fontSize(DS.smallFont(bp))
+  .fontColor(Palette.textPrimary(isDark))
+  .backgroundColor($r('app.color.comp_background_chip'))
+  .borderRadius(10)
+  .height(40)
+}
+
+@Extend(Button)
+function btnDangerSettings(bp: Breakpoint) {
+  .fontSize(DS.smallFont(bp))
+  .fontWeight(FontWeight.Medium)
+  .fontColor($r('app.color.warning'))
+  .backgroundColor($r('app.color.warning_container'))
+  .borderRadius(10)
+  .height(40)
+}
+
 @Entry
 @Component
 struct SettingsPage {
@@ -2642,26 +2671,20 @@ struct SettingsPage {
 
         Row({ space: 8 }) {
           Button(this.guardPrepareText.length > 0 ? '准备规则…' : (this.statusBusy ? '检测中…' : '检测全部源'))
-            .fontSize(DS.smallFont(this.bp))
+            .btnSecondarySettings(this.bp, this.isDark)
             .layoutWeight(1)
-            .padding({ left: 6, right: 6 })
             .enabled(!this.statusBusy)
             .onClick((): void => { this.scanAllSources(); })
           Button('关闭')
-            .fontSize(DS.smallFont(this.bp))
+            .btnSecondarySettings(this.bp, this.isDark)
             .layoutWeight(1)
-            .padding({ left: 6, right: 6 })
-            .backgroundColor($r('app.color.comp_background_chip'))
-            .fontColor(Palette.textPrimary(this.isDark))
             .onClick((): void => { this.showStatusDialog = false; })
         }
         .width('100%')
         Row({ space: 8 }) {
           Button(this.statusOnlyFail ? '显示全部' : '仅看失败')
-            .fontSize(DS.smallFont(this.bp))
+            .btnSecondarySettings(this.bp, this.isDark)
             .layoutWeight(1)
-            .padding({ left: 6, right: 6 })
-            .backgroundColor($r('app.color.comp_background_chip'))
             .fontColor(this.statusOnlyFail ? Palette.accent() : Palette.textPrimary(this.isDark))
             .onClick((): void => {
               this.statusOnlyFail = !this.statusOnlyFail;
@@ -2669,10 +2692,8 @@ struct SettingsPage {
               this.refreshSourceStatus();
             })
           Button(this.statusOnlySuccess ? '显示全部' : '仅看成功')
-            .fontSize(DS.smallFont(this.bp))
+            .btnSecondarySettings(this.bp, this.isDark)
             .layoutWeight(1)
-            .padding({ left: 6, right: 6 })
-            .backgroundColor($r('app.color.comp_background_chip'))
             .fontColor(this.statusOnlySuccess ? Palette.accent() : Palette.textPrimary(this.isDark))
             .onClick((): void => {
               this.statusOnlySuccess = !this.statusOnlySuccess;
@@ -2756,16 +2777,12 @@ struct SettingsPage {
 
         Row({ space: 8 }) {
           Button(this.guardRulePreparing ? '准备规则…' : (this.diagBusy ? '检测中…' : '检测当前源'))
-            .fontSize(DS.smallFont(this.bp))
+            .btnSecondarySettings(this.bp, this.isDark)
             .layoutWeight(1)
-            .padding({ left: 6, right: 6 })
             .onClick((): void => { this.runDiag(); })
           Button('清空记录')
-            .fontSize(DS.smallFont(this.bp))
+            .btnSecondarySettings(this.bp, this.isDark)
             .layoutWeight(1)
-            .padding({ left: 6, right: 6 })
-            .backgroundColor($r('app.color.comp_background_chip'))
-            .fontColor(Palette.textPrimary(this.isDark))
             .onClick((): void => { clearRecords(this.diagSourceKey); this.refreshDiag(); })
         }
         .width('100%')
@@ -2776,10 +2793,8 @@ struct SettingsPage {
             .width('100%')
             .onChange((v: string): void => { this.cspEntry = v; })
           Button('保存入口 JS')
-            .fontSize(DS.smallFont(this.bp))
+            .btnSecondarySettings(this.bp, this.isDark)
             .width('100%')
-            .backgroundColor($r('app.color.comp_background_chip'))
-            .fontColor(Palette.textPrimary(this.isDark))
             .onClick((): void => {
               PreferencesUtil.put('csp_entry_' + this.safeCspKey(this.diagSourceKey), this.cspEntry);
               promptAction.showToast({ message: '入口设置已保存，下次加载生效' });
@@ -2804,24 +2819,18 @@ struct SettingsPage {
             .width('100%')
           Row({ space: 6 }) {
             Button(this.guardRuleBusy ? '处理中…' : '导入规则文件')
-              .fontSize(DS.smallFont(this.bp) - 1)
+              .btnSecondarySettings(this.bp, this.isDark)
               .layoutWeight(1)
-              .backgroundColor($r('app.color.comp_background_chip'))
-              .fontColor(Palette.textPrimary(this.isDark))
               .enabled(!this.guardRuleBusy)
               .onClick((): void => { this.importGuardRuleFile(); })
             Button('导出')
-              .fontSize(DS.smallFont(this.bp) - 1)
+              .btnSecondarySettings(this.bp, this.isDark)
               .layoutWeight(1)
-              .backgroundColor($r('app.color.comp_background_chip'))
-              .fontColor(Palette.textPrimary(this.isDark))
               .enabled(!this.guardRuleBusy)
               .onClick((): void => { this.exportGuardRules(); })
             Button('清空')
-              .fontSize(DS.smallFont(this.bp) - 1)
+              .btnSecondarySettings(this.bp, this.isDark)
               .layoutWeight(1)
-              .backgroundColor($r('app.color.comp_background_chip'))
-              .fontColor(Palette.textSecondary(this.isDark))
               .enabled(!this.guardRuleBusy)
               .onClick((): void => { this.clearGuardRules(); })
           }
@@ -2861,7 +2870,7 @@ struct SettingsPage {
         .height(260)
 
         Button('关闭')
-          .fontSize(DS.smallFont(this.bp))
+          .btnSecondarySettings(this.bp, this.isDark)
           .width('100%')
           .onClick((): void => { this.showDiagDialog = false; })
       }
@@ -3472,24 +3481,39 @@ struct SettingsPage {
                         this.danmakuApiUrl = v;
                         PreferencesUtil.put('danmaku_api_url', v).catch((): void => {});
                       })
-                    Button(this.danmakuLocalPath.length > 0 ? '已选本地弹幕（点击更换）' : '选择本地弹幕文件')
+                    Text('本地弹幕文件')
                       .fontSize(12)
-                      .width('100%')
-                      .backgroundColor($r('app.color.comp_background_chip'))
-                      .fontColor(Palette.textPrimary(this.isDark))
-                      .onClick((): void => {
-                        const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
-                        DanmakuService.pickLocal(ctx, ctx.filesDir).then((p: string): void => {
-                          if (p.length === 0) return;
-                          this.danmakuLocalPath = p;
-                          PreferencesUtil.put('danmaku_local_path', p).catch((): void => {});
-                          promptAction.showToast({ message: '本地弹幕已导入' });
-                        }).catch((e: Error): void => {
-                          promptAction.showToast({ message: '导入失败: ' + formatError(e) });
-                        });
-                      })
+                      .fontColor(Palette.textSecondary(this.isDark))
+                    Row({ space: 10 }) {
+                      Text(this.danmakuLocalPath.length > 0
+                        ? this.danmakuLocalPath.substring(this.danmakuLocalPath.lastIndexOf('/') + 1)
+                        : '未选择')
+                        .fontSize(DS.smallFont(this.bp))
+                        .fontColor(this.danmakuLocalPath.length > 0 ? Palette.textPrimary(this.isDark) : Palette.textTertiary(this.isDark))
+                        .layoutWeight(1)
+                        .maxLines(1)
+                        .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      Button('选择文件')
+                        .btnSecondarySettings(this.bp, this.isDark)
+                        .padding({ left: 16, right: 16 })
+                        .onClick((): void => {
+                          const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+                          DanmakuService.pickLocal(ctx, ctx.filesDir).then((p: string): void => {
+                            if (p.length === 0) return;
+                            this.danmakuLocalPath = p;
+                            PreferencesUtil.put('danmaku_local_path', p).catch((): void => {});
+                            promptAction.showToast({ message: '本地弹幕已导入' });
+                          }).catch((e: Error): void => {
+                            promptAction.showToast({ message: '导入失败: ' + formatError(e) });
+                          });
+                        })
+                    }
+                    .width('100%')
+                    .margin({ top: 6 })
                   }
                   .width('100%')
+                  .padding({ left: 16, right: 16 })
+                  .alignItems(HorizontalAlign.Start)
                   .margin({ top: 8, bottom: 8 })
                   this.RowDivider()
                   Column() {
@@ -3686,23 +3710,14 @@ struct SettingsPage {
                   .margin({ top: 10 })
                 Row({ space: 12 }) {
                   Button('取消')
-                    .fontSize(14)
-                    .fontColor(Palette.textPrimary(this.isDark))
-                    .backgroundColor($r('app.color.comp_background_chip'))
-                    .borderRadius(8)
+                    .btnSecondarySettings(this.bp, this.isDark)
                     .layoutWeight(1)
-                    .height(44)
                     .enabled(!this.clearingData)
                     .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
                     .onClick(() => { if (!this.clearingData) this.showClearDataDialog = false; })
                   Button(this.clearingData ? '清除中…' : '确认清除')
-                    .fontSize(14)
-                    .fontWeight(FontWeight.Medium)
-                    .fontColor($r('app.color.font_on_brand'))
-                    .backgroundColor($r('app.color.warning'))
-                    .borderRadius(8)
+                    .btnDangerSettings(this.bp)
                     .layoutWeight(1)
-                    .height(44)
                     .enabled(!this.clearingData)
                     .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
                     .onClick(() => { this.confirmClearData().catch((): void => {}); })
@@ -3746,20 +3761,12 @@ struct SettingsPage {
                 }
                 Row({ space: 10 }) {
                   Button('取消')
-                    .fontSize(14)
-                    .fontColor(Palette.textPrimary(this.isDark))
-                    .backgroundColor($r('app.color.comp_background_chip'))
-                    .borderRadius(8)
-                    .height(40)
+                    .btnSecondarySettings(this.bp, this.isDark)
                     .layoutWeight(1)
                     .onClick(() => { this.showMetaKeyDialog = false; })
                   Button(this.metaKeyChecking ? '验证中…' : '保存')
+                    .btnPrimarySettings(this.bp)
                     .enabled(!this.metaKeyChecking)
-                    .fontSize(14)
-                    .fontColor($r('app.color.font_on_brand'))
-                    .backgroundColor(Palette.accent())
-                    .borderRadius(8)
-                    .height(40)
                     .layoutWeight(1)
                     .onClick(() => { this.saveMetaKeyDialog().catch((): void => {}); })
                 }
@@ -3830,12 +3837,7 @@ struct SettingsPage {
                       Row() {
                         Blank()
                         Button('删除失效地址')
-                          .fontSize(12)
-                          .fontColor($r('app.color.warning'))
-                          .backgroundColor((this.isDark ? $r('app.color.warning_container') : $r('app.color.warning_container')))
-                          .borderRadius(8)
-                          .height(32)
-                          .responseRegion({ x: 0, y: -6, width: '100%', height: 44 })
+                          .btnDangerSettings(this.bp)
                           .onClick(() => { this.removeFailedUrls(); })
                       }
                       .width('100%')
@@ -3860,22 +3862,12 @@ struct SettingsPage {
 
                     Row({ space: 8 }) {
                       Button('选择本地配置')
-                        .fontSize(12)
-                        .fontColor(Palette.textSecondary(this.isDark))
-                        .backgroundColor(($r('app.color.comp_background_chip')))
-                        .borderRadius(8)
-                        .height(36)
+                        .btnSecondarySettings(this.bp, this.isDark)
                         .layoutWeight(1)
-                        .responseRegion({ x: 0, y: -4, width: '100%', height: 44 })
                         .onClick(() => { this.importLocalConfigFromPicker(false); })
                       Button('导入本地包 ZIP')
-                        .fontSize(12)
-                        .fontColor(Palette.textSecondary(this.isDark))
-                        .backgroundColor(($r('app.color.comp_background_chip')))
-                        .borderRadius(8)
-                        .height(36)
+                        .btnSecondarySettings(this.bp, this.isDark)
                         .layoutWeight(1)
-                        .responseRegion({ x: 0, y: -4, width: '100%', height: 44 })
                         .onClick(() => { this.importLocalConfigFromPicker(true); })
                     }
                     .width('100%')
@@ -3892,12 +3884,7 @@ struct SettingsPage {
                     // 局域网扫码配置：手机同网段扫码打开网页，填接口地址推送到电视输入框
                     if (!this.showLanQr) {
                       Button('📱 扫码配置（手机推送地址）')
-                        .fontSize(12)
-                        .fontColor(Palette.textSecondary(this.isDark))
-                        .backgroundColor(($r('app.color.comp_background_chip')))
-                        .borderRadius(8)
-                        .height(32)
-                        .responseRegion({ x: 0, y: -6, width: '100%', height: 44 })
+                        .btnSecondarySettings(this.bp, this.isDark)
                         .width('100%')
                         .margin({ top: 10 })
                         .onClick(() => { this.startLanConfig(); })
@@ -3909,8 +3896,8 @@ struct SettingsPage {
                         Text(this.lanIp.length > 0 ? ('手机扫码或访问 http://' + this.lanIp + ':9978/') : '未获取到局域网 IP，请确认已连 Wi-Fi')
                           .fontSize(12).fontColor(Palette.textSecondary(this.isDark)).margin({ top: 8 })
                         Button('关闭扫码')
-                          .fontSize(12).height(30).margin({ top: 8 })
-                          .responseRegion({ x: 0, y: -7, width: '100%', height: 44 })
+                          .btnSecondarySettings(this.bp, this.isDark)
+                          .margin({ top: 8 })
                           .onClick(() => { this.stopLanConfig(); })
                       }
                       .width('100%').margin({ top: 12 })
@@ -3918,26 +3905,15 @@ struct SettingsPage {
 
                     Row() {
                       Button('取消')
-                        .fontSize(14)
-                        .fontColor(Palette.textPrimary(this.isDark))
-                        .backgroundColor(($r('app.color.comp_background_chip')))
-                        .borderRadius(8)
+                        .btnSecondarySettings(this.bp, this.isDark)
                         .layoutWeight(1)
-                        .height(40)
-                        .responseRegion({ x: 0, y: -2, width: '100%', height: 44 })
                         .onClick(() => { this.showConfigUrlDialog = false; })
 
                       Button('加载')
-                        .fontSize(14)
-                        .fontWeight(FontWeight.Medium)
-                        .fontColor(Palette.textPrimary(this.isDark))
-                        .backgroundColor(($r('app.color.comp_background_chip')))
-                        .borderRadius(8)
+                        .btnSecondarySettings(this.bp, this.isDark)
                         .layoutWeight(1)
-                        .height(40)
                         .margin({ left: 12 })
                         .enabled(!this.loading)
-                        .responseRegion({ x: 0, y: -2, width: '100%', height: 44 })
                         .onClick(() => { this.loadConfig(); })
                     }
                     .width('100%')
@@ -3991,13 +3967,8 @@ struct SettingsPage {
                     }
                     .height(300)
                     Button('取消')
-                      .fontSize(14)
-                      .fontColor(Palette.textPrimary(this.isDark))
-                      .backgroundColor($r('app.color.comp_background_chip'))
-                      .borderRadius(8)
+                      .btnSecondarySettings(this.bp, this.isDark)
                       .width('100%')
-                      .height(40)
-                      .responseRegion({ x: 0, y: -2, width: '100%', height: 44 })
                       .margin({ top: 12 })
                       .onClick(() => { this.showWarehouseDialog = false; })
               }
@@ -4049,13 +4020,7 @@ struct SettingsPage {
                                 this.selectHistoryUrl(line);
                               })
                               Button('删除')
-                                .fontSize(12)
-                                .fontColor($r('app.color.warning'))
-                                .backgroundColor($r('app.color.comp_background_elevated'))
-                                .borderRadius(8)
-                                .height(30)
-                                .responseRegion({ x: 0, y: -7, width: '100%', height: 44 })
-                                .padding({ left: 10, right: 10 })
+                                .btnDangerSettings(this.bp)
                                 .onClick(() => {
                                   this.removeHistoryLine(line);
                                 })
@@ -4074,14 +4039,9 @@ struct SettingsPage {
                     }
 
                     Button('关闭')
-                      .fontSize(14)
-                      .fontColor(Palette.textPrimary(this.isDark))
-                      .backgroundColor($r('app.color.comp_background_chip'))
-                      .borderRadius(8)
+                      .btnSecondarySettings(this.bp, this.isDark)
                       .width('100%')
-                      .height(40)
                       .margin({ top: 14 })
-                      .responseRegion({ x: 0, y: -2, width: '100%', height: 44 })
                       .onClick(() => { this.showHistoryDialog = false; })
               }
               .width('100%')
@@ -4137,14 +4097,9 @@ struct SettingsPage {
                     }
 
                     Button('关闭')
-                      .fontSize(14)
-                      .fontColor(Palette.textPrimary(this.isDark))
-                      .backgroundColor(($r('app.color.comp_background_chip')))
-                      .borderRadius(8)
+                      .btnSecondarySettings(this.bp, this.isDark)
                       .width('100%')
-                      .height(40)
                       .margin({ top: 16 })
-                      .responseRegion({ x: 0, y: -2, width: '100%', height: 44 })
                       .onClick(() => { this.showSourceDialog = false; })
               }
               .width('100%')
@@ -4206,23 +4161,13 @@ struct SettingsPage {
 
                     Row() {
                       Button('取消')
-                        .fontSize(14)
-                        .fontColor(Palette.textPrimary(this.isDark))
-                        .backgroundColor(($r('app.color.comp_background_chip')))
-                        .borderRadius(8)
+                        .btnSecondarySettings(this.bp, this.isDark)
                         .layoutWeight(1)
-                        .height(40)
                         .margin({ right: 8 })
-                        .responseRegion({ x: 0, y: -2, width: '100%', height: 44 })
                         .onClick(() => { this.showSourceFilterDialog = false; })
                       Button('保存')
-                        .fontSize(14)
-                        .fontColor($r('app.color.font_on_brand'))
-                        .backgroundColor(Palette.accent())
-                        .borderRadius(8)
+                        .btnPrimarySettings(this.bp)
                         .layoutWeight(1)
-                        .height(40)
-                        .responseRegion({ x: 0, y: -2, width: '100%', height: 44 })
                         .onClick(() => { this.saveSourceFilterDialog(); })
                     }
                     .width('100%')
@@ -4276,41 +4221,25 @@ struct SettingsPage {
 
                     Row() {
                       Button(this.guardPrepareText.length > 0 ? '准备规则…' : (this.statusBusy ? '检测中…' : '立即检测'))
-                        .fontSize(14)
-                        .fontWeight(FontWeight.Medium)
-                        .fontColor(Palette.textPrimary(this.isDark))
-                        .backgroundColor(($r('app.color.comp_background_chip')))
-                        .borderRadius(8)
+                        .btnSecondarySettings(this.bp, this.isDark)
                         .layoutWeight(1)
-                        .height(40)
                         .enabled(!this.statusBusy)
-                        .responseRegion({ x: 0, y: -2, width: '100%', height: 44 })
                         .onClick(() => { this.runProbeEmptySources().then((): void => {}).catch((): void => {}); })
 
                       Button('清除标记')
-                        .fontSize(14)
-                        .fontColor(Palette.textPrimary(this.isDark))
-                        .backgroundColor(($r('app.color.comp_background_chip')))
-                        .borderRadius(8)
+                        .btnSecondarySettings(this.bp, this.isDark)
                         .layoutWeight(1)
-                        .height(40)
                         .margin({ left: 8 })
                         .enabled(!this.statusBusy && this.emptyKeysCount > 0)
-                        .responseRegion({ x: 0, y: -2, width: '100%', height: 44 })
                         .onClick(() => { this.clearEmptySourceCache().then((): void => {}).catch((): void => {}); })
                     }
                     .width('100%')
                     .margin({ top: 10 })
 
                     Button('关闭')
-                      .fontSize(14)
-                      .fontColor(Palette.textPrimary(this.isDark))
-                      .backgroundColor(($r('app.color.comp_background_chip')))
-                      .borderRadius(8)
+                      .btnSecondarySettings(this.bp, this.isDark)
                       .width('100%')
-                      .height(40)
                       .margin({ top: 10 })
-                      .responseRegion({ x: 0, y: -2, width: '100%', height: 44 })
                       .onClick(() => { this.showEmptySourceDialog = false; })
               }
               .width('100%')
@@ -4434,25 +4363,14 @@ struct SettingsPage {
 
                     Row() {
                       Button('取消')
-                        .fontSize(14)
-                        .fontColor(Palette.textPrimary(this.isDark))
-                        .backgroundColor(($r('app.color.comp_background_chip')))
-                        .borderRadius(8)
+                        .btnSecondarySettings(this.bp, this.isDark)
                         .layoutWeight(1)
-                        .height(40)
-                        .responseRegion({ x: 0, y: -2, width: '100%', height: 44 })
                         .onClick(() => { this.showLiveDialog = false; })
 
                       Button('保存')
-                        .fontSize(14)
-                        .fontWeight(FontWeight.Medium)
-                        .fontColor(Palette.textPrimary(this.isDark))
-                        .backgroundColor(($r('app.color.comp_background_chip')))
-                        .borderRadius(8)
+                        .btnSecondarySettings(this.bp, this.isDark)
                         .layoutWeight(1)
-                        .height(40)
                         .margin({ left: 12 })
-                        .responseRegion({ x: 0, y: -2, width: '100%', height: 44 })
                         .onClick(() => { this.saveLiveUrl(); })
                     }
                     .width('100%')
@@ -4530,14 +4448,9 @@ struct SettingsPage {
                     }
 
                     Button('关闭')
-                      .fontSize(14)
-                      .fontColor(Palette.textPrimary(this.isDark))
-                      .backgroundColor(($r('app.color.comp_background_chip')))
-                      .borderRadius(8)
+                      .btnSecondarySettings(this.bp, this.isDark)
                       .width('100%')
-                      .height(40)
                       .margin({ top: 16 })
-                      .responseRegion({ x: 0, y: -2, width: '100%', height: 44 })
                       .onClick(() => { this.showParseDialog = false; })
               }
               .width('100%')
@@ -4611,17 +4524,13 @@ struct SettingsPage {
 
                     Row() {
                       Button('取消')
-                        .fontSize(DS.smallFont(this.bp)).fontColor(Palette.textPrimary(this.isDark))
-                        .backgroundColor(($r('app.color.comp_background_chip')))
-                        .borderRadius(8).layoutWeight(1).height(40)
-                        .responseRegion({ x: 0, y: -2, width: '100%', height: 44 })
+                        .btnSecondarySettings(this.bp, this.isDark)
+                        .layoutWeight(1)
                         .onClick(() => { this.showSortDialog = false; })
                       Button('保存')
-                        .fontSize(DS.smallFont(this.bp)).fontWeight(FontWeight.Medium).fontColor(Palette.textPrimary(this.isDark))
-                        .backgroundColor(($r('app.color.comp_background_chip')))
-                        .borderRadius(8).layoutWeight(1).height(40).margin({ left: 12 })
+                        .btnSecondarySettings(this.bp, this.isDark)
+                        .layoutWeight(1) .margin({ left: 12 })
                         .enabled(!this.sortLoading && this.sortCategories.length > 0)
-                        .responseRegion({ x: 0, y: -2, width: '100%', height: 44 })
                         .onClick(() => { this.saveSortOrder(); })
                     }
                     .width('100%').margin({ top: 16 })
