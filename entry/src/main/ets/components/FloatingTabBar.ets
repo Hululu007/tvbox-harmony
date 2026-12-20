@@ -10,11 +10,13 @@
  */
 import { router } from '@kit.ArkUI';
 import { Palette } from '../utils/ThemeManager';
-import { GlassScene, blurStyleFor, blurOptions } from '../utils/MaterialSpec';
+import { GlassScene, blurStyleFor, blurOptions, tintFor, glowOpacityFor } from '../utils/MaterialSpec';
+import { TabBarItem } from './TabBarItem';
 import { Motion } from '../utils/DesignSystem';
 
 @Component
 export struct FloatingTabBar {
+  @StorageProp('materialRevision') materialRevision: number = 0;
   @Prop active: string = 'home'; // home | live | history | favorite | settings
   @Prop isLand: boolean = false;
   @Prop isDark: boolean = true;
@@ -22,12 +24,9 @@ export struct FloatingTabBar {
   @Prop bottomInset: number = 0;
   @Prop show: boolean = true;
 
-  /** 底部导航项按压态：用于弹性回弹（scale 0.84 -> 1） */
-  @State private pressedTab: string = '';
-
   /** 胶囊底色：深色接近不透明压住模糊后的浅灰，浅色保留玻璃感（对齐 legado navBackgroundAlpha） */
-  private barBackground(): ResourceColor {
-    return $r('app.color.glass_floating');
+  private barBackground(rev: number): ResourceColor {
+    return tintFor(GlassScene.BOTTOM_TAB_BAR, rev);
   }
 
   /** 1vp 细描边：用 onSurface 的低透明色，浅色下也能立起轮廓 */
@@ -38,46 +37,6 @@ export struct FloatingTabBar {
   private tabHighlight(isActive: boolean): ResourceColor {
     if (!isActive) { return Color.Transparent; }
     return $r('app.color.interactive_select');
-  }
-
-  @Builder
-  TabItem(label: string, icon: Resource, active: boolean, itemWidth: number, action: () => void) {
-    Column({ space: 4 }) {
-      SymbolGlyph(icon)
-        .fontSize(24)
-        .fontColor([active ? Palette.accent() : Palette.textSecondary(this.isDark)])
-        .renderingStrategy(SymbolRenderingStrategy.SINGLE)
-      Text(label)
-        .fontSize(12)
-        .fontColor(active ? Palette.accent() : Palette.textSecondary(this.isDark))
-        .fontWeight(active ? FontWeight.Medium : FontWeight.Normal)
-        .maxLines(1)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
-    }
-    .width(itemWidth)
-    .height(56)
-    .borderRadius(14)
-    .justifyContent(FlexAlign.Center)
-    .alignItems(HorizontalAlign.Center)
-    .backgroundColor(this.tabHighlight(active))
-    .accessibilityDescription(label)
-    // 触压：按下轻微透明 + 缩放，松手弹性回弹
-    .stateStyles({ pressed: { opacity: 0.85 }, disabled: { opacity: 0.4 } })
-    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.9 })
-    .scale({ x: this.pressedTab === label ? 0.84 : 1.0, y: this.pressedTab === label ? 0.84 : 1.0 })
-    .shadow({ radius: active ? 14 : 0, color: $r('app.color.glass_sheen'), offsetX: 0, offsetY: 0 })
-    .animation({ duration: 260, curve: Motion.springSoft() })
-    .onTouch((event: TouchEvent): void => {
-      if (event.type === TouchType.Down || event.type === TouchType.Move) {
-        if (this.pressedTab !== label) { this.pressedTab = label; }
-      } else if (this.pressedTab === label) {
-        this.pressedTab = '';
-      }
-    })
-    .onClick(() => {
-      if (this.pressedTab === label) { this.pressedTab = ''; }
-      action();
-    })
   }
 
   private go(tab: string): void {
@@ -105,11 +64,11 @@ export struct FloatingTabBar {
     if (this.isLand) {
       Column() {
         Column() {
-          this.TabItem('主页', $r('sys.symbol.house'), this.active === 'home', 56, (): void => { this.go('home'); })
-          this.TabItem('直播', $r('sys.symbol.video'), this.active === 'live', 56, (): void => { this.go('live'); })
-          this.TabItem('历史', $r('sys.symbol.clock'), this.active === 'history', 56, (): void => { this.go('history'); })
-          this.TabItem('收藏', $r('sys.symbol.star'), this.active === 'favorite', 56, (): void => { this.go('favorite'); })
-          this.TabItem('设置', $r('sys.symbol.gearshape'), this.active === 'settings', 56, (): void => { this.go('settings'); })
+          TabBarItem({ label: '主页', icon: $r('sys.symbol.house'), active: this.active === 'home', itemWidth: 56, isDark: this.isDark, onTap: (): void => { this.go('home'); } })
+          TabBarItem({ label: '直播', icon: $r('sys.symbol.video'), active: this.active === 'live', itemWidth: 56, isDark: this.isDark, onTap: (): void => { this.go('live'); } })
+          TabBarItem({ label: '历史', icon: $r('sys.symbol.clock'), active: this.active === 'history', itemWidth: 56, isDark: this.isDark, onTap: (): void => { this.go('history'); } })
+          TabBarItem({ label: '收藏', icon: $r('sys.symbol.star'), active: this.active === 'favorite', itemWidth: 56, isDark: this.isDark, onTap: (): void => { this.go('favorite'); } })
+          TabBarItem({ label: '设置', icon: $r('sys.symbol.gearshape'), active: this.active === 'settings', itemWidth: 56, isDark: this.isDark, onTap: (): void => { this.go('settings'); } })
         }
         .width(56)
         .height(280)
@@ -117,8 +76,8 @@ export struct FloatingTabBar {
         .clip(true)
         .justifyContent(FlexAlign.Center)
         .alignItems(HorizontalAlign.Center)
-        .backgroundColor(this.barBackground())
-        .backgroundBlurStyle(blurStyleFor(GlassScene.BOTTOM_TAB_BAR), blurOptions(this.isDark))
+        .backgroundColor(this.barBackground(this.materialRevision))
+        .backgroundBlurStyle(blurStyleFor(GlassScene.BOTTOM_TAB_BAR, this.materialRevision), blurOptions(this.isDark))
         .border({ width: 1, color: this.barBorder() })
         .shadow({ radius: 28, color: $r('app.color.glass_shadow'), offsetX: 0, offsetY: 10 })
         .opacity(this.show ? 1 : 0)
@@ -142,17 +101,18 @@ export struct FloatingTabBar {
             .width('100%').height('100%')
             .position({ x: 0, y: 0 })
             .linearGradient({ angle: 135, colors: [[$r('app.color.glass_sheen'), 0], [Color.Transparent, 0.6]] })
+            .opacity(glowOpacityFor(GlassScene.BOTTOM_TAB_BAR, this.materialRevision))
             .hitTestBehavior(HitTestMode.None)
           Row()
             .width('100%').height(1)
             .position({ x: 0, y: 0 })
             .linearGradient({ angle: 90, colors: [[Color.Transparent, 0], [$r('app.color.glow_seam'), 0.5], [Color.Transparent, 1]] })
             .hitTestBehavior(HitTestMode.None)
-          this.TabItem('主页', $r('sys.symbol.house'), this.active === 'home', 64, (): void => { this.go('home'); })
-          this.TabItem('直播', $r('sys.symbol.video'), this.active === 'live', 64, (): void => { this.go('live'); })
-          this.TabItem('历史', $r('sys.symbol.clock'), this.active === 'history', 64, (): void => { this.go('history'); })
-          this.TabItem('收藏', $r('sys.symbol.star'), this.active === 'favorite', 64, (): void => { this.go('favorite'); })
-          this.TabItem('设置', $r('sys.symbol.gearshape'), this.active === 'settings', 64, (): void => { this.go('settings'); })
+          TabBarItem({ label: '主页', icon: $r('sys.symbol.house'), active: this.active === 'home', itemWidth: 64, isDark: this.isDark, onTap: (): void => { this.go('home'); } })
+          TabBarItem({ label: '直播', icon: $r('sys.symbol.video'), active: this.active === 'live', itemWidth: 64, isDark: this.isDark, onTap: (): void => { this.go('live'); } })
+          TabBarItem({ label: '历史', icon: $r('sys.symbol.clock'), active: this.active === 'history', itemWidth: 64, isDark: this.isDark, onTap: (): void => { this.go('history'); } })
+          TabBarItem({ label: '收藏', icon: $r('sys.symbol.star'), active: this.active === 'favorite', itemWidth: 64, isDark: this.isDark, onTap: (): void => { this.go('favorite'); } })
+          TabBarItem({ label: '设置', icon: $r('sys.symbol.gearshape'), active: this.active === 'settings', itemWidth: 64, isDark: this.isDark, onTap: (): void => { this.go('settings'); } })
         }
         .width(320)
         .height(56)
@@ -160,8 +120,8 @@ export struct FloatingTabBar {
         .clip(true)
         .justifyContent(FlexAlign.Center)
         .alignItems(VerticalAlign.Center)
-        .backgroundColor(this.barBackground())
-        .backgroundBlurStyle(blurStyleFor(GlassScene.BOTTOM_TAB_BAR), blurOptions(this.isDark))
+        .backgroundColor(this.barBackground(this.materialRevision))
+        .backgroundBlurStyle(blurStyleFor(GlassScene.BOTTOM_TAB_BAR, this.materialRevision), blurOptions(this.isDark))
         .border({ width: 1, color: this.barBorder() })
         .shadow({ radius: 28, color: $r('app.color.glass_shadow'), offsetX: 0, offsetY: 10 })
         .opacity(this.show ? 1 : 0)

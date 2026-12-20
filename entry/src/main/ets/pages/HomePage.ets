@@ -26,7 +26,8 @@ import { window } from '@kit.ArkUI';
 import { getVerticalBreakpointByVp, VerticalBreakpoint, VB_LG, VB_MD, VB_SM, getBottomSafeAreaVp, getTopSafeAreaVp, getTopSafeAreaSync, getLeftSafeAreaVp, getRightSafeAreaVp, getBreakpoint, getBreakpointByWidth, Breakpoint, BP_SM, BP_XS, BP_MD, BP_LG, BP_XL, isWide } from '../utils/ScreenAdapter';
 import { DS, Motion } from '../utils/DesignSystem';
 import { Palette } from '../utils/ThemeManager';
-import { GlassScene, blurStyleFor, blurOptions, tintFor, materialFor } from '../utils/MaterialSpec';
+import { GlassScene, blurStyleFor, blurOptions, tintFor, materialFor, glowOpacityFor } from '../utils/MaterialSpec';
+import { TabBarItem } from '../components/TabBarItem';
 import { display } from '@kit.ArkUI';
 import { PageNav } from '../components/PageNav';
 import { ArrayDataSource } from '../components/ListDataSource';
@@ -76,8 +77,6 @@ struct HomePage {
   @State rightInset: number = AppStorage.get<number>('SAFE_RIGHT') ?? 0;
   @State showTabBar: boolean = true;
   @State headerHidden: boolean = false;
-  /** 底部导航项按压态：用于弹性回弹（scale 0.84 -> 1） */
-  @State pressedTab: string = '';
   @State showFilter: boolean = false;
   @State filterVersion: number = 0;
   // 面板内暂存的筛选选择，点击 完成 后才会提交到 sd.filterSelect 并触发拉取
@@ -96,6 +95,7 @@ struct HomePage {
   /** 累计滚动位置（onDidScroll 的 yOffset 是每帧增量，这里本地累加成绝对位置，避免每帧同步查 scroller） */
   private scrollPos: number = 0;
   @StorageProp('isDarkMode') isDark: boolean = true;
+  @StorageProp('materialRevision') materialRevision: number = 0;
   @StorageProp('emptyProbing') emptyProbing: boolean = false;
   @StorageProp('emptyProbeDone') emptyProbeDone: number = 0;
   @StorageProp('emptyProbeTotal') emptyProbeTotal: number = 0;
@@ -919,7 +919,7 @@ struct HomePage {
         .padding({ left: 12, right: 10, top: 6, bottom: 6 })
         .borderRadius(999)
         .backgroundColor($r('app.color.brand_container'))
-        .bindMenu(this.SourceSwitchMenu(), { systemMaterial: materialFor(GlassScene.POPUP_MENU) })
+        .bindMenu(this.SourceSwitchMenu(), { systemMaterial: materialFor(GlassScene.POPUP_MENU, this.materialRevision) })
       }
 
       // 搜索入口：视觉 36vp / 热区 44vp
@@ -961,8 +961,8 @@ struct HomePage {
           .onClick((): void => { this.switchHomeSource(bean.key); })
       }, (bean: SourceBean, index: number): string => bean.key)
     }
-    .backgroundColor(tintFor(GlassScene.PANEL))
-    .backgroundBlurStyle(blurStyleFor(GlassScene.PANEL), blurOptions(this.isDark))
+    .backgroundColor(tintFor(GlassScene.PANEL, this.materialRevision))
+    .backgroundBlurStyle(blurStyleFor(GlassScene.PANEL, this.materialRevision), blurOptions(this.isDark))
     .radius(12)
   }
 
@@ -1070,46 +1070,6 @@ struct HomePage {
     .height(isWide(this.bp) ? 44 : DS.categoryBarHeight(this.bp))
   }
   /** 悬浮胶囊页签项（照 legado-harmony MainTabsPage.tabItem）：24vp 图标 + 12vp 文字 */
-  @Builder
-  TabItem(label: string, icon: Resource, active: boolean, itemWidth: number, action: () => void) {
-    Column({ space: 4 }) {
-      SymbolGlyph(icon)
-        .fontSize(24)
-        .fontColor([active ? Palette.accent() : Palette.textSecondary(this.isDark)])
-        .renderingStrategy(SymbolRenderingStrategy.SINGLE)
-      Text(label)
-        .fontSize(12)
-        .fontColor(active ? Palette.accent() : Palette.textSecondary(this.isDark))
-        .fontWeight(active ? FontWeight.Medium : FontWeight.Normal)
-        .maxLines(1)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
-    }
-    .width(itemWidth)
-    .height(56)
-    .borderRadius(14)
-    .justifyContent(FlexAlign.Center)
-    .alignItems(HorizontalAlign.Center)
-    .backgroundColor(active ? $r('app.color.interactive_select') : Color.Transparent)
-    .accessibilityDescription(label)
-    .stateStyles({ pressed: { opacity: 0.85 }, disabled: { opacity: 0.4 } })
-    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.9 })
-    // 显式弹性回弹：按下缩到 0.84，松开用 responsiveSpringMotion 弹回 1
-    .scale({ x: this.pressedTab === label ? 0.84 : 1.0, y: this.pressedTab === label ? 0.84 : 1.0 })
-    .shadow({ radius: active ? 14 : 0, color: $r('app.color.glass_sheen'), offsetX: 0, offsetY: 0 })
-    .animation({ duration: 260, curve: Motion.springSoft() })
-    .onTouch((event: TouchEvent): void => {
-      if (event.type === TouchType.Down || event.type === TouchType.Move) {
-        if (this.pressedTab !== label) { this.pressedTab = label; }
-      } else if (this.pressedTab === label) {
-        this.pressedTab = '';
-      }
-    })
-    .onClick(() => {
-      if (this.pressedTab === label) { this.pressedTab = ''; }
-      action();
-    })
-  }
-
   /**
    * 悬浮胶囊底部导航（照 legado-harmony HdsTabs 悬浮胶囊规格）：
    * 56vp 高、单项 64vp、THIN 沉浸光感、半透明底 + 1vp 细描边 + 柔和阴影。
@@ -1121,11 +1081,11 @@ struct HomePage {
       // 宽屏：右侧竖排胶囊，垂直居中（外层全屏容器负责定位）
       Column() {
         Column() {
-          this.TabItem('主页', $r('sys.symbol.house'), true, 56, (): void => { this.goHomeTab() })
-          this.TabItem('直播', $r('sys.symbol.video'), false, 56, (): void => { this.goLive() })
-          this.TabItem('历史', $r('sys.symbol.clock'), false, 56, (): void => { this.goHistory() })
-          this.TabItem('收藏', $r('sys.symbol.star'), false, 56, (): void => { this.goCollect() })
-          this.TabItem('设置', $r('sys.symbol.gearshape'), false, 56, (): void => { this.goSettings() })
+          TabBarItem({ label: '主页', icon: $r('sys.symbol.house'), active: true, itemWidth: 56, isDark: this.isDark, onTap: (): void => { this.goHomeTab() } })
+          TabBarItem({ label: '直播', icon: $r('sys.symbol.video'), active: false, itemWidth: 56, isDark: this.isDark, onTap: (): void => { this.goLive() } })
+          TabBarItem({ label: '历史', icon: $r('sys.symbol.clock'), active: false, itemWidth: 56, isDark: this.isDark, onTap: (): void => { this.goHistory() } })
+          TabBarItem({ label: '收藏', icon: $r('sys.symbol.star'), active: false, itemWidth: 56, isDark: this.isDark, onTap: (): void => { this.goCollect() } })
+          TabBarItem({ label: '设置', icon: $r('sys.symbol.gearshape'), active: false, itemWidth: 56, isDark: this.isDark, onTap: (): void => { this.goSettings() } })
         }
         .width(56)
         .height(280)
@@ -1133,8 +1093,8 @@ struct HomePage {
         .clip(true)
         .justifyContent(FlexAlign.Center)
         .alignItems(HorizontalAlign.Center)
-        .backgroundColor($r('app.color.glass_floating'))
-        .backgroundBlurStyle(blurStyleFor(GlassScene.BOTTOM_TAB_BAR), blurOptions(this.isDark))
+        .backgroundColor(tintFor(GlassScene.BOTTOM_TAB_BAR, this.materialRevision))
+        .backgroundBlurStyle(blurStyleFor(GlassScene.BOTTOM_TAB_BAR, this.materialRevision), blurOptions(this.isDark))
         .border({ width: 1, color: $r('app.color.glass_border') })
         .shadow({ radius: 28, color: $r('app.color.glass_shadow'), offsetX: 0, offsetY: 10 })
         .opacity(this.showTabBar ? 1 : 0)
@@ -1159,17 +1119,18 @@ struct HomePage {
             .width('100%').height('100%')
             .position({ x: 0, y: 0 })
             .linearGradient({ angle: 135, colors: [[$r('app.color.glass_sheen'), 0], [Color.Transparent, 0.6]] })
+            .opacity(glowOpacityFor(GlassScene.BOTTOM_TAB_BAR, this.materialRevision))
             .hitTestBehavior(HitTestMode.None)
           Row()
             .width('100%').height(1)
             .position({ x: 0, y: 0 })
             .linearGradient({ angle: 90, colors: [[Color.Transparent, 0], [$r('app.color.glow_seam'), 0.5], [Color.Transparent, 1]] })
             .hitTestBehavior(HitTestMode.None)
-          this.TabItem('主页', $r('sys.symbol.house'), true, 64, (): void => { this.goHomeTab() })
-          this.TabItem('直播', $r('sys.symbol.video'), false, 64, (): void => { this.goLive() })
-          this.TabItem('历史', $r('sys.symbol.clock'), false, 64, (): void => { this.goHistory() })
-          this.TabItem('收藏', $r('sys.symbol.star'), false, 64, (): void => { this.goCollect() })
-          this.TabItem('设置', $r('sys.symbol.gearshape'), false, 64, (): void => { this.goSettings() })
+          TabBarItem({ label: '主页', icon: $r('sys.symbol.house'), active: true, itemWidth: 64, isDark: this.isDark, onTap: (): void => { this.goHomeTab() } })
+          TabBarItem({ label: '直播', icon: $r('sys.symbol.video'), active: false, itemWidth: 64, isDark: this.isDark, onTap: (): void => { this.goLive() } })
+          TabBarItem({ label: '历史', icon: $r('sys.symbol.clock'), active: false, itemWidth: 64, isDark: this.isDark, onTap: (): void => { this.goHistory() } })
+          TabBarItem({ label: '收藏', icon: $r('sys.symbol.star'), active: false, itemWidth: 64, isDark: this.isDark, onTap: (): void => { this.goCollect() } })
+          TabBarItem({ label: '设置', icon: $r('sys.symbol.gearshape'), active: false, itemWidth: 64, isDark: this.isDark, onTap: (): void => { this.goSettings() } })
         }
         .width(320)
         .height(56)
@@ -1177,8 +1138,8 @@ struct HomePage {
         .clip(true)
         .justifyContent(FlexAlign.Center)
         .alignItems(VerticalAlign.Center)
-        .backgroundColor($r('app.color.glass_floating'))
-        .backgroundBlurStyle(blurStyleFor(GlassScene.BOTTOM_TAB_BAR), blurOptions(this.isDark))
+        .backgroundColor(tintFor(GlassScene.BOTTOM_TAB_BAR, this.materialRevision))
+        .backgroundBlurStyle(blurStyleFor(GlassScene.BOTTOM_TAB_BAR, this.materialRevision), blurOptions(this.isDark))
         .border({ width: 1, color: $r('app.color.glass_border') })
         .shadow({ radius: 28, color: $r('app.color.glass_shadow'), offsetX: 0, offsetY: 10 })
         .opacity(this.showTabBar ? 1 : 0)
@@ -1517,8 +1478,8 @@ struct HomePage {
       left: DS.hPadding(this.bp) + this.leftInset,
       right: (this.isLand ? 88 : DS.hPadding(this.bp)) + this.rightInset
     })
-    .backgroundColor(tintFor(GlassScene.PANEL))
-    .backgroundBlurStyle(blurStyleFor(GlassScene.PANEL), blurOptions(this.isDark))
+    .backgroundColor(tintFor(GlassScene.PANEL, this.materialRevision))
+    .backgroundBlurStyle(blurStyleFor(GlassScene.PANEL, this.materialRevision), blurOptions(this.isDark))
     .border({ width: 1, color: Palette.glassBorder(this.isDark) })
     .borderRadius(20)
     .shadow({ radius: 24, color: $r('app.color.overlay_subtle'), offsetY: 6 })
@@ -1598,8 +1559,8 @@ struct HomePage {
                 Button('去设置')
                   .fontSize(16)
                   .fontColor(Palette.textPrimary(this.isDark))
-                  .backgroundColor(tintFor(GlassScene.FLOATING_PILL))
-                  .backgroundBlurStyle(blurStyleFor(GlassScene.FLOATING_PILL), blurOptions(this.isDark))
+                  .backgroundColor(tintFor(GlassScene.FLOATING_PILL, this.materialRevision))
+                  .backgroundBlurStyle(blurStyleFor(GlassScene.FLOATING_PILL, this.materialRevision), blurOptions(this.isDark))
                   .borderRadius(20)
                   .border({ width: 1, color: $r('app.color.glass_border_bright') })
                   .padding({ left: 32, right: 32, top: 12, bottom: 12 })
@@ -1722,11 +1683,11 @@ struct HomePage {
           .translate({ y: this.headerHidden ? -this.headerHeight() : 0 })
           .animation({ duration: Motion.DUR_BASE, curve: Motion.spring() })
           .hitTestBehavior(this.headerHidden ? HitTestMode.None : HitTestMode.Default)
-          .backgroundColor(tintFor(GlassScene.APP_TOP_BAR))
+          .backgroundColor(tintFor(GlassScene.APP_TOP_BAR, this.materialRevision))
           // 沉浸光感（指南）：顶栏 ULTRA_THIN 渐变模糊——渐变直接作用于顶栏自身背景，无独立矩形条
           .linearGradient({ angle: 180, colors: [[Color.Transparent, 0.5], [$r('app.color.glass_top_fade'), 1]] })
-          .backgroundBlurStyle(blurStyleFor(GlassScene.APP_TOP_BAR), blurOptions(this.isDark))
-          .systemMaterial(materialFor(GlassScene.APP_TOP_BAR))
+          .backgroundBlurStyle(blurStyleFor(GlassScene.APP_TOP_BAR, this.materialRevision), blurOptions(this.isDark))
+          .systemMaterial(materialFor(GlassScene.APP_TOP_BAR, this.materialRevision))
 
           // 首页内容加载指示（无内容时中央显示 spinner）
           if (this.configLoaded && this.hasHomeSource && this.loading

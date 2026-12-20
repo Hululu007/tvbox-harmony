@@ -235,10 +235,18 @@ export class ImmersiveMaterialConfig {
     const cfg: MaterialGlobalConfig = global === undefined ? MaterialPrefs.current() : global;
     const sc: MaterialSceneConfig = ImmersiveMaterialConfig.forScene(scene);
     const dark: boolean = darkTheme === undefined ? ImmersiveMaterialConfig.currentDark() : darkTheme;
-    if (dark && cfg.darkGlassEnabled) {
-      return sc.manualDarkTintColor;
+    const base: number = (dark && cfg.darkGlassEnabled) ? sc.manualDarkTintColor : sc.manualTintColor;
+    // 材质强度（更薄/标准/更厚）同时作用于手工玻璃透明度：
+    // 相对原始档位每差一档调整 30% alpha，让强度选择有可见变化
+    const resolved: MaterialTone = ImmersiveMaterialConfig.resolveTone(scene, cfg);
+    const diff: number = (resolved as number) - (sc.tone as number);
+    if (diff === 0) {
+      return base;
     }
-    return sc.manualTintColor;
+    const factor: number = Math.max(0.2, 1 + diff * 0.6);
+    const alpha: number = Math.floor(((base >>> 24) & 0xFF) * factor);
+    const a: number = Math.max(0, Math.min(255, alpha));
+    return ((a << 24) | (base & 0x00FFFFFF)) >>> 0;
   }
 
   static materialFor(scene: GlassScene): uiMaterial.ImmersiveMaterial | undefined {
@@ -285,8 +293,11 @@ export class ImmersiveMaterialConfig {
   }
 }
 
-/** 手工玻璃（backgroundBlurStyle）档位 */
-export function blurStyleFor(scene: GlassScene): BlurStyle {
+/** 手工玻璃（backgroundBlurStyle）档位；液态玻璃总开关关闭时返回 NONE（纯平底） */
+export function blurStyleFor(scene: GlassScene, _revision?: number): BlurStyle {
+  if (!MaterialPrefs.current().enabled) {
+    return BlurStyle.NONE;
+  }
   const tone: MaterialTone = ImmersiveMaterialConfig.resolveTone(scene);
   switch (tone) {
     case MaterialTone.ULTRA_THIN:
@@ -312,11 +323,32 @@ export function blurOptions(isDark: boolean): BackgroundBlurStyleOptions {
   };
 }
 
-export function tintFor(scene: GlassScene): ResourceColor {
+export function tintFor(scene: GlassScene, _revision?: number): ResourceColor {
+  if (!MaterialPrefs.current().enabled) {
+    // 关闭液态玻璃：退回实色卡片底，去掉半透明与模糊
+    return ImmersiveMaterialConfig.currentDark() ? 0xFF1C1C1E : 0xFFFFFFFF;
+  }
   return ImmersiveMaterialConfig.manualTintFor(scene);
 }
 
-export function materialFor(scene: GlassScene): uiMaterial.ImmersiveMaterial | undefined {
+/** 当前档位相对该部位基础档位的偏移（-1 更薄 / 0 标准 / +1 更厚，含低算力降档） */
+export function toneShiftFor(scene: GlassScene, _revision?: number): number {
+  const cfg: MaterialGlobalConfig = MaterialPrefs.current();
+  const sc: MaterialSceneConfig = ImmersiveMaterialConfig.forScene(scene);
+  const resolved: MaterialTone = ImmersiveMaterialConfig.resolveTone(scene, cfg);
+  return (resolved as number) - (sc.tone as number);
+}
+
+/** 沉浸辉光强度系数：随材质强度档位变化（0.4 ~ 1.6） */
+export function glowOpacityFor(scene: GlassScene, _revision?: number): number {
+  if (!MaterialPrefs.current().enabled) {
+    return 0;
+  }
+  const shift: number = toneShiftFor(scene);
+  return Math.max(0.4, Math.min(1.6, 1 + shift * 0.35));
+}
+
+export function materialFor(scene: GlassScene, _revision?: number): uiMaterial.ImmersiveMaterial | undefined {
   return ImmersiveMaterialConfig.materialFor(scene);
 }
 

@@ -58,5 +58,8 @@ export class MaterialPrefs {
   static apply(cfg: MaterialGlobalConfig): void {
     MaterialPrefs.cached = cfg;
     AppStorage.setOrCreate<MaterialGlobalConfig>(MATERIAL_CONFIG_KEY, cfg);
+    // 材质配置变更计数：页面/组件用 @StorageProp('materialRevision') 订阅以触发重绘
+    const prev: number | undefined = AppStorage.get<number>('materialRevision');
+    AppStorage.setOrCreate<number>('materialRevision', (prev === undefined ? 0 : prev) + 1);
   }
 }

@@ -178,6 +178,7 @@ struct SettingsPage {
   };
   @State currentSourceKey: string = '';
   @StorageProp('isDarkMode') isDark: boolean = true;
+  @StorageProp('materialRevision') materialRevision: number = 0;
   @StorageProp('emptyProbing') emptyProbing: boolean = false;
   @StorageProp('emptyProbeDone') emptyProbeDone: number = 0;
   @StorageProp('emptyProbeTotal') emptyProbeTotal: number = 0;
@@ -1658,7 +1659,7 @@ struct SettingsPage {
       .layoutWeight(1)
 
       Toggle({ type: ToggleType.Switch, isOn: p.isOn })
-        .systemMaterial(materialFor(GlassScene.FLOATING_PILL))
+        .systemMaterial(materialFor(GlassScene.FLOATING_PILL, this.materialRevision))
         .selectedColor(Palette.accent())
         .switchPointColor($r('app.color.font_on_brand'))
         .onChange((v: boolean): void => { p.onChange(v); })
@@ -1705,7 +1706,7 @@ struct SettingsPage {
       .backgroundColor($r('app.color.comp_background_chip'))
       .borderRadius(16)
       .clickEffect({ level: ClickEffectLevel.LIGHT })
-      .bindMenu(this.buildMenuElements(p.options, p.value, p.onSelect), { systemMaterial: materialFor(GlassScene.POPUP_MENU) })
+      .bindMenu(this.buildMenuElements(p.options, p.value, p.onSelect), { systemMaterial: materialFor(GlassScene.POPUP_MENU, this.materialRevision) })
     }
     .width('100%')
     .height(DS.settingRowHeight(this.bp))
@@ -3144,8 +3145,8 @@ struct SettingsPage {
       }, (opt: string, index: number): string => opt + index)
     }
     .constraintSize({ minWidth: 160 })
-    .backgroundColor(tintFor(GlassScene.PANEL))
-    .backgroundBlurStyle(blurStyleFor(GlassScene.PANEL), blurOptions(this.isDark))
+    .backgroundColor(tintFor(GlassScene.PANEL, this.materialRevision))
+    .backgroundBlurStyle(blurStyleFor(GlassScene.PANEL, this.materialRevision), blurOptions(this.isDark))
     .border({ width: 1, color: Palette.glassBorder(this.isDark) })
     .borderRadius(16)
     .padding({ top: 4, bottom: 4 })
@@ -3282,8 +3283,8 @@ struct SettingsPage {
                   }
                   .width('100%')
                   .padding({ left: 20, right: 20, top: 8, bottom: 8 })
-                  .backgroundColor(tintFor(GlassScene.APP_TOP_BAR))
-                  .backgroundBlurStyle(blurStyleFor(GlassScene.APP_TOP_BAR), blurOptions(this.isDark))
+                  .backgroundColor(tintFor(GlassScene.APP_TOP_BAR, this.materialRevision))
+                  .backgroundBlurStyle(blurStyleFor(GlassScene.APP_TOP_BAR, this.materialRevision), blurOptions(this.isDark))
                   .border({ width: { bottom: 0.5 }, color: Palette.glassBorder(this.isDark) })
                   .margin({ bottom: 12 })
                   .transition(TransitionEffect.OPACITY.combine(TransitionEffect.translate({ y: -8 })).animation({ duration: 220, curve: Curve.EaseOut }))
@@ -4065,7 +4066,7 @@ struct SettingsPage {
                       .alignItems(HorizontalAlign.Start)
                       .layoutWeight(1)
                       Toggle({ type: ToggleType.Switch, isOn: this.inputFilterNonVideo })
-                        .systemMaterial(materialFor(GlassScene.FLOATING_PILL))
+                        .systemMaterial(materialFor(GlassScene.FLOATING_PILL, this.materialRevision))
                         .selectedColor(Palette.accent())
                         .onChange((v: boolean): void => { this.inputFilterNonVideo = v; })
                     }
@@ -4144,7 +4145,7 @@ struct SettingsPage {
                         .fontColor(Palette.textPrimary(this.isDark))
                         .layoutWeight(1)
                       Toggle({ type: ToggleType.Switch, isOn: this.hideEmptySources })
-                        .systemMaterial(materialFor(GlassScene.FLOATING_PILL))
+                        .systemMaterial(materialFor(GlassScene.FLOATING_PILL, this.materialRevision))
                         .onChange((on: boolean): void => {
                           this.toggleHideEmptySources(on).then((): void => {}).catch((): void => {});
                         })

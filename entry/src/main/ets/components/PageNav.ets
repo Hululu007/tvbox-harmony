@@ -16,6 +16,7 @@ import { Motion } from '../utils/DesignSystem';
 
 @Component
 export struct PageNav {
+  @StorageProp('materialRevision') materialRevision: number = 0;
   @Prop title: string = '';
   @Prop subtitle: string = '';
   @Prop showBack: boolean = true;
@@ -117,11 +118,11 @@ export struct PageNav {
     .translate({ y: this.topBarHidden ? -(this.topInset + 56) : 0 })
     .animation({ duration: Motion.DUR_BASE, curve: Motion.spring() })
     .hitTestBehavior(this.topBarHidden ? HitTestMode.None : HitTestMode.Default)
-    .backgroundColor(tintFor(GlassScene.APP_TOP_BAR))
+    .backgroundColor(tintFor(GlassScene.APP_TOP_BAR, this.materialRevision))
     // 沉浸光感（指南）：顶栏 ULTRA_THIN 渐变模糊——渐变直接作用于顶栏自身背景
     .linearGradient({ angle: 180, colors: [[Color.Transparent, 0.5], [$r('app.color.glass_top_fade'), 1]] })
-    .backgroundBlurStyle(blurStyleFor(GlassScene.APP_TOP_BAR), blurOptions(this.isDark))
-    .systemMaterial(materialFor(GlassScene.APP_TOP_BAR))
+    .backgroundBlurStyle(blurStyleFor(GlassScene.APP_TOP_BAR, this.materialRevision), blurOptions(this.isDark))
+    .systemMaterial(materialFor(GlassScene.APP_TOP_BAR, this.materialRevision))
   }
 
   build() {
