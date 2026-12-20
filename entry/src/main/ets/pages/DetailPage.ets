@@ -515,6 +515,7 @@ struct DetailPage {
     const parts: string[] = [];
     if (meta.doubanVotes.length > 0) parts.push('豆瓣 ' + this.compactNumber(meta.doubanVotes) + ' 人评价');
     if (meta.tmdbVotes.length > 0) parts.push('TMDB ' + this.compactNumber(meta.tmdbVotes) + ' 票');
+    if (meta.bangumiVotes.length > 0) parts.push('Bangumi ' + this.compactNumber(meta.bangumiVotes) + ' 人评分');
     if (meta.imdbVotes.length > 0) parts.push('IMDb ' + this.compactNumber(meta.imdbVotes) + ' 票');
     if (meta.rtRating.length > 0) parts.push('烂番茄 ' + meta.rtRating);
     if (meta.metacriticRating.length > 0) parts.push('Metacritic ' + meta.metacriticRating);
@@ -1655,7 +1656,8 @@ struct DetailPage {
 
   @Builder
   RatingSection() {
-    if (this.metaDoubanRating().length > 0 || this.metaTmdbRating().length > 0 || this.metaVotesText().length > 0) {
+    if (this.metaDoubanRating().length > 0 || this.metaTmdbRating().length > 0 || this.metaVotesText().length > 0 ||
+      (this.richMeta !== null && this.richMeta.bangumiRating.length > 0)) {
       Column() {
         Row({ space: 16 }) {
           if (this.metaDoubanRating().length > 0) {
@@ -1716,6 +1718,27 @@ struct DetailPage {
                 .fontWeight(FontWeight.Bold)
                 .fontColor(Palette.textPrimary(this.isDark))
               Text('IMDb')
+                .fontSize(12)
+                .fontColor(Palette.textSecondary(this.isDark))
+            }
+            .alignItems(VerticalAlign.Center)
+          }
+          if (this.richMeta !== null && this.richMeta.bangumiRating.length > 0) {
+            Row({ space: 6 }) {
+              Text('番')
+                .fontSize(12)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(Color.White)
+                .width(24)
+                .height(24)
+                .textAlign(TextAlign.Center)
+                .backgroundColor('#F0913A')
+                .borderRadius(6)
+              Text(this.richMeta.bangumiRating)
+                .fontSize(20)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(Palette.textPrimary(this.isDark))
+              Text('Bangumi')
                 .fontSize(12)
                 .fontColor(Palette.textSecondary(this.isDark))
             }
@@ -2058,7 +2081,7 @@ struct DetailPage {
               .width(20)
               .height(20)
               .color(Palette.accent())
-            Text('正在加载豆瓣信息 / TMDB 资料…')
+            Text('正在加载扩展资料…')
               .fontSize(12)
               .fontColor(Palette.textSecondary(this.isDark))
           }

@@ -47,9 +47,9 @@ import { PageNav } from '../components/PageNav';
 import { FloatingTabBar } from '../components/FloatingTabBar';
 import { BottomSheet } from '../components/BottomSheet';
 import {
-  KEY_DOUBANINFO, KEY_TMDB, KEY_APIZERO, KEY_OMDB, KEY_FANART, KEY_TVMAZE,
-  KEY_META_FETCH, KEY_SRC_DOUBANINFO, KEY_SRC_APIZERO, KEY_SRC_TMDB,
-  KEY_SRC_OMDB, KEY_SRC_FANART, KEY_SRC_TVMAZE, clearRichMetaCache
+  KEY_DOUBANINFO, KEY_TMDB, KEY_OMDB, KEY_BANGUMI,
+  KEY_META_FETCH, KEY_SRC_DOUBANINFO, KEY_SRC_TMDB,
+  KEY_SRC_OMDB, KEY_SRC_BANGUMI, clearRichMetaCache
 } from '../utils/RichMediaMeta';
 interface SiteBreakerState {
   timeouts: number;
@@ -209,17 +209,13 @@ struct SettingsPage {
   @State danmakuArea: number = 0.75;
   @State doubaninfoKey: string = '';
   @State tmdbKey: string = '';
-  @State apizeroKey: string = '';
   @State omdbKey: string = '';
-  @State fanartKey: string = '';
-  @State tvmazeKey: string = '';
+  @State bangumiToken: string = '';
   @State metaFetchEnabled: boolean = true;
   @State srcDoubaninfoEnabled: boolean = true;
-  @State srcApizeroEnabled: boolean = true;
   @State srcTmdbEnabled: boolean = true;
   @State srcOmdbEnabled: boolean = true;
-  @State srcFanartEnabled: boolean = true;
-  @State srcTvmazeEnabled: boolean = true;
+  @State srcBangumiEnabled: boolean = true;
   @State showMetaKeyDialog: boolean = false;
   @State metaKeyTarget: string = 'douban';
   @State inputMetaKey: string = '';
@@ -348,17 +344,13 @@ struct SettingsPage {
     PreferencesUtil.get('danmaku_area', '0.75').then((v: string): void => { this.danmakuArea = Number(v) || 0.75; }).catch((): void => {});
     PreferencesUtil.get(KEY_DOUBANINFO, '').then((v: string): void => { this.doubaninfoKey = v; }).catch((): void => {});
     PreferencesUtil.get(KEY_TMDB, '').then((v: string): void => { this.tmdbKey = v; }).catch((): void => {});
-    PreferencesUtil.get(KEY_APIZERO, '').then((v: string): void => { this.apizeroKey = v; }).catch((): void => {});
     PreferencesUtil.get(KEY_OMDB, '').then((v: string): void => { this.omdbKey = v; }).catch((): void => {});
-    PreferencesUtil.get(KEY_FANART, '').then((v: string): void => { this.fanartKey = v; }).catch((): void => {});
-    PreferencesUtil.get(KEY_TVMAZE, '').then((v: string): void => { this.tvmazeKey = v; }).catch((): void => {});
+    PreferencesUtil.get(KEY_BANGUMI, '').then((v: string): void => { this.bangumiToken = v; }).catch((): void => {});
     PreferencesUtil.getBool(KEY_META_FETCH, true).then((v: boolean): void => { this.metaFetchEnabled = v; }).catch((): void => {});
     PreferencesUtil.getBool(KEY_SRC_DOUBANINFO, true).then((v: boolean): void => { this.srcDoubaninfoEnabled = v; }).catch((): void => {});
-    PreferencesUtil.getBool(KEY_SRC_APIZERO, true).then((v: boolean): void => { this.srcApizeroEnabled = v; }).catch((): void => {});
     PreferencesUtil.getBool(KEY_SRC_TMDB, true).then((v: boolean): void => { this.srcTmdbEnabled = v; }).catch((): void => {});
     PreferencesUtil.getBool(KEY_SRC_OMDB, true).then((v: boolean): void => { this.srcOmdbEnabled = v; }).catch((): void => {});
-    PreferencesUtil.getBool(KEY_SRC_FANART, true).then((v: boolean): void => { this.srcFanartEnabled = v; }).catch((): void => {});
-    PreferencesUtil.getBool(KEY_SRC_TVMAZE, true).then((v: boolean): void => { this.srcTvmazeEnabled = v; }).catch((): void => {});
+    PreferencesUtil.getBool(KEY_SRC_BANGUMI, true).then((v: boolean): void => { this.srcBangumiEnabled = v; }).catch((): void => {});
     BackupService.getBackupStatus().then((s: BackupStatus): void => {
       this.backupScheduleEnabled = s.scheduleEnabled;
       this.backupIntervalHours = s.intervalHours;
@@ -919,10 +911,8 @@ struct SettingsPage {
     switch (target) {
       case 'douban': return KEY_DOUBANINFO;
       case 'tmdb': return KEY_TMDB;
-      case 'apizero': return KEY_APIZERO;
       case 'omdb': return KEY_OMDB;
-      case 'fanart': return KEY_FANART;
-      case 'tvmaze': return KEY_TVMAZE;
+      case 'bangumi': return KEY_BANGUMI;
       default: return KEY_DOUBANINFO;
     }
   }
@@ -931,10 +921,8 @@ struct SettingsPage {
     switch (target) {
       case 'douban': return '豆瓣信息 API Key';
       case 'tmdb': return 'TMDB API Key';
-      case 'apizero': return 'apizero API Key';
       case 'omdb': return 'OMDb API Key';
-      case 'fanart': return 'Fanart.tv API Key';
-      case 'tvmaze': return 'TVMaze 标识（可选）';
+      case 'bangumi': return 'Bangumi Access Token（可选）';
       default: return 'API Key';
     }
   }
@@ -943,10 +931,8 @@ struct SettingsPage {
     switch (target) {
       case 'douban': return '在 doubaninfo.com 用户中心申请 API Key';
       case 'tmdb': return '在 themoviedb.org 账户设置中获取 API Key (v3 auth)';
-      case 'apizero': return 'apizero.cn 申请 Key；留空也可匿名调用（每日 30 次）';
       case 'omdb': return '在 omdbapi.com/apikey.aspx 免费申请，每日 1000 次';
-      case 'fanart': return '在 fanart.tv/get-an-api-key 申请；仅用于补充剧照/海报/Logo';
-      case 'tvmaze': return 'TVMaze 本身免 Key；此项仅作标识记录，可留空';
+      case 'bangumi': return 'bgm.tv 登录后可在个人设置/API 页面获取 Access Token；留空可匿名搜索';
       default: return '';
     }
   }
@@ -955,10 +941,8 @@ struct SettingsPage {
     switch (target) {
       case 'douban': return this.doubaninfoKey;
       case 'tmdb': return this.tmdbKey;
-      case 'apizero': return this.apizeroKey;
       case 'omdb': return this.omdbKey;
-      case 'fanart': return this.fanartKey;
-      case 'tvmaze': return this.tvmazeKey;
+      case 'bangumi': return this.bangumiToken;
       default: return '';
     }
   }
@@ -977,10 +961,8 @@ struct SettingsPage {
     switch (this.metaKeyTarget) {
       case 'douban': this.doubaninfoKey = value; break;
       case 'tmdb': this.tmdbKey = value; break;
-      case 'apizero': this.apizeroKey = value; break;
       case 'omdb': this.omdbKey = value; break;
-      case 'fanart': this.fanartKey = value; break;
-      case 'tvmaze': this.tvmazeKey = value; break;
+      case 'bangumi': this.bangumiToken = value; break;
       default: break;
     }
     this.showMetaKeyDialog = false;
@@ -3483,10 +3465,10 @@ struct SettingsPage {
                   this.RowDivider()
                   this.SettingRow({ label: '豆瓣信息 API Key', subtitle: 'doubaninfo.com 中文主源', value: this.metaKeyDisplay(this.doubaninfoKey), isPill: false, action: (): void => { this.openMetaKeyDialog('douban'); } })
                   this.RowDivider()
-                  this.SettingToggleRow({ label: 'apizero 豆瓣', subtitle: '豆瓣评分/短评补充', isOn: this.srcApizeroEnabled,
-                    onChange: (v: boolean): void => { this.srcApizeroEnabled = v; this.saveMetaToggle(KEY_SRC_APIZERO, v); } })
+                  this.SettingToggleRow({ label: 'Bangumi', subtitle: '动画/剧集/三次元资料（免 Key）', isOn: this.srcBangumiEnabled,
+                    onChange: (v: boolean): void => { this.srcBangumiEnabled = v; this.saveMetaToggle(KEY_SRC_BANGUMI, v); } })
                   this.RowDivider()
-                  this.SettingRow({ label: 'apizero API Key', subtitle: '豆瓣补充，需豆瓣 ID；可匿名', value: this.metaKeyDisplay(this.apizeroKey), isPill: false, action: (): void => { this.openMetaKeyDialog('apizero'); } })
+                  this.SettingRow({ label: 'Bangumi Access Token', subtitle: '可选，提高匿名调用限额', value: this.metaKeyDisplay(this.bangumiToken), isPill: false, action: (): void => { this.openMetaKeyDialog('bangumi'); } })
                   this.RowDivider()
                   this.SettingToggleRow({ label: 'TMDB', subtitle: '图片/演员/预告/相似作品', isOn: this.srcTmdbEnabled,
                     onChange: (v: boolean): void => { this.srcTmdbEnabled = v; this.saveMetaToggle(KEY_SRC_TMDB, v); } })
@@ -3497,16 +3479,6 @@ struct SettingsPage {
                     onChange: (v: boolean): void => { this.srcOmdbEnabled = v; this.saveMetaToggle(KEY_SRC_OMDB, v); } })
                   this.RowDivider()
                   this.SettingRow({ label: 'OMDb API Key', subtitle: 'IMDb/烂番茄/Metacritic 评分兜底', value: this.metaKeyDisplay(this.omdbKey), isPill: false, action: (): void => { this.openMetaKeyDialog('omdb'); } })
-                  this.RowDivider()
-                  this.SettingToggleRow({ label: 'Fanart.tv', subtitle: '高清剧照/海报/Logo', isOn: this.srcFanartEnabled,
-                    onChange: (v: boolean): void => { this.srcFanartEnabled = v; this.saveMetaToggle(KEY_SRC_FANART, v); } })
-                  this.RowDivider()
-                  this.SettingRow({ label: 'Fanart.tv API Key', subtitle: '补充高清剧照/海报/Logo', value: this.metaKeyDisplay(this.fanartKey), isPill: false, action: (): void => { this.openMetaKeyDialog('fanart'); } })
-                  this.RowDivider()
-                  this.SettingToggleRow({ label: 'TVMaze', subtitle: '剧集兜底源', isOn: this.srcTvmazeEnabled,
-                    onChange: (v: boolean): void => { this.srcTvmazeEnabled = v; this.saveMetaToggle(KEY_SRC_TVMAZE, v); } })
-                  this.RowDivider()
-                  this.SettingRow({ label: 'TVMaze 标识', subtitle: '剧集兜底源，接口本身免 Key', value: this.metaKeyDisplay(this.tvmazeKey), isPill: false, action: (): void => { this.openMetaKeyDialog('tvmaze'); } })
                 }
                 .backgroundColor(Palette.surface(this.isDark))
                 .borderRadius(16)
