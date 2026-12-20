@@ -79,6 +79,33 @@ function writeAllBytes(path: string, data: Uint8Array): void {
   }
 }
 
+/** 清空并重建派生解压目录：zlib.decompressFile / mkdirSync 遇到残留会抛 File exists */
+function prepareExtractDir(dir: string): void {
+  clearExtractDir(dir);
+  try { fileIo.rmdirSync(dir); } catch (_e) {}
+  fileIo.mkdirSync(dir, true);
+}
+
+/** 递归清空目录内容 */
+function clearExtractDir(dir: string): void {
+  try {
+    if (!fileIo.accessSync(dir)) return;
+    const names: string[] = fileIo.listFileSync(dir);
+    for (const name of names) {
+      const full: string = dir + '/' + name;
+      try {
+        const st = fileIo.statSync(full);
+        if (st.isDirectory()) {
+          clearExtractDir(full);
+          fileIo.rmdirSync(full);
+        } else {
+          fileIo.unlinkSync(full);
+        }
+      } catch (_e) {}
+    }
+  } catch (_e) {}
+}
+
 export class JvmSpider extends Spider {
   private spiderClass: string = '';
   /** csp_XxxGuard 源：payload 里的真实类（去掉 Guard 后缀） */
@@ -188,6 +215,7 @@ export class JvmSpider extends Spider {
       try { fileIo.unlinkSync(tmpJar); } catch (_e) {}
       const r: string = await jvm.convertAsync(zipPath, tmpJar);
       if (r.indexOf('"ok":true') >= 0) {
+        try { fileIo.unlinkSync(outJar); } catch (_e) {}
         fileIo.renameSync(tmpJar, outJar);
         return outJar;
       }
@@ -268,7 +296,7 @@ export class JvmSpider extends Spider {
       // 1) 解开 guard jar，取 wexshinidie.guard
       SourceStage.set(this.siteKey, '解密 payload…');
       const jarOut: string = filesDir + '/' + key + '_x';
-      fileIo.mkdirSync(jarOut, true);
+      prepareExtractDir(jarOut);
       await zlib.decompressFile(zipPath, jarOut);
       let guard: Uint8Array = readAllBytes(jarOut + '/assets/wexshinidie.guard');
       if (guard.length === 0) guard = readAllBytes(jarOut + '/wexshinidie.guard');
@@ -285,7 +313,7 @@ export class JvmSpider extends Spider {
       const payloadZip: string = filesDir + '/' + key + '_payload.zip';
       writeAllBytes(payloadZip, dec.data);
       const payloadOut: string = filesDir + '/' + key + '_payload';
-      fileIo.mkdirSync(payloadOut, true);
+      prepareExtractDir(payloadOut);
       await zlib.decompressFile(payloadZip, payloadOut);
       const dexPath: string = payloadOut + '/classes.dex';
       fileIo.accessSync(dexPath);
@@ -295,6 +323,7 @@ export class JvmSpider extends Spider {
       try { fileIo.unlinkSync(tmpJar); } catch (_e) {}
       const r: string = await jvm.convertAsync(dexPath, tmpJar);
       if (r.indexOf('"ok":true') >= 0) {
+        try { fileIo.unlinkSync(outJar); } catch (_e) {}
         fileIo.renameSync(tmpJar, outJar);
         return outJar;
       }
