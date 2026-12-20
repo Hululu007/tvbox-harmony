@@ -2,9 +2,22 @@
  * 详情页富元数据：doubaninfo → Bangumi → TMDB → OMDb 逐级兜底。
  * 全部失败时返回 null，详情页仍展示原始解析结果。
  */
-import { httpGet, httpPost } from './HttpUtil';
+import { httpGet, httpPost, formatError, httpRaceGet, httpRacePost } from './HttpUtil';
+
 import { PreferencesUtil } from './PreferencesUtil';
 import { hilog } from '@kit.PerformanceAnalysisKit';
+
+/** Bangumi 官方域名在国内常被 DNS 污染；按顺序尝试可达的公开镜像 */
+const BANGUMI_HOSTS: string[] = [
+  'https://bgmapi.anibt.net',
+  'https://api.bgm.lat',
+  'https://api.bgm.tv'
+];
+/** 网络抖动保护：全部域名失败后冷却 60s，避免每开一页都卡十几秒 */
+const BANGUMI_FAIL_COOLDOWN_MS: number = 60 * 1000;
+let bangumiFailedUntil: number = 0;
+/** 元数据获取失败负缓存：同一影片 60s 内不再重试整条链路 */
+const metaMissUntil: Map<string, number> = new Map<string, number>();
 
 const DOMAIN: number = 0x0001;
 const TAG: string = 'RichMediaMeta';
@@ -246,7 +259,7 @@ async function fetchDoubanInfo(title: string, year: number, key: string): Promis
   try {
     body = await httpGet(url, dbHeaders(), 12000, 1);
   } catch (e) {
-    hilog.warn(DOMAIN, TAG, 'doubaninfo request failed: %{public}s', JSON.stringify(e) ?? '');
+    hilog.warn(DOMAIN, TAG, 'doubaninfo request failed: %{public}s', formatError(e));
     return null;
   }
   let raw: Object;
@@ -555,7 +568,7 @@ async function fetchTmdbDetail(id: string, mediaType: string, key: string): Prom
   try {
     body = await tmdbGet(path, key, 10000);
   } catch (e) {
-    hilog.warn(DOMAIN, TAG, 'tmdb detail failed: %{public}s', JSON.stringify(e) ?? '');
+    hilog.warn(DOMAIN, TAG, 'tmdb detail failed: %{public}s', formatError(e));
     return null;
   }
   let raw: Object;
@@ -582,7 +595,7 @@ async function searchTmdb(title: string, year: number, key: string): Promise<Ric
   try {
     body = await tmdbGet(path, key, 8000);
   } catch (e) {
-    hilog.warn(DOMAIN, TAG, 'tmdb search failed: %{public}s', JSON.stringify(e) ?? '');
+    hilog.warn(DOMAIN, TAG, 'tmdb search failed: %{public}s', formatError(e));
     return null;
   }
   let raw: Object;
@@ -686,7 +699,7 @@ async function fetchOmdb(title: string, year: number, key: string): Promise<Rich
   try {
     body = await httpGet(url, new Map<string, string>(), 10000, 1);
   } catch (e) {
-    hilog.warn(DOMAIN, TAG, 'omdb failed: %{public}s', JSON.stringify(e) ?? '');
+    hilog.warn(DOMAIN, TAG, 'omdb failed: %{public}s', formatError(e));
     return null;
   }
   let raw: Object;
@@ -801,6 +814,28 @@ function bangumiHeaders(token: string): Map<string, string> {
   return h;
 }
 
+/** 依次尝试 Bangumi 官方/镜像域名，任一成功即返回 */
+async function bangumiRequest(path: string, method: 'GET' | 'POST', body: string, token: string): Promise<string> {
+  if (Date.now() < bangumiFailedUntil) {
+    throw new Error('Bangumi 网络抖动，冷却中');
+  }
+  const urls: string[] = [];
+  for (const host of BANGUMI_HOSTS) { urls.push(host + path); }
+  const headers: Map<string, string> = bangumiHeaders(token);
+  if (method === 'POST') headers.set('Content-Type', 'application/json');
+  try {
+    // 多镜像并发竞速：谁先成功用谁，并立即取消其余请求
+    const result: string = method === 'POST'
+      ? await httpRacePost(urls, body, headers, 6000)
+      : await httpRaceGet(urls, headers, 6000);
+    bangumiFailedUntil = 0;
+    return result;
+  } catch (e) {
+    bangumiFailedUntil = Date.now() + BANGUMI_FAIL_COOLDOWN_MS;
+    throw new Error(formatError(e));
+  }
+}
+
 function infoboxValues(v: Object | undefined): string[] {
   const out: string[] = [];
   if (v === undefined || v === null) return out;
@@ -838,16 +873,14 @@ function titleMatchScore(candidate: string, wantLower: string): number {
 }
 
 async function fetchBangumi(title: string, year: number, token: string): Promise<RichMediaMeta | null> {
-  const headers: Map<string, string> = bangumiHeaders(token);
-  headers.set('Content-Type', 'application/json');
   const filterBody: BangumiSearchFilter = { type: [2, 6] };
   const searchBody: BangumiSearchBody = { keyword: title, filter: filterBody };
   const payload: string = JSON.stringify(searchBody);
   let body: string = '';
   try {
-    body = await httpPost('https://api.bgm.tv/v0/search/subjects?limit=6', payload, headers, 10000, 1);
+    body = await bangumiRequest('/v0/search/subjects?limit=6', 'POST', payload, token);
   } catch (e) {
-    hilog.warn(DOMAIN, TAG, 'bangumi search failed: %{public}s', JSON.stringify(e) ?? '');
+    hilog.warn(DOMAIN, TAG, 'bangumi search failed: %{public}s', formatError(e));
     return null;
   }
   let parsed: Object;
@@ -878,8 +911,7 @@ async function fetchBangumi(title: string, year: number, token: string): Promise
 
   let detail: Record<string, Object> = chosen;
   try {
-    const detailBody: string = await httpGet('https://api.bgm.tv/v0/subjects/' + encodeURIComponent(id),
-      bangumiHeaders(token), 10000, 1);
+    const detailBody: string = await bangumiRequest('/v0/subjects/' + encodeURIComponent(id), 'GET', '', token);
     const dObj: Record<string, Object> = rec(JSON.parse(detailBody) as Object);
     if (Object.keys(dObj).length > 0) detail = dObj;
   } catch (_e) {}
@@ -983,6 +1015,8 @@ export async function fetchRichMediaMeta(title: string, year: number, hint: stri
     metaCache.set(key, diskCached);
     return diskCached;
   }
+  const missUntil: number | undefined = metaMissUntil.get(key);
+  if (missUntil !== undefined && Date.now() < missUntil) return null;
 
   const doubanKey: string = (await PreferencesUtil.get(KEY_DOUBANINFO, '')).trim();
   const tmdbKey: string = (await PreferencesUtil.get(KEY_TMDB, '')).trim();
@@ -1000,7 +1034,7 @@ export async function fetchRichMediaMeta(title: string, year: number, hint: stri
     try {
       result = await fetchDoubanInfo(cleanTitle, year, doubanKey);
     } catch (e) {
-      hilog.warn(DOMAIN, TAG, 'doubaninfo exception: %{public}s', JSON.stringify(e) ?? '');
+      hilog.warn(DOMAIN, TAG, 'doubaninfo exception: %{public}s', formatError(e));
       result = null;
     }
   }
@@ -1010,7 +1044,7 @@ export async function fetchRichMediaMeta(title: string, year: number, hint: stri
     try {
       result = await fetchBangumi(cleanTitle, year, bangumiToken);
     } catch (e) {
-      hilog.warn(DOMAIN, TAG, 'bangumi fallback exception: %{public}s', JSON.stringify(e) ?? '');
+      hilog.warn(DOMAIN, TAG, 'bangumi fallback exception: %{public}s', formatError(e));
       result = null;
     }
   }
@@ -1020,7 +1054,7 @@ export async function fetchRichMediaMeta(title: string, year: number, hint: stri
     try {
       result = await searchTmdb(cleanTitle, year, tmdbKey);
     } catch (e) {
-      hilog.warn(DOMAIN, TAG, 'tmdb fallback exception: %{public}s', JSON.stringify(e) ?? '');
+      hilog.warn(DOMAIN, TAG, 'tmdb fallback exception: %{public}s', formatError(e));
       result = null;
     }
   }
@@ -1030,7 +1064,7 @@ export async function fetchRichMediaMeta(title: string, year: number, hint: stri
     try {
       result = await fetchOmdb(cleanTitle, year, omdbKey);
     } catch (e) {
-      hilog.warn(DOMAIN, TAG, 'omdb fallback exception: %{public}s', JSON.stringify(e) ?? '');
+      hilog.warn(DOMAIN, TAG, 'omdb fallback exception: %{public}s', formatError(e));
       result = null;
     }
   }
@@ -1043,7 +1077,7 @@ export async function fetchRichMediaMeta(title: string, year: number, hint: stri
       try {
         await enrichFromTmdb(result, cleanTitle, year, tmdbKey);
       } catch (e) {
-        hilog.warn(DOMAIN, TAG, 'tmdb enrich exception: %{public}s', JSON.stringify(e) ?? '');
+        hilog.warn(DOMAIN, TAG, 'tmdb enrich exception: %{public}s', formatError(e));
       }
     }
     // OMDb 补 IMDb/烂番茄/Metacritic 评分
@@ -1052,7 +1086,7 @@ export async function fetchRichMediaMeta(title: string, year: number, hint: stri
         const omdb: RichMediaMeta | null = await fetchOmdb(cleanTitle, year, omdbKey);
         if (omdb !== null) { mergeMeta(result, omdb); }
       } catch (e) {
-        hilog.warn(DOMAIN, TAG, 'omdb enrich exception: %{public}s', JSON.stringify(e) ?? '');
+        hilog.warn(DOMAIN, TAG, 'omdb enrich exception: %{public}s', formatError(e));
       }
     }
     // Bangumi 补缺失的中文简介/导演阵容/Bangumi 评分
@@ -1062,21 +1096,26 @@ export async function fetchRichMediaMeta(title: string, year: number, hint: stri
         const bgm: RichMediaMeta | null = await fetchBangumi(cleanTitle, year, bangumiToken);
         if (bgm !== null) { mergeMeta(result, bgm); }
       } catch (e) {
-        hilog.warn(DOMAIN, TAG, 'bangumi enrich exception: %{public}s', JSON.stringify(e) ?? '');
+        hilog.warn(DOMAIN, TAG, 'bangumi enrich exception: %{public}s', formatError(e));
       }
     }
+    metaMissUntil.delete(key);
     metaCache.set(key, result);
     if (metaCache.size > 30) {
       const first: string | undefined = metaCache.keys().next().value;
       if (first !== undefined) metaCache.delete(first);
     }
     await saveDiskCache(key, result);
+  } else {
+    metaMissUntil.set(key, Date.now() + BANGUMI_FAIL_COOLDOWN_MS);
   }
   return result;
 }
 
 export async function clearRichMetaCache(): Promise<void> {
   metaCache.clear();
+  metaMissUntil.clear();
+  bangumiFailedUntil = 0;
   try {
     const raw: string = await PreferencesUtil.get(CACHE_INDEX, '');
     if (raw.length === 0) return;

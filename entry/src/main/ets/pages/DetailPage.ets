@@ -150,8 +150,10 @@ struct DetailPage {
       const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
       await OrientationManager.resetToSystem(ctx);
     } catch (_e) {}
-    // 每次回到详情页，刷新已看集数着色
+    // 每次回到详情页，刷新已看集数着色，并把正在播的集数翻到可见页
     await this.loadWatched();
+    this.jumpToWatchedPage();
+    this.refreshEpisodePage();
   }
 
   async loadWatched(): Promise<void> {

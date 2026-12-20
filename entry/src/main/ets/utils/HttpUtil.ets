@@ -262,6 +262,84 @@ export async function httpPost(url: string, body?: string, headers?: Map<string,
 }
 
 /**
+ * 多源并发请求：任一域名先返回成功即 resolve，并立刻 destroy 其余请求。
+ * 用于镜像域名/备用接口竞速，避免串行等待造成网络抖动时详情页长时间卡顿。
+ */
+export async function httpRaceGet(urls: string[], headers?: Map<string, string>,
+  timeoutMs: number = 6000): Promise<string> {
+  return await httpRace(urls, http.RequestMethod.GET, '', headers, timeoutMs);
+}
+
+export async function httpRacePost(urls: string[], body: string, headers?: Map<string, string>,
+  timeoutMs: number = 6000): Promise<string> {
+  return await httpRace(urls, http.RequestMethod.POST, body, headers, timeoutMs);
+}
+
+async function httpRace(urls: string[], method: http.RequestMethod, body: string,
+  headers?: Map<string, string>, timeoutMs: number = 6000): Promise<string> {
+  if (urls.length === 0) throw new Error('httpRace: empty urls');
+  const headerObj: Record<string, string> = {
+    'User-Agent': DEFAULT_UA,
+    'Accept': '*/*',
+    'Connection': 'keep-alive'
+  };
+  if (headers) {
+    headers.forEach((v: string, k: string): void => { headerObj[k] = v; });
+  }
+  const options: http.HttpRequestOptions = {
+    method: method,
+    header: headerObj,
+    extraData: body,
+    expectDataType: http.HttpDataType.STRING,
+    connectTimeout: timeoutMs,
+    readTimeout: timeoutMs,
+    usingCache: false,
+    priority: 0
+  };
+  const requests: http.HttpRequest[] = [];
+  return new Promise<string>((resolve: (value: string) => void, reject: (reason: Object) => void): void => {
+    let settled: boolean = false;
+    let failed: number = 0;
+    let lastErr: string = '';
+    const destroyAll = (except: http.HttpRequest | null): void => {
+      for (const req of requests) {
+        if (req === except) continue;
+        try { req.destroy(); } catch (_e) {}
+      }
+    };
+    const onFail = (err: string, req: http.HttpRequest): void => {
+      failed++;
+      lastErr = err;
+      try { req.destroy(); } catch (_e) {}
+      if (failed >= urls.length && !settled) {
+        settled = true;
+        reject(new Error(lastErr));
+      }
+    };
+    for (const raw of urls) {
+      const req: http.HttpRequest = http.createHttp();
+      requests.push(req);
+      req.request(encodeUrl(raw), options).then((response: http.HttpResponse): void => {
+        if (settled) {
+          try { req.destroy(); } catch (_e) {}
+          return;
+        }
+        const code: number = response.responseCode;
+        if (code === 200 || code === 206) {
+          settled = true;
+          destroyAll(req);
+          resolve(response.result as string);
+        } else {
+          onFail('HTTP ' + code + ': ' + raw, req);
+        }
+      }).catch((err: Object): void => {
+        onFail(formatError(err), req);
+      });
+    }
+  });
+}
+
+/**
  * 底层请求封装
  */
 async function httpRequest(
