@@ -312,6 +312,15 @@ async function bootJvmInner(ctx: common.UIAbilityContext): Promise<void> {
       await saveMode('interp', probeRaw);
       await setJitPending('');
     }
+    // 历史版本因切换冲突把模式降级为 interp 并落盘；新包首次启动重试一次 JIT
+    let retryFlag: string = '';
+    try { retryFlag = await PreferencesUtil.get('jvm_jit_retry_v2', ''); } catch (_eRetry) { retryFlag = ''; }
+    if (recorded === 'interp' && retryFlag !== '1') {
+      await PreferencesUtil.put('jvm_jit_retry_v2', '1');
+      recorded = 'jit';
+      await saveMode('jit', probeRaw);
+      console.info('[JvmBoot] 重试 JIT 模式（一次性迁移）');
+    }
     console.info('[JvmBoot] 使用已记录模式: ' + recorded);
     const ok: boolean = await startJvmCore(ctx, recorded, false);
     if (!ok && recorded === 'jit') {

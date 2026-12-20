@@ -280,6 +280,7 @@ struct SettingsPage {
   /** 加载配置的实时进度文案（对话框内显示，避免只转圈让用户以为卡死） */
   @State loadHint: string = '';
   @State showRuntimeDialog: boolean = false;
+  @State waitingText: string = '正在载入配置源，请稍候…';
   /** 配置地址输入的即时校验提示 */
   @State inputUrlHint: string = '';
   @State localImportHint: string = '';
@@ -1042,7 +1043,7 @@ struct SettingsPage {
           .width(34)
           .height(34)
           .color($r('app.color.brand'))
-        Text('正在切换运行环境，请稍候…')
+        Text(this.waitingText)
           .fontSize(15)
           .fontColor($r('app.color.font_primary'))
           .textAlign(TextAlign.Center)
@@ -1408,6 +1409,10 @@ struct SettingsPage {
       promptAction.showToast({ message: '配置地址最多 10 条，当前 ' + urls.length + ' 条，请删除多余地址' } as ToastOptions);
       return;
     }
+    // 点击加载后立刻显示等待遮罩，避免仓库检测/下载/切换运行时期间用户以为没反应
+    const runtimeSwitch: boolean = urls.some((u: string): boolean => getApiConfig().isRuntimeSwitchNeeded(u));
+    this.showRuntimeDialog = true;
+    this.waitingText = runtimeSwitch ? '正在切换运行环境，请稍候…' : '正在载入配置源，请稍候…';
     // 多仓配置：先把所有线路列出来让用户选，选中后只解析那一条，不合并全部源。
     if (urls.length === 1) {
       const lines: Object[] = await getApiConfig().getWarehouseLines(urls[0]);
@@ -1417,6 +1422,7 @@ struct SettingsPage {
         if (lines.length > 1) {
           this.warehouseLines = lines;
           this.loadHint = '检测到多仓配置，请选择一条线路';
+          this.showRuntimeDialog = false;
           this.openWarehouseDialog();
           return;
         }
@@ -1431,13 +1437,12 @@ struct SettingsPage {
     }
     this.loading = true;
     this.lastLoadErr = '';
-    const runtimeSwitch: boolean = urls.some((u: string): boolean => getApiConfig().isRuntimeSwitchNeeded(u));
-    this.showRuntimeDialog = runtimeSwitch;
     this.loadHint = runtimeSwitch
       ? '正在切换运行环境，请稍候…'
       : (urls.length > 1
         ? '正在加载第 1/' + urls.length + ' 个配置地址…'
         : '正在连接配置地址…');
+    let holdDialog: boolean = false;
     try {
       let successUrl: string = '';
       if (urls.length > 1) {
@@ -1512,10 +1517,13 @@ struct SettingsPage {
         this.showHistoryDialog = false;
         AppStorage.setOrCreate<number>('runtime_version', Date.now());
         this.loadHint = '配置加载成功，正在检测可用源…';
+        holdDialog = true;
+        this.waitingText = '正在准备检测源，请稍候…';
         promptAction.showToast({ message: '配置加载成功，正在检测可用源' } as ToastOptions);
         // 加载配置后弹出全源检测界面，自动检测并记录正确的源（不再直接返回首页）
         this.scanTimerId = setTimeout((): void => {
           this.scanTimerId = -1;
+          this.showRuntimeDialog = false;
           this.openStatus();
           this.scanAllSources();
         }, 300);
@@ -1532,7 +1540,7 @@ struct SettingsPage {
       hilog.error(DOMAIN, TAG, 'loadConfig failed: %{public}s', emsg);
     } finally {
       this.loading = false;
-      this.showRuntimeDialog = false;
+      if (!holdDialog) { this.showRuntimeDialog = false; }
     }
   }
 
