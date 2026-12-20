@@ -9,7 +9,7 @@
   "dependencies": {
     "libqjs_napi.so": "file:./src/main/cpp/types/libqjs_napi",
     "@mpv-ohos/mpv-arkts": "1.0.0",
-    "@fellow99/node-runtime": "24.22.1",
+    "@fellow99/node-runtime": "24.2.0",
     "@fellow99/node-bridge": "0.2.0"
   },
   "devDependencies": {}

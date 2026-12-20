@@ -7,7 +7,7 @@
   "author": "wyf",
   "license": "Apache-2.0",
   "dependencies": {
-    "@fellow99/node-runtime": "24.22.1",
+    "@fellow99/node-runtime": "24.2.0",
     "@fellow99/node-bridge": "0.2.0"
   },
   "devDependencies": {},

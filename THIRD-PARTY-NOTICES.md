@@ -161,7 +161,7 @@
 
 | 组件 | 许可 | 版权 | 位置 |
 |---|---|---|---|
-| `@fellow99/node-runtime` 24.22.1（Node.js v24.22.1 `libnode.so`，含 V8 / libuv / OpenSSL / ICU） | MIT（Node.js 官方许可） | © Node.js contributors | `libs/arm64-v8a/libnode.so`，许可全文 `licenses/Node-JS-LICENSE.txt` |
+| `@fellow99/node-runtime` 24.2.0（Node.js v24.2.0 `libnode.so`，含 V8 / libuv / OpenSSL / ICU） | MIT（Node.js 官方许可） | © Node.js contributors | `libs/arm64-v8a/libnode.so`，许可全文 `licenses/Node-JS-LICENSE.txt` |
 | `@fellow99/node-bridge` 0.2.0（NAPI 引导 + 宿主桥） | MIT | © 2026 fellow99 | `libs/arm64-v8a/libnode_bridge.so`、`libnode_host_client.so` |
 
 - 用途：仅在用户订阅 `.js.md5` 猫源整包入口时按需启动，运行用户自行提供的 `index.js`，不影响现有 TVBox / JS / jar 源。

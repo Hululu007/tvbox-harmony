@@ -87,9 +87,13 @@ class CatVodNodeRuntime {
       jitless: true,
       env: { 'PORT': PORT.toString(), 'HOST': '127.0.0.1' }
     });
+    hilog.info(DOMAIN, 'CatVodNode', 'start result ok=%{public}s msg=%{public}s state=%{public}s',
+      String(result.ok), result.message, String(runtime.getState()));
     if (!result.ok) { throw new Error('CatVod Node 启动失败: ' + result.message); }
     await runtime.waitUntilRunning(30000);
     this.started = true;
+    hilog.info(DOMAIN, 'CatVodNode', 'running state=%{public}s lastError=%{public}s',
+      String(runtime.getState()), runtime.getLastError());
     await this.waitHealth();
     return this.base;
   }
@@ -99,6 +103,8 @@ class CatVodNodeRuntime {
     const base: string = await this.ensure(md5Url);
     const text: string = await httpGet(base + '/full-config', undefined, 20000, 1);
     const rewritten: string = text.replace(/"api"\s*:\s*"\/spider\//g, '"api":"' + base + '/spider/');
+    hilog.info(DOMAIN, 'CatVodNode', 'full-config raw=%{public}d rewritten=%{public}d head=%{public}s',
+      text.length, rewritten.length, rewritten.substring(0, 120));
     return rewritten;
   }
 
