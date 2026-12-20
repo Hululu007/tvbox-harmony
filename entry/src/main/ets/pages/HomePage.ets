@@ -6,7 +6,7 @@ import { NetworkImage } from '../components/NetworkImage';
 import { router, promptAction } from '@kit.ArkUI';
 import { curves } from '@kit.ArkUI';
 import { getApiConfig } from '../api/ApiConfig';
-import { waitJvmBoot, bootJvmAsync, isJvmBootDone } from '../api/JvmBoot';
+import { waitJvmBoot, bootJvmAsync, isJvmBootDone, getRecordedJvmMode } from '../api/JvmBoot';
 import { DoubanRecommend, DoubanCategory, DOUBAN_SOURCE_KEY } from '../utils/DoubanRecommend';
 import { SourceViewModel } from '../viewmodel/SourceViewModel';
 import { AbsXml, VodItem, emptyAbsXml, HomeResult } from '../model/Movie';
@@ -192,33 +192,57 @@ struct HomePage {
     try { await this.initInset(); } catch (e) { hilog.warn(0x0001, 'YSC', 'initInset skipped: %{public}s', String(e)); }
     if (isJvmBootDone()) {
       this.afterBootGate();
-    } else {
-      // 冷启动：先弹运行模式检测门，等 JVM 检测出结果再进首页，
-      // 避免后台探测期间用户操作源检测全部失败。
-      this.bootGateVisible = true;
-      try {
-        bootJvmAsync(this.getUIContext().getHostContext() as common.UIAbilityContext, 0);
-      } catch (e) {}
-      waitJvmBoot().then((ok: boolean): void => {
-        const mode: string = AppStorage.get<string>('jvmRunMode') ?? (ok ? '已启动' : '未启动');
-        const probe: string = AppStorage.get<string>('jvmProbe') ?? '未探测';
-        this.bootGateResult = '运行模式: ' + mode + '\nRWX 探测: ' + probe;
-        this.bootGateDone = true;
-        setTimeout((): void => { this.afterBootGate(); }, 1800);
-      }).catch((_e: Object): void => {
-        this.bootGateResult = '运行模式检测异常';
-        this.bootGateDone = true;
-        setTimeout((): void => { this.afterBootGate(); }, 1500);
-      });
-      // 兜底：检测长时间无结果也要能进首页
-      setTimeout((): void => {
-        if (!this.bootGateDone) {
-          this.bootGateResult = '检测超时，按解释模式进入';
-          this.bootGateDone = true;
-          setTimeout((): void => { this.afterBootGate(); }, 1200);
-        }
-      }, 30000);
+      return;
     }
+    // 安装后首次运行才检测并记录；之后按已记录模式直接启动，不再每次检测/弹窗
+    getRecordedJvmMode().then((mode: string): void => {
+      if (mode.length > 0) {
+        try {
+          bootJvmAsync(this.getUIContext().getHostContext() as common.UIAbilityContext, 0);
+        } catch (e) {}
+        waitJvmBoot().then((_ok: boolean): void => {
+          this.afterBootGate();
+        }).catch((_e: Object): void => {
+          this.afterBootGate();
+        });
+        setTimeout((): void => {
+          if (!this.bootGatePassed) { this.afterBootGate(); }
+        }, 15000);
+      } else {
+        this.showBootGateDetection();
+      }
+    }).catch((_e: Object): void => {
+      this.showBootGateDetection();
+    });
+  }
+
+  /** 首次运行：弹出运行模式检测门，显示检测结果后再进首页 */
+  private showBootGateDetection(): void {
+    // 冷启动：先弹运行模式检测门，等 JVM 检测出结果再进首页，
+    // 避免后台探测期间用户操作源检测全部失败。
+    this.bootGateVisible = true;
+    try {
+      bootJvmAsync(this.getUIContext().getHostContext() as common.UIAbilityContext, 0);
+    } catch (e) {}
+    waitJvmBoot().then((ok: boolean): void => {
+      const mode: string = AppStorage.get<string>('jvmRunMode') ?? (ok ? '已启动' : '未启动');
+      const probe: string = AppStorage.get<string>('jvmProbe') ?? '未探测';
+      this.bootGateResult = '运行模式: ' + mode + '\nRWX 探测: ' + probe + '\n（结果已记录，后续启动按此模式运行）';
+      this.bootGateDone = true;
+      setTimeout((): void => { this.afterBootGate(); }, 1800);
+    }).catch((_e: Object): void => {
+      this.bootGateResult = '运行模式检测异常';
+      this.bootGateDone = true;
+      setTimeout((): void => { this.afterBootGate(); }, 1500);
+    });
+    // 兜底：检测长时间无结果也要能进首页
+    setTimeout((): void => {
+      if (!this.bootGateDone) {
+        this.bootGateResult = '检测超时，按解释模式进入';
+        this.bootGateDone = true;
+        setTimeout((): void => { this.afterBootGate(); }, 1200);
+      }
+    }, 30000);
   }
 
   /** 启动门结束：关闭弹窗，开始首页加载与启动提示 */
@@ -238,7 +262,7 @@ struct HomePage {
 
   // 从设置页返回时，如果订阅源发生变化（或此前未配置），重新加载首页数据
   onPageShow(): void {
-    if (this.bootGateVisible) return;
+    if (this.bootGateVisible || !this.bootGatePassed) return;
     this.refreshSourceMenuList();
     const config = getApiConfig();
     const currentKey: string = config.getHomeSourceKey();

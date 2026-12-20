@@ -14,6 +14,7 @@ import { common } from '@kit.AbilityKit';
 import { syncPanCredentialsToJvm } from '../utils/PanCredentialBridge';
 import { MpvPlayerHolder } from '../utils/MpvPlayerHolder';
 import { getLocalProxyServer } from '../util/LocalProxyServer';
+import { PreferencesUtil } from '../utils/PreferencesUtil';
 
 
 /**
@@ -26,6 +27,15 @@ let started: boolean = false;
 let bootDone: boolean = false;
 let bootOk: boolean = false;
 const bootWaiters: Array<(ok: boolean) => void> = [];
+
+/** 已记录的运行模式：'jit' / 'interp' / ''（未记录=安装后首次运行，需要检测） */
+export async function getRecordedJvmMode(): Promise<string> {
+  try {
+    return await PreferencesUtil.get('jvm_run_mode', '');
+  } catch (_e) {
+    return '';
+  }
+}
 
 /** JVM 启动流程是否已结束（供启动门判断是否还需等待） */
 export function isJvmBootDone(): boolean {
@@ -54,6 +64,14 @@ export function bootJvmAsync(ctx: common.UIAbilityContext, delayMs: number = 150
   if (started) return;
   setTimeout((): void => {
     if (started) return;
+    bootJvmInner(ctx).catch((e: Error): void => {
+      notifyBootDone(false);
+      console.error('[JvmBoot] exception: ' + JSON.stringify(e));
+    });
+  }, delayMs);
+}
+
+async function bootJvmInner(ctx: common.UIAbilityContext): Promise<void> {
     try {
       // mpv native 必须在 JVM native 加载前创建，否则 mpv_create() 返回 null
       try { MpvPlayerHolder.ensure(); } catch (e) { console.error('[JvmBoot] mpv init failed: ' + String(e)); }
@@ -89,38 +107,68 @@ export function bootJvmAsync(ctx: common.UIAbilityContext, delayMs: number = 150
           } catch (_e) {}
         }
       };
-      // 不按机型写死：运行时探测可执行内存能力，能则 JIT，不能则解释。
-      let rwxOk: boolean = false;
-      try {
-        const probeRaw: string = String(jvm.probeExecMem());
-        console.info('[JvmBoot] execmem probe: ' + probeRaw);
+      // 安装后首次运行才做探测并记录结果；之后按记录的模式直接启动，不再每次检测。
+      let recorded: string = '';
+      try { recorded = await PreferencesUtil.get('jvm_run_mode', ''); } catch (_eRec) { recorded = ''; }
+      const saveMode = (mode: string, probeRaw: string): void => {
         AppStorage.setOrCreate<string>('jvmProbe', probeRaw);
-        rwxOk = probeRaw.indexOf('"ok":true') >= 0;
-      } catch (_eRwx) {
-        console.error('[JvmBoot] probe exception: ' + String(_eRwx));
-      }
+        PreferencesUtil.put('jvm_run_mode', mode).catch((_e: Error): void => {});
+        PreferencesUtil.put('jvm_probe', probeRaw).catch((_e: Error): void => {});
+      };
+      let probeRaw: string = '';
+      try { probeRaw = PreferencesUtil.getSync('jvm_probe', ''); } catch (_ePr) { probeRaw = ''; }
       let r: string = '';
-      if (rwxOk) {
-        console.info('[JvmBoot] RWX 可用，先尝试 JIT');
+      if (recorded === 'jit') {
+        console.info('[JvmBoot] 使用已记录模式: JIT');
+        AppStorage.setOrCreate<string>('jvmProbe', probeRaw);
         r = tryStart('hotspot');
         started = r.indexOf('"ok":true') >= 0;
         if (started) {
           AppStorage.setOrCreate<string>('jvmRunMode', 'JIT（HotSpot，-Xshare:off）');
-          console.info('[JvmBoot] JIT 启动成功');
+          console.info('[JvmBoot] JIT 启动成功（已记录模式）');
         }
         if (!started) {
-          console.error('[JvmBoot] JIT 启动失败，回落解释模式: ' + r);
+          console.error('[JvmBoot] 记录模式 JIT 启动失败，回落解释模式: ' + r);
           clearJvmLogs();
         }
+      } else if (recorded === 'interp') {
+        console.info('[JvmBoot] 使用已记录模式: 解释模式');
+        AppStorage.setOrCreate<string>('jvmProbe', probeRaw);
       } else {
-        console.info('[JvmBoot] RWX 不可用，直接解释模式');
+        // 安装后首次运行：运行时探测可执行内存能力，能则 JIT，不能则解释
+        let rwxOk: boolean = false;
+        try {
+          probeRaw = String(jvm.probeExecMem());
+          console.info('[JvmBoot] execmem probe: ' + probeRaw);
+          AppStorage.setOrCreate<string>('jvmProbe', probeRaw);
+          rwxOk = probeRaw.indexOf('"ok":true') >= 0;
+        } catch (_eRwx) {
+          console.error('[JvmBoot] probe exception: ' + String(_eRwx));
+        }
+        if (rwxOk) {
+          console.info('[JvmBoot] RWX 可用，先尝试 JIT');
+          r = tryStart('hotspot');
+          started = r.indexOf('"ok":true') >= 0;
+          if (started) {
+            AppStorage.setOrCreate<string>('jvmRunMode', 'JIT（HotSpot，-Xshare:off）');
+            saveMode('jit', probeRaw);
+            console.info('[JvmBoot] JIT 启动成功，已记录运行模式');
+          }
+          if (!started) {
+            console.error('[JvmBoot] JIT 启动失败，回落解释模式: ' + r);
+            clearJvmLogs();
+          }
+        } else {
+          console.info('[JvmBoot] RWX 不可用，直接解释模式');
+        }
       }
       if (!started) {
         r = tryStart('zero');
         started = r.indexOf('"ok":true') >= 0;
         if (started) {
           AppStorage.setOrCreate<string>('jvmRunMode', '解释模式（-Xint）');
-          console.info('[JvmBoot] 解释模式启动成功');
+          saveMode('interp', probeRaw);
+          console.info('[JvmBoot] 解释模式启动成功，已记录运行模式');
         }
         if (!started) {
           console.error('[JvmBoot] 解释模式首次失败，清缓存后重试: ' + r);
@@ -129,6 +177,7 @@ export function bootJvmAsync(ctx: common.UIAbilityContext, delayMs: number = 150
           started = r.indexOf('"ok":true') >= 0;
           if (started) {
             AppStorage.setOrCreate<string>('jvmRunMode', '解释模式（-Xint，清缓存重试）');
+            saveMode('interp', probeRaw);
             console.info('[JvmBoot] 解释模式清缓存后重试启动成功');
           }
         }
@@ -148,5 +197,4 @@ export function bootJvmAsync(ctx: common.UIAbilityContext, delayMs: number = 150
       notifyBootDone(false);
       console.error('[JvmBoot] exception: ' + JSON.stringify(e));
     }
-  }, delayMs);
 }
