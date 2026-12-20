@@ -1939,7 +1939,8 @@ struct HomePage {
           .constraintSize({ maxWidth: 420 })
           .padding(24)
           .borderRadius(20)
-          .backgroundColor(tintFor(GlassScene.FLOATING_PILL, this.materialRevision))
+          // 弹窗卡片必须不透明：背景页的加载转圈会从半透明卡片透出来压在按钮上
+          .backgroundColor(Palette.pick(this.isDark, '#1C1C1E', '#FFFFFF'))
           .border({ width: 1, color: Palette.glassBorder(this.isDark) })
           .alignItems(HorizontalAlign.Center)
         }
