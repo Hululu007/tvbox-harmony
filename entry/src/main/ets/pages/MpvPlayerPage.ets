@@ -441,6 +441,21 @@ struct MpvPlayerPage {
     }
   }
 
+  /** 解析播放地址加硬超时：卡住的解析不能让页面永久停在黑屏/无反馈状态 */
+  private async withParseTimeout<T>(task: Promise<T>): Promise<T> {
+    let timerId: number = -1;
+    try {
+      return await Promise.race<T>([
+        task,
+        new Promise<T>((_resolve, reject): void => {
+          timerId = setTimeout((): void => { reject(new Error('解析播放地址超时')); }, 8000);
+        })
+      ]);
+    } finally {
+      if (timerId >= 0) { clearTimeout(timerId); }
+    }
+  }
+
   private async applyParams(params: MpvPlayerParams | undefined): Promise<void> {
     if (params !== undefined) {
       this.lastParams = params;
@@ -504,8 +519,10 @@ struct MpvPlayerPage {
       let playUrl: string = this.url;
       let playHeaders: Map<string, string> = this.headers;
       if (p.resolved !== true && this.sourceKey.length > 0 && this.flag.length > 0 && this.url.length > 0) {
+        this.buffering = true;
         try {
-          const info = await SourceViewModel.getPlayContentWithPrefetch(this.sourceKey, this.flag, this.url);
+          const info = await this.withParseTimeout(
+            SourceViewModel.getPlayContentWithPrefetch(this.sourceKey, this.flag, this.url));
           if (seq !== this.playRequestSeq || this.disposed) { return; }
           if (info !== null && info.url.length > 0) {
             playUrl = info.url;
@@ -516,6 +533,8 @@ struct MpvPlayerPage {
           if (seq !== this.playRequestSeq || this.disposed) { return; }
           this.error = '解析播放地址失败：' + (e as Error).message;
           return;
+        } finally {
+          this.buffering = false;
         }
       }
       if (seq !== this.playRequestSeq || this.disposed) { return; }
@@ -624,7 +643,8 @@ struct MpvPlayerPage {
       let targetHeaders: Map<string, string> = this.headers;
       if (this.sourceKey.length > 0 && this.flag.length > 0 && originalUrl.length > 0) {
         try {
-          const info = await SourceViewModel.getPlayContentWithPrefetch(this.sourceKey, this.flag, originalUrl);
+          const info = await this.withParseTimeout(
+            SourceViewModel.getPlayContentWithPrefetch(this.sourceKey, this.flag, originalUrl));
           if (seq !== this.playRequestSeq || this.disposed) { return; }
           if (info !== null && info.url.length > 0) {
             targetUrl = info.url;
@@ -1645,7 +1665,8 @@ struct MpvPlayerPage {
     let headers: Map<string, string> = this.headers;
     if (this.sourceKey.length > 0 && this.flag.length > 0) {
       try {
-        const playInfo = await SourceViewModel.getPlayContentWithPrefetch(this.sourceKey, this.flag, ep.url);
+        const playInfo = await this.withParseTimeout(
+          SourceViewModel.getPlayContentWithPrefetch(this.sourceKey, this.flag, ep.url));
         if (seq !== this.playRequestSeq || this.disposed) { return; }
         if (playInfo !== null && playInfo.url.length > 0) {
           playUrl = playInfo.url;
