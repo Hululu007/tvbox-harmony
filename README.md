@@ -276,6 +276,8 @@ hvigorw assembleHap --no-daemon
 | javajive（纯 Go dex2jar 实现） | MIT | © 2026 VillanCh |
 | Go runtime（ohos_golang_go，GOOS=openharmony） | BSD-3-Clause | © 2009 The Go Authors |
 | mpv-arkts（`@mpv-ohos/mpv-arkts`，可选依赖） | MIT | © 2026 ErBW_s |
+| Node.js 运行时（`@fellow99/node-runtime`，`libnode.so`，仅猫源按需启动） | MIT | © Node.js contributors |
+| `@fellow99/node-bridge`（NAPI 引导/宿主桥） | MIT | © 2026 fellow99 |
 | libmpv / FFmpeg（mpv 播放内核，可选依赖） | LGPL-3.0-or-later | © mpv / FFmpeg 贡献者 |
 | dexlib2（dex-translator/reader/ir） | Apache-2.0 | © Google / smali |
 | ASM 9.5 | BSD-3-Clause | © OW2 |

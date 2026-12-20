@@ -20,6 +20,8 @@ import { CspSpider } from './CspSpider';
 import { XbpqSpider } from './XbpqSpider';
 import { GuardRuleSpider, hasGuardRule, clearGuardSpiders } from './GuardRuleSpider';
 import { JvmSpider, clearJvmCaches } from './JvmSpider';
+import { CatVodNodeSpider } from './CatVodNodeSpider';
+import { getCatVodNodeRuntime, isCatVodMd5Url } from './CatVodNodeRuntime';
 import { GuardDexEngine, GuardDexResult } from './GuardDexEngine';
 import { regenerateAllGuardRules, loadPersistedRules, hasRuntimeRuleFor, cleanupGuardWorkDir, AutoBatchResult } from './GuardAutoRule';
 import { loadUserRules, GuardRuleStoreResult } from './GuardRuleStore';
@@ -328,6 +330,11 @@ export class ApiConfig {
       return getLocalPackageManager().readConfigTextByPath(url);
     }
     const resolvedUrl: string = this.configUrl(url);
+    // .js.md5 是猫源整包入口：启动内嵌 Node 服务并读取其生成的 TVBox 配置
+    if (isCatVodMd5Url(resolvedUrl)) {
+      hilog.info(0x0001, 'YSC', 'loadConfig: CatVod Node source %{public}s', resolvedUrl);
+      return await getCatVodNodeRuntime().loadConfigJson(resolvedUrl);
+    }
     const configKey: string | null = this.tempKey;
     const rawResponse: string = await httpGet(resolvedUrl);
     return fixContentPath(resolvedUrl, await findResult(rawResponse, configKey));
@@ -1572,6 +1579,17 @@ export class ApiConfig {
           return ncsp;
         }
         return csp;
+      }
+      // CatVod Node 源（本地 Node 服务生成的 /spider/... 地址）
+      if (getCatVodNodeRuntime().isCatVodApi(bean.api)) {
+        const catKey: string = 'catvod_' + key;
+        let cat: Spider | undefined = this.spiders.get(catKey);
+        if (!cat) {
+          cat = new CatVodNodeSpider();
+          cat.init(bean);
+          this.spiders.set(catKey, cat);
+        }
+        return cat;
       }
       // JS spider 判定：JS (.js)
       const isJsSource: boolean = bean.api.endsWith('.js')

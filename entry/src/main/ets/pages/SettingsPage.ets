@@ -3140,13 +3140,15 @@ struct SettingsPage {
           '· libc++_shared.so — Apache-2.0 with LLVM Exception — © LLVM Project\n' +
           '· libaki_jsbind.so / libmpv_wrapper.so — MIT — © 2026 ErBW_s（随 mpv-arkts 分发）\n' +
           '· 光鸭 / 115 / UC TV 接口实现 — 依据公开接口协议自研\n' +
-          '· 联通云盘接口协议 — 参考 Lumjiel/wocloud（MIT，© 2026 Lumjiel），未复制源码')
+          '· 联通云盘接口协议 — 参考 Lumjiel/wocloud（MIT，© 2026 Lumjiel），未复制源码\n' +
+          '· Node.js 运行时（@fellow99/node-runtime，libnode.so）— MIT — © Node.js contributors\n' +
+          '· @fellow99/node-bridge（NAPI 引导 / 宿主桥）— MIT — © 2026 fellow99')
           .fontSize(DS.smallFont(this.bp))
           .fontColor(Palette.textTertiary(this.isDark))
           .width('100%')
           .lineHeight(20)
 
-        Text('Apache-2.0 全文见仓库 LICENSE；MIT / BSD-3-Clause / JSON License / libffi 许可见 licenses/；OpenJDK 各模块许可见 jre/legal；dexlib2 许可见对应 jar 的 META-INF。完整清单见仓库 THIRD-PARTY-NOTICES.md。')
+        Text('Apache-2.0 全文见仓库 LICENSE；MIT / BSD-3-Clause / JSON License / libffi / Node.js 许可见 licenses/；OpenJDK 各模块许可见 jre/legal；dexlib2 许可见对应 jar 的 META-INF。完整清单见仓库 THIRD-PARTY-NOTICES.md。')
           .fontSize(DS.smallFont(this.bp))
           .fontColor(Palette.textTertiary(this.isDark))
           .width('100%')

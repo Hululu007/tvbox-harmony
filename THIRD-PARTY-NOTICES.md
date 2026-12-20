@@ -155,3 +155,15 @@
 - 用途：`classes.dex` → class jar 的原生转换，替代内嵌 JVM 中的 Java dex2jar。
 - 许可全文：MIT 见 `licenses/MIT.txt`；BSD-3-Clause 见 `licenses/BSD-3-Clause.txt`。
 - 转换失败时自动回退到内嵌 JVM 的 Java dex2jar，两条路径并存。
+
+
+## 11. 内嵌 Node.js 运行时（猫源整包 / .js.md5）
+
+| 组件 | 许可 | 版权 | 位置 |
+|---|---|---|---|
+| `@fellow99/node-runtime` 24.22.1（Node.js v24.22.1 `libnode.so`，含 V8 / libuv / OpenSSL / ICU） | MIT（Node.js 官方许可） | © Node.js contributors | `libs/arm64-v8a/libnode.so`，许可全文 `licenses/Node-JS-LICENSE.txt` |
+| `@fellow99/node-bridge` 0.2.0（NAPI 引导 + 宿主桥） | MIT | © 2026 fellow99 | `libs/arm64-v8a/libnode_bridge.so`、`libnode_host_client.so` |
+
+- 用途：仅在用户订阅 `.js.md5` 猫源整包入口时按需启动，运行用户自行提供的 `index.js`，不影响现有 TVBox / JS / jar 源。
+- JIT 受 `ohos.permission.kernel.ALLOW_WRITABLE_CODE_MEMORY` 限制，当前按 `--jitless` 启动（WebAssembly 不可用）。
+- 猫源 bundle 本身由用户运行时下载到应用私有目录并校验 MD5，不随 HAP 分发，也不复制猫源生态代码。
