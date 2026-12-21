@@ -43,20 +43,29 @@ grep -n 'bundleName\|versionName\|versionCode' AppScope/app.json5
 git rev-parse HEAD                         # ceb8abf...
 git log --oneline -1
 git remote -v                              # origin: https://gh-proxy.com/https://github.com/Wyf841015/tvbox-harmony.git
-git ls-remote origin refs/heads/main       # 86381d5...（交接文档提交前）
+git ls-remote origin refs/heads/main       # 应等于本地 HEAD
 ```
 
-### 构建命令（当前唯一验证过的命令，含干净克隆前置）
+### 完整编译流程（首次克隆照抄）
 
 ```bash
-# 首次克隆必须安装依赖（oh_modules 不入库；Node 的 libnode.so 126MB 超过 GitHub 单文件限制，
-# ohpm 按 oh-package-lock.json5 从内置镜像重新拉取；postInstall 会给 node-runtime 补 phone 设备声明）
-cd /vol3/1000/hermes/tvbox-harmony
+# 1. 克隆源码（或进入已有目录）
+git clone https://github.com/Wyf841015/tvbox-harmony.git
+cd tvbox-harmony
+
+# 2. 加载本机 HarmonyOS 工具链（JDK21 + ohpm + hvigorw + hdc）
 source /vol2/1000/DevEco/scripts/env.sh
+
+# 3. 首次必须安装依赖（oh_modules 不入库；Node 的 libnode.so 126MB 超过 GitHub 单文件限制，
+#    ohpm 按 oh-package-lock.json5 从内置镜像重新拉取；postInstall 给 node-runtime 补 phone 声明）
 ohpm install --all
 
-# 编译（本命令已把 signingConfig 配置进 build-profile，直接产出 signed HAP）
+# 4. 编译（signingConfig 已配置在 build-profile，直接产出 signed HAP）
 PATH=/usr/bin:$PATH timeout 580 hvigorw assembleHap --no-daemon
+
+# 5. 确认产物
+ls -lh entry/build/default/outputs/default/entry-default-signed.hap
+sha256sum entry/build/default/outputs/default/entry-default-signed.hap
 ```
 
 **干净克隆验证（2026-12-21 09:09 实测）**：`git clone --no-hardlinks` 到临时目录 →
@@ -64,11 +73,10 @@ PATH=/usr/bin:$PATH timeout 580 hvigorw assembleHap --no-daemon
 生成 `entry-default-signed.hap` 318,498,106 字节，SHA256
 `9afd05979de3faead5091d57a77e15a45330258adaf0deb69f09584378d438c7`。
 
-构建成功标志：输出 `BUILD SUCCESSFUL`，产物：
-- `entry/build/default/outputs/default/entry-default-signed.hap`（322,164,060 字节，`build-profile.json5` 已配置 `signingConfig: default`，**当前命令直接产出可安装签名包**）
-- `entry/build/default/outputs/default/entry-default-unsigned.hap`（317,367,255 字节）
-- `entry-default-signed.hap` SHA256：`e11fa73fe1ff3b4edc41b657b20be02dbf8b8c547aff3a8e1ba327431e1f347d`
-- `entry-default-unsigned.hap` SHA256：`1aceb8dec39979c3bf9b99db77993b7a04658484c308ab3fdae118b3e85f79c3`
+构建成功标志：输出 `BUILD SUCCESSFUL`。干净克隆（`3ad5f6b`）实测产物：
+- `entry/build/default/outputs/default/entry-default-signed.hap`：318,498,106 字节，SHA256 `9afd05979de3faead5091d57a77e15a45330258adaf0deb69f09584378d438c7`
+- `entry/build/default/outputs/default/entry-default-unsigned.hap`：313,773,831 字节，SHA256 `7e2ec4d7d97263cc81a028becdd043eb12a8c3b2b19e216582fb32a86eb90bf7`
+- 设备上 07:58 安装的旧构建为 322,164,060 字节、SHA256 `e11fa73f...`；源码相同但构建缓存/中间产物不同导致体积差异，以当前干净克隆为准。
 
 JVM 运行时资产已随仓库提交（之前被 .gitignore 排除，会导致干净克隆编译缺 `-ljvm`、
 运行缺 `jre`/`jvm-host`）：

@@ -160,19 +160,36 @@ scripts/
 
 ## 编译
 
-- DevEco Studio 6.0+，HarmonyOS SDK API 26。
+- DevEco Studio 6.0+ / Command Line Tools 26，HarmonyOS SDK API 26。
+- 本机环境脚本：`/vol2/1000/DevEco/scripts/env.sh`（配置 JDK 21、ohpm、hvigorw、hdc）。
+- `entry/libs/arm64-v8a/jre/` 与 `entry/src/main/resources/resfile/jvm-host/` 已随仓库提交，克隆后可直接编译/运行；`oh_modules/` 不入库，首次需 `ohpm install --all` 重新拉取。
+
+**首次克隆完整流程：**
 
 ```bash
-cd /vol3/1000/hermes/tvbox-harmony
-export PATH=/vol2/1000/DevEco/toolchains/v26/command-line-tools/bin:$PATH
-hvigorw assembleHap --no-daemon
+git clone https://github.com/Wyf841015/tvbox-harmony.git
+cd tvbox-harmony
+
+source /vol2/1000/DevEco/scripts/env.sh
+ohpm install --all          # 按 oh-package-lock.json5 安装 @fellow99/node-runtime 等依赖
+PATH=/usr/bin:$PATH hvigorw assembleHap --no-daemon
 ```
 
-产物：`entry/build/default/outputs/default/entry-default-signed.hap`。按项目约定复制到 `/vol2/1000/DevEco/hap/`，命名 `包名-版本-时间-标签.hap` 并 `chmod 644`。
+产物：`entry/build/default/outputs/default/entry-default-signed.hap`（约 318MB）。
+已实测干净克隆：`ohpm install --all` 约 8 秒，编译约 5 分钟，输出 `BUILD SUCCESSFUL`。
 
-> `@fellow99/node-runtime` 与 `@fellow99/node-bridge` 的 HAR 默认只声明 `tablet / 2in1`；根 `oh-package.json5` 的 `postInstall` 钩子会自动给两个 HAR 补上 `phone` 声明（脚本 `scripts/patch-node-device-types.js`），重装依赖后无需手工处理。
+需要验证构建时可执行：
+
+```bash
+ls -lh entry/build/default/outputs/default/entry-default-signed.hap
+sha256sum entry/build/default/outputs/default/entry-default-signed.hap
+```
+
+按项目约定复制到 `/vol2/1000/DevEco/hap/`，命名 `包名-版本-时间-标签.hap` 并 `chmod 644`。
 
 > 不要把 `/vol2/1000/DevEco/scripts/build.sh` 用于本工程：它硬编码了另一个项目的路径。
+
+> `@fellow99/node-runtime` 的 HAR 默认只声明 `tablet / 2in1`；根 `oh-package.json5` 的 `postInstall` 钩子会自动补上 `phone` 声明（`scripts/patch-node-device-types.js`），`ohpm install --all` 后无需手工处理。
 
 ### 签名
 
