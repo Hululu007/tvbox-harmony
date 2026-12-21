@@ -914,7 +914,11 @@ static std::string jvmAsyncInvoke(JNIEnv *je, int kind, const std::string *args)
         const char *sig = withExt
             ? "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"
             : "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;";
-        jmethodID mid = je->GetStaticMethodID(runner, "call", sig);
+        // 【性能】走线程安全的 methodID 缓存：搜索/详情聚合会并发进入，避免每次查方法表。
+        // g_runnerClass 为空时（极少数兜底路径）才退回运行时查找。
+        jmethodID mid = (g_runnerClass != nullptr && !localClass)
+            ? cachedMethod("call", sig)
+            : je->GetStaticMethodID(runner, "call", sig);
         if (mid == nullptr) { je->ExceptionClear(); if (localClass) je->DeleteLocalRef(runner); return err("GetStaticMethodID call failed"); }
         jstring a0 = stdToJstring(je, args[0]); jstring a1 = stdToJstring(je, args[1]);
         jstring a2 = stdToJstring(je, args[2]); jstring a3 = stdToJstring(je, args[3]);
@@ -933,7 +937,10 @@ static std::string jvmAsyncInvoke(JNIEnv *je, int kind, const std::string *args)
         const char *sig = withExt
             ? "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"
             : "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;";
-        jmethodID mid = je->GetStaticMethodID(runner, "callJar", sig);
+        // 【性能】同 call 分支：复用缓存的 methodID，避免并发调用重复查方法表。
+        jmethodID mid = (g_runnerClass != nullptr && !localClass)
+            ? cachedMethod("callJar", sig)
+            : je->GetStaticMethodID(runner, "callJar", sig);
         if (mid == nullptr) { je->ExceptionClear(); if (localClass) je->DeleteLocalRef(runner); return err("GetStaticMethodID callJar failed"); }
         jstring a0 = stdToJstring(je, args[0]); jstring a1 = stdToJstring(je, args[1]);
         jstring a2 = stdToJstring(je, args[2]); jstring a3 = stdToJstring(je, args[3]);

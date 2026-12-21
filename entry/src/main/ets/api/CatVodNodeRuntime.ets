@@ -91,7 +91,9 @@ class CatVodNodeRuntime {
     // 环境变量在 Node 启动前落盘，垫片会读进 process.env（B 站 Cookie 等）
     const biliCookie: string = await BiliConfig.get();
     const envObj: Record<string, string> = {
-      'NODE_ENV': 'development',
+      // 设为 production 关闭猫源 pino 请求日志（全源解析时每条 /spider 都打完整 JSON，I/O 很贵）
+      // 与 catvod_node_napi.c 的 setenv 保持一致
+      'NODE_ENV': 'production',
       'BILIBILI_COOKIE': biliCookie
     };
     this.writeText(dir, 'catvod_env.json', JSON.stringify(envObj));
@@ -206,12 +208,17 @@ class CatVodNodeRuntime {
   }
 
   private async waitHealth(): Promise<void> {
-    for (let i: number = 0; i < 80; i++) {
+    // 【性能】指数退避：Node 通常在 1~2 秒内就绪，前几次快速探测可显著缩短冷启动等待；
+    // 退避到 500ms 后保持，避免长启动场景忙等。总预算保持约 40 秒。
+    let delay: number = 100;
+    const deadline: number = Date.now() + 40000;
+    while (Date.now() < deadline) {
       try {
         const body: string = await httpGet(this.base + '/health', undefined, 2000, 0);
         if (body.length > 0) { return; }
       } catch (_e) {}
-      await new Promise<void>((resolve): void => { setTimeout(resolve, 500); });
+      await new Promise<void>((resolve): void => { setTimeout(resolve, delay); });
+      if (delay < 500) { delay = Math.min(delay * 2, 500); }
     }
     hilog.error(DOMAIN, 'CatVodNode', 'health timeout native=%{public}s', lastNodeError());
     throw new Error('CatVod Node: /health 探活超时');
