@@ -14,10 +14,10 @@
 |---|---|
 | 项目 | 鸿视 `com.wyf.tvbox` v0.8.0（`versionCode=8000000`），ArkTS / HarmonyOS NEXT（API 26） |
 | 工程根 | `/vol3/1000/hermes/tvbox-harmony` |
-| 当前 HEAD | `ceb8abf` + 交接文档提交 `be3c68c`（已推送，详见 §10） |
-| 远端 | 已推送：`origin/main` 包含 `ceb8abf` 及本次交接文档提交（2026-12-21 08:35 推送成功，验证见 §10） |
-| 最新构建 | `BUILD SUCCESSFUL`（2026-12-21 07:58）；已签名 HAP 322,164,060 字节，SHA256 `e11fa73f...` |
-| 最新 HAP | `/vol2/1000/DevEco/hap/com.wyf.tvbox-0.8.0-20261221-075844-loading-jit.hap`（与构建输出 `entry-default-signed.hap` 同 SHA） |
+| 当前 HEAD | `3ad5f6b`（已提交 JVM 运行时资产）+ 文档修订；以 `git log -1` 为准 |
+| 远端 | `origin/main` 已推送包含 `ceb8abf`、交接文档与 `3ad5f6b` 资产提交（验证见 §10） |
+| 最新构建 | 干净克隆 `3ad5f6b` 于 09:09 编译成功（`ohpm install --all` + `hvigorw assembleHap`）；signed HAP 318,498,106 字节，SHA256 `9afd0597...`。设备安装过的 07:58 包为 322,164,060 字节，SHA `e11fa73f...` |
+| 设备已装 HAP | `/vol2/1000/DevEco/hap/com.wyf.tvbox-0.8.0-20261221-075844-loading-jit.hap`（SHA `e11fa73f...`） |
 | 测试基线 | 8 文件：**48 通过 / 1 失败**；失败为既有 `diagnostic.test.js`（见 §4） |
 | 设备证据 | `52ec51e` 常驻共存方案用户已回「正确不闪退了」；**之后 `ab644b1`/`ed769f0`/`ceb8abf` 三笔改动未完成真机确认** |
 | 设备状态 | 2026-12-21 08:33 `hdc list targets` = `[Empty]`；设备暂时断开，端口需向用户重新确认 |
@@ -46,19 +46,34 @@ git remote -v                              # origin: https://gh-proxy.com/https:
 git ls-remote origin refs/heads/main       # 86381d5...（交接文档提交前）
 ```
 
-### 构建命令（当前唯一验证过的命令）
+### 构建命令（当前唯一验证过的命令，含干净克隆前置）
 
 ```bash
+# 首次克隆必须安装依赖（oh_modules 不入库；Node 的 libnode.so 126MB 超过 GitHub 单文件限制，
+# ohpm 按 oh-package-lock.json5 从内置镜像重新拉取；postInstall 会给 node-runtime 补 phone 设备声明）
 cd /vol3/1000/hermes/tvbox-harmony
 source /vol2/1000/DevEco/scripts/env.sh
+ohpm install --all
+
+# 编译（本命令已把 signingConfig 配置进 build-profile，直接产出 signed HAP）
 PATH=/usr/bin:$PATH timeout 580 hvigorw assembleHap --no-daemon
 ```
+
+**干净克隆验证（2026-12-21 09:09 实测）**：`git clone --no-hardlinks` 到临时目录 →
+`ohpm install --all`（7.8s）→ `hvigorw assembleHap --no-daemon`（5m15s，BUILD SUCCESSFUL）→
+生成 `entry-default-signed.hap` 318,498,106 字节，SHA256
+`9afd05979de3faead5091d57a77e15a45330258adaf0deb69f09584378d438c7`。
 
 构建成功标志：输出 `BUILD SUCCESSFUL`，产物：
 - `entry/build/default/outputs/default/entry-default-signed.hap`（322,164,060 字节，`build-profile.json5` 已配置 `signingConfig: default`，**当前命令直接产出可安装签名包**）
 - `entry/build/default/outputs/default/entry-default-unsigned.hap`（317,367,255 字节）
 - `entry-default-signed.hap` SHA256：`e11fa73fe1ff3b4edc41b657b20be02dbf8b8c547aff3a8e1ba327431e1f347d`
 - `entry-default-unsigned.hap` SHA256：`1aceb8dec39979c3bf9b99db77993b7a04658484c308ab3fdae118b3e85f79c3`
+
+JVM 运行时资产已随仓库提交（之前被 .gitignore 排除，会导致干净克隆编译缺 `-ljvm`、
+运行缺 `jre`/`jvm-host`）：
+- `entry/libs/arm64-v8a/jre/`（107MB，含 `libjvm.so`、`lib/modules` 等）
+- `entry/src/main/resources/resfile/jvm-host/`（17MB，含 `SpiderRunner.class` 和 jar）
 
 **不要用** `/vol2/1000/DevEco/scripts/build.sh` 编本工程：其内部硬编码
 `PROJ=/vol3/1000/hermes/legado-harmony`，会编出 legado 的 HAP。
@@ -205,18 +220,19 @@ node /home/admin/.hermes/skills/project-handoff-documentation/scripts/fail-close
 
 ## 7. 已知坑（接手先看）
 
-1. **设备当前未连接**：`hdc list targets` 为 `[Empty]`；无线调试端口每次重连都变，需向用户确认。
-2. **设备上装的是最新包，但未验收**：`...-loading-jit.hap` 已安装，随后 hdc 断开；不要假设已通过真机。
-3. **JIT 一次性迁移旗标**：`jvm_jit_retry_v2 = 1` 一旦写入，同版本不会再重试 JIT。若用户仍报 `JVM · 解释`，先看 hilog 中 `[JvmBoot] 重试 JIT` 和 `JIT 启动成功/失败`，不要反复装同一包指望变化。
-4. **闪退分类**：先看 hilog 的 `signo`/`THREAD_BLOCK_6S`。`THREAD_BLOCK_6S` 是主线程同步 `DestroyJavaVM` 阻塞 6 秒被系统杀，不是 native 崩。
-5. **`guard-warmup` SIGSEGV**：`DFX_SignalHandler :: signo(11)` + `threadName(guard-warmup)` 曾出现；当前折中是 Node 活跃时跳过 `guardWarmup`。
-6. **Node 停止不可靠**：`stopNode()` 可能返回 false；不要在主线程同步等 `uv_stop`/`DestroyJavaVM`。
-7. **日志采集别用前台 long sleep**：`hdc shell hilog > file` 用 background，超时退出码 124 属正常；旧 `/tmp/catvod-*live.log` 可能已过期。
-8. **旧 HAP 文件名容易混淆**：`/vol2/1000/DevEco/hap/com.wyf.tvbox-0.8.0-20261221-000739-label.hap` 等旧包不含 JIT 重试与全程遮罩；以 `...-loading-jit.hap` 为准。
-9. **测试基线有 1 个既有失败**：`diagnostic.test.js`，见 §4；不要把它当成自己改动引入，也不要改松断言。
-10. **`jvm-options.txt` 当前是 `-Xmx384m`，无 `-Xmx1k` 故障注入**。
-11. **测试后收尾**：`$HDC shell 'aa force-stop com.wyf.tvbox'`，不要让 App 挂后台。
-12. **用户协作节奏**：用户常用单字「继续/已操作」推进，不要反复停下确认；同一 bug 类连续 3 次修补无效就换方案。改动后立即 commit、编译、复制 HAP 到 `/vol2/1000/DevEco/hap/`（命名 `包名-版本-时间.hap`，chmod 644）并安装，操作完让用户回「已操作」。
+1. **首次编译前先 `ohpm install --all`**：`oh_modules` 不入库（`libnode.so` 126MB 超 GitHub 单文件限制）；不跑会缺依赖。PostInstall 会自动补 phone 设备声明。
+2. **设备当前未连接**：`hdc list targets` 为 `[Empty]`；无线调试端口每次重连都变，需向用户确认。
+3. **设备上装的是最新包，但未验收**：`...-loading-jit.hap` 已安装，随后 hdc 断开；不要假设已通过真机。
+4. **JIT 一次性迁移旗标**：`jvm_jit_retry_v2 = 1` 一旦写入，同版本不会再重试 JIT。若用户仍报 `JVM · 解释`，先看 hilog 中 `[JvmBoot] 重试 JIT` 和 `JIT 启动成功/失败`，不要反复装同一包指望变化。
+5. **闪退分类**：先看 hilog 的 `signo`/`THREAD_BLOCK_6S`。`THREAD_BLOCK_6S` 是主线程同步 `DestroyJavaVM` 阻塞 6 秒被系统杀，不是 native 崩。
+6. **`guard-warmup` SIGSEGV**：`DFX_SignalHandler :: signo(11)` + `threadName(guard-warmup)` 曾出现；当前折中是 Node 活跃时跳过 `guardWarmup`。
+7. **Node 停止不可靠**：`stopNode()` 可能返回 false；不要在主线程同步等 `uv_stop`/`DestroyJavaVM`。
+8. **日志采集别用前台 long sleep**：`hdc shell hilog > file` 用 background，超时退出码 124 属正常；旧 `/tmp/catvod-*live.log` 可能已过期。
+9. **旧 HAP 文件名容易混淆**：`/vol2/1000/DevEco/hap/com.wyf.tvbox-0.8.0-20261221-000739-label.hap` 等旧包不含 JIT 重试与全程遮罩；以 `...-loading-jit.hap` 为准。
+10. **测试基线有 1 个既有失败**：`diagnostic.test.js`，见 §4；不要把它当成自己改动引入，也不要改松断言。
+11. **`jvm-options.txt` 当前是 `-Xmx384m`，无 `-Xmx1k` 故障注入**。
+12. **测试后收尾**：`$HDC shell 'aa force-stop com.wyf.tvbox'`，不要让 App 挂后台。
+13. **用户协作节奏**：用户常用单字「继续/已操作」推进，不要反复停下确认；同一 bug 类连续 3 次修补无效就换方案。改动后立即 commit、编译、复制 HAP 到 `/vol2/1000/DevEco/hap/`（命名 `包名-版本-时间.hap`，chmod 644）并安装，操作完让用户回「已操作」。
 
 ---
 
@@ -229,7 +245,7 @@ node /home/admin/.hermes/skills/project-handoff-documentation/scripts/fail-close
 5. **验收切源稳定**：见 V4（猫源→TVBox→猫源，不闪退、能播放）。
 6. **回归 Guard 源**：Node 活跃时 `guardWarmup` 被跳过；若 Guard 源不可用，评估是否只在特定源/时机 warmup，或改为进程隔离方案（需先验证手机能力）。
 7. **清理与测试债**：决定 `stopNode`/`jreStopAsync` 是否保留为未调用 API；修正 `diagnostic.test.js` 与 `MAX_RECORDS` 的漂移（先问用户倾向改测试还是改实现）。
-8. **远端已推送**：如需继续用同一 remote，推送后仍用 `git ls-remote origin refs/heads/main` 校验 SHA。
+8. **远端维护**：推送任何新提交后，仍用 `git ls-remote origin refs/heads/main` 校验远端 SHA。
 
 ---
 
@@ -249,8 +265,7 @@ node /home/admin/.hermes/skills/project-handoff-documentation/scripts/fail-close
 ## 10. 远端交付状态
 
 ```
-origin/main：已包含 ceb8abf 与交接文档提交 be3c68c（2026-12-21 08:35 已推送）
-本文件后续微调会再产生一个 docs commit，以 git ls-remote 实时结果为准
+origin/main：已包含 ceb8abf、交接文档提交与 3ad5f6b JVM 资产提交（以 git ls-remote 实时结果为准）
 ```
 
 - 远端地址：`https://gh-proxy.com/https://github.com/Wyf841015/tvbox-harmony.git`
