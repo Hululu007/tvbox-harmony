@@ -1,10 +1,10 @@
 # 鸿视（tvbox-harmony）交接状态文档
 
 > **第一件事：读 [HANDOFF-VERIFY.md](HANDOFF-VERIFY.md)，按那里的顺序做真机验收。**
-> 本文档只回答「项目到哪一步了」，验收操作、预期、边界全部在那一份里。
+> 本文档只回答「项目到哪一步了」；验收操作、预期、边界都在另一份。
 
-**适用边界 / 快照时间：2026-12-07 08:35 CST。** 本文件是此刻本机实测的快照，
-不是永久事实。任何路径、SHA、端口、设备状态，接手人都要先按 §2 的命令复核一次再信。
+**快照时间：2026-12-21 08:33 CST。** 下面的路径、SHA、设备状态都是此刻本机实测值；
+接手后先按 §2 复核环境，不要照搬旧文档。
 
 ---
 
@@ -12,117 +12,130 @@
 
 | 项 | 状态 |
 |---|---|
-| 项目 | 鸿视 `com.wyf.tvbox` v0.1.0，ArkTS / HarmonyOS NEXT (API 26) |
+| 项目 | 鸿视 `com.wyf.tvbox` v0.8.0（`versionCode=8000000`），ArkTS / HarmonyOS NEXT（API 26） |
 | 工程根 | `/vol3/1000/hermes/tvbox-harmony` |
-| 本轮工作 | 全面代码审查 P0→P1→P2，共 **4 个 commit**，全部编译通过 |
-| 测试基线 | **4 文件 / 17 断言，全通过**（2026-12-07 08:33 实测，见 §4） |
-| 构建 | `BUILD SUCCESSFUL`，未签名 HAP 14,368,243 字节 @ 08:26 |
-| **设备证据** | **零。本轮所有改动一次都没上过真机** —— 编译通过只证明语法，不证明行为 |
-| 设备状态 | `hdc list targets` = `[Empty]`；`192.168.1.62:41389` 与 `:5555` 均 `Connect failed` |
-| 远端 | `main = cfa874e`（旧快照），本地领先 **4 commit**，**未推送** |
+| 当前 HEAD | `ceb8abf fix(ui+runtime): 载入源全程显示等待遮罩 + 一次性重试 JIT 模式` |
+| 远端 | `origin/main = 86381d5`（v0.8.0 发布提交），本地领先 **17 commit**（交接文档提交后为 18）。**尚未推送** |
+| 最新构建 | `BUILD SUCCESSFUL`（2026-12-21 07:58）；已签名 HAP 322,164,060 字节，SHA256 `e11fa73f...` |
+| 最新 HAP | `/vol2/1000/DevEco/hap/com.wyf.tvbox-0.8.0-20261221-075844-loading-jit.hap`（与构建输出 `entry-default-signed.hap` 同 SHA） |
+| 测试基线 | 8 文件：**48 通过 / 1 失败**；失败为既有 `diagnostic.test.js`（见 §4） |
+| 设备证据 | `52ec51e` 常驻共存方案用户已回「正确不闪退了」；**之后 `ab644b1`/`ed769f0`/`ceb8abf` 三笔改动未完成真机确认** |
+| 设备状态 | 2026-12-21 08:33 `hdc list targets` = `[Empty]`；设备暂时断开，端口需向用户重新确认 |
+| 下一步 | 连设备 → 确认已装最新包 → 按 `HANDOFF-VERIFY.md` 验 JIT、等待遮罩、运行方式标注、切源不闪退 |
 
-**必须区分两种证据**：本轮交付的是「代码证据 + 编译证据 + 单测证据」，
-**没有实测证据**。下表的修复项请按 §验收清单逐条在真机确认，不要因为「测试过了」就跳过。
+**两种证据必须分开**：
+- 已有代码/编译/单测证据，只能证明「语法与部分逻辑」。
+- 最新三笔提交（首页标注、载入遮罩、JIT 一次性重试）**没有设备验收证据**。
+- 用户之前在 `52ec51e` 确认过「正确不闪退了」；`7509cfe`/`d676027` 也确认过 `.js.md5` 猫源能解析、能播放。后续改动沿用这套共存方案，但需复测。
 
 ---
 
-## 2. 环境事实（全部在本机实跑过，命令照抄即可）
+## 2. 环境事实（本机实测，命令可照抄）
 
 ```bash
+cd /vol3/1000/hermes/tvbox-harmony
+
 # 工程身份
-cd /vol3/1000/hermes/tvbox-harmony
-grep -n "bundleName\|versionName\|versionCode" AppScope/app.json5
-#   "bundleName": "com.wyf.tvbox"
-#   "versionName": "0.1.0"    "versionCode": 1000
+grep -n 'bundleName\|versionName\|versionCode' AppScope/app.json5
+# bundleName com.wyf.tvbox / versionName 0.8.0 / versionCode 8000000
 
-# HEAD 与源码最后改动
-git log --oneline -1                          # 92c8985
-git log -1 --format=%ad --date=iso -- entry/src/main/ets   # 2026-12-07 08:29:38 +0800
-git status --short                            # 见 §7「工作树里的无关改动」
-
-# 远端（注意：origin/main tracking 已 gone，但 remote URL 还在）
-git remote -v                                 # https://gh-proxy.com/https://github.com/Wyf841015/tvbox-harmony.git
-GIT_TERMINAL_PROMPT=0 timeout 30 git ls-remote \
-  https://gh-proxy.com/https://github.com/Wyf841015/tvbox-harmony.git refs/heads/main
-#   cfa874e926d85e76627744062a710b4d80c49b9e  refs/heads/main
+# HEAD 与远端
+git rev-parse HEAD                         # ceb8abf...
+git log --oneline -1
+git remote -v                              # origin: https://gh-proxy.com/https://github.com/Wyf841015/tvbox-harmony.git
+git ls-remote origin refs/heads/main       # 86381d5...（交接文档提交前）
 ```
 
-### 构建命令（**唯一正确的一条**）
+### 构建命令（当前唯一验证过的命令）
 
 ```bash
-CLT=/vol2/1000/DevEco/toolchains/v26/command-line-tools
 cd /vol3/1000/hermes/tvbox-harmony
-"$CLT/bin/hvigorw" assembleHap --no-daemon
+source /vol2/1000/DevEco/scripts/env.sh
+PATH=/usr/bin:$PATH timeout 580 hvigorw assembleHap --no-daemon
 ```
 
-产物落点：`entry/build/default/outputs/default/entry-default-unsigned.hap`
+构建成功标志：输出 `BUILD SUCCESSFUL`，产物：
+- `entry/build/default/outputs/default/entry-default-signed.hap`（322,164,060 字节，`build-profile.json5` 已配置 `signingConfig: default`，**当前命令直接产出可安装签名包**）
+- `entry/build/default/outputs/default/entry-default-unsigned.hap`（317,367,255 字节）
+- `entry-default-signed.hap` SHA256：`e11fa73fe1ff3b4edc41b657b20be02dbf8b8c547aff3a8e1ba327431e1f347d`
+- `entry-default-unsigned.hap` SHA256：`1aceb8dec39979c3bf9b99db77993b7a04658484c308ab3fdae118b3e85f79c3`
 
-**严禁**用 `/vol2/1000/DevEco/scripts/build.sh` 编本工程——该文件第 6 行硬编码
-`PROJ=/vol3/1000/hermes/legado-harmony`，会编出 21MB 的 legado 包然后告诉你「编译成功」。
-历史上已踩过一次。
+**不要用** `/vol2/1000/DevEco/scripts/build.sh` 编本工程：其内部硬编码
+`PROJ=/vol3/1000/hermes/legado-harmony`，会编出 legado 的 HAP。
 
-### 签名材料（在仓库外，仓库内 grep 永远找不到）
+### 签名材料（在仓库外，仓库内 grep 找不到）
 
-| 材料 | 路径 | 说明 |
-|---|---|---|
-| profile | `/vol2/1000/DevEco/sign/com.wyf.tvbox.p7b` | bundle-name = `com.wyf.tvbox` ✅，**华为 AppGallery 签发**的 debug profile |
-| profile 源 JSON | `/vol2/1000/DevEco/sign/profile-tvbox.json` | type=debug，有效期 2026-11-27 → 2027-11-27（当前有效） |
-| 配套 keystore | `/vol2/1000/DevEco/sign/app.p12` | **密码不在仓库**，需向用户索取，通过 `WYF_KEYSTORE_PWD` 环境变量传入 |
-| 不配套的 keystore | `xiaobai.p12` / `xiaobai-debug.cer` | OpenHarmony 自签名链。拿它签华为 profile 会报 `9568322 signature verification failed due to not trusted app source` |
+- `build-profile.json5` 的 `signingConfigs.default` 指向
+  `/vol2/1000/DevEco/sign/config/default_tvbox-harmony_*.p7b` 与配套 `.p12`。
+- 当前构建命令已能自动产出 signed HAP，**不要**把 keystore 密码写入仓库或日志。
+- 若换机器出现签名失败：先核对 `build-profile.json5` 中的 profile/keystore 路径是否存在、是否绑定当前设备 UDID。
 
-**证书配对关系（实测）**：`com.wyf.tvbox.p7b` 内嵌的 development-certificate 主体是
-华为开发者账号证书；`xiaobai-debug.cer` 是 Huawei CBG Root CA G2 自签链，**两者不是一对**。
-必须走 `app.p12` + `com.wyf.tvbox.p7b`，密码问用户要，**不要猜、不要写进任何文件**。
-
-**keytab 别名不确定**：参考脚本 `rebuild-install-wyf.sh` 默认是 `xiaobai`（那是给自签链用的），
-`app.p12` 的真实别名请用 `keytool -list -keystore /vol2/1000/DevEco/sign/app.p12 -storetype pkcs12`
-查看后再填。别照抄脚本默认值。
-
-**设备 UDID 风险**：debug profile 常绑设备 UDID。换一台真机若装不上并报 profile 相关错误，
-需要在 DevEco 里为**新设备 UDID**重新生成 profile，不是 HAP 的问题。
-
-签名命令模板（别名与密码确认后）：
-
-```bash
-D=/vol2/1000/DevEco/sign
-JAR=/vol2/1000/DevEco/toolchains/v26/command-line-tools/sdk/default/openharmony/toolchains/lib/hap-sign-tool.jar
-WYF_KEYSTORE_PWD=<向用户索取> java -jar "$JAR" sign-app -mode localSign \
-  -keyAlias <用 keytool 查到的别名> -keyPwd "$WYF_KEYSTORE_PWD" \
-  -keystoreFile "$D/app.p12" -keystorePwd "$WYF_KEYSTORE_PWD" \
-  -profileFile "$D/com.wyf.tvbox.p7b" \
-  -inFile <unsigned.hap> -outFile <signed.hap> \
-  -signAlg SHA256withECDSA -compatibleVersion 26
-```
-
----
-
-## 3. 产物状态（判断是否含本轮改动）
-
-```
-entry/build/default/outputs/default/entry-default-unsigned.hap
-  14,368,243 字节   mtime 2026-12-07 08:26
-  SHA256 ca21c30edde12ae3a17b538b620a97807b6a1f2d0d6be0748b6c336963eda131
-```
-
-**产物是否过期：否。** 实测链条：产物 08:26 构建 → 源码最后提交 08:29:38 →
-中间未再改源码目录 → 此后仅新增文档。判据是「产物之后源码还有没有改动」，
-不是「产物比提交新」——正常的「先构建后提交」流程下产物天然早于提交时间。
-
-**但它是未签名的**，装不进真机。接手人必须按 §2 重签，不要用 `/vol2/1000/DevEco/hap/`
-里那个 `com.wyf.tvbox-0.1.0-20261206-221009.hap`（14,329,448 字节，12-06 的旧包，
-**不含本轮 4 个 commit 的任何修复**）。
-
-确认装对了（装完执行）：
+### 设备连接与安装
 
 ```bash
 HDC=/vol2/1000/DevEco/toolchains/v26/command-line-tools/sdk/default/openharmony/toolchains/hdc
-$HDC list targets                                  # 必须非空
-$HDC -t <target> shell "bm dump -n com.wyf.tvbox | grep -E 'versionName|updateTime'"
+$HDC list targets
+# 为空时让用户到真机「设置 → 开发者选项 → 无线调试」查看当前 IP:端口，然后：
+$HDC tconn 192.168.1.62:<当前端口>
+$HDC list targets
+```
+
+旧端口（`29694`、`41389`、`5555`）均可能失效，**无线调试端口每次重连都会变**。
+安装与日志：
+
+```bash
+$HDC install -r /vol2/1000/DevEco/hap/com.wyf.tvbox-0.8.0-20261221-075844-loading-jit.hap
+$HDC shell 'aa force-stop com.wyf.tvbox'
+$HDC shell 'hilog -r'
+$HDC shell hilog > /tmp/tvbox-live.log 2>&1
 ```
 
 ---
 
-## 4. 测试基线（实测，接手人照这个数比对）
+## 3. 当前运行架构（必须理解，不要随意改回旧方案）
+
+### 3.1 Node.js 猫源（`.js.md5`）
+
+- 入口：`ApiConfig.ets` 识别 `.js.md5` 地址 → `CatVodNodeRuntime.ets`。
+- 运行时：`@fellow99/node-runtime 24.2.0`，通过 entry 自编译 NAPI
+  `entry/src/main/cpp/catvod_node_napi.c`（产物 `libcatvod_node_napi.so`）**裸名 `dlopen("libnode.so")`**。
+- 手机不能申请 `ohos.permission.kernel.ALLOW_WRITABLE_CODE_MEMORY`，所以走
+  `--jitless` + fetch polyfill 路线。
+- 预加载 `catvod_fetch_polyfill.js`（用 `node:http/https` 实现 fetch，拦截 undici，
+  吞掉 `WebAssembly is not defined`），Node 内部端口 `127.0.0.1:18988`。
+- `/full-config` 的 `video.sites` 在 `CatVodNodeRuntime` 内扁平化到顶层，未改全局配置解析。
+- 网盘/B站 Cookie 从设置同步到猫源：`PUT /website/api/credential/...`。
+
+### 3.2 JVM（TVBox 普通源）
+
+- 入口：`JvmBoot.ets` + `entry/src/main/cpp/jvm_napi.cpp`。
+- JVM 在 App 启动阶段创建并**常驻**。worker 线程改用
+  `AttachCurrentThreadAsDaemon`；主线程 `DestroyJavaVM` 前需 Detach（旧坑，见 §6）。
+- 已确认的硬限制：**同一进程里 `DestroyJavaVM` 之后再次 `JNI_CreateJavaVM` 会返回
+  `rc=-5 (JNI_EEXIST)`，JVM 不能二次创建。** 因此不要销毁 JVM，不要用 `restartApp` 重启切环境。
+
+### 3.3 自动切环境（当前方案：常驻共存）
+
+- App 启动先起 JVM 并保持驻留；加载 `.js.md5` 时 Node 直接在其后启动（已验证这条路径稳定）。
+- Node 活跃时，`JvmSpider` **跳过 `guardWarmup`**，避免 `guard-warmup` 线程 SIGSEGV；
+  TVBox 源仍走常驻 JVM。
+- 首页「鸿视」后小字**按当前配置地址**判断：
+  - `config_url` 以 `.js.md5` 结尾 → `Node.js`
+  - 其他 → 按 `jvm_run_mode` 显示 `JVM · JIT` / `JVM · 解释`
+- 通过 `AppStorage` 的 `runtime_version` 信号刷新（Node/JVM 状态变化、配置加载成功后写入）。
+- 加载源时 `SettingsPage` 显示居中等待遮罩（`showRuntimeDialog` / `waitingText`）：
+  点击加载即显示；配置成功且检测源对话框弹出前才关闭（`holdDialog` 控制）。
+
+### 3.4 JIT 模式恢复
+
+- 之前因切换失败把 `jvm_run_mode` 从 `jit` 降级为 `interp` 并落盘，导致后续一直无 JIT。
+- `JvmBoot.ets` 新增一次性迁移：`jvm_jit_retry_v2` 未设置且记录为 `interp` 时，
+  首次启动强制改为 `jit` 并落盘一次；成功则保持 JIT，失败会再次降级。
+- **这是最新包 `...-loading-jit.hap` 的改动，尚未真机确认。**
+
+---
+
+## 4. 测试基线（实测）
 
 ```bash
 cd /vol3/1000/hermes/tvbox-harmony
@@ -130,84 +143,117 @@ node /home/admin/.hermes/skills/project-handoff-documentation/scripts/fail-close
   --dir=scripts/parse-tests --pattern=.test.js
 ```
 
-输出（2026-12-07 08:33 实测）：
+2026-12-21 08:33 输出摘要：
 
 ```
-文件数: 4  断言: 17 通过 / 0 失败
-结论: 全部通过（每个文件都明确报告了 0 失败）
+文件数: 8  断言: 48 通过 / 1 失败
+结论: 1 个文件未通过
+  · diagnostic.test.js  EXIT1
 ```
 
-四个文件：`diagnostic.test.js`(3) / `parsers.test.js`(5) / `preprocess.test.js`(4) / `shim.test.js`(5)。
-
-**注意**：这些是 `node --test` 的 TAP 摘要格式（`ℹ pass N` / `ℹ fail N`），
-我已把该格式补进 fail-closed 脚本的 `parseCounts()`。如果你那里脚本报 `UNPARSED`，
-说明用的是旧脚本——按「解析不出一律算失败」的口径，**不要手动把它当通过**，
-先更新脚本再取基线。
-
-**基线只覆盖解析器层**，不覆盖 `entry/src/main/ets/` 下的 UI / 引擎代码。
-本轮 4 个 commit 改的全是后者，所以这 17 个断言**不能证明本轮改动正确**——
-真机验收是唯一剩下的验证手段。
+- 单独跑 `node --test scripts/parse-tests/diagnostic.test.js` 是
+  2 通过 / 1 失败；失败断言：`清空只影响指定源，上限 200 条`，期望 200，实际 210。
+- 对应实现 `ParseDiagnostic.ets` 常量 `MAX_RECORDS = 2000` / `TRIM_SLACK = 200`；
+  这是**既有测试与实现漂移**（测试最初写的是 200 上限），与最近运行时改动无关。
+  **不要把断言改松；** 接手后决定是改测试还是改实现。
+- `scripts/guard_tests` 依赖 `/tmp/tvsrc` 夹具（当前不存在）和网络，未纳入上面的基线；
+  不要因为没跑就当成通过。
+- 解析器单测只覆盖 `scripts/` 层，**不覆盖 `entry/src/main/ets` 的 UI/运行时逻辑**。
 
 ---
 
-## 5. 本轮已完成的 4 个 commit（代码证据）
+## 5. 本轮完成的工作（17 个 commit）
 
-| commit | 内容要点 |
+按时间倒序，远端 `86381d5` 之后：
+
+| commit | 内容 |
 |---|---|
-| `c575452` | **P0 4 条**：HtmlDom 标签截断死循环；jar 缓存串号（URL 指纹）；dexvm 实例 `destroy()` 释放；10 个页面窗口 `avoidAreaChange` 匿名监听累积泄漏 |
-| `72d94a5` | **P1 12 条**：4xx 误重试；PixelMap 不 release；history upsert 竞态；jar 下载 fd/http 泄漏；loadConfig 递归限深；engineCache / homeCache 上限；QuickJS 双桥表覆盖；亮度退出不复位；退页定时器泄漏 等 |
-| `97c6107` | **P2 9 条**：正则缓存；UTF-8 解码乱码；滚动一帧双查；EPG 东八区错 8 小时；`arkts-limited-throw`；配置 save 路径注册 等 |
-| `92c8985` | **P2-batch2 4 条**：PreferencesUtil 全类 try-catch；网盘 Cookie 改 AssetStoreKit 加密存储并迁移旧明文；URL 私网校验（三处入口）；HomePage/SearchPage 列表渲染缓存 |
+| `ceb8abf` | 载入源全程显示等待遮罩；一次性重试 JIT（`jvm_jit_retry_v2`） |
+| `ed769f0` | 首页运行方式按当前 `config_url` 判断，切换源后正确显示 Node.js/JVM |
+| `ab644b1` | `runtime_version` 通知首页刷新；设置页切换/加载等待遮罩 |
+| `52ec51e` | JVM 常驻共存；Node 活跃时跳过 `guardWarmup`（用户确认切换不闪退） |
+| `b486e53` | `AttachCurrentThreadAsDaemon` 修复 `DestroyJavaVM` 永挂；Node `uv_async` 停止尝试 |
+| `acf63a5` | 回退到猫源稳定版 `d676027`，只保留首页运行方式标注 |
+| `6896246` | `restartApp` 切环境方案（后续已否决并回退） |
+| `bb47157` | JVM 关停改异步（后确认无法二次创建，已不采用） |
+| `f0d44c3` | 输入猫源时停 JVM 切 Node（已回退） |
+| `c69b2ed` | 去掉跨线程 `uv_stop`，拒绝 Node/JVM 同驻（旧方案） |
+| `1335738` | 互斥切换首版（已回退） |
+| `d676027` | 猫源性能与 Cookie：关 pino、缓存 full-config、凭证同步 |
+| `7509cfe` | phone 原生跑通 Node 猫源：自编译 NAPI + fetch 垫片 + 配置扁平化 |
+| `72e1886`～`7b92d6a` | 内嵌 Node runtime、补 phone 声明、诊断日志 |
 
-源码标记自检（08:31 实测）：`isXbpqApi` 6 处 / `setWindowBrightness(-1)` 1 处 /
-`isPublicHttpUrl` 1 处 / `asset.AssetMap` 4 处。**这些只证明代码在文件里，不证明运行时行为。**
+更早的稳定功能（0.8.0）：播放器 mpv 手势/投屏、底部 Tab 常驻、图标/闪屏、版权与许可等。
 
 ---
 
-## 6. 关键决策与「刻意不做」清单（不要热心补上）
+## 6. 关键决策与「刻意不做」
 
 | 决策 | 理由 |
 |---|---|
-| **不用 LazyForEach**，改用 `cachedRows` / `cachedFiltered` 缓存 | HomePage 是 `Scroll+Column+ForEach` 且内含 banner/标题；`LazyForEach` 只能用于 List/Grid/Swiper/WaterFlow，直接替换会破坏布局。缓存已消除「每次 state 变化重新 slice 全表」的核心开销 |
-| **B 路线（dexvm / 换 VM）已终止**，不再深挖 | 528 个未定义外部类中 `java.util` 87 + `java.lang` 85 属 JDK 标准库；纯 Rust dexvm 无 boot classpath，换 VM 也不能让源自动全通 |
-| **`bandori-hmos` 不可用** | AGPL-3.0，引入即须开源整个 App |
-| **飞书推送不算 bug** | 安装/升级统计上报按设计存在，审计/报障一律排除在待修清单外 |
-| **786 行死代码未删** | `EpgUtil`/`M3u8Util`/`ProxyUtil`/`SearchHelper`/`AVPlayerView`/`VodItemDataSource` 外部引用为 0，但删除文件需用户确认，本轮只修了其中真 bug |
-| **XBPQ 绝不能继承配置级 jar** | `csp_XBPQ` 靠 `ext` 明文中文规则，`jar.length>0` 会污染 `isCsp`/`isGuard` 判定被 Guard 抢走分发。统一用 `isXbpqApi()`（大小写不敏感）|
+| **不销毁 JVM**，Node/JVM 常驻共存 | 实测 `JNI_CreateJavaVM rc=-5`，销毁后不能同进程重建；`restartApp` 方案被用户否决 |
+| Node 活跃时跳过 `guardWarmup` | 曾出现 `guard-warmup` 线程 `signo(11)` 闪退；跳过是避免冲突的折中，需真机确认 Guard 源体验 |
+| 不把 `stopNode` / `jreStopAsync` 放进正常切换路径 | `stopNode` 实测返回 false、线程未退出；`jreStopAsync` 可销毁但后续不能重建 JVM |
+| 运行方式标注按 `config_url` 判断，而不是 `isNodeStarted()` | 常驻共存时 `isNodeStarted()` 永远为 true，会把 TVBox 也标成 Node.js |
+| 保留 `stopNode`/`jreStopAsync` 原生接口但不调用 | 后续若要彻底进程隔离/销毁重构可能用得上；先不要删除 |
+| `.js.md5` 的 `/full-config` 只在运行适配层扁平化 | 避免改全局 `ApiConfig.parseConfigJson` 影响普通 TVBox 源 |
+| 手机不能用 `ALLOW_WRITABLE_CODE_MEMORY` | 仅平板/PC 可申请，继续走 `--jitless` + polyfill |
+| 不使用 `restartApp` 自动重启切环境 | 用户判定「逻辑乱了」：输入 md5 源会重启、线路不检测 |
+| 飞书安装/升级统计推送按设计保留 | 属于既有功能；审计/报障时不要顺手改掉 |
 
 ---
 
-## 7. 已知坑（都会浪费接手人时间）
+## 7. 已知坑（接手先看）
 
-1. **编译**：只用 §2 的 `hvigorw` 命令；`build.sh` 编的是 legado。
-2. **签名**：profile 与 keystore 必须配对；`xiaobai` 那套签 tvbox 会报 9568322；密码不要写进文件。
-3. **旧包假象**：`/vol2/1000/DevEco/hap/com.wyf.tvbox-0.1.0-20261206-221009.hap` 是 12-06 旧包，装了它报的 bug 全是假的。
-4. **工作树里的无关改动**：`git status` 会显示 `M scripts/dexvm-poc/Cargo.lock` + `?? scripts/dexvm-poc/lib/` + `?? scripts/dexvm-poc/scripts/`。这是已终止的 B 路线遗留，与 P0/P1/P2 无关，**不要提交、不要删除、不要拿它做基线**。
-5. **设备端口每次重连都变**：`41389` 已失效，`5555` 也实测失败。让用户去真机「设置→开发者选项→无线调试」读当前端口，再 `hdc tconn <IP:端口>`。
-6. **CEF/WebView 限制**（真机验收时注意）：新窗口/独立窗口模式下 `<script defer>` 可能不执行；`getComputedStyle` 显示 flex 但像素层不渲染；`window.open()` 被拦。侧边栏导航走三层降级，别用常规浏览器行为推断。
-7. **用户协作节奏**：单字「继续」= 把当前方向做到底，不要停下来问；同一 bug 类改 3 次不行就换方案，别叠加补丁。
+1. **设备当前未连接**：`hdc list targets` 为 `[Empty]`；无线调试端口每次重连都变，需向用户确认。
+2. **设备上装的是最新包，但未验收**：`...-loading-jit.hap` 已安装，随后 hdc 断开；不要假设已通过真机。
+3. **JIT 一次性迁移旗标**：`jvm_jit_retry_v2 = 1` 一旦写入，同版本不会再重试 JIT。若用户仍报 `JVM · 解释`，先看 hilog 中 `[JvmBoot] 重试 JIT` 和 `JIT 启动成功/失败`，不要反复装同一包指望变化。
+4. **闪退分类**：先看 hilog 的 `signo`/`THREAD_BLOCK_6S`。`THREAD_BLOCK_6S` 是主线程同步 `DestroyJavaVM` 阻塞 6 秒被系统杀，不是 native 崩。
+5. **`guard-warmup` SIGSEGV**：`DFX_SignalHandler :: signo(11)` + `threadName(guard-warmup)` 曾出现；当前折中是 Node 活跃时跳过 `guardWarmup`。
+6. **Node 停止不可靠**：`stopNode()` 可能返回 false；不要在主线程同步等 `uv_stop`/`DestroyJavaVM`。
+7. **日志采集别用前台 long sleep**：`hdc shell hilog > file` 用 background，超时退出码 124 属正常；旧 `/tmp/catvod-*live.log` 可能已过期。
+8. **旧 HAP 文件名容易混淆**：`/vol2/1000/DevEco/hap/com.wyf.tvbox-0.8.0-20261221-000739-label.hap` 等旧包不含 JIT 重试与全程遮罩；以 `...-loading-jit.hap` 为准。
+9. **测试基线有 1 个既有失败**：`diagnostic.test.js`，见 §4；不要把它当成自己改动引入，也不要改松断言。
+10. **`jvm-options.txt` 当前是 `-Xmx384m`，无 `-Xmx1k` 故障注入**。
+11. **测试后收尾**：`$HDC shell 'aa force-stop com.wyf.tvbox'`，不要让 App 挂后台。
+12. **用户协作节奏**：用户常用单字「继续/已操作」推进，不要反复停下确认；同一 bug 类连续 3 次修补无效就换方案。改动后立即 commit、编译、复制 HAP 到 `/vol2/1000/DevEco/hap/`（命名 `包名-版本-时间.hap`，chmod 644）并安装，操作完让用户回「已操作」。
 
 ---
 
-## 8. 文档地图
+## 8. 剩余工作（接手建议顺序）
+
+1. **连设备 + 装包确认**：确认安装的是 `e11fa73f...`（`...-loading-jit.hap`），不是旧 `label` 包。
+2. **验收 JIT 恢复**：见 `HANDOFF-VERIFY.md` V1。
+3. **验收等待遮罩**：见 V2（重点：点击加载到检测源对话框之间的每一秒都有反馈）。
+4. **验收运行方式标注**：见 V3。
+5. **验收切源稳定**：见 V4（猫源→TVBox→猫源，不闪退、能播放）。
+6. **回归 Guard 源**：Node 活跃时 `guardWarmup` 被跳过；若 Guard 源不可用，评估是否只在特定源/时机 warmup，或改为进程隔离方案（需先验证手机能力）。
+7. **清理与测试债**：决定 `stopNode`/`jreStopAsync` 是否保留为未调用 API；修正 `diagnostic.test.js` 与 `MAX_RECORDS` 的漂移（先问用户倾向改测试还是改实现）。
+8. **推送远端**：本地超过 `origin/main` 17+ 提交，用户已要求过推送但此前任务被新请求打断；推送前确认用户指令与远端分支，推送后 `ls-remote` 校验 SHA。
+
+---
+
+## 9. 文档地图
 
 | 文档 | 状态 |
 |---|---|
-| `HANDOFF-STATE.md`（本文） | ✅ 权威状态，2026-12-07 实测 |
+| `HANDOFF-STATE.md`（本文） | ✅ 权威状态快照，2026-12-21 08:33 |
 | `HANDOFF-VERIFY.md` | ✅ 权威验收清单，**先读这份** |
-| `README.md` | 产品说明（定位/功能/编译/限制），不是交接材料，不要往里塞任务清单 |
-| 其他 `HANDOFF-*.md` | 当前不存在；若你在别处看到，按「历史存档」处理，不照它执行 |
+| `README.md` | 产品说明（定位/功能/编译/限制），不是交接清单 |
+| `docs/CHANGELOG.md` | 详细版本记录 |
+| `docs/FULL-AUDIT-2026-12-19.md`、`docs/PLAYER-*` 等 | 历史审查报告，按日期属于存档；与当前交接状态冲突时以本文为准 |
+| 其他 `HANDOFF-*.md` | 当前只有上述两份；若发现旧副本，按历史存档处理，不要照它执行 |
 
 ---
 
-## 9. 远端交付状态
+## 10. 远端交付状态
 
 ```
-远端 main = cfa874e926d85e76627744062a710b4d80c49b9e  (单 commit 快照，旧)
-本地 HEAD = 92c8985666549fe42940888e644cf83bc8404839  (领先 4 commit)
-origin/main tracking = gone（但 remote URL 有效，ls-remote 实测通）
+origin/main = 86381d5a830af1e0872bbd8e719542e7eaaa9783  (v0.8.0 发布提交)
+HEAD        = ceb8abf78822b8cfba77256f350c161f62444fb6  (领先 17 commit；交接文档提交后 +1)
 ```
 
-**本轮未推送**（用户没要求）。要推时先和用户确认：推「源码完整历史」还是再来一次干净快照。
-GitHub push 不稳定时优先 `GIT_HTTP_VERSION=HTTP/1.1` + gh-proxy（remote 已配）。
-交接的核心是信息可达：**推不上去就把本文件绝对路径交给接手方，他拿到文件即可开工。**
+- 远端地址：`https://gh-proxy.com/https://github.com/Wyf841015/tvbox-harmony.git`
+- 若推送：优先 `GIT_HTTP_VERSION=HTTP/1.1` + 现有 gh-proxy remote；推送后必须用
+  `git ls-remote origin refs/heads/main` 比对远端 SHA 与本地 HEAD。
+- 交接核心是信息可达：若推送失败，把本文件和 `HANDOFF-VERIFY.md` 的绝对路径交给接手方，不要只留“已提交”。
