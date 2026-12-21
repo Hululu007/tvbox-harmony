@@ -14,8 +14,8 @@
 |---|---|
 | 项目 | 鸿视 `com.wyf.tvbox` v0.8.0（`versionCode=8000000`），ArkTS / HarmonyOS NEXT（API 26） |
 | 工程根 | `/vol3/1000/hermes/tvbox-harmony` |
-| 当前 HEAD | `ceb8abf fix(ui+runtime): 载入源全程显示等待遮罩 + 一次性重试 JIT 模式` |
-| 远端 | `origin/main = 86381d5`（v0.8.0 发布提交），本地领先 **17 commit**（交接文档提交后为 18）。**尚未推送** |
+| 当前 HEAD | `ceb8abf` + 交接文档提交 `be3c68c`（已推送，详见 §10） |
+| 远端 | 已推送：`origin/main` 包含 `ceb8abf` 及本次交接文档提交（2026-12-21 08:35 推送成功，验证见 §10） |
 | 最新构建 | `BUILD SUCCESSFUL`（2026-12-21 07:58）；已签名 HAP 322,164,060 字节，SHA256 `e11fa73f...` |
 | 最新 HAP | `/vol2/1000/DevEco/hap/com.wyf.tvbox-0.8.0-20261221-075844-loading-jit.hap`（与构建输出 `entry-default-signed.hap` 同 SHA） |
 | 测试基线 | 8 文件：**48 通过 / 1 失败**；失败为既有 `diagnostic.test.js`（见 §4） |
@@ -229,7 +229,7 @@ node /home/admin/.hermes/skills/project-handoff-documentation/scripts/fail-close
 5. **验收切源稳定**：见 V4（猫源→TVBox→猫源，不闪退、能播放）。
 6. **回归 Guard 源**：Node 活跃时 `guardWarmup` 被跳过；若 Guard 源不可用，评估是否只在特定源/时机 warmup，或改为进程隔离方案（需先验证手机能力）。
 7. **清理与测试债**：决定 `stopNode`/`jreStopAsync` 是否保留为未调用 API；修正 `diagnostic.test.js` 与 `MAX_RECORDS` 的漂移（先问用户倾向改测试还是改实现）。
-8. **推送远端**：本地超过 `origin/main` 17+ 提交，用户已要求过推送但此前任务被新请求打断；推送前确认用户指令与远端分支，推送后 `ls-remote` 校验 SHA。
+8. **远端已推送**：如需继续用同一 remote，推送后仍用 `git ls-remote origin refs/heads/main` 校验 SHA。
 
 ---
 
@@ -249,11 +249,11 @@ node /home/admin/.hermes/skills/project-handoff-documentation/scripts/fail-close
 ## 10. 远端交付状态
 
 ```
-origin/main = 86381d5a830af1e0872bbd8e719542e7eaaa9783  (v0.8.0 发布提交)
-HEAD        = ceb8abf78822b8cfba77256f350c161f62444fb6  (领先 17 commit；交接文档提交后 +1)
+origin/main：已包含 ceb8abf 与交接文档提交 be3c68c（2026-12-21 08:35 已推送）
+本文件后续微调会再产生一个 docs commit，以 git ls-remote 实时结果为准
 ```
 
 - 远端地址：`https://gh-proxy.com/https://github.com/Wyf841015/tvbox-harmony.git`
-- 若推送：优先 `GIT_HTTP_VERSION=HTTP/1.1` + 现有 gh-proxy remote；推送后必须用
-  `git ls-remote origin refs/heads/main` 比对远端 SHA 与本地 HEAD。
+- 推送校验命令：`git ls-remote origin refs/heads/main` 与 `git rev-parse HEAD` 比对 SHA。
+- 本次已验证 `86381d5..be3c68c main -> main` 推送成功（`GIT_HTTP_VERSION=HTTP/1.1` 走 gh-proxy）。
 - 交接核心是信息可达：若推送失败，把本文件和 `HANDOFF-VERIFY.md` 的绝对路径交给接手方，不要只留“已提交”。
