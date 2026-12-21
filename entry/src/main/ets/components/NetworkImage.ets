@@ -3,7 +3,8 @@
  * 优化：
  * - 无 header 走原生 Image(url) 系统 CDN 缓存
  * - 有 header 时走 http.request，并发限流 6
- * - 按卡片尺寸降采样解码（最长边 720px，保持比例），避免 4K 海报原图进入内存
+ * - 按实例指定解码上限降采样：列表默认最长边 720px 控内存，详情大图可传 1280x1920 等更高值
+ * - 缓存 key 带解码上限，避免同一 URL 的低清版本污染高清大图
  * - LRU 缓存 + 显示中引用计数：被页面上组件持有的 PixelMap 不释放，等释放引用后再 release
  * - Grid 复用响应式（@Prop + @Watch）
  * - 组件卸载时释放引用；每次 mount 立即重试（不会永远等 semaphore）
@@ -13,14 +14,13 @@ import { image } from '@kit.ImageKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { common } from '@kit.AbilityKit';
 import fs from '@ohos.file.fs';
+import { DS } from '../utils/DesignSystem';
 
 const DOMAIN_IMG: number = 0x00A2;
 const TAG_IMG: string = 'NetImg';
 
 const MAX_CACHE: number = 300;
 const MAX_CONCURRENCY: number = 6;
-const MAX_DECODE_WIDTH: number = 480;
-const MAX_DECODE_HEIGHT: number = 720;
 const pixelCache: Map<string, image.PixelMap> = new Map();
 // 正在被 NetworkImage 组件引用的 PixelMap，数量 >0 时不得 release
 const activeRefs: Map<image.PixelMap, number> = new Map();
@@ -54,8 +54,16 @@ function ensureDiskDir(dir: string): boolean {
   } catch (_e) { return false; }
 }
 
-async function loadDiskPixel(key: string, dir: string): Promise<image.PixelMap | null> {
-  const path: string = diskImagePath(dir, key);
+/**
+ * 缓存 key 必须带解码上限，否则同一 URL 被列表按 480x720 缓存后，
+ * 详情页大图会直接命中这张低清 PixelMap，单独提高上限也不生效。
+ */
+function makeCacheKey(raw: string, maxW: number, maxH: number): string {
+  return raw + '|' + String(maxW) + 'x' + String(maxH);
+}
+
+async function loadDiskPixel(raw: string, dir: string, maxW: number, maxH: number): Promise<image.PixelMap | null> {
+  const path: string = diskImagePath(dir, raw);
   try {
     if (!fs.accessSync(path)) return null;
     const file = fs.openSync(path, fs.OpenMode.READ_ONLY);
@@ -64,7 +72,8 @@ async function loadDiskPixel(key: string, dir: string): Promise<image.PixelMap |
       if (stat.size <= 0) return null;
       const buf: ArrayBuffer = new ArrayBuffer(stat.size);
       fs.readSync(file.fd, buf);
-      return await decodeScaled(buf);
+      // 磁盘存的是原始字节，按调用方的上限重新解码，标准/高清互不污染
+      return await decodeScaled(buf, maxW, maxH);
     } finally {
       fs.closeSync(file);
     }
@@ -195,7 +204,7 @@ class Semaphore {
 }
 const httpSem: Semaphore = new Semaphore();
 
-async function decodeScaled(buf: ArrayBuffer): Promise<image.PixelMap> {
+async function decodeScaled(buf: ArrayBuffer, maxW: number, maxH: number): Promise<image.PixelMap> {
   const src: image.ImageSource = image.createImageSource(buf);
   try {
     let desired: image.DecodingOptions | undefined = undefined;
@@ -204,7 +213,7 @@ async function decodeScaled(buf: ArrayBuffer): Promise<image.PixelMap> {
       const w: number = info.size.width;
       const h: number = info.size.height;
       if (w > 0 && h > 0) {
-        const scale: number = Math.min(1, MAX_DECODE_WIDTH / w, MAX_DECODE_HEIGHT / h);
+        const scale: number = Math.min(1, maxW / w, maxH / h);
         if (scale < 1) {
           desired = {
             desiredSize: {
@@ -230,11 +239,19 @@ export struct NetworkImage {
   referer: string = '';
   radius: number = 4;
   imageFit: ImageFit = ImageFit.Cover;
+  /** 解码上限：默认 480x720 给列表缩略图；详情页大图可传 1280x1920 等更高值 */
+  maxDecodeWidth: number = DS.thumbDecodeWidth;
+  maxDecodeHeight: number = DS.thumbDecodeHeight;
   @State pixel: image.PixelMap | null = null;
   @State failed: boolean = false;
   @State useNativeImage: boolean = false;
   private lastLoadedUrl: string = '';
   private heldPm: image.PixelMap | null = null;
+
+  /** 缓存 key 带解码上限，避免列表低清图污染详情页大图 */
+  private cacheKey(raw: string): string {
+    return makeCacheKey(raw, this.maxDecodeWidth, this.maxDecodeHeight);
+  }
 
   private imageCacheDir(): string {
     try {
@@ -290,7 +307,8 @@ export struct NetworkImage {
     const url: string = this.realUrl(raw);
     if (!url.startsWith('http')) { this.failed = true; return; }
 
-    const cached: image.PixelMap | null = acquirePixel(raw);
+    const key: string = this.cacheKey(raw);
+    const cached: image.PixelMap | null = acquirePixel(key);
     if (cached) {
       this.releaseHeld();
       this.heldPm = cached;
@@ -301,14 +319,15 @@ export struct NetworkImage {
 
     const dir: string = this.imageCacheDir();
     if (dir.length > 0) {
-      const diskPm: image.PixelMap | null = await loadDiskPixel(raw, dir);
+      // 注意：磁盘文件名用原始 URL（字节共享），但解码/绑定必须用带尺寸的 key
+      const diskPm: image.PixelMap | null = await loadDiskPixel(raw, dir, this.maxDecodeWidth, this.maxDecodeHeight);
       if (raw !== this.imageUrl) {
         if (diskPm !== null) { releasePixel(diskPm); }
         return;
       }
       if (diskPm !== null) {
         this.releaseHeld();
-        bindPixel(raw, diskPm);
+        bindPixel(key, diskPm);
         this.heldPm = diskPm;
         this.pixel = diskPm;
         hilog.info(DOMAIN_IMG, TAG_IMG, 'disk cache hit: %{public}s', url);
@@ -341,18 +360,19 @@ export struct NetworkImage {
   }
 
   private async loadImageWithHeaders(raw: string, url: string): Promise<void> {
-    let promise: Promise<image.PixelMap | null> | undefined = inflight.get(raw);
+    const key: string = this.cacheKey(raw);
+    let promise: Promise<image.PixelMap | null> | undefined = inflight.get(key);
     const fromInflight: boolean = promise !== undefined;
     if (!promise) {
       promise = this.doFetchWithSem(raw, url);
-      inflight.set(raw, promise);
-      promise.finally((): void => { inflight.delete(raw); });
+      inflight.set(key, promise);
+      promise.finally((): void => { inflight.delete(key); });
     }
     const pm: image.PixelMap | null = await promise;
     if (raw !== this.imageUrl) return;
     if (pm) {
       this.releaseHeld();
-      bindPixel(raw, pm);
+      bindPixel(key, pm);
       this.heldPm = pm;
       this.pixel = pm;
       hilog.info(DOMAIN_IMG, TAG_IMG, 'loaded ok inflight=%{public}s: %{public}s', String(fromInflight), url);
@@ -392,8 +412,8 @@ export struct NetworkImage {
         if (buf.byteLength > 0) {
           const dir: string = this.imageCacheDir();
           if (dir.length > 0) { saveDiskPixel(raw, dir, buf); }
-          const pm = await decodeScaled(buf);
-          putCache(raw, pm);
+          const pm = await decodeScaled(buf, this.maxDecodeWidth, this.maxDecodeHeight);
+          putCache(this.cacheKey(raw), pm);
           return pm;
         }
       } else {
@@ -437,7 +457,7 @@ export struct NetworkImage {
     .height('100%')
     .onAppear(() => {
       if (!this.pixel && !this.failed && this.heldPm === null) {
-        const cached = acquirePixel(this.imageUrl);
+        const cached = acquirePixel(this.cacheKey(this.imageUrl));
         if (cached) {
           this.heldPm = cached;
           this.pixel = cached;
@@ -482,7 +502,7 @@ function buildHeadersFor(raw: string, url: string): Record<string, string> {
   return header;
 }
 
-async function fetchPixelMap(raw: string, url: string): Promise<image.PixelMap | null> {
+async function fetchPixelMap(raw: string, url: string, maxW: number, maxH: number): Promise<image.PixelMap | null> {
   await httpSem.acquire();
   try {
     const request = http.createHttp();
@@ -506,8 +526,8 @@ async function fetchPixelMap(raw: string, url: string): Promise<image.PixelMap |
       if ((resp.responseCode === 200 || resp.responseCode === 206) && resp.result instanceof ArrayBuffer) {
         const buf = resp.result as ArrayBuffer;
         if (buf.byteLength > 0) {
-          const pm = await decodeScaled(buf);
-          putCache(raw, pm);
+          const pm = await decodeScaled(buf, maxW, maxH);
+          putCache(makeCacheKey(raw, maxW, maxH), pm);
           return pm;
         }
       } else {
@@ -536,11 +556,12 @@ export function preloadImages(urls: string[]): void {
     if (!raw || raw.length === 0) continue;
     const url = getRealUrl(raw);
     if (!url.startsWith('http')) continue;
-    if (pixelCache.has(raw) || inflight.has(raw)) continue;
-    const promise: Promise<image.PixelMap | null> = fetchPixelMap(raw, url);
-    inflight.set(raw, promise);
+    const key: string = makeCacheKey(raw, DS.thumbDecodeWidth, DS.thumbDecodeHeight);
+    if (pixelCache.has(key) || inflight.has(key)) continue;
+    const promise: Promise<image.PixelMap | null> = fetchPixelMap(raw, url, DS.thumbDecodeWidth, DS.thumbDecodeHeight);
+    inflight.set(key, promise);
     preloaded++;
-    promise.finally((): void => { inflight.delete(raw); });
+    promise.finally((): void => { inflight.delete(key); });
   }
   hilog.info(DOMAIN_IMG, TAG_IMG, 'preloadImages: %{public}d new / %{public}d total', preloaded, visibleUrls.length);
 }

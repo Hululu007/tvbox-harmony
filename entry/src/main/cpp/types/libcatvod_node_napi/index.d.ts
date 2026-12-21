@@ -8,4 +8,6 @@ declare module 'libcatvod_node_napi.so' {
   export function stopNode(): boolean;
   /** 最近一次错误 */
   export function lastNodeError(): string;
+  /** Node 就绪后恢复 JVM 启动时保存的 SIGSEGV 等信号处理器 */
+  export function restoreJvmSignals(): string;
 }

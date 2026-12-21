@@ -59,8 +59,8 @@ export class DS {
   // ── 影音娱乐类专用 token（HarmonyOS 7 / 主流影视 App） ──
   /** 海报宽高比 2:3（主流影视封面） */
   static readonly posterRatio: number = 2 / 3;
-  /** 首页 Banner 高度：手机 180 / 横屏·小平板 220 / 大屏 260vp */
-  static bannerHeight(bp: Breakpoint): number { return pick(bp, 180, 220, 260); }
+  /** 首页 Banner 高度：手机沿用原大屏260 / 横屏·小平板220 / 大屏沿用原手机180vp（竖屏与大屏效果互换） */
+  static bannerHeight(bp: Breakpoint): number { return pick(bp, 260, 220, 180); }
   /** 分区之间留白：卡片间 12vp，分区间 20vp */
   static readonly sectionGap: number = 20;
   /** 分区标题字号：Subtitle_M 16vp / Title_S 20vp */
@@ -73,6 +73,50 @@ export class DS {
 
   /** 弹窗最大宽度(横屏/平板时不要铺满) */
   static dialogMaxWidth(bp: Breakpoint): number { return bp === BP_XL ? 640 : pick(bp, 340, 460, 520); }
+
+  // ── 大图选图与解码策略（详情页/预告/图库等大图位统一复用） ──
+  /** 缩略图/列表卡片默认解码上限：控制内存，最长边 720 */
+  static readonly thumbDecodeWidth: number = 480;
+  static readonly thumbDecodeHeight: number = 720;
+  /** Hero 大图解码上限：放行 TMDB w1280/w780 原图，避免列表低清图放大发虚 */
+  static readonly heroDecodeWidth: number = 1280;
+  static readonly heroDecodeHeight: number = 1920;
+  /** 相册/图库解码上限：够清晰又不至于内存爆炸 */
+  static readonly galleryDecodeWidth: number = 720;
+  static readonly galleryDecodeHeight: number = 1080;
+
+  /**
+   * 按设备断点从海报/背景图中选最合适的一张。
+   * 竖图容器(手机窄屏)优先竖版海报 2:3；横图容器(平板/横屏宽屏)优先横版背景 16:9。
+   * @param bp 当前响应式断点
+   * @param poster 竖版海报 URL
+   * @param backdrop 横版背景 URL
+   * @param posters 竖版海报候选列表，用于挑高清图源
+   * @param hdHost 高清图源域名关键字，默认 TMDB
+   * @param portraitOnPhone 手机竖屏是否优先竖版海报；预告封面等横图位传 false
+   */
+  static pickHeroImage(
+    bp: Breakpoint,
+    poster: string,
+    backdrop: string,
+    posters: string[],
+    hdHost: string = 'image.tmdb.org',
+    portraitOnPhone: boolean = true
+  ): string {
+    const wide: boolean = (bp === BP_MD || bp === BP_LG || bp === BP_XL);
+    if (wide || !portraitOnPhone) {
+      if (backdrop.length > 0) { return backdrop; }
+      if (poster.length > 0) { return poster; }
+      return '';
+    }
+    if (poster.length > 0 && poster.includes(hdHost)) { return poster; }
+    for (const p of posters) {
+      if (p.includes(hdHost)) { return p; }
+    }
+    if (poster.length > 0) { return poster; }
+    if (backdrop.length > 0) { return backdrop; }
+    return '';
+  }
 }
 
 /** 统一动画时长/曲线 */

@@ -7,7 +7,7 @@ import { ParseBean } from '../model/ParseBean';
 import { ProxyRule, parseProxyRules } from '../model/ProxyRule';
 import { IJKCode } from '../model/IJKCode';
 import { LiveChannelGroup } from '../model/LiveChannel';
-import { httpGet, formatError } from '../utils/HttpUtil';
+import { httpGet, formatError, isHostPendingContent } from '../utils/HttpUtil';
 import { PreferencesUtil } from '../utils/PreferencesUtil';
 import { findResult, isJson } from '../util/AESUtil';
 import { safeJsonString, safeJsonInt, safeJsonStringList, safeJsonObject, safeJsonArray, trimJsonObject, fixContentPath } from '../util/DefaultConfig';
@@ -21,18 +21,25 @@ import { XbpqSpider } from './XbpqSpider';
 import { GuardRuleSpider, hasGuardRule, clearGuardSpiders } from './GuardRuleSpider';
 import { JvmSpider, clearJvmCaches } from './JvmSpider';
 import { CatVodNodeSpider } from './CatVodNodeSpider';
-import { getCatVodNodeRuntime, isCatVodMd5Url } from './CatVodNodeRuntime';
-import { ensureJvmForTvbox, isJvmStarted } from './JvmBoot';
+import { getCatVodNodeRuntime, isCatVodMd5Url, resolveSavedCatVodMd5Url } from './CatVodNodeRuntime';
+import { ensureJvmForTvbox, isJvmStarted, setJvmStopDrainHook } from './JvmBoot';
 import { GuardDexEngine, GuardDexResult } from './GuardDexEngine';
 import { regenerateAllGuardRules, loadPersistedRules, hasRuntimeRuleFor, cleanupGuardWorkDir, AutoBatchResult } from './GuardAutoRule';
 import { loadUserRules, GuardRuleStoreResult } from './GuardRuleStore';
 import { getInjectedContext } from '../utils/PreferencesUtil';
 import { getLocalPackageManager } from '../utils/LocalPackageManager';
 import { common } from '@kit.AbilityKit';
+import { KeyedMutex } from '../utils/KeyedMutex';
 
 interface WarehouseLine {
   name: string;
   url: string;
+}
+
+/** 配置文本短时缓存项 */
+interface CachedConfigText {
+  text: string;
+  time: number;
 }
 
 function pickEntryString(rec: Record<string, Object>, keys: string[]): string {
@@ -212,7 +219,73 @@ export class ApiConfig {
   private emptyKeysLoaded: boolean = false;
   private lastFailedConfigUrls: string[] = [];
 
+  // ==== spider native 调用互斥 / 配置切换排空（猫源↔TVBox 切换 SIGSEGV 修复）====
+  /** 在途 spider 调用计数：drain 判据 */
+  private inFlightSpiderOps: number = 0;
+  /** 配置切换中：期间阻塞新的 spider 调用，避免拿到即将被销毁的 handle */
+  private configSwitching: boolean = false;
+  /** 切换屏障嵌套深度：设置页整个加载流程与 resetConfigData 可能嵌套进入 */
+  private configSwitchDepth: number = 0;
+  /** drain 等待者：在途计数归零时统一放行 */
+  private spiderDrainWaiters: Array<() => void> = [];
+  /** 等待配置切换结束的 spider 调用者 */
+  private configSwitchWaiters: Array<() => void> = [];
+
   private constructor() {}
+
+  /** 【P2-3】有限并发拉取多个子线路配置（并发上限 4，结果按输入顺序返回） */
+  private async fetchSubUrlsLimited(subUrls: string[], depth: number): Promise<Record<string, Object>[][]> {
+    const results: Record<string, Object>[][] = [];
+    for (let i = 0; i < subUrls.length; i++) { results.push([]); }
+    let cursor: number = 0;
+    const runners: Promise<void>[] = [];
+    const count: number = Math.min(4, subUrls.length);
+    for (let i = 0; i < count; i++) {
+      runners.push((async (): Promise<void> => {
+        while (true) {
+          const idx: number = cursor++;
+          if (idx >= subUrls.length) break;
+          let objs: Record<string, Object>[] = [];
+          try {
+            objs = await this.fetchConfigObjects(subUrls[idx], depth);
+          } catch (err) {
+            hilog.warn(0x0001, 'YSC', 'fetchSubUrlsLimited: 子线路失败 url=%{public}s err=%{public}s',
+              subUrls[idx], formatError(err));
+          }
+          results[idx] = objs;
+        }
+      })());
+    }
+    await Promise.all(runners);
+    return results;
+  }
+
+  /** 【P2-3】有限并发拉取多个配置地址（并发上限 4，结果按输入顺序返回） */
+  private async fetchConfigUrlsLimited(urls: string[]): Promise<ConfigFetchResult[]> {
+    const results: ConfigFetchResult[] = [];
+    for (let i = 0; i < urls.length; i++) { results.push({ url: urls[i], objs: [] }); }
+    let cursor: number = 0;
+    const runners: Promise<void>[] = [];
+    const count: number = Math.min(4, urls.length);
+    for (let i = 0; i < count; i++) {
+      runners.push((async (): Promise<void> => {
+        while (true) {
+          const idx: number = cursor++;
+          if (idx >= urls.length) break;
+          let objs: Record<string, Object>[] = [];
+          try {
+            objs = await this.fetchConfigObjects(urls[idx]);
+          } catch (err) {
+            hilog.warn(0x0001, 'YSC', 'fetchConfigUrlsLimited: 跳过失败地址 url=%{public}s err=%{public}s',
+              urls[idx], formatError(err));
+          }
+          results[idx] = { url: urls[idx], objs: objs };
+        }
+      })());
+    }
+    await Promise.all(runners);
+    return results;
+  }
 
   static getInstance(): ApiConfig {
     if (!ApiConfig.instance) {
@@ -320,8 +393,27 @@ export class ApiConfig {
     return url;
   }
 
-  /** 统一配置文本读取：http(s) 走网络，本地包走沙箱文件（并改寫相对路径） */
+  /** 配置文本短时缓存：切换线路时 getWarehouseLines 与 loadConfig 会对同一 URL
+   *  各下载一次，慢网下相当于把等待翻倍。15s 内复用可省掉一次完整网络往返。
+   *  换配置时由 resetConfigData 清理。 */
+  private textCache: Map<string, CachedConfigText> = new Map();
+
   private async fetchConfigText(url: string): Promise<string> {
+    const key: string = url.trim();
+    const hit: CachedConfigText | undefined = this.textCache.get(key);
+    if (hit !== undefined && Date.now() - hit.time < 15000 && hit.text.length > 0) {
+      return hit.text;
+    }
+    const text: string = await this.fetchConfigTextUncached(url);
+    if (text.length > 0) {
+      const entry: CachedConfigText = { text: text, time: Date.now() };
+      this.textCache.set(key, entry);
+    }
+    return text;
+  }
+
+  /** 统一配置文本读取：http(s) 走网络，本地包走沙箱文件（并改寫相对路径） */
+  private async fetchConfigTextUncached(url: string): Promise<string> {
     if (url.startsWith('localpkg://') || url.startsWith('/data/app/') ||
         url.startsWith('/data/storage/')) {
       this.tempKey = null;
@@ -344,6 +436,67 @@ export class ApiConfig {
   /** 配置加载互斥：后台刷新与用户操作并发时，resetConfigData 会 destroy
    *  正在被检测/播放使用的 spider。单线程事件循环下 await 会让出，故需显式锁。 */
   private configLoading: boolean = false;
+  /** 等待 configLoading 释放的调用者（用户手动切换配置时等待后台刷新让路） */
+  private configLoadWaiters: Array<() => void> = [];
+  /** 用户正在设置页切换配置：后台自动刷新应让路，且丢弃旧代际结果 */
+  private userLoadActive: boolean = false;
+  /** 配置代际：用户开始切换配置时递增，后台刷新据此丢弃已过期的结果 */
+  private configEpoch: number = 0;
+
+  /** 标记用户开始切换配置：后台刷新让路并作废旧代际结果 */
+  markUserConfigLoadStart(): void {
+    this.userLoadActive = true;
+    this.configEpoch++;
+  }
+
+  /** 标记用户切换配置结束 */
+  markUserConfigLoadEnd(): void {
+    this.userLoadActive = false;
+  }
+
+  isUserConfigLoadActive(): boolean {
+    return this.userLoadActive;
+  }
+
+  /** 配置加载互斥释放时唤醒等待者 */
+  private notifyConfigLoadIdle(): void {
+    if (this.configLoading) return;
+    if (this.configLoadWaiters.length === 0) return;
+    const waiters: Array<() => void> = this.configLoadWaiters.splice(0);
+    for (const w of waiters) { w(); }
+  }
+
+  /** 等待在途配置加载结束；超时返回 false（避免无限挂住设置页） */
+  private waitConfigIdle(timeoutMs: number): Promise<boolean> {
+    if (!this.configLoading) return Promise.resolve(true);
+    return new Promise<boolean>((resolve: (ok: boolean) => void): void => {
+      let settled: boolean = false;
+      const timer: number = setTimeout((): void => {
+        if (!settled) { settled = true; resolve(false); }
+      }, timeoutMs);
+      this.configLoadWaiters.push((): void => {
+        if (!settled) { settled = true; clearTimeout(timer); resolve(true); }
+      });
+    });
+  }
+
+  /**
+   * 进入配置切换屏障（可嵌套）：期间新的 spider 调用排队等待，
+   * 旧配置的在途调用自然结束，避免 drain 被新调用不断续期。
+   */
+  beginConfigSwitch(): void {
+    this.configSwitchDepth++;
+    this.configSwitching = true;
+  }
+
+  /** 退出配置切换屏障；嵌套深度归零时放行等待中的 spider 调用 */
+  endConfigSwitch(): void {
+    if (this.configSwitchDepth > 0) this.configSwitchDepth--;
+    if (this.configSwitchDepth > 0) return;
+    this.configSwitching = false;
+    const waiters: Array<() => void> = this.configSwitchWaiters.splice(0);
+    for (const w of waiters) { w(); }
+  }
 
   /** 当前源需要的运行时是否与正在运行的运行时不同（UI 用来显示切换等待提示） */
   isRuntimeSwitchNeeded(url: string): boolean {
@@ -362,13 +515,45 @@ export class ApiConfig {
     }
   }
 
+  /**
+   * 冷启动/重进应用：按已保存配置确保运行环境就绪（猫源拉起 Node 并同步凭证，其余拉起 JVM）。
+   * 供首页在取数前 await，避免首轮请求赶在运行环境启动完成前必然失败。
+   */
+  async ensureRuntimeForCurrentConfig(ctx?: common.UIAbilityContext): Promise<boolean> {
+    let md5Url: string = '';
+    try { md5Url = await resolveSavedCatVodMd5Url(); } catch (_eUrl) { md5Url = ''; }
+    if (md5Url.length > 0) {
+      try {
+        await getCatVodNodeRuntime().ensure(md5Url);
+        try { await getCatVodNodeRuntime().syncCredentials(false); } catch (_eSync) {}
+        return true;
+      } catch (e) {
+        hilog.warn(0x0001, 'YSC', 'ensureRuntime: CatVod Node 启动失败 %{public}s', formatError(e));
+        return false;
+      }
+    }
+    try {
+      return await ensureJvmForTvbox(ctx);
+    } catch (e) {
+      hilog.warn(0x0001, 'YSC', 'ensureRuntime: JVM 拉起失败 %{public}s', formatError(e));
+      return false;
+    }
+  }
+
   /** 加载配置 (主入 */
   async loadConfig(configUrlStr: string): Promise<boolean> {
     if (this.configLoading) {
-      hilog.warn(0x0001, 'YSC', 'loadConfig: 已有加载任务在进行，忽略本次请求');
-      return false;
+      // 后台刷新可能正占用加载锁：等待它结束后再加载用户指定的新配置，
+      // 而不是直接返回 false 让设置页误判“配置为空”并逐个尝试历史备用地址。
+      hilog.info(0x0001, 'YSC', 'loadConfig: 等待在途配置任务结束…');
+      const idle: boolean = await this.waitConfigIdle(20000);
+      if (!idle || this.configLoading) {
+        hilog.warn(0x0001, 'YSC', 'loadConfig: 等待在途任务超时，忽略本次请求');
+        return false;
+      }
     }
     this.configLoading = true;
+    const tLoadStart: number = Date.now();
     try {
       let jsonStr = '';
       const url = configUrlStr.trim();
@@ -399,15 +584,7 @@ export class ApiConfig {
           if (subUrls.length > 0) {
             this.loadDepth = this.loadDepth + 1;
             try {
-              const fetchedSubs: Record<string, Object>[][] = await Promise.all(
-                subUrls.map(async (u: string): Promise<Record<string, Object>[]> => {
-                  try {
-                    return await this.fetchConfigObjects(u, 1);
-                  } catch (err) {
-                    hilog.warn(0x0001, 'YSC', 'loadConfig: 子线路加载失败 url=%{public}s err=%{public}s', u, formatError(err));
-                    return [];
-                  }
-                }));
+              const fetchedSubs: Record<string, Object>[][] = await this.fetchSubUrlsLimited(subUrls, 1);
               const subObjs: Record<string, Object>[] = [];
               for (const arr of fetchedSubs) {
                 for (const o of arr) subObjs.push(o);
@@ -430,7 +607,8 @@ export class ApiConfig {
         }
       }
 
-      this.parseConfigJson(jsonStr);
+      await this.parseConfigJson(jsonStr);
+      hilog.info(0x0001, 'YSC', 'loadConfig: parsed in %{public}dms url=%{public}s', Date.now() - tLoadStart, url.substring(0, 80));
 
       const prevUrl: string = await PreferencesUtil.get(PREF_KEY_CONFIG_URL, '');
       const configUrlChanged: boolean = prevUrl !== url;
@@ -447,6 +625,7 @@ export class ApiConfig {
       // 空源检测统一由设置页加载成功后的 scanAllSources 执行，此处不再分头探测。
 
       this.configLoaded = true;
+      hilog.info(0x0001, 'YSC', 'loadConfig: total %{public}dms url=%{public}s', Date.now() - tLoadStart, url.substring(0, 80));
       return true;
     } catch (e) {
       const errMsg: string = formatError(e);
@@ -454,6 +633,7 @@ export class ApiConfig {
       throw new Error(errMsg);
     } finally {
       this.configLoading = false;
+      this.notifyConfigLoadIdle();
     }
   }
 
@@ -619,15 +799,7 @@ export class ApiConfig {
       for (const line of lines) {
         if (line.url.length > 0 && subUrls.indexOf(line.url) < 0) subUrls.push(line.url);
       }
-      const perUrl: Record<string, Object>[][] = await Promise.all(
-        subUrls.map(async (u: string): Promise<Record<string, Object>[]> => {
-          try {
-            return await this.fetchConfigObjects(u, depth + 1);
-          } catch (err) {
-            hilog.warn(0x0001, 'YSC', 'fetchConfigObjects: 子线路失败 url=%{public}s err=%{public}s', u, formatError(err));
-            return [];
-          }
-        }));
+      const perUrl: Record<string, Object>[][] = await this.fetchSubUrlsLimited(subUrls, depth + 1);
       const out: Record<string, Object>[] = [];
       for (const arr of perUrl) {
         for (const o of arr) out.push(o);
@@ -761,13 +933,31 @@ export class ApiConfig {
     return combined;
   }
 
-  /** 加载并聚合多个配置地址，合并所有源 */
-  async loadConfigs(configUrls: string[]): Promise<boolean> {
-    if (this.configLoading) {
-      hilog.warn(0x0001, 'YSC', 'loadConfigs: 另有配置加载进行中，跳过本次并发请求');
-      return false;
+  /** 加载并聚合多个配置地址，合并所有源
+   *  @param isBackground 后台自动刷新：用户手动切换配置时直接让路，并丢弃过期代际结果 */
+  async loadConfigs(configUrls: string[], isBackground: boolean = false): Promise<boolean> {
+    if (isBackground) {
+      if (this.userLoadActive) {
+        hilog.info(0x0001, 'YSC', 'loadConfigs(background): 用户正在切换配置，跳过后台刷新');
+        return false;
+      }
+      if (this.configLoading) {
+        hilog.info(0x0001, 'YSC', 'loadConfigs(background): 已有配置加载任务，跳过本次后台刷新');
+        return false;
+      }
+    } else if (this.configLoading) {
+      // 用户手动加载多地址配置：等待在途任务（通常是启动后台刷新）让路，
+      // 避免直接返回 false 被当作加载失败。
+      hilog.info(0x0001, 'YSC', 'loadConfigs: 等待在途配置任务结束…');
+      const idle: boolean = await this.waitConfigIdle(20000);
+      if (!idle || this.configLoading) {
+        hilog.warn(0x0001, 'YSC', 'loadConfigs: 等待在途任务超时，忽略本次请求');
+        return false;
+      }
     }
+    const epoch: number = this.configEpoch;
     this.configLoading = true;
+    const tLoadStart: number = Date.now();
     try {
       const validUrls: string[] = [];
       for (const u of configUrls) {
@@ -797,17 +987,8 @@ export class ApiConfig {
       const configObjs: Record<string, Object>[] = [];
       const usedUrls: Set<string> = new Set<string>();
 
-      // 多个配置地址并行拉取，结果按原 URL 顺序写回，避免串行等待放大首屏时延
-      const fetched: ConfigFetchResult[] = await Promise.all(
-        validUrls.map(async (url: string): Promise<ConfigFetchResult> => {
-          let objs: Record<string, Object>[] = [];
-          try {
-            objs = await this.fetchConfigObjects(url);
-          } catch (err) {
-            hilog.warn(0x0001, 'YSC', 'loadConfigs: skip failed url=%{public}s err=%{public}s', url, formatError(err));
-          }
-          return { url: url, objs: objs };
-        }));
+      // 多个配置地址并行拉取（并发上限 4，结果按原 URL 顺序写回，避免瞬时压力过大）
+      const fetched: ConfigFetchResult[] = await this.fetchConfigUrlsLimited(validUrls);
       for (const item of fetched) {
         const url: string = item.url;
         usedUrls.add(url);
@@ -838,12 +1019,18 @@ export class ApiConfig {
         throw new Error('所有配置地址加载失败');
       }
 
+      if (isBackground && (this.userLoadActive || this.configEpoch !== epoch)) {
+        hilog.info(0x0001, 'YSC', 'loadConfigs(background): 用户已开始切换配置，丢弃本次后台结果');
+        return false;
+      }
+
       const combined = this.mergeConfigObjs(configObjs);
       const combinedSites: Object[] = safeJsonArray(combined, 'sites') ?? [];
       const combinedJson = JSON.stringify(combined);
-      hilog.info(0x0001, 'YSC', 'loadConfigs: merged %{public}d configs, sites=%{public}d', configObjs.length, combinedSites.length);
+      hilog.info(0x0001, 'YSC', 'loadConfigs: merged %{public}d configs, sites=%{public}d in %{public}dms',
+        configObjs.length, combinedSites.length, Date.now() - tLoadStart);
 
-      this.parseConfigJson(combinedJson);
+      await this.parseConfigJson(combinedJson);
 
       const prevUrl: string = await PreferencesUtil.get(PREF_KEY_CONFIG_URL, '');
       const joinedUrls: string = validUrls.join('\n');
@@ -861,6 +1048,7 @@ export class ApiConfig {
       // 空源检测统一由设置页加载成功后的 scanAllSources 执行，此处不再分头探测。
 
       this.configLoaded = true;
+      hilog.info(0x0001, 'YSC', 'loadConfigs: total %{public}dms sites=%{public}d', Date.now() - tLoadStart, combinedSites.length);
       return true;
     } catch (e) {
       const errMsg: string = formatError(e);
@@ -868,6 +1056,7 @@ export class ApiConfig {
       throw new Error(errMsg);
     } finally {
       this.configLoading = false;
+      this.notifyConfigLoadIdle();
     }
   }
 
@@ -876,7 +1065,7 @@ export class ApiConfig {
     const jsonStr = await PreferencesUtil.get(PREF_KEY_CONFIG_JSON, '');
     if (jsonStr.length === 0) return false;
     try {
-      this.parseConfigJson(jsonStr);
+      await this.parseConfigJson(jsonStr);
       this.configLoaded = this.sourceKeyList.length > 0;
       return this.configLoaded;
     } catch (_e) {
@@ -892,8 +1081,8 @@ export class ApiConfig {
   }
 
   /** 解析配置 JSON - 对?parseJson */
-  private parseConfigJson(jsonStr: string): void {
-    this.resetConfigData();
+  private async parseConfigJson(jsonStr: string): Promise<void> {
+    await this.resetConfigData();
     const obj = JSON.parse(jsonStr) as Record<string, Object>;
 
     this.spider = safeJsonString(obj, 'spider', '');
@@ -1063,7 +1252,35 @@ export class ApiConfig {
     }
   }
 
-  private resetConfigData(): void {
+  private async resetConfigData(): Promise<void> {
+    // 换配置后旧 URL 的文本缓存不再代表当前配置，清理避免下次加载命中陈旧内容
+    this.textCache.clear();
+    const tReset: number = Date.now();
+    // 【方案2】切换屏障：先挡住新 spider 调用，再等在途调用全部结束。
+    // 顺序很重要——若先 drain 再置屏障，drain 期间的新调用会不断续期导致永不收敛。
+    this.beginConfigSwitch();
+    try {
+      await this.drainAllSpiderOps();
+      // 【方案1】按 key 取独占锁：drain 后理论上已无在途调用，这里再逐 key 上锁，
+      // 形成 destroy 与 spider native 调用的互斥闭环（与 withSpider 同一把锁）。
+      const keys: string[] = Array.from(this.spiders.keys()).concat(Array.from(this.jsSpiders.keys()));
+      const unlocks: Array<() => void> = [];
+      for (const k of keys) {
+        unlocks.push(await KeyedMutex.acquire('spider:' + k));
+      }
+      try {
+        this.destroyAllSpidersUnsafe();
+      } finally {
+        for (const u of unlocks) { u(); }
+      }
+      hilog.info(0x0001, 'YSC', 'resetConfigData: done in %{public}dms keys=%{public}d', Date.now() - tReset, keys.length);
+    } finally {
+      this.endConfigSwitch();
+    }
+  }
+
+  /** 真正销毁 spider/native handle（调用方须已持全部 spider key 锁） */
+  private destroyAllSpidersUnsafe(): void {
     // clearGuardSpiders 清 resolvedBase/homeCache 两个模块级 Map（destroy 管不到），
     // 不清则换配置后规则解析仍指向旧域名。
     clearGuardSpiders();
@@ -1413,6 +1630,8 @@ export class ApiConfig {
         const probePromise: Promise<boolean> = (async (): Promise<boolean> => {
           const content: string = await spider.homeContent(true);
           if (!content || content.length === 0) return false;
+          // FishGuard 加固源未获准入的占位 JSON（__host_pending__）不算有内容
+          if (isHostPendingContent(content)) return false;
           const t: string = content.trim();
           const looksJson: boolean = t.startsWith('{') || t.startsWith('[');
           if (looksJson) {
@@ -1532,6 +1751,48 @@ export class ApiConfig {
   /** 用户是否手动选择过首页源 */
   isHomeSourceUserPicked(): boolean {
     return this.homeSourceUserPicked;
+  }
+
+  /**
+   * 【方案1：按 key 串行化】在 spider native 调用 outer 持锁执行 op。
+   * 与 resetConfigData 的 destroy 共用同一把 KeyedMutex('spider:'+key)，
+   * 保证「取 handle → 调用 → 销毁」不会交错，杜绝 use-after-free。
+   * 若正处配置切换（configSwitching），先等待切换完成再取锁，避免拿到旧 handle。
+   */
+  async withSpider<T>(key: string, op: () => Promise<T>): Promise<T> {
+    while (this.configSwitching) {
+      await new Promise<void>((resolve: () => void): void => {
+        this.configSwitchWaiters.push(resolve);
+      });
+    }
+    const unlock: () => void = await KeyedMutex.acquire('spider:' + key);
+    this.inFlightSpiderOps++;
+    try {
+      return await op();
+    } finally {
+      this.inFlightSpiderOps--;
+      unlock();
+      this.notifySpiderDrainedIfIdle();
+    }
+  }
+
+  /** 在途计数归零时放行所有 drain 等待者 */
+  private notifySpiderDrainedIfIdle(): void {
+    if (this.inFlightSpiderOps === 0 && this.spiderDrainWaiters.length > 0) {
+      const waiters: Array<() => void> = this.spiderDrainWaiters.splice(0);
+      for (const w of waiters) { w(); }
+    }
+  }
+
+  /**
+   * 【方案2：切换前 drain】等待全部在途 spider native 调用结束。
+   * 已在途的调用自然跑完；新调用由 configSwitching 屏障挡住，drain 不会被无限续期。
+   */
+  async drainAllSpiderOps(): Promise<void> {
+    if (this.inFlightSpiderOps === 0) return;
+    await new Promise<void>((resolve: () => void): void => {
+      this.spiderDrainWaiters.push(resolve);
+    });
   }
 
   getSpider(key: string): Spider {
@@ -1769,6 +2030,17 @@ export class ApiConfig {
   }
 }
 
+let jvmStopHookRegistered: boolean = false;
+
 export function getApiConfig(): ApiConfig {
-  return ApiConfig.getInstance();
+  const inst: ApiConfig = ApiConfig.getInstance();
+  // 【P0-1】注册 JVM 销毁前的 drain 钩子：stopJvmForNode 会先等在途 spider 调用结束，
+  // 避免 DestroyJavaVM 与正在执行的 JNI 帧竞态（SIGSEGV）。此处注册避免 JvmBoot 反向依赖本模块。
+  if (!jvmStopHookRegistered) {
+    jvmStopHookRegistered = true;
+    setJvmStopDrainHook(async (): Promise<void> => {
+      await inst.drainAllSpiderOps();
+    });
+  }
+  return inst;
 }

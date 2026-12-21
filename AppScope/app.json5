@@ -2,11 +2,28 @@
   "app": {
     "bundleName": "com.wyf.tvbox",
     "vendor": "wyf",
-    "versionCode": 8000000,
-    "versionName": "0.8.0",
-    "icon": "$media:app_icon_layered_v2",
+    "versionCode": 9000000,
+    "versionName": "0.9.0",
+    "icon": "$media:app_icon_white_gold",
     "label": "$string:app_name",
     "minAPIVersion": 23,
-    "targetAPIVersion": 26
+    "targetAPIVersion": 26,
+    "alternateIcons": [
+      { "name": "blue_white", "icon": "$media:app_icon_blue_white" },
+      { "name": "blue_purewhite", "icon": "$media:app_icon_blue_purewhite" },
+      { "name": "blue_gold", "icon": "$media:app_icon_blue_gold" },
+      { "name": "blue_purple", "icon": "$media:app_icon_blue_purple" },
+      { "name": "blue_mint", "icon": "$media:app_icon_blue_mint" },
+      { "name": "white_blue", "icon": "$media:app_icon_white_blue" },
+      { "name": "white_ink", "icon": "$media:app_icon_white_ink" },
+      { "name": "white_gold", "icon": "$media:app_icon_white_gold" },
+      { "name": "white_purple", "icon": "$media:app_icon_white_purple" },
+      { "name": "white_mint", "icon": "$media:app_icon_white_mint" },
+      { "name": "ios_blue", "icon": "$media:app_icon_ios_blue" },
+      { "name": "ios_gold", "icon": "$media:app_icon_ios_gold" },
+      { "name": "ios_white_blue", "icon": "$media:app_icon_ios_white_blue" },
+      { "name": "ios_white_ink", "icon": "$media:app_icon_ios_white_ink" },
+      { "name": "ios_white_mint", "icon": "$media:app_icon_ios_white_mint" }
+    ]
   }
 }

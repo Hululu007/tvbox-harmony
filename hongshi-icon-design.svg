@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img">
+  <title>鸿视 App 图标设计稿 v2</title>
+  <desc>深蓝渐变底，中央发光播放三角，环绕断续星环，右上光点</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#06143A"/>
+      <stop offset="0.42" stop-color="#0B3A9E"/>
+      <stop offset="0.76" stop-color="#0A5BF2"/>
+      <stop offset="1" stop-color="#13CAD9"/>
+    </linearGradient>
+    <radialGradient id="glowTR" cx="76%" cy="16%" r="62%">
+      <stop offset="0" stop-color="#5DE8FF" stop-opacity="0.55"/>
+      <stop offset="0.5" stop-color="#2C8CFF" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#2C8CFF" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowBL" cx="18%" cy="86%" r="58%">
+      <stop offset="0" stop-color="#7C6BFF" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#7C6BFF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="sweep" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0"/>
+      <stop offset="0.5" stop-color="#BFF9FF" stop-opacity="0.16"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="orbit" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.85"/>
+      <stop offset="1" stop-color="#6BF0E6" stop-opacity="0.9"/>
+    </linearGradient>
+    <radialGradient id="halo" cx="50%" cy="50%" r="50%">
+      <stop offset="0" stop-color="#B8FAFF" stop-opacity="0.35"/>
+      <stop offset="0.6" stop-color="#39A7FF" stop-opacity="0.12"/>
+      <stop offset="1" stop-color="#39A7FF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="play" x1="0.1" y1="0" x2="0.9" y2="1">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="0.5" stop-color="#F2FDFF"/>
+      <stop offset="1" stop-color="#83E4FF"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1024" height="1024" fill="url(#bg)"/>
+  <rect width="1024" height="1024" fill="url(#glowTR)"/>
+  <rect width="1024" height="1024" fill="url(#glowBL)"/>
+  <path d="M-120 760 C 220 620 360 300 640 180 C 820 100 980 120 1140 40 L 1140 300 C 960 360 800 340 620 460 C 380 630 240 860 20 1000 Z" fill="url(#sweep)"/>
+
+  <circle cx="512" cy="512" r="326" fill="none" stroke="#FFFFFF" stroke-opacity="0.10" stroke-width="2"/>
+  <g transform="rotate(-72 512 512)">
+    <circle cx="512" cy="512" r="326" fill="none" stroke="url(#orbit)" stroke-width="10" stroke-linecap="round" stroke-dasharray="600 424"/>
+  </g>
+
+  <circle cx="512" cy="512" r="250" fill="url(#halo)"/>
+  <path d="M 410 344 Q 392 330 392 356 L 392 668 Q 392 694 410 680 L 700 540 Q 730 526 730 512 Q 730 498 700 484 Z" fill="url(#play)"/>
+  <path d="M 420 366 L 686 494" fill="none" stroke="#FFFFFF" stroke-opacity="0.5" stroke-width="8" stroke-linecap="round"/>
+
+  <circle cx="836" cy="212" r="10" fill="#E8FFFF" opacity="0.9"/>
+</svg>

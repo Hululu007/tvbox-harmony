@@ -39,6 +39,7 @@ extern "C" void FreeString(char *p);
 #include <vector>
 #include <map>
 #include <cstdlib>
+#include <atomic>
 
 // JVM 启动崩溃由 HotSpot 自己的信号处理器接管；此前预留的 sigsetjmp 包装从未安装，
 // 且 siglongjmp 跨 JNI 不安全，已移除以免误导。
@@ -47,6 +48,9 @@ namespace {
 
 JavaVM *g_jvm = nullptr;
 static std::mutex g_jvmStartMutex;  // 串行化 JreStart，避免并发重复 JNI_CreateJavaVM
+// 【P0-1】在途 JNI 异步调用计数：DestroyJavaVM 前必须为 0，
+// 否则销毁会与正在 CallStaticObjectMethod 的 JNI 帧竞态（use-after-free → SIGSEGV）。
+static std::atomic<int> g_inFlightJniOps{0};
 JNIEnv *g_bootEnv = nullptr;
 jclass g_runnerClass = nullptr;  // 主线程 FindClass 的全局引用（worker 线程 FindClass 可能失败）
 std::string g_jreHome;
@@ -107,9 +111,40 @@ using CreateJavaVMFn = jint (*)(JavaVM **, void **, void *);
 
 std::string jstringToStd(JNIEnv *env, jstring s) {
     if (s == nullptr) return "";
-    const char *c = env->GetStringUTFChars(s, nullptr);
-    std::string out(c == nullptr ? "" : c);
-    if (c != nullptr) env->ReleaseStringUTFChars(s, c);
+    const jsize len = env->GetStringLength(s);
+    if (len <= 0) return "";
+    std::vector<jchar> buf(static_cast<size_t>(len));
+    env->GetStringRegion(s, 0, len, buf.data());
+    std::string out;
+    out.reserve(static_cast<size_t>(len) * 3);
+    for (jsize i = 0; i < len; ++i) {
+        unsigned int cp = buf[static_cast<size_t>(i)];
+        // UTF-16 代理对合成补充字符（emoji / 生僻字）
+        if (cp >= 0xD800 && cp <= 0xDBFF && i + 1 < len) {
+            unsigned int lo = buf[static_cast<size_t>(i + 1)];
+            if (lo >= 0xDC00 && lo <= 0xDFFF) {
+                cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
+                ++i;
+            }
+        }
+        // 【P2-2】孤立代理项替换为 U+FFFD，避免产出非法 UTF-8
+        if (cp >= 0xD800 && cp <= 0xDFFF) cp = 0xFFFD;
+        if (cp < 0x80) {
+            out.push_back(static_cast<char>(cp));
+        } else if (cp < 0x800) {
+            out.push_back(static_cast<char>(0xC0 | (cp >> 6)));
+            out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+        } else if (cp < 0x10000) {
+            out.push_back(static_cast<char>(0xE0 | (cp >> 12)));
+            out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+            out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+        } else {
+            out.push_back(static_cast<char>(0xF0 | (cp >> 18)));
+            out.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3F)));
+            out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+            out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+        }
+    }
     return out;
 }
 
@@ -543,7 +578,15 @@ napi_value JreStart(napi_env env, napi_callback_info info) {
                 // 空行/# 注释跳过。免重编译即可在真机试 -Xint、-XX:+PrintFlagsFinal 等。
                 std::vector<std::string> extraOpts;
                 {
-                    std::string optFile = g_jreDataHome + "/../jvm-options.txt";
+                    // 【修复】HarmonyOS 沙箱不支持 ".." 路径穿越（实测
+                    // <resfile>/jre/../jvm-options.txt 的 accessSync/ifstream 均失败），
+                    // 必须直接用 <resfile>/jvm-options.txt。g_jreDataHome 是 <resfile>/jre，
+                    // 这里显式去掉尾部 "/jre"，避免依赖 ".."。
+                    std::string optDir = g_jreDataHome;
+                    if (optDir.size() >= 4 && optDir.substr(optDir.size() - 4) == "/jre") {
+                        optDir = optDir.substr(0, optDir.size() - 4);
+                    }
+                    std::string optFile = optDir + "/jvm-options.txt";
                     std::ifstream in(optFile.c_str());
                     std::string line;
                     while (std::getline(in, line)) {
@@ -554,7 +597,6 @@ napi_value JreStart(napi_env env, napi_callback_info info) {
                         extraOpts.push_back(line.substr(p));
                     }
                     for (auto &o : extraOpts) addOpt(o);
-                    if (!extraOpts.empty()) vmLogWrite(("[jvm] jvm-options.txt: " + std::to_string(extraOpts.size()) + " opts").c_str());
                 }
                 JavaVMOption hook1{}; hook1.optionString = const_cast<char *>("vfprintf");
                 hook1.extraInfo = reinterpret_cast<void *>(&VmVfprintf); vmOpts.push_back(hook1);
@@ -568,6 +610,7 @@ napi_value JreStart(napi_env env, napi_callback_info info) {
                 vmArgs.options = vmOpts.data();
                 vmArgs.ignoreUnrecognized = JNI_FALSE;  // jadx 用 FALSE，不吞错误
                 g_vmLog.clear();
+                if (!extraOpts.empty()) vmLogWrite(("[jvm] jvm-options.txt: " + std::to_string(extraOpts.size()) + " opts").c_str());
                 vmLogResetPath(tmpDir + "/jvm_vfprintf.log");  // 关闭旧 fd 并清空上次
                 // jadx经验：JVM stderr 也重定向到文件（双保险）
                 std::string logPath = tmpDir + "/jvm_boot.log";
@@ -954,6 +997,11 @@ static std::string jvmAsyncInvoke(JNIEnv *je, int kind, const std::string *args)
 static void jvmAsyncExecute(napi_env env, void *data) {
     (void)env;
     JvmAsyncJob *job = static_cast<JvmAsyncJob *>(data);
+    // 【P0-1】RAII 计数：任何 return 路径都能正确减一，保证 DestroyJavaVM 前归零。
+    g_inFlightJniOps.fetch_add(1, std::memory_order_acq_rel);
+    struct InFlightGuard {
+        ~InFlightGuard() { g_inFlightJniOps.fetch_sub(1, std::memory_order_acq_rel); }
+    } guard;
     if (g_jvm == nullptr) { job->result = err("JVM not started, call jreStart first"); return; }
     // worker 线程按线程缓存 JNIEnv（首次 Attach，线程退出时由 JniEnvHolder 析构 Detach），
     // 避免每个 async job 都 AttachCurrentThread/DetachCurrentThread。
@@ -1279,6 +1327,15 @@ static napi_value JreStopAsync(napi_env env, napi_callback_info info) {
     if (g_jvm == nullptr) {
         napi_value out; napi_get_boolean(env, false, &out);
         napi_resolve_deferred(env, deferred, out);
+        return promise;
+    }
+    // 【P0-1】仍有在途 JNI 调用时拒绝销毁：DestroyJavaVM 会释放堆/CodeCache/全局引用，
+    // 正在 CallStaticObjectMethod 的 JNI 帧返回时会访问已释放内存 → SIGSEGV。
+    // 调用方需先 drain 在途 spider 操作后重试（返回 false 表示"暂未销毁"）。
+    if (g_inFlightJniOps.load(std::memory_order_acquire) > 0) {
+        napi_value out; napi_get_boolean(env, false, &out);
+        napi_resolve_deferred(env, deferred, out);
+        vmLogWrite("[jvm] jreStop rejected: in-flight JNI ops active");
         return promise;
     }
     JavaVM *vm = g_jvm;

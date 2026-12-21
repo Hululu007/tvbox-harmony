@@ -31,7 +31,7 @@ import { DoubanRating } from '../utils/DoubanRating';
 import { GlassScene, blurStyleFor, blurOptions, tintFor } from '../utils/MaterialSpec';
 import { PageNav } from '../components/PageNav';
 import { BottomSheet } from '../components/BottomSheet';
-import { RichMediaMeta, RichCast, RichCompany, RichSimilar, RichParental, fetchRichMediaMeta, clearRichMetaCache } from '../utils/RichMediaMeta';
+import { RichMediaMeta, RichCast, RichCompany, RichSimilar, RichParental, PersonDetail, CompanyDetail, fetchRichMediaMeta, fetchPersonDetail, fetchCompanyDetail, clearRichMetaCache } from '../utils/RichMediaMeta';
 
 const AGG_ALL_SOURCES: string = '__ALL__';
 /** 剧集分页：每页行数（列数按屏幕断点自动变化） */
@@ -71,6 +71,22 @@ struct DetailPage {
   @State richMeta: RichMediaMeta | null = null;
   @State metaLoading: boolean = false;
   @State galleryTab: number = 0;
+  // 演员详情弹窗
+  @State showPersonSheet: boolean = false;
+  @State personLoading: boolean = false;
+  @State personDetail: PersonDetail | null = null;
+  @State personName: string = '';
+  @State personImage: string = '';
+  @State personCharacter: string = '';
+  @State personRole: string = '';
+  private personReqSeq: number = 0;
+  // 制作方详情弹窗
+  @State showCompanySheet: boolean = false;
+  @State companyLoading: boolean = false;
+  @State companyDetail: CompanyDetail | null = null;
+  @State companyName: string = '';
+  @State companyLogo: string = '';
+  private companyReqSeq: number = 0;
   @State summaryExpanded: boolean = false;
   private metaReqSeq: number = 0;
   @State downloading: boolean = false;
@@ -459,11 +475,25 @@ struct DetailPage {
     return this.vodInfo !== null ? this.vodInfo.name : this.name;
   }
 
-  private metaHeroImage(): string {
+  /** 预告封面等横图位兜底：复用 DS 选图策略，强制横版背景优先 */
+  private pickBackdrop(): string {
     const meta: RichMediaMeta | null = this.richMeta;
     if (meta !== null) {
-      if (meta.backdrop.length > 0) { return meta.backdrop; }
-      if (meta.poster.length > 0) { return meta.poster; }
+      const picked: string = DS.pickHeroImage(this.breakpoint, meta.poster, meta.backdrop, meta.posters, 'image.tmdb.org', false);
+      if (picked.length > 0) { return picked; }
+    }
+    return this.vodInfo !== null ? this.vodInfo.pic : '';
+  }
+
+  /**
+   * 详情页顶部大图：选图策略委托给 DS.pickHeroImage（手机竖版海报 / 平板横版背景）。
+   * Hero 容器高度固定(手机480vp/其他500vp)，宽度随设备变宽，具体比例分析见 DS 注释。
+   */
+  private metaHeroPoster(): string {
+    const meta: RichMediaMeta | null = this.richMeta;
+    if (meta !== null) {
+      const picked: string = DS.pickHeroImage(this.breakpoint, meta.poster, meta.backdrop, meta.posters);
+      if (picked.length > 0) { return picked; }
     }
     return this.vodInfo !== null ? this.vodInfo.pic : '';
   }
@@ -561,6 +591,76 @@ struct DetailPage {
     const meta: RichMediaMeta | null = this.richMeta;
     if (meta === null) { return []; }
     return meta.companies.map((c: RichCompany): string => c.name).filter((n: string): boolean => n.length > 0);
+  }
+
+  /** 打开相册查看页：跳转独立页面（弹窗式转场），支持缩放、左右滑动与点击空白返回 */
+  private openGalleryViewer(img: string): void {
+    const imgs: string[] = this.galleryImages();
+    if (imgs.length === 0) { return; }
+    const idx: number = imgs.indexOf(img);
+    router.pushUrl({
+      url: 'pages/ImageViewerPage',
+      params: {
+        images: imgs,
+        index: idx >= 0 ? idx : 0
+      }
+    }).catch((): void => {
+      promptAction.showToast({ message: '无法打开图片' });
+    });
+  }
+
+  /** 打开演员详情：先展示本地已有信息，TMDB 数据返回后补充；失败则保持本地信息 */
+  private openPersonDetail(person: RichCast): void {
+    this.personReqSeq++;
+    const seq: number = this.personReqSeq;
+    this.personName = person.name;
+    this.personImage = person.image;
+    this.personCharacter = person.character;
+    this.personRole = person.role;
+    this.personDetail = null;
+    this.personLoading = true;
+    this.showPersonSheet = true;
+    fetchPersonDetail(person.id, person.name).then((detail: PersonDetail | null): void => {
+      if (seq !== this.personReqSeq) { return; }
+      this.personDetail = detail;
+      this.personLoading = false;
+    }).catch((): void => {
+      if (seq !== this.personReqSeq) { return; }
+      this.personDetail = null;
+      this.personLoading = false;
+    });
+  }
+
+  private closePersonSheet(): void {
+    this.personReqSeq++;
+    this.showPersonSheet = false;
+    this.personLoading = false;
+  }
+
+  /** 打开制作方详情：同上，无 TMDB 数据时降级显示本地 logo 与名称 */
+  private openCompanyDetail(comp: RichCompany): void {
+    this.companyReqSeq++;
+    const seq: number = this.companyReqSeq;
+    this.companyName = comp.name;
+    this.companyLogo = comp.logo;
+    this.companyDetail = null;
+    this.companyLoading = true;
+    this.showCompanySheet = true;
+    fetchCompanyDetail(comp.id, comp.name).then((detail: CompanyDetail | null): void => {
+      if (seq !== this.companyReqSeq) { return; }
+      this.companyDetail = detail;
+      this.companyLoading = false;
+    }).catch((): void => {
+      if (seq !== this.companyReqSeq) { return; }
+      this.companyDetail = null;
+      this.companyLoading = false;
+    });
+  }
+
+  private closeCompanySheet(): void {
+    this.companyReqSeq++;
+    this.showCompanySheet = false;
+    this.companyLoading = false;
   }
 
   private getSearchKeyword(): string {
@@ -1527,11 +1627,13 @@ struct DetailPage {
   @Builder
   HeroView() {
     Stack({ alignContent: Alignment.Top }) {
-      if (this.metaHeroImage().length > 0) {
+      if (this.metaHeroPoster().length > 0) {
         NetworkImage({
-          imageUrl: this.metaHeroImage(),
+          imageUrl: this.metaHeroPoster(),
           radius: 0,
-          imageFit: ImageFit.Cover
+          imageFit: ImageFit.Cover,
+          maxDecodeWidth: DS.heroDecodeWidth,
+          maxDecodeHeight: DS.heroDecodeHeight
         })
           .width('100%')
           .height('100%')
@@ -1889,6 +1991,8 @@ struct DetailPage {
             }
             .width(72)
             .alignItems(HorizontalAlign.Center)
+            .stateStyles({ pressed: { opacity: 0.65 } })
+            .onClick(() => { this.openPersonDetail(person); })
           }, (person: RichCast, index: number): string => person.name + index)
         }
         .padding({ left: 16, right: 16 })
@@ -1993,6 +2097,8 @@ struct DetailPage {
                     .margin({ top: 4 })
                 }
                 .width(110)
+                .stateStyles({ pressed: { opacity: 0.65 } })
+                .onClick(() => { this.openCompanyDetail(comp); })
               }, (comp: RichCompany, index: number): string => comp.name + index)
             }
             .padding({ left: 16, right: 16 })
@@ -2015,9 +2121,13 @@ struct DetailPage {
         Row() {
           Stack({ alignContent: Alignment.Center }) {
             NetworkImage({
-              imageUrl: this.richMeta.trailerCover.length > 0 ? this.richMeta.trailerCover : this.metaHeroImage(),
+              imageUrl: this.richMeta.trailerCover.length > 0
+                ? this.richMeta.trailerCover
+                : this.pickBackdrop(),
               radius: 10,
-              imageFit: ImageFit.Cover
+              imageFit: ImageFit.Cover,
+              maxDecodeWidth: DS.galleryDecodeWidth,
+              maxDecodeHeight: DS.galleryDecodeHeight
             })
               .width('100%')
               .height('100%')
@@ -2079,11 +2189,16 @@ struct DetailPage {
               NetworkImage({
                 imageUrl: img,
                 radius: 8,
-                imageFit: this.galleryTab === 2 ? ImageFit.Contain : ImageFit.Cover
+                imageFit: this.galleryTab === 2 ? ImageFit.Contain : ImageFit.Cover,
+                // 相册是用户点开看大图的入口，用 DS 统一的中等上限兼顾清晰度与内存
+                maxDecodeWidth: DS.galleryDecodeWidth,
+                maxDecodeHeight: DS.galleryDecodeHeight
               })
                 .width(this.galleryTab === 1 ? 110 : 250)
                 .height(this.galleryTab === 1 ? 165 : (this.galleryTab === 2 ? 100 : 140))
                 .backgroundColor($r('app.color.comp_background_chip'))
+                .stateStyles({ pressed: { opacity: 0.7 } })
+                .onClick(() => { this.openGalleryViewer(img); })
             }, (img: string, index: number): string => img + index)
           }
           .padding({ left: 16, right: 16 })
@@ -2358,6 +2473,254 @@ struct DetailPage {
     .width('100%')
   }
 
+  /** 详情弹窗中的一行“标签 + 值”，值为空时不渲染 */
+  @Builder
+  InfoRow(label: string, value: string) {
+    if (value.length > 0) {
+      Row() {
+        Text(label)
+          .fontSize(13)
+          .fontColor(Palette.textSecondary(this.isDark))
+          .width(76)
+        Text(value)
+          .fontSize(13)
+          .fontColor(Palette.textPrimary(this.isDark))
+          .layoutWeight(1)
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Top)
+      .margin({ top: 8 })
+    }
+  }
+
+  private personBirthText(): string {
+    const d: PersonDetail | null = this.personDetail;
+    if (d === null) { return ''; }
+    if (d.birthday.length > 0 && d.deathday.length > 0) { return d.birthday + ' - ' + d.deathday; }
+    if (d.birthday.length > 0) { return d.birthday; }
+    return d.deathday.length > 0 ? '卒于 ' + d.deathday : '';
+  }
+
+  /** 点击代表作：关闭演员弹窗并跳转搜索页，按作品名直接搜索 */
+  private searchByWork(work: string): void {
+    const kw: string = work.trim();
+    if (kw.length === 0) { return; }
+    this.closePersonSheet();
+    router.pushUrl({ url: 'pages/SearchPage', params: { keyword: kw } }).catch((): void => {});
+  }
+
+  /** 代表作行：每个作品渲染为可点击链接，点击直接进入搜索页 */
+  @Builder
+  PersonWorksRow() {
+    if (this.personDetail !== null && this.personDetail.knownFor.length > 0) {
+      Row() {
+        Text('代表作')
+          .fontSize(13)
+          .fontColor(Palette.textSecondary(this.isDark))
+          .width(76)
+        Flex({ wrap: FlexWrap.Wrap }) {
+          ForEach(this.personDetail.knownFor, (work: string, index: number) => {
+            Text(work)
+              .fontSize(13)
+              .fontColor(Palette.accent())
+              .decoration({ type: TextDecorationType.Underline, color: Palette.accent() })
+              .backgroundColor($r('app.color.comp_background_chip'))
+              .borderRadius(10)
+              .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+              .margin({ right: 6, bottom: 6 })
+              .stateStyles({ pressed: { opacity: 0.6 } })
+              .onClick(() => { this.searchByWork(work); })
+          }, (work: string, index: number): string => work + index)
+        }
+        .layoutWeight(1)
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Top)
+      .margin({ top: 8 })
+    }
+  }
+
+  /** 演员详情弹窗：本地信息立即可见，TMDB 资料异步补齐；失败时降级为本地信息 */
+  @Builder
+  PersonDetailSheet() {
+    BottomSheet({
+      show: true,
+      title: this.personName.length > 0 ? this.personName : '演员资料',
+      subtitle: this.personCharacter.length > 0 ? ('饰 ' + this.personCharacter) : this.personRole,
+      sheetHeight: 520,
+      onClose: (): void => { this.closePersonSheet(); }
+    }) {
+      Column() {
+        Row() {
+          if (this.personDetail !== null && this.personDetail.image.length > 0) {
+            NetworkImage({ imageUrl: this.personDetail.image, radius: 36, imageFit: ImageFit.Cover })
+              .width(72)
+              .height(72)
+          } else if (this.personImage.length > 0) {
+            NetworkImage({ imageUrl: this.personImage, radius: 36, imageFit: ImageFit.Cover })
+              .width(72)
+              .height(72)
+          } else {
+            Text(this.personName.length > 0 ? this.personName.substring(0, 1) : '?')
+              .fontSize(26)
+              .fontColor(Palette.textSecondary(this.isDark))
+              .width(72)
+              .height(72)
+              .textAlign(TextAlign.Center)
+              .backgroundColor($r('app.color.comp_background_chip'))
+              .borderRadius(36)
+          }
+          Column() {
+            Text(this.personName)
+              .fontSize(17)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(Palette.textPrimary(this.isDark))
+              .width('100%')
+            if (this.personCharacter.length > 0) {
+              Text('饰 ' + this.personCharacter)
+                .fontSize(12)
+                .fontColor(Palette.textSecondary(this.isDark))
+                .width('100%')
+                .margin({ top: 4 })
+            }
+            if (this.personDetail !== null && this.personDetail.department.length > 0) {
+              Text('TMDB · ' + this.personDetail.department)
+                .fontSize(11)
+                .fontColor(Palette.textSecondary(this.isDark))
+                .width('100%')
+                .margin({ top: 4 })
+            }
+          }
+          .layoutWeight(1)
+          .alignItems(HorizontalAlign.Start)
+          .margin({ left: 14 })
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+
+        if (this.personLoading) {
+          Row({ space: 8 }) {
+            LoadingProgress()
+              .width(18)
+              .height(18)
+              .color(Palette.textSecondary(this.isDark))
+            Text('正在加载 TMDB 资料…')
+              .fontSize(13)
+              .fontColor(Palette.textSecondary(this.isDark))
+          }
+          .width('100%')
+          .justifyContent(FlexAlign.Center)
+          .margin({ top: 18 })
+        } else if (this.personDetail !== null) {
+          this.InfoRow('出生日期', this.personBirthText())
+          this.InfoRow('出生地', this.personDetail.placeOfBirth)
+          this.InfoRow('别名', this.personDetail.alsoKnownAs)
+          this.PersonWorksRow()
+          if (this.personDetail.biography.length > 0) {
+            Text('简介')
+              .fontSize(14)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(Palette.textPrimary(this.isDark))
+              .width('100%')
+              .margin({ top: 16 })
+            Text(this.personDetail.biography)
+              .fontSize(13)
+              .lineHeight(20)
+              .fontColor(Palette.textSecondary(this.isDark))
+              .width('100%')
+              .margin({ top: 6 })
+          }
+        } else {
+          Text('未配置 TMDB API Key 或网络不可用，当前仅显示本地信息。')
+            .fontSize(12)
+            .fontColor(Palette.textSecondary(this.isDark))
+            .width('100%')
+            .margin({ top: 16 })
+        }
+      }
+      .width('100%')
+    }
+  }
+
+  /** 制作方详情弹窗：同上，失败时降级为本地 logo 与名称 */
+  @Builder
+  CompanyDetailSheet() {
+    BottomSheet({
+      show: true,
+      title: this.companyName.length > 0 ? this.companyName : '制作方资料',
+      sheetHeight: 420,
+      onClose: (): void => { this.closeCompanySheet(); }
+    }) {
+      Column() {
+        if (this.companyDetail !== null && this.companyDetail.logo.length > 0) {
+          NetworkImage({ imageUrl: this.companyDetail.logo, radius: 6, imageFit: ImageFit.Contain })
+            .width(120)
+            .height(56)
+        } else if (this.companyLogo.length > 0) {
+          NetworkImage({ imageUrl: this.companyLogo, radius: 6, imageFit: ImageFit.Contain })
+            .width(120)
+            .height(56)
+        }
+        if (this.companyLoading) {
+          Row({ space: 8 }) {
+            LoadingProgress()
+              .width(18)
+              .height(18)
+              .color(Palette.textSecondary(this.isDark))
+            Text('正在加载 TMDB 资料…')
+              .fontSize(13)
+              .fontColor(Palette.textSecondary(this.isDark))
+          }
+          .width('100%')
+          .justifyContent(FlexAlign.Center)
+          .margin({ top: 18 })
+        } else if (this.companyDetail !== null) {
+          this.InfoRow('总部', this.companyDetail.headquarters)
+          this.InfoRow('母公司', this.companyDetail.parentCompany)
+          if (this.companyDetail.homepage.length > 0) {
+            Row() {
+              Text('官网')
+                .fontSize(13)
+                .fontColor(Palette.textSecondary(this.isDark))
+                .width(76)
+              Text(this.companyDetail.homepage)
+                .fontSize(13)
+                .fontColor(Palette.accent())
+                .layoutWeight(1)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .onClick(() => { this.openExternalUrl(this.companyDetail !== null ? this.companyDetail.homepage : ''); })
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Top)
+            .margin({ top: 8 })
+          }
+          if (this.companyDetail.description.length > 0) {
+            Text('简介')
+              .fontSize(14)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(Palette.textPrimary(this.isDark))
+              .width('100%')
+              .margin({ top: 16 })
+            Text(this.companyDetail.description)
+              .fontSize(13)
+              .lineHeight(20)
+              .fontColor(Palette.textSecondary(this.isDark))
+              .width('100%')
+              .margin({ top: 6 })
+          }
+        } else {
+          Text('未配置 TMDB API Key 或网络不可用，当前仅显示本地信息。')
+            .fontSize(12)
+            .fontColor(Palette.textSecondary(this.isDark))
+            .width('100%')
+            .margin({ top: 16 })
+        }
+      }
+      .width('100%')
+    }
+  }
+
   @Builder
   FullDetailContent() {
     Column() {
@@ -2463,6 +2826,12 @@ struct DetailPage {
         .width('100%')
         .height('100%')
         .backgroundColor(Palette.bg(this.isDark))
+      }
+      if (this.showPersonSheet) {
+        this.PersonDetailSheet()
+      }
+      if (this.showCompanySheet) {
+        this.CompanyDetailSheet()
       }
     }
     .width('100%')

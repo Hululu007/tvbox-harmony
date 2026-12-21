@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img">
+  <title>鸿视 App 图标方案 C · 鸿翼</title>
+  <desc>深蓝底，双翼弧线向中心汇聚成播放三角，象征鸿视与展翼</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#06143A"/>
+      <stop offset="0.55" stop-color="#0A3AA0"/>
+      <stop offset="1" stop-color="#0FBCD0"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="50%" cy="50%" r="55%">
+      <stop offset="0" stop-color="#5DE8FF" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#2C8CFF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="wingL" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#E8FFFF"/>
+      <stop offset="1" stop-color="#54E6FF"/>
+    </linearGradient>
+    <linearGradient id="wingR" x1="1" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#8BE9FF"/>
+    </linearGradient>
+    <linearGradient id="core" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#B8FAFF"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1024" height="1024" fill="url(#bg)"/>
+  <rect width="1024" height="1024" fill="url(#glow)"/>
+
+  <path d="M 176 470 C 320 300 470 300 560 446 L 560 578 C 470 724 320 724 176 554 Z" fill="url(#wingL)" opacity="0.92"/>
+  <path d="M 848 470 C 704 300 554 300 464 446 L 464 578 C 554 724 704 724 848 554 Z" fill="url(#wingR)" opacity="0.92"/>
+  <path d="M 470 398 Q 452 384 452 410 L 452 614 Q 452 640 470 626 L 636 532 Q 654 520 636 508 Z" fill="url(#core)"/>
+</svg>

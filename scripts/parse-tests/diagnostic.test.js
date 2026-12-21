@@ -30,14 +30,18 @@ test('记录失败后汇总与列表正确', () => {
   assert.equal(recs[1].kind, 'timeout');
 });
 
-test('清空只影响指定源，上限 200 条', () => {
+test('清空只影响指定源，上限 2000 条（攒够 2200 触发裁剪）', () => {
   D.clearRecords('t1');
   D.clearRecords('t2');
+  D.clearRecords('t3');
   D.recordFail('t1', 'home', 'timeout', Date.now(), 0);
   D.recordFail('t2', 'home', 'timeout', Date.now(), 0);
   D.clearRecords('t1');
   assert.equal(D.summarize('t1'), '未检测');
   assert.match(D.summarize('t2'), /失败 1/);
-  for (let i = 0; i < 210; i++) { D.recordOk('t3', 'home', Date.now()); }
-  assert.equal(D.getSourceRecords('t3', 999).length, 200);
+  for (let i = 0; i < 2200; i++) { D.recordOk('t3', 'home', Date.now()); }
+  // 实现用 MAX_RECORDS(2000) + TRIM_SLACK(200) 攒批裁剪，裁剪后停在 2000~2001 之间，
+  // 避免把内部精确数额写死导致实现小幅调整就红测。
+  const recs = D.getSourceRecords('t3', 9999);
+  assert.ok(recs.length >= 2000 && recs.length <= 2001, '记录数应被裁剪到上限附近，实际 ' + recs.length);
 });

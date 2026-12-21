@@ -6,7 +6,8 @@ import { NetworkImage } from '../components/NetworkImage';
 import { router, promptAction } from '@kit.ArkUI';
 import { curves } from '@kit.ArkUI';
 import { getApiConfig } from '../api/ApiConfig';
-import { waitJvmBoot, bootJvmAsync, isJvmBootDone, getRecordedJvmMode, startJvmWithChoice, getLastJvmError, isLastJitPending } from '../api/JvmBoot';
+import { waitJvmBoot, waitJvmBootWithTimeout, bootJvmAsync, isJvmBootDone, isJvmStarted, getRecordedJvmMode, startJvmWithChoice, getLastJvmError, isLastJitPending } from '../api/JvmBoot';
+import { isCatVodMd5Url, getCatVodNodeRuntime } from '../api/CatVodNodeRuntime';
 import { DoubanRecommend, DoubanCategory, DOUBAN_SOURCE_KEY } from '../utils/DoubanRecommend';
 import { SourceViewModel } from '../viewmodel/SourceViewModel';
 import { AbsXml, VodItem, emptyAbsXml, HomeResult } from '../model/Movie';
@@ -31,6 +32,8 @@ import { TabBarItem } from '../components/TabBarItem';
 import { display } from '@kit.ArkUI';
 import { PageNav } from '../components/PageNav';
 import { ArrayDataSource } from '../components/ListDataSource';
+import { getIconById, initAppIcon, DEFAULT_ICON_ID } from '../utils/AppIconManager';
+import { SplashOverlay } from '../components/SplashOverlay';
 const WEEK_DAYS: string[] = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
 
 interface RowData {
@@ -58,6 +61,10 @@ struct HomePage {
   @State hasError: boolean = false;
   @State errorMsg: string = '';
   @State loadingCategoryName: string = '';
+  /** 运行环境（JVM / Node）正在启动：显示明确的友好提示，避免用户以为源数据加载失败 */
+  @State runtimeStarting: boolean = false;
+  /** 当前加载提示文案（运行环境启动 / 切换源 / 分类加载） */
+  @State loadingHint: string = '';
   @State sourceName: string = '';
   /** 订阅源下拉菜单缓存：避免每次 build 都重新过滤 getSources() */
   private sourceMenuList: SourceBean[] = [];
@@ -77,9 +84,13 @@ struct HomePage {
   // 分类请求序号：快速连点多个分类时，只接受最后一次点击的结果，避免乱序覆盖
   private categoryReqSeq: number = 0;
   private homeLoadSeq: number = 0;
+  /** 运行环境门闩：避免 initApp / onPageShow 并发重复等待 */
+  private runtimeGateRunning: boolean = false;
   private scroller: Scroller = new Scroller();
   @State bottomInset: number = AppStorage.get<number>('SAFE_BOTTOM') ?? 0;
   @State topInset: number = AppStorage.get<number>('SAFE_TOP') ?? 0;
+  @StorageLink('appIconId') appIconId: string = DEFAULT_ICON_ID;
+  @State showSplash: boolean = true;
   @State leftInset: number = AppStorage.get<number>('SAFE_LEFT') ?? 0;
   @State rightInset: number = AppStorage.get<number>('SAFE_RIGHT') ?? 0;
   @State showTabBar: boolean = true;
@@ -207,6 +218,7 @@ struct HomePage {
 
   async aboutToAppear() {
     this.initBreakpoint();
+    initAppIcon().catch((_e: Error): void => {});
     this.refreshRuntimeLabel();
     this.refreshSourceMenuList();
     try { display.on('change', this.displayListener); display.on('foldStatusChange', this.foldListener); } catch (e) {}
@@ -360,7 +372,7 @@ struct HomePage {
       this.hasHomeSource = true;
       this.sourceKey = currentKey;
       this.sourceName = bean ? bean.name : '';
-      this.loadHomeContent();
+      this.loadHomeWithRuntimeGate();
     }
   }
 
@@ -500,6 +512,127 @@ struct HomePage {
     this.currentDate = y + '/' + (m < 10 ? '0' + m : '' + m) + '/' + (d < 10 ? '0' + d : '' + d) + '  ' + w + '  ' + hhStr + ':' + mmStr;
   }
 
+  /** 当前已保存的配置是否为猫源（.js.md5，依赖内嵌 Node 运行时） */
+  private async isCurrentConfigCatVod(): Promise<boolean> {
+    try {
+      const saved: string = await getApiConfig().getSavedConfigUrl();
+      const parts: string[] = saved.split('\n');
+      for (const p of parts) {
+        const t: string = p.trim();
+        if (t.length > 0) { return isCatVodMd5Url(t); }
+      }
+    } catch (_e) {}
+    return false;
+  }
+
+  /** Promise<boolean> 超时兜底：超时按 false 处理，避免页面永久停在加载态 */
+  private raceBool(p: Promise<boolean>, ms: number): Promise<boolean> {
+    return new Promise<boolean>((resolve: (v: boolean) => void): void => {
+      let done: boolean = false;
+      const timer: number = setTimeout((): void => {
+        if (!done) { done = true; resolve(false); }
+      }, ms);
+      p.then((v: boolean): void => {
+        if (!done) { done = true; clearTimeout(timer); resolve(v); }
+      }, (_e: Object): void => {
+        if (!done) { done = true; clearTimeout(timer); resolve(false); }
+      });
+    });
+  }
+
+  /**
+   * 等待当前配置所需的运行环境就绪：
+   * - 猫源：拉起 Node 并等 /health；
+   * - TVBox 源：触发/等待 JVM 启动（single-flight，不会重复创建 JVM）。
+   */
+  private async waitRuntimeReady(isNodeCfg: boolean): Promise<boolean> {
+    const config = getApiConfig();
+    let ctx: common.UIAbilityContext | undefined = undefined;
+    try { ctx = this.getUIContext().getHostContext() as common.UIAbilityContext; } catch (_e) { ctx = undefined; }
+    if (isNodeCfg) {
+      return await this.raceBool(config.ensureRuntimeForCurrentConfig(ctx), 30000);
+    }
+    try {
+      bootJvmAsync(this.getUIContext().getHostContext() as common.UIAbilityContext, 0);
+    } catch (_e) {}
+    const ok: boolean = await waitJvmBootWithTimeout(15000);
+    if (ok) { return true; }
+    // 启动可能刚失败或仍在途：交给统一入口按需再拉起（single-flight 共享同一启动任务）
+    return await this.raceBool(config.ensureRuntimeForCurrentConfig(ctx), 15000);
+  }
+
+  /**
+   * 冷启动/重进应用/切换源统一入口：先等运行环境就绪并展示明确提示，再取首页数据；
+   * 首轮仍失败时自动再等一次并重试，避免用户把“环境还在启动”误认为“源数据加载不了”。
+   */
+  private async loadHomeWithRuntimeGate(nodeCfgHint?: boolean): Promise<void> {
+    if (this.runtimeGateRunning) { return; }
+    this.runtimeGateRunning = true;
+    try {
+      let isNodeCfg: boolean = false;
+      if (nodeCfgHint !== undefined) {
+        isNodeCfg = nodeCfgHint;
+      } else {
+        isNodeCfg = await this.isCurrentConfigCatVod();
+      }
+      const already: boolean = isNodeCfg ? getCatVodNodeRuntime().isStarted() : isJvmStarted();
+      this.loading = true;
+      this.hasError = false;
+      this.errorMsg = '';
+      this.loadingHint = already
+        ? '正在加载数据，请稍候…'
+        : (isNodeCfg ? '正在启动 Node.js 运行环境，请稍候…' : '正在启动运行环境，请稍候…');
+      this.runtimeStarting = !already;
+      let ready: boolean = already;
+      if (!ready) {
+        try { ready = await this.waitRuntimeReady(isNodeCfg); } catch (_e) { ready = false; }
+        this.runtimeStarting = false;
+      }
+      if (!ready) {
+        hilog.warn(0x0001, 'YSC', 'runtime not ready before home load (node=%{public}s)', String(isNodeCfg));
+      }
+      this.loadingHint = '';
+      await this.loadHomeContent();
+      if (this.hasError && !ready) {
+        // 运行环境启动较慢导致首轮失败：自动再等一次并重试，期间保持加载态不先露出错误
+        const seqAfterFirst: number = this.homeLoadSeq;
+        const savedHasError: boolean = this.hasError;
+        const savedErr: string = this.errorMsg;
+        this.runtimeStarting = true;
+        this.loading = true;
+        this.loadingHint = isNodeCfg ? 'Node.js 运行环境启动较慢，正在重试…' : '运行环境启动较慢，正在重试…';
+        let ready2: boolean = false;
+        try { ready2 = await this.waitRuntimeReady(isNodeCfg); } catch (_e) { ready2 = false; }
+        this.runtimeStarting = false;
+        this.loadingHint = '';
+        if (seqAfterFirst !== this.homeLoadSeq) { return; }
+        if (ready2) {
+          await this.loadHomeContent();
+        } else {
+          this.hasError = savedHasError;
+          this.errorMsg = savedErr;
+          this.loading = false;
+        }
+      }
+    } finally {
+      this.runtimeGateRunning = false;
+    }
+  }
+
+  private loadingText(): string {
+    if (this.loadingHint.length > 0) { return this.loadingHint; }
+    if (this.loadingCategoryName.length > 0) { return '正在加载「' + this.loadingCategoryName + '」…'; }
+    return '加载中…';
+  }
+
+  private retryCurrentLoad(): void {
+    if (!this.isRecommendTab && this.sortList.length > this.currentTidIndex && this.currentTid.length > 0) {
+      this.loadCategoryContent(this.currentTid, 1, true);
+    } else {
+      this.loadHomeWithRuntimeGate();
+    }
+  }
+
   async initApp() {
     hilog.info(0x0001, 'YSC', 'initApp started');
     const config = getApiConfig();
@@ -522,14 +655,14 @@ struct HomePage {
       hilog.info(0x0001, 'YSC', 'sourceKey=%{public}s sourceName=%{public}s api=%{public}s type=%{public}d',
         this.sourceKey, this.sourceName, bean ? bean.api : 'null', bean ? bean.type : -1);
       this.refreshSourceMenuList();
-      await this.loadHomeContent();
-      // 冷启动时 JVM 是首帧后 1.5s 才 boot 的，csp_/jar 源的第一次 homeContent 会赶在 JVM 就绪前失败；
-      // JVM ready 后若首页仍为空/报错，自动重载一次，避免用户必须切走再切回来才看到内容。
+      await this.loadHomeWithRuntimeGate();
+      // 冷启动时 JVM 是首帧后异步启动的：若首页仍报错/为空，JVM 就绪后再自动重载一次，
+      // 避免用户必须切走再切回来才看到内容。
       waitJvmBoot().then((ok: boolean): void => {
         if (!ok) return;
-        if (this.hasError || this.sortList.length === 0 || this.videoList.length === 0) {
+        if (this.hasError || this.sortList.length === 0) {
           hilog.info(0x0001, 'YSC', 'JVM ready, retry home load (cold-start first attempt failed)');
-          this.loadHomeContent();
+          this.loadHomeWithRuntimeGate();
         }
       }).catch((_e: Object): void => {});
       // 启动后后台刷新配置（联网重新拉取，检测失效地址）
@@ -554,7 +687,8 @@ struct HomePage {
       const prevHomeKey: string = this.sourceKey;
       let success: boolean = false;
       try {
-        success = await config.loadConfigs(urls);
+        // 后台刷新：用户若正在设置页切换配置，本次刷新直接让路，避免占用配置加载锁
+        success = await config.loadConfigs(urls, true);
       } catch (_e) {
         this.showConfigFailedToast(urls, urls.length);
         return;
@@ -1014,7 +1148,7 @@ struct HomePage {
     Row() {
       // 品牌标识：色块 + 应用名（影视类 App 的视觉锤）
       Row({ space: 8 }) {
-        Image($r('app.media.app_icon_ui_v2'))
+        Image(getIconById(this.appIconId).res)
           .width(28)
           .height(28)
           .borderRadius(8)
@@ -1110,6 +1244,11 @@ struct HomePage {
     this.sourceKey = key;
     const bean = config.getHomeSource();
     this.sourceName = bean ? bean.name : '';
+    // 立即进入加载态并给出明确文案，避免清空列表后短暂空白/看不清加载图标
+    this.loading = true;
+    this.hasError = false;
+    this.errorMsg = '';
+    this.loadingHint = '正在切换源，请稍候…';
     this.sortList = [];
     this.videoList = [];
     this.refreshRows();
@@ -1119,9 +1258,7 @@ struct HomePage {
     this.currentTid = '';
     this.currentTidIndex = 0;
     this.homeTid = '';
-    this.hasError = false;
-    this.errorMsg = '';
-    await this.loadHomeContent();
+    await this.loadHomeWithRuntimeGate();
   }
 
   @Builder
@@ -1369,8 +1506,9 @@ struct HomePage {
       .curve(Curve.EaseOut)
       .indicator(true)
       .itemSpace(10)
-      .prevMargin(isWide(this.bp) ? 72 : 30)
-      .nextMargin(isWide(this.bp) ? 72 : 30)
+      // 竖屏与大屏的轮播露出效果互换：手机竖屏露出大屏的72，横屏/大屏露出手机的30
+      .prevMargin(isWide(this.bp) ? 30 : 72)
+      .nextMargin(isWide(this.bp) ? 30 : 72)
       .onChange((index: number): void => { this.bannerIndex = index; })
       .width('100%')
       .margin({ bottom: DS.sectionGap })
@@ -1520,12 +1658,11 @@ struct HomePage {
 
   @Builder
   VideoGrid() {
-    if (this.loading && this.videoList.length === 0) {
-      LoadingIndicator({ text: this.loadingCategoryName.length > 0
-        ? '正在加载「' + this.loadingCategoryName + '」…' : '加载中…' })
+    if (this.runtimeStarting || (this.loading && this.videoList.length === 0)) {
+      LoadingIndicator({ text: this.loadingText() })
         .layoutWeight(1)
     } else if (this.hasError && this.videoList.length === 0) {
-      EmptyState({ text: this.errorMsg, onRetry: (): void => { this.loadCategoryContent(this.currentTid, 1, true) } })
+      EmptyState({ text: this.errorMsg, onRetry: (): void => { this.retryCurrentLoad() } })
         .layoutWeight(1)
     } else if (this.videoList.length === 0 && !this.loading) {
       Column() {
@@ -1659,6 +1796,36 @@ struct HomePage {
 
   
 
+  /** 中央加载浮层：高对比品牌色转圈 + 明确文案 + 卡片底，保证在浅/深主题与玻璃背景上都清晰可见 */
+  @Builder
+  CenterLoadingOverlay() {
+    Column() {
+      Column({ space: 12 }) {
+        LoadingProgress()
+          .width(56)
+          .height(56)
+          .color(Palette.accent())
+        Text(this.loadingText())
+          .fontSize(15)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(Palette.textPrimary(this.isDark))
+          .textAlign(TextAlign.Center)
+          .maxLines(2)
+      }
+      .padding({ left: 28, right: 28, top: 22, bottom: 22 })
+      .borderRadius(20)
+      .backgroundColor($r('app.color.comp_background_card'))
+      .border({ width: 1, color: Palette.glassBorder(this.isDark) })
+      .shadow({ radius: 24, color: $r('app.color.glass_shadow'), offsetY: 6 })
+    }
+    .width('100%')
+    .height('100%')
+    .justifyContent(FlexAlign.Center)
+    .alignItems(HorizontalAlign.Center)
+    .hitTestBehavior(HitTestMode.Transparent)
+    .transition(TransitionEffect.OPACITY.animation({ duration: 180, curve: Curve.EaseOut }))
+  }
+
   // 统一页面转场：淡入淡出替代系统默认滑动，消除大屏切换跳切感
   pageTransition() {
     PageTransitionEnter({ type: RouteType.None, duration: 150, curve: Curve.EaseOut })
@@ -1674,16 +1841,8 @@ struct HomePage {
           Column() {
             // 内容区域
             if (!this.configLoaded) {
-              Column() {
-                LoadingProgress()
-                  .width(48)
-                  .height(48)
-                  .color(Palette.textPrimary(this.isDark))
-              }
-              .width('100%')
-              .layoutWeight(1)
-              .justifyContent(FlexAlign.Center)
-              .alignItems(HorizontalAlign.Center)
+              LoadingIndicator({ text: this.bootGatePassed ? '正在初始化…' : '正在启动运行环境，请稍候…' })
+                .layoutWeight(1)
             } else if (!this.hasHomeSource) {
               // 未配置订阅
               Column() {
@@ -1730,7 +1889,7 @@ struct HomePage {
                       LoadingProgress()
                         .width(48)
                         .height(48)
-                        .color(Palette.textPrimary(this.isDark))
+                        .color(Palette.accent())
                     }
                   }
                   .width('100%')
@@ -1767,7 +1926,7 @@ struct HomePage {
                 LoadingProgress()
                   .width(20)
                   .height(20)
-                  .color(Palette.textPrimary(this.isDark))
+                  .color(Palette.accent())
                 Text('加载更多...')
                   .fontSize(12)
                   .fontColor($r('app.color.font_secondary'))
@@ -1824,21 +1983,10 @@ struct HomePage {
           .backgroundBlurStyle(blurStyleFor(GlassScene.APP_TOP_BAR, this.materialRevision), blurOptions(this.isDark))
           .systemMaterial(materialFor(GlassScene.APP_TOP_BAR, this.materialRevision))
 
-          // 首页内容加载指示（无内容时中央显示 spinner）
-          if (this.configLoaded && this.hasHomeSource && this.loading
-              && this.videoList.length === 0 && this.homeVideoList.length === 0) {
-            Column() {
-              LoadingProgress()
-                .width(48)
-                .height(48)
-                .color(Palette.textPrimary(this.isDark))
-            }
-            .width('100%')
-            .height('100%')
-            .justifyContent(FlexAlign.Center)
-            .alignItems(HorizontalAlign.Center)
-            .hitTestBehavior(HitTestMode.Transparent)
-            .transition(TransitionEffect.OPACITY.animation({ duration: 180, curve: Curve.EaseOut }))
+          // 首页内容加载指示（无内容或运行环境启动中：中央显示高对比浮层，带明确文案）
+          if (this.configLoaded && this.hasHomeSource && (this.runtimeStarting || (this.loading
+              && this.videoList.length === 0 && this.homeVideoList.length === 0))) {
+            this.CenterLoadingOverlay()
           }
 
           // 分类筛选面板（全屏遮罩 + 顶部下拉卡片 + 动画）
@@ -1872,7 +2020,7 @@ struct HomePage {
 
           if (this.exitBackingUp) {
             Column() {
-              LoadingProgress().width(48).height(48).color(Palette.textPrimary(this.isDark))
+              LoadingProgress().width(48).height(48).color(Palette.accent())
               Text('正在备份，完成后自动退出…')
                 .fontSize(16)
                 .fontColor(Palette.textPrimary(this.isDark))
@@ -1987,6 +2135,13 @@ struct HomePage {
         .alignItems(HorizontalAlign.Center)
         .zIndex(2000)
         .onClick(() => {})
+      }
+      if (this.showSplash) {
+        SplashOverlay({
+          iconId: this.appIconId,
+          onDone: (): void => { this.showSplash = false; }
+        })
+          .zIndex(3000)
       }
     }
     .width('100%')

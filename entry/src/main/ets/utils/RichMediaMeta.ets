@@ -67,11 +67,40 @@ export class RichCast {
   character: string = '';
   image: string = '';
   role: string = '';
+  /** TMDB person id；为空时点击详情会退化为按姓名搜索 */
+  id: string = '';
 }
 
 export class RichCompany {
   name: string = '';
   logo: string = '';
+  /** TMDB company id；为空时点击详情会退化为按名称搜索 */
+  id: string = '';
+}
+
+/** 演员/导演详情（TMDB /person/{id}） */
+export class PersonDetail {
+  id: string = '';
+  name: string = '';
+  image: string = '';
+  biography: string = '';
+  birthday: string = '';
+  deathday: string = '';
+  placeOfBirth: string = '';
+  department: string = '';
+  alsoKnownAs: string = '';
+  knownFor: string[] = [];
+}
+
+/** 制作方详情（TMDB /company/{id}） */
+export class CompanyDetail {
+  id: string = '';
+  name: string = '';
+  logo: string = '';
+  description: string = '';
+  headquarters: string = '';
+  homepage: string = '';
+  parentCompany: string = '';
 }
 
 export class RichSimilar {
@@ -378,6 +407,7 @@ async function fetchDoubanInfo(title: string, year: number, key: string): Promis
     if (name.length === 0) continue;
     const comp: RichCompany = new RichCompany();
     comp.name = name;
+    comp.id = str(c['id']);
     comp.logo = imageUrl(str(c['logo_path']), 'w300');
     meta.companies.push(comp);
   }
@@ -400,6 +430,7 @@ function parseTmdbCredits(meta: RichMediaMeta, detail: Record<string, Object>): 
       rc.character = str(c['character']);
       rc.image = tmdbImage(str(c['profile_path']), 'w185');
       rc.role = '演员';
+      rc.id = str(c['id']);
       meta.cast.push(rc);
       if (meta.cast.length >= 24) break;
     }
@@ -548,9 +579,19 @@ function parseTmdbDetail(meta: RichMediaMeta, detail: Record<string, Object>, is
   }
   if (meta.summary.length === 0) meta.summary = str(detail['overview']);
   const posterPath: string = str(detail['poster_path']);
-  if (meta.poster.length === 0 && posterPath.length > 0) meta.poster = tmdbImage(posterPath, 'w780');
   const backdropPath: string = str(detail['backdrop_path']);
-  if (meta.backdrop.length === 0 && backdropPath.length > 0) meta.backdrop = tmdbImage(backdropPath, 'w1280');
+  // 【高清海报替换】doubaninfo 主源带来的 poster 常是 doubanio 的 s_ratio_poster（约 270px 低清），
+  // backdrop 又直接用这张低清竖图兜底。若在 TMDB enrich 时只按"字段为空"补图，高清 w780/w1280
+  // 只会进 backdrops/posters 数组（图库用），而详情页顶部大图读取的单数字段仍是低清图——
+  // 表现就是"刮削后没替换高清海报"。这里判断到低清兜底图时主动用 TMDB 高清图升级。
+  const oldPoster: string = meta.poster;
+  const lowResPoster: boolean = oldPoster.length === 0 ||
+    oldPoster.includes('s_ratio_poster') || oldPoster.includes('doubanio.com');
+  const fallbackBackdrop: boolean = meta.backdrop.length === 0 ||
+    meta.backdrop === oldPoster || meta.backdrop.includes('s_ratio_poster') ||
+    meta.backdrop.includes('doubanio.com');
+  if (lowResPoster && posterPath.length > 0) meta.poster = tmdbImage(posterPath, 'w780');
+  if (fallbackBackdrop && backdropPath.length > 0) meta.backdrop = tmdbImage(backdropPath, 'w1280');
   if (meta.genres.length === 0) {
     for (const g of arr(detail['genres'])) {
       addUnique(meta.genres, str(rec(g)['name']));
@@ -577,6 +618,7 @@ function parseTmdbDetail(meta: RichMediaMeta, detail: Record<string, Object>, is
       if (name.length === 0) continue;
       const comp: RichCompany = new RichCompany();
       comp.name = name;
+      comp.id = str(c['id']);
       comp.logo = tmdbImage(str(c['logo_path']), 'w300');
       meta.companies.push(comp);
       if (meta.companies.length >= 6) break;
@@ -1182,10 +1224,153 @@ export async function checkMetaKey(target: string, key: string): Promise<string>
   return '未知的 Key 类型';
 }
 
+/** 演员详情内存缓存：同页重复点击不重复请求 */
+const personDetailCache: Map<string, PersonDetail> = new Map<string, PersonDetail>();
+/** 制作方详情内存缓存 */
+const companyDetailCache: Map<string, CompanyDetail> = new Map<string, CompanyDetail>();
+
+async function currentTmdbKey(): Promise<string> {
+  try {
+    return (await PreferencesUtil.get(KEY_TMDB, '')).trim();
+  } catch (_e) {
+    return '';
+  }
+}
+
+/** 没有 TMDB id 时按姓名搜索补一个 id，失败返回空串（调用方降级展示本地信息） */
+async function resolvePersonId(id: string, name: string, key: string): Promise<string> {
+  const clean: string = id.trim();
+  if (clean.length > 0) return clean;
+  const query: string = name.trim();
+  if (query.length === 0) return '';
+  try {
+    const body: string = await tmdbGet(
+      'search/person?language=zh-CN&query=' + encodeURIComponent(query) + '&include_adult=false', key, 8000);
+    const results: Object[] = arr(rec(JSON.parse(body) as Object)['results']);
+    if (results.length === 0) return '';
+    return str(rec(results[0])['id']);
+  } catch (_e) {
+    return '';
+  }
+}
+
+async function resolveCompanyId(id: string, name: string, key: string): Promise<string> {
+  const clean: string = id.trim();
+  if (clean.length > 0) return clean;
+  const query: string = name.trim();
+  if (query.length === 0) return '';
+  try {
+    const body: string = await tmdbGet(
+      'search/company?language=zh-CN&query=' + encodeURIComponent(query), key, 8000);
+    const results: Object[] = arr(rec(JSON.parse(body) as Object)['results']);
+    if (results.length === 0) return '';
+    return str(rec(results[0])['id']);
+  } catch (_e) {
+    return '';
+  }
+}
+
+function parsePersonKnownFor(detail: Record<string, Object>): string[] {
+  const credits: Record<string, Object> = rec(detail['combined_credits']);
+  const out: string[] = [];
+  for (const raw of arr(credits['cast'])) {
+    const c: Record<string, Object> = rec(raw);
+    const title: string = str(c['title']) || str(c['name']);
+    if (title.length === 0 || out.indexOf(title) >= 0) continue;
+    out.push(title);
+    if (out.length >= 6) break;
+  }
+  return out;
+}
+
+/**
+ * 演员/导演详情：TMDB /person/{id}。
+ * 无 API Key、网络失败或未找到时返回 null，由 UI 降级展示本地已有信息。
+ */
+export async function fetchPersonDetail(id: string, name: string = ''): Promise<PersonDetail | null> {
+  const key: string = await currentTmdbKey();
+  if (key.length === 0) return null;
+  const resolvedId: string = await resolvePersonId(id, name, key);
+  if (resolvedId.length === 0) return null;
+  const cached: PersonDetail | undefined = personDetailCache.get(resolvedId);
+  if (cached !== undefined) return cached;
+  let body: string = '';
+  try {
+    body = await tmdbGet('person/' + encodeURIComponent(resolvedId) +
+      '?language=zh-CN&append_to_response=combined_credits', key, 10000);
+  } catch (e) {
+    hilog.warn(DOMAIN, TAG, 'tmdb person failed: %{public}s', formatError(e));
+    return null;
+  }
+  let detail: Record<string, Object>;
+  try {
+    detail = rec(JSON.parse(body) as Object);
+  } catch (_e) {
+    return null;
+  }
+  if (detail['status_code'] !== undefined || detail['success'] === false) return null;
+  const personName: string = str(detail['name']);
+  if (personName.length === 0) return null;
+  const p: PersonDetail = new PersonDetail();
+  p.id = str(detail['id']);
+  p.name = personName;
+  p.image = tmdbImage(str(detail['profile_path']), 'w500');
+  p.biography = str(detail['biography']);
+  p.birthday = str(detail['birthday']);
+  p.deathday = str(detail['deathday']);
+  p.placeOfBirth = str(detail['place_of_birth']);
+  p.department = str(detail['known_for_department']);
+  p.alsoKnownAs = strList(detail['also_known_as']).slice(0, 5).join(' / ');
+  p.knownFor = parsePersonKnownFor(detail);
+  personDetailCache.set(resolvedId, p);
+  return p;
+}
+
+/**
+ * 制作方详情：TMDB /company/{id}。
+ * 无 API Key、网络失败或未找到时返回 null，由 UI 降级展示本地已有信息。
+ */
+export async function fetchCompanyDetail(id: string, name: string = ''): Promise<CompanyDetail | null> {
+  const key: string = await currentTmdbKey();
+  if (key.length === 0) return null;
+  const resolvedId: string = await resolveCompanyId(id, name, key);
+  if (resolvedId.length === 0) return null;
+  const cached: CompanyDetail | undefined = companyDetailCache.get(resolvedId);
+  if (cached !== undefined) return cached;
+  let body: string = '';
+  try {
+    body = await tmdbGet('company/' + encodeURIComponent(resolvedId) + '?language=zh-CN', key, 10000);
+  } catch (e) {
+    hilog.warn(DOMAIN, TAG, 'tmdb company failed: %{public}s', formatError(e));
+    return null;
+  }
+  let detail: Record<string, Object>;
+  try {
+    detail = rec(JSON.parse(body) as Object);
+  } catch (_e) {
+    return null;
+  }
+  if (detail['status_code'] !== undefined || detail['success'] === false) return null;
+  const compName: string = str(detail['name']);
+  if (compName.length === 0) return null;
+  const comp: CompanyDetail = new CompanyDetail();
+  comp.id = str(detail['id']);
+  comp.name = compName;
+  comp.logo = tmdbImage(str(detail['logo_path']), 'w300');
+  comp.description = str(detail['description']);
+  comp.headquarters = str(detail['headquarters']);
+  comp.homepage = str(detail['homepage']);
+  comp.parentCompany = str(rec(detail['parent_company'])['name']);
+  companyDetailCache.set(resolvedId, comp);
+  return comp;
+}
+
 export async function clearRichMetaCache(): Promise<void> {
   metaCache.clear();
   metaMissUntil.clear();
   bangumiFailedUntil = 0;
+  personDetailCache.clear();
+  companyDetailCache.clear();
   try {
     const raw: string = await PreferencesUtil.get(CACHE_INDEX, '');
     if (raw.length === 0) return;

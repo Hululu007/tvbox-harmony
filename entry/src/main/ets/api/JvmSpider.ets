@@ -12,6 +12,7 @@
  */
 import jvm from 'libjvm_napi.so';
 import { getCatVodNodeRuntime } from './CatVodNodeRuntime';
+import { ensureJvmForTvbox, isJvmStarted } from './JvmBoot';
 import { fileIo } from '@kit.CoreFileKit';
 import zlib from '@ohos.zlib';
 import { common } from '@kit.AbilityKit';
@@ -20,7 +21,7 @@ import { http } from '@kit.NetworkKit';
 import { PlayInfo } from '../model/Movie';
 import { SourceBean } from '../model/SourceBean';
 import { Spider } from './Spider';
-import { formatError, isPublicHttpUrl } from '../utils/HttpUtil';
+import { formatError, isPublicHttpUrl, isHostPendingContent } from '../utils/HttpUtil';
 import { SourceStage } from './SourceStage';
 import { toLocalProxyUrl } from '../util/ProxyUtil';
 import { registerProxyJar, unregisterProxyJar } from '../util/LocalProxyServer';
@@ -41,6 +42,13 @@ function shortHash(s: string): string {
  * 12 并发扫描时大量 csp_ 源共享同一个顶层 spider jar，不去重会重复转换 12 次（内存爆）。
  */
 const jarTasks: Map<string, Promise<string>> = new Map();
+
+/**
+ * 【P1-2】guardWarmup single-flight：同一 jarPath 的并发预热共享一个 Promise。
+ * 12 并发扫描时多个 Guard 源共享顶层 spider jar，若各自独立 warmup，
+ * 会出现"预热未完成就进入 callJar"的竞态（检测一部分源后闪退）。
+ */
+const warmTasks: Map<string, Promise<string>> = new Map();
 
 /** dex2jar 包装：记录耗时 + 180s 硬超时，避免 Zero VM 首次转换时界面永久卡住 */
 async function convertWithWatchdog(key: string, input: string, output: string): Promise<string> {
@@ -82,10 +90,14 @@ function interpMode(): boolean {
 /** 连续 JVM 超时计数，达到阈值清缓存自恢复 */
 let jvmTimeoutStreak: number = 0;
 
+/** FishGuard 加固 jar 未获准入时的统一错误文案（不是可用内容） */
+const HOST_PENDING_ERR: string = '加固爬虫组件未就绪（hostAdmission pending）';
+
 /** 配置切换时清掉模块级 JVM 缓存（预热标记/在途转换任务），避免跨配置常驻 */
 export function clearJvmCaches(): void {
   guardWarmed.clear();
   jarTasks.clear();
+  warmTasks.clear();
 }
 /** guard 配置中心远程配置预热只对每个 jar 做一次 */
 const guardWarmed: Set<string> = new Set<string>();
@@ -434,18 +446,53 @@ export class JvmSpider extends Spider {
   private async call(method: string, arg1: string = '', arg2: string = '', arg3: string = ''): Promise<string> {
     let r: string = '';
     try {
+      // 冷启动/重进应用时 JVM 可能仍在启动：等待就绪后再调用，避免首轮请求直接报“JVM 未启动”
+      if (!isJvmStarted()) {
+        const ok: boolean = await ensureJvmForTvbox();
+        if (!ok) {
+          throw new Error('JVM 运行环境尚未就绪，请稍候重试');
+        }
+      }
       const ext: string = this.sourceBean !== null ? this.sourceBean.ext : '';
       if (this.guardMode) {
         if (this.jarPath.length === 0) await this.ensureGuardJar();
         if (this.jarPath.length > 0) {
+          // 【修复】预热不能因为 Node 运行时仍在而跳过：
+          // 配置切换时 clearJvmCaches() 会清空 guardWarmed，而 Node 从未停止
+          // (stopCatVodNodeRuntime 无调用点)，导致 nodeBusy 恒为 true，
+          // 于是"先 Node 再切 TVBox"永远跳过 warmup，冷启动直接 callJar 触发 JIT 崩溃。
+          // JVM 与 Node 本就共存，warmup 只是 JVM 侧初始化，允许在 Node 活跃时执行。
           const nodeBusy: boolean = getCatVodNodeRuntime().isStarted();
-          if (!guardWarmed.has(this.jarPath) && !nodeBusy) {
+          if (!guardWarmed.has(this.jarPath)) {
+            hilog.info(0x0001, 'YSC', 'JvmSpider guardWarmup jar=%{public}s nodeBusy=%{public}s',
+              this.jarPath, String(nodeBusy));
             guardWarmed.add(this.jarPath);
+            // 【P1-2】single-flight：并发源共享同一个预热 Promise。
+            // 12 并发扫描时多个 Guard 源共享顶层 jar，若各自独立 warmup，
+            // 会出现"预热未完成就进入 callJar"的竞态（检测一部分源后闪退）。
+            const existing: Promise<string> | undefined = warmTasks.get(this.jarPath);
+            let wt: Promise<string>;
+            if (existing === undefined) {
+              wt = jvm.guardWarmupAsync(this.jarPath, interpMode() ? '30000' : '15000')
+                .then((warm: string): string => {
+                  warmTasks.delete(this.jarPath);
+                  // 预热失败要允许下次重试，别永久钉死在 warmed 集合里
+                  if (warm !== 'ready' && warm !== 'cached') guardWarmed.delete(this.jarPath);
+                  return warm;
+                }, (): string => {
+                  warmTasks.delete(this.jarPath);
+                  guardWarmed.delete(this.jarPath);
+                  return '';
+                });
+              warmTasks.set(this.jarPath, wt);
+            } else {
+              wt = existing;
+            }
             try {
-              const warm: string = await jvm.guardWarmupAsync(this.jarPath, interpMode() ? '30000' : '15000');
-              // 预热失败要允许下次重试，别永久钉死在 warmed 集合里
-              if (warm !== 'ready' && warm !== 'cached') guardWarmed.delete(this.jarPath);
-            } catch (_e) {}
+              await wt;
+            } catch (_e) {
+              guardWarmed.delete(this.jarPath);
+            }
           }
           SourceStage.set(this.siteKey, '加载+测试…');
           r = await this.jvmCall(jvm.callJarAsync(this.jarPath, this.guardClass, method, ext, arg1, arg2, arg3), method);
@@ -462,8 +509,23 @@ export class JvmSpider extends Spider {
         if (this.jarPath.length > 0) {
           SourceStage.set(this.siteKey, '加载+测试…');
           r = await this.jvmCall(jvm.callJarAsync(this.jarPath, this.spiderClass, method, ext, arg1, arg2, arg3), method);
-          // 站点 jar 内没有该类（仅在内置 classpath 里）时再回退系统加载器
-          if (r.indexOf('"ok":false') >= 0 && this.needsJar(r)) {
+          // FishGuard 加固 jar 未获准入时返回占位 JSON（__host_pending__），不是可用内容：
+          // 优先回退到内置 classpath 的同名类（lmw-classes，站点 jar 优先语义不变）；
+          // 内置类也缺失/不可用则抛明确错误，绝不把占位响应当成功返回。
+          if (isHostPendingContent(r)) {
+            hilog.warn(0x0001, 'YSC', 'JvmSpider host pending, fallback builtin class=%{public}s method=%{public}s',
+              this.spiderClass, method);
+            const fb: string = await this.jvmCall(jvm.callAsync(this.spiderClass, method, ext, arg1, arg2, arg3), method);
+            if (isHostPendingContent(fb)) {
+              throw new Error(HOST_PENDING_ERR);
+            }
+            if (fb.indexOf('"ok":false') >= 0 && this.needsJar(fb)) {
+              throw new Error(HOST_PENDING_ERR + '，内置类不可用');
+            }
+            // 内置类正常返回（或返回可诊断的真实错误），交给下面统一处理
+            r = fb;
+          } else if (r.indexOf('"ok":false') >= 0 && this.needsJar(r)) {
+            // 站点 jar 内没有该类（仅在内置 classpath 里）时再回退系统加载器
             r = await this.jvmCall(jvm.callAsync(this.spiderClass, method, ext, arg1, arg2, arg3), method);
           }
         } else {
@@ -474,6 +536,9 @@ export class JvmSpider extends Spider {
             if (this.jarPath.length > 0) {
               r = await this.jvmCall(jvm.callJarAsync(this.jarPath, this.spiderClass, method, ext, arg1, arg2, arg3), method);
             }
+          }
+          if (isHostPendingContent(r)) {
+            throw new Error(HOST_PENDING_ERR);
           }
         }
       }

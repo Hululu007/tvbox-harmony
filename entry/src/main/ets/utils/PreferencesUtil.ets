@@ -202,6 +202,22 @@ export class PreferencesUtil {
     }
   }
 
+  /** 按 key 集合批量删除（一次 flush），用于按类别精确清除偏好 */
+  static async deleteKeys(keys: string[]): Promise<boolean> {
+    try {
+      if (keys.length === 0) return true;
+      const store = await getStore();
+      for (let i: number = 0; i < keys.length; i++) {
+        await store.delete(keys[i]);
+      }
+      await store.flush();
+      prefStore = null;
+      return true;
+    } catch (_e) {
+      return false;
+    }
+  }
+
   /** 清空全部偏好设置（恢复初始状态用） */
   static async clearAll(): Promise<boolean> {
     try {

@@ -15,6 +15,8 @@ export struct BottomSheet {
   @Prop sidePanel: boolean = false;
   @Prop panelWidth: number = 320;
   @Prop showClose: boolean = true;
+  /** 为 false 时隐藏关闭按钮、禁用拖拽手势，并拦截系统 dismiss（用于检测中不可中断的场景） */
+  @Prop cancelable: boolean = true;
   @StorageProp('isDarkMode') isDark: boolean = false;
   @State sheetVisible: boolean = false;
   onClose: () => void = (): void => {};
@@ -191,11 +193,18 @@ export struct BottomSheet {
       .height(0)
       .bindSheet($$this.sheetVisible, this.sheetContent(), {
         height: this.sheetHeight > 0 ? this.sheetHeight : SheetSize.FIT_CONTENT,
-        dragBar: true,
+        dragBar: this.cancelable,
         title: this.title.length > 0 && !this.mediaStyle ? { title: this.title, subtitle: this.subtitle } : undefined,
-        showClose: this.mediaStyle ? false : this.showClose,
+        showClose: this.cancelable ? (this.mediaStyle ? false : this.showClose) : false,
         preferType: SheetType.BOTTOM,
         backgroundColor: this.mediaStyle ? $r('app.color.media_panel') : Palette.surface(this.isDark),
+        // 检测进行中（cancelable=false）拦截下拉、返回键、点击遮罩等所有系统关闭路径；
+        // 只有 cancelable=true 时才真正执行 dismiss，避免 onDisappear 反向触发 onClose。
+        onWillDismiss: (action: DismissSheetAction): void => {
+          if (this.cancelable) {
+            action.dismiss();
+          }
+        },
         onDisappear: () => { this.onClose(); }
       })
     }

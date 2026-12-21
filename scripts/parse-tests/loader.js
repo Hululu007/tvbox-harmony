@@ -5,7 +5,14 @@
 const fs = require('fs');
 const path = require('path');
 
-const TS = '/vol2/1000/DevEco/toolchains/v26/command-line-tools/sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript/lib/typescript.js';
+const TS_CANDIDATES = [
+  process.env.OHOS_TSC_PATH,
+  'D:/HarmonyOS/command-line-tools/sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript/lib/typescript.js',
+  'D:/HarmonyOS/DevEcoStudio/sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript/lib/typescript.js',
+  '/vol2/1000/DevEco/toolchains/v26/command-line-tools/sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript/lib/typescript.js'
+].filter(Boolean);
+const TS = TS_CANDIDATES.find((p) => fs.existsSync(p));
+if (!TS) { throw new Error('typescript.js not found; set OHOS_TSC_PATH'); }
 const ts = require(TS);
 
 const STUBS = {

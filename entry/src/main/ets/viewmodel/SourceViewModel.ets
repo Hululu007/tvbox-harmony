@@ -7,7 +7,7 @@ import { MovieSort, SortData, applyCategoryOrder } from '../model/MovieSort';
 import { getApiConfig } from '../api/ApiConfig';
 import { parseXmlHome, parseXmlCategory, parseXmlDetail, parseXmlSearch } from '../api/XmlParser';
 import { parseJsonHome, parseJsonCategory, parseJsonDetail, parseJsonSearch } from '../api/JsonParser';
-import { formatError } from '../utils/HttpUtil';
+import { formatError, isHostPendingContent } from '../utils/HttpUtil';
 import { PanConfig } from '../utils/PanConfig';
 import { detectPanByFlag } from '../util/PanDetector';
 import { syncCredentialToBackend, syncUcTvTokensToBackend } from '../util/BackendSync';
@@ -15,103 +15,119 @@ import { syncPanCredentialsToJvm } from '../utils/PanCredentialBridge';
 import { recordOk, recordFail } from '../api/ParseDiagnostic';
 import { deviceSearchCapacity } from '../utils/SearchCapacity';
 
+const HOST_PENDING_MSG: string = '加固爬虫组件未就绪（hostAdmission pending）';
+
 export class SourceViewModel {
 
   static async getHomeContent(sourceKey: string, timeoutMs?: number, retries?: number): Promise<HomeResult> {
     await syncPanCredentialsToJvm();
     const config = getApiConfig();
-    const spider = config.getSpider(sourceKey);
-    const bean = config.getSource(sourceKey);
-    if (!bean) throw new Error('源不存在');
-    spider.requestTimeoutMs = timeoutMs ?? 0;
-    spider.requestRetries = retries ?? 0;
+    // 整个 spider 使用期（含两次 native 调用）在同一把 key 锁内，
+    // 杜绝配置切换 destroy 与在途 native 调用交错导致 SIGSEGV。
+    return await config.withSpider(sourceKey, async (): Promise<HomeResult> => {
+      const spider = config.getSpider(sourceKey);
+      const bean = config.getSource(sourceKey);
+      if (!bean) throw new Error('源不存在');
+      spider.requestTimeoutMs = timeoutMs ?? 0;
+      spider.requestRetries = retries ?? 0;
 
-    const t0: number = Date.now();
-    let content: string = '';
-    try {
-      content = await spider.homeContent(true);
-    } catch (e) {
-      recordFail(sourceKey, 'home', formatError(e), t0, 0);
-      throw new Error(formatError(e));
-    }
-    // 诊断口径与检测口径统一：必须在解析后按 videoList 判定。
-    // 之前按 content 非空记 recordOk，{"class":[],"list":[]} 会记成功，
-    // 但检测按 videoList.length>0 判失败，用户看到「诊断成功但检测失败」。
-    if (content.trim().length === 0) {
-      recordFail(sourceKey, 'home', 'empty', t0, 0);
-    }
-    let result: HomeResult;
-
-    // JS sources (type=3 or api ends with .js) always return JSON
-    const isJsSource: boolean = bean.api.endsWith('.js') || bean.api.includes('.js?');
-    if (bean.type === 0 && !isJsSource) {
-      result = parseXmlHome(content);
-    } else {
-      result = parseJsonHome(content);
-    }
-
-    result.list.sourceKey = sourceKey;
-    for (const v of result.list.videoList) {
-      v.sourceKey = sourceKey;
-    }
-    // 与检测口径统一：解析出实际视频才算成功，只有分类/空列表记 empty。
-    if (result.list.videoList.length > 0) {
-      recordOk(sourceKey, 'home', t0);
-    } else {
-      recordFail(sourceKey, 'home', 'empty', t0, 0);
-    }
-
-    // 首页推荐: JS 源需要主动拉一次推荐列表
-    // real recommend list from homeVod() (e.g. Douban hot). home() usually only
-    // returns categories plus at most a placeholder item, so we must call homeVod
-    // whenever home() didn't return a proper recommend list (> 1 items).
-    // CMS 采集源(ac=list)只返回分类和无封面的列表，需要用 ac=detail 补全带封面的推荐。
-    const homeHasPic: boolean = result.list.videoList.some((v: VodItem): boolean => v.pic.length > 0);
-    const needRec: boolean = isJsSource || bean.type === 3 || !homeHasPic;
-    if (needRec && (result.list.videoList.length <= 1 || !homeHasPic)) {
+      const t0: number = Date.now();
+      let content: string = '';
       try {
-        const t0: number = Date.now();
-    let recContent: string = '';
-    try {
-      recContent = await spider.homeVideoContent();
-    } catch (e) {
-      recordFail(sourceKey, 'homeVideo', formatError(e), t0, 0);
-      throw new Error(formatError(e));
-    }
-        if (recContent.trim().length === 0) {
-          recordFail(sourceKey, 'homeVideo', 'empty', t0, 0);
-        } else {
-          const isXmlSource: boolean = bean.type === 0 && !isJsSource;
-          const recResult = isXmlSource ? parseXmlCategory(recContent) : parseJsonCategory(recContent);
-          recResult.sourceKey = sourceKey;
-          for (const rv of recResult.videoList) {
-            rv.sourceKey = sourceKey;
-          }
-          // 按解析结果记录：基类默认 homeVideoContent 返回 {"class":[],"list":[]} 不算成功
-          if (recResult.videoList.length > 0) {
-            recordOk(sourceKey, 'homeVideo', t0);
-          } else {
-            recordFail(sourceKey, 'homeVideo', 'empty', t0, 0);
-          }
-          const recHasPic: boolean = recResult.videoList.some((v: VodItem): boolean => v.pic.length > 0);
-          // 推荐列表更长，或当前列表无封面而推荐有封面时，用推荐列表替换
-          if (recResult.videoList.length > result.list.videoList.length || (recHasPic && !homeHasPic)) {
-            result.list = recResult;
-          }
-        }
-      } catch (_e) {
-        // 首页推荐失败时保持空列表，不打断其余源加载
+        content = await spider.homeContent(true);
+      } catch (e) {
+        recordFail(sourceKey, 'home', formatError(e), t0, 0);
+        throw new Error(formatError(e));
       }
-    }
+      // FishGuard 加固源未获准入时返回占位 JSON（带 1 条 __host_pending__ 视频），
+      // 合法但不是可用内容：必须按失败处理，否则会被误判「解析成功」。
+      if (isHostPendingContent(content)) {
+        recordFail(sourceKey, 'home', HOST_PENDING_MSG, t0, 0);
+        throw new Error(HOST_PENDING_MSG);
+      }
+      // 诊断口径与检测口径统一：必须在解析后按 videoList 判定。
+      // 之前按 content 非空记 recordOk，{"class":[],"list":[]} 会记成功，
+      // 但检测按 videoList.length>0 判失败，用户看到「诊断成功但检测失败」。
+      if (content.trim().length === 0) {
+        recordFail(sourceKey, 'home', 'empty', t0, 0);
+      }
+      let result: HomeResult;
 
-    // 对齐 TVBox：filterSelect 默认必须为空，只有用户在筛选面板点选后才 put。
-    // 预填 init（通常是"全部"）会让 categoryContent 首屏就带上筛选，分类内容串掉。
+      // JS sources (type=3 or api ends with .js) always return JSON
+      const isJsSource: boolean = bean.api.endsWith('.js') || bean.api.includes('.js?');
+      if (bean.type === 0 && !isJsSource) {
+        result = parseXmlHome(content);
+      } else {
+        result = parseJsonHome(content);
+      }
 
-    if (bean.categories && bean.categories.length > 0) {
-      applyCategoryOrder(result.sort, bean.categories);
-    }
+      result.list.sourceKey = sourceKey;
+      for (const v of result.list.videoList) {
+        v.sourceKey = sourceKey;
+      }
+      // 与检测口径统一：解析出实际视频才算成功，只有分类/空列表记 empty。
+      if (result.list.videoList.length > 0) {
+        recordOk(sourceKey, 'home', t0);
+      } else {
+        recordFail(sourceKey, 'home', 'empty', t0, 0);
+      }
 
-    return result;
+      // 首页推荐: JS 源需要主动拉一次推荐列表
+      // real recommend list from homeVod() (e.g. Douban hot). home() usually only
+      // returns categories plus at most a placeholder item, so we must call homeVod
+      // whenever home() didn't return a proper recommend list (> 1 items).
+      // CMS 采集源(ac=list)只返回分类和无封面的列表，需要用 ac=detail 补全带封面的推荐。
+      const homeHasPic: boolean = result.list.videoList.some((v: VodItem): boolean => v.pic.length > 0);
+      const needRec: boolean = isJsSource || bean.type === 3 || !homeHasPic;
+      if (needRec && (result.list.videoList.length <= 1 || !homeHasPic)) {
+        try {
+          const t0: number = Date.now();
+          let recContent: string = '';
+          try {
+            recContent = await spider.homeVideoContent();
+          } catch (e) {
+            recordFail(sourceKey, 'homeVideo', formatError(e), t0, 0);
+            throw new Error(formatError(e));
+          }
+          if (isHostPendingContent(recContent)) {
+            recordFail(sourceKey, 'homeVideo', HOST_PENDING_MSG, t0, 0);
+            throw new Error(HOST_PENDING_MSG);
+          }
+          if (recContent.trim().length === 0) {
+            recordFail(sourceKey, 'homeVideo', 'empty', t0, 0);
+          } else {
+            const isXmlSource: boolean = bean.type === 0 && !isJsSource;
+            const recResult = isXmlSource ? parseXmlCategory(recContent) : parseJsonCategory(recContent);
+            recResult.sourceKey = sourceKey;
+            for (const rv of recResult.videoList) {
+              rv.sourceKey = sourceKey;
+            }
+            // 按解析结果记录：基类默认 homeVideoContent 返回 {"class":[],"list":[]} 不算成功
+            if (recResult.videoList.length > 0) {
+              recordOk(sourceKey, 'homeVideo', t0);
+            } else {
+              recordFail(sourceKey, 'homeVideo', 'empty', t0, 0);
+            }
+            const recHasPic: boolean = recResult.videoList.some((v: VodItem): boolean => v.pic.length > 0);
+            // 推荐列表更长，或当前列表无封面而推荐有封面时，用推荐列表替换
+            if (recResult.videoList.length > result.list.videoList.length || (recHasPic && !homeHasPic)) {
+              result.list = recResult;
+            }
+          }
+        } catch (_e) {
+          // 首页推荐失败时保持空列表，不打断其余源加载
+        }
+      }
+
+      // 对齐 TVBox：filterSelect 默认必须为空，只有用户在筛选面板点选后才 put。
+      // 预填 init（通常是"全部"）会让 categoryContent 首屏就带上筛选，分类内容串掉。
+
+      if (bean.categories && bean.categories.length > 0) {
+        applyCategoryOrder(result.sort, bean.categories);
+      }
+
+      return result;
+    });
   }
 
   static async getCategoryContent(
@@ -124,6 +140,7 @@ export class SourceViewModel {
   ): Promise<AbsXml> {
     await syncPanCredentialsToJvm();
     const config = getApiConfig();
+    return await config.withSpider(sourceKey, async (): Promise<AbsXml> => {
     const spider = config.getSpider(sourceKey);
     const bean = config.getSource(sourceKey);
     if (!bean) throw new Error('源不存在');
@@ -139,6 +156,10 @@ export class SourceViewModel {
     } catch (e) {
       recordFail(sourceKey, 'category', formatError(e), t0, 0);
       throw new Error(formatError(e));
+    }
+    if (isHostPendingContent(content)) {
+      recordFail(sourceKey, 'category', HOST_PENDING_MSG, t0, 0);
+      throw new Error(HOST_PENDING_MSG);
     }
     if (content.trim().length === 0) {
       recordFail(sourceKey, 'category', 'empty', t0, 0);
@@ -159,10 +180,12 @@ export class SourceViewModel {
       v.sourceKey = sourceKey;
     }
     return result;
+    });
   }
 
   static async getDetailContent(sourceKey: string, ids: string[], timeoutMs: number = 12000): Promise<VodInfo | null> {
     const config = getApiConfig();
+    return await config.withSpider(sourceKey, async (): Promise<VodInfo | null> => {
     const spider = config.getSpider(sourceKey);
     const bean = config.getSource(sourceKey);
     if (!bean) throw new Error('源不存在');
@@ -190,6 +213,10 @@ export class SourceViewModel {
       recordFail(sourceKey, 'detail', formatError(e), t0, 0);
       throw new Error(formatError(e));
     }
+    if (isHostPendingContent(content)) {
+      recordFail(sourceKey, 'detail', HOST_PENDING_MSG, t0, 0);
+      throw new Error(HOST_PENDING_MSG);
+    }
     if (content.trim().length === 0) {
       recordFail(sourceKey, 'detail', 'empty', t0, 0);
     } else {
@@ -208,6 +235,7 @@ export class SourceViewModel {
       info.sourceKey = sourceKey;
     }
     return info;
+    });
   }
 
   static async searchContent(
@@ -219,6 +247,7 @@ export class SourceViewModel {
     retries?: number
   ): Promise<AbsXml> {
     const config = getApiConfig();
+    return await config.withSpider(sourceKey, async (): Promise<AbsXml> => {
     const spider = config.getSpider(sourceKey);
     const bean = config.getSource(sourceKey);
     if (!bean) throw new Error('源不存在');
@@ -232,6 +261,10 @@ export class SourceViewModel {
     } catch (e) {
       recordFail(sourceKey, 'search', formatError(e), t0, 0);
       throw new Error(formatError(e));
+    }
+    if (isHostPendingContent(content)) {
+      recordFail(sourceKey, 'search', HOST_PENDING_MSG, t0, 0);
+      throw new Error(HOST_PENDING_MSG);
     }
     if (content.trim().length === 0) {
       recordFail(sourceKey, 'search', 'empty', t0, 0);
@@ -252,6 +285,7 @@ export class SourceViewModel {
       v.sourceKey = sourceKey;
     }
     return result;
+    });
   }
 
   static async multiSearch(
@@ -389,6 +423,7 @@ export class SourceViewModel {
     await SourceViewModel.ensurePanCredential(flag);
     await syncPanCredentialsToJvm();
     const config = getApiConfig();
+    return await config.withSpider(sourceKey, async (): Promise<PlayInfo | null> => {
     const spider = config.getSpider(sourceKey);
     const t0: number = Date.now();
     try {
@@ -400,6 +435,7 @@ export class SourceViewModel {
       recordFail(sourceKey, 'play', formatError(e), t0, 0);
       throw new Error(formatError(e));
     }
+    });
   }
 
   private static pendingPlayPromise: Promise<PlayInfo | null> | null = null;

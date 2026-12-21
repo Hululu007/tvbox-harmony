@@ -39,6 +39,19 @@ export function formatError(err: Object): string {
 }
 
 /**
+ * 识别 FishGuard 加固爬虫组件的「准入未放行」占位响应。
+ * 典型返回：{"hostAdmission":"pending","list":[{"vod_id":"__host_pending__",...}]}
+ * 这类响应是合法 JSON 且带 1 条视频，但分类为空、搜索无结果，
+ * 不能当作「解析成功」。
+ */
+export function isHostPendingContent(content: string): boolean {
+  if (!content || content.length === 0) return false;
+  if (content.indexOf('__host_pending__') >= 0) return true;
+  if (content.indexOf('"hostAdmission"') >= 0 && content.indexOf('pending') >= 0) return true;
+  return false;
+}
+
+/**
  * Punycode 编码常量 (RFC 3492)
  */
 const PC_BASE = 36;

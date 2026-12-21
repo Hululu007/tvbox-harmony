@@ -9,14 +9,14 @@
  * 网盘 / B 站 Cookie 从 App 设置读取后通过猫源本地管理接口写进去。
  */
 import { httpGet, httpGetBytes, httpPut, formatError } from '../utils/HttpUtil';
-import { getInjectedContext } from '../utils/PreferencesUtil';
+import { PreferencesUtil, getInjectedContext } from '../utils/PreferencesUtil';
 import { md5 } from '../util/AESUtil';
 import { PanConfig, PanCredential, PanKind } from '../utils/PanConfig';
 import { BiliConfig } from '../utils/BiliConfig';
 import { fileIo } from '@kit.CoreFileKit';
 import { buffer } from '@kit.ArkTS';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { startNode, isNodeStarted, lastNodeError, stopNode } from 'libcatvod_node_napi.so';
+import { startNode, isNodeStarted, lastNodeError, stopNode, restoreJvmSignals } from 'libcatvod_node_napi.so';
 
 const PORT: number = 18988;
 const SUB_DIR: string = 'catvod';
@@ -104,8 +104,12 @@ class CatVodNodeRuntime {
       if (err.length > 0) { throw new Error('CatVod Node 启动失败: ' + err); }
     }
     this.started = true;
-    AppStorage.setOrCreate<number>('runtime_version', Date.now());
     await this.waitHealth();
+    // Node/V8 会安装全局 SIGSEGV handler，破坏 JVM 的信号处理链；
+    // 待 Node 完全就绪后恢复 JVM 启动时保存的 handler。
+    const restored: string = restoreJvmSignals();
+    hilog.info(DOMAIN, 'CatVodNode', 'restoreJvmSignals: %{public}s', restored);
+    AppStorage.setOrCreate<number>('runtime_version', Date.now());
     return this.base;
   }
 
@@ -226,6 +230,21 @@ export async function stopCatVodNodeRuntime(): Promise<void> {
 
 export function isCatVodMd5Url(url: string): boolean {
   return /\.js\.md5(\?.*)?$/i.test(url.trim());
+}
+
+/** 从已保存的配置地址里提取猫源 .js.md5 地址（多线路取第一条），用于冷启动/自愈时拉起 Node */
+export async function resolveSavedCatVodMd5Url(): Promise<string> {
+  try {
+    const raw: string = await PreferencesUtil.get('config_url', '');
+    const parts: string[] = raw.split('\n');
+    for (const p of parts) {
+      const t: string = p.trim();
+      if (t.length === 0) continue;
+      if (!isCatVodMd5Url(t)) continue;
+      return t.startsWith('http://') || t.startsWith('https://') ? t : 'http://' + t;
+    }
+  } catch (_e) {}
+  return '';
 }
 
 export function catVodError(e: Object): string {

@@ -5,12 +5,12 @@
         "name": "default",
         "type": "HarmonyOS",
         "material": {
-          "certpath": "/vol2/1000/DevEco/sign/config/default_tvbox-harmony_LFP8_tJu-GO6lrufLxL3Hb6wrFxV2ZCslsciX8LhnuI=.cer",
+          "certpath": "C:/Users/hananyinong/.ohos/config/default_tvbox-harmony_LFP8_tJu-GO6lrufLxL3Hb6wrFxV2ZCslsciX8LhnuI=.cer",
           "keyAlias": "debugKey",
           "keyPassword": "0000001BF9A22A9B054DFB3AA0C7C14CD69752F21D1CB676301DDB0776B5DF18D63DD4F8F1FA2637ACAB5F",
-          "profile": "/vol2/1000/DevEco/sign/config/default_tvbox-harmony_LFP8_tJu-GO6lrufLxL3Hb6wrFxV2ZCslsciX8LhnuI=.p7b",
+          "profile": "C:/Users/hananyinong/.ohos/config/default_tvbox-harmony_LFP8_tJu-GO6lrufLxL3Hb6wrFxV2ZCslsciX8LhnuI=.p7b",
           "signAlg": "SHA256withECDSA",
-          "storeFile": "/vol2/1000/DevEco/sign/config/default_tvbox-harmony_LFP8_tJu-GO6lrufLxL3Hb6wrFxV2ZCslsciX8LhnuI=.p12",
+          "storeFile": "C:/Users/hananyinong/.ohos/config/default_tvbox-harmony_LFP8_tJu-GO6lrufLxL3Hb6wrFxV2ZCslsciX8LhnuI=.p12",
           "storePassword": "0000001BE2DCC15E48DB6262A227582F492061ECBE3268856C495F3D85406C481D9825DF9A183C18FA9C7F"
         }
       }
@@ -25,20 +25,6 @@
         "runtimeOS": "HarmonyOS",
         "buildOption": {
           "strictMode": {
-            "caseSensitiveCheck": true,
-            "useNormalizedOHMUrl": true
-          }
-        }
-      },
-      {
-        "name": "unsigned",
-        "compatibleSdkVersion": "26.0.0",
-        "targetSdkVersion": "26.0.0",
-        "compileSdkVersion": "26.0.0",
-        "runtimeOS": "HarmonyOS",
-        "buildOption": {
-          "strictMode": {
-            "caseSensitiveCheck": true,
             "useNormalizedOHMUrl": true
           }
         }
@@ -61,8 +47,7 @@
         {
           "name": "default",
           "applyToProducts": [
-            "default",
-            "unsigned"
+            "default"
           ]
         }
       ]

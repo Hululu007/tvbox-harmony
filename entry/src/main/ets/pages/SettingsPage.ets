@@ -43,7 +43,9 @@ import { appendCrashLog } from '../utils/CrashLog';
 import { FIRST_LICENSE_NOTICE, releaseNotesFor, allReleaseNotes } from '../utils/ReleaseNotes';
 import { showTextDialog } from '../utils/LaunchNotice';
 import { QuietStartUpdate } from '../utils/QuietStartUpdate';
-import { resetAppData } from '../utils/AppReset';
+import { getRecordedJvmMode, setRecordedJvmMode, markJvmRestartExpected } from '../api/JvmBoot';
+import { APP_ICONS, applyAppIcon, getIconById, isAlternateIconSupported, DEFAULT_ICON_ID, IconItem } from '../utils/AppIconManager';
+import { resetAppDataSelective } from '../utils/AppReset';
 import { PageNav } from '../components/PageNav';
 import { FloatingTabBar } from '../components/FloatingTabBar';
 import { BottomSheet } from '../components/BottomSheet';
@@ -150,6 +152,14 @@ struct SettingsPage {
   @State sponsorTab: number = 0;   // 0支付宝 1微信
   @State showClearDataDialog: boolean = false;
   @State clearingData: boolean = false;
+  // 清除数据对话框：用户勾选要清除的类别
+  @State clearSubscription: boolean = true;
+  @State clearJvmMode: boolean = true;
+  @State clearPrefs: boolean = true;
+  @State clearHistory: boolean = true;
+  @State clearCollect: boolean = true;
+  @State clearFiles: boolean = true;
+  @State clearCache: boolean = true;
   @State showDiagDialog: boolean = false;
   @State diagSourceKey: string = '';
   @State diagRecords: ParseRecord[] = [];
@@ -276,11 +286,20 @@ struct SettingsPage {
   @State parseList: ParseBean[] = [];
   @State liveUrl: string = '';
   @State showNetSpeed: boolean = true;
+  /** 已记录的 JVM 运行模式：'jit' / 'interp' / ''（未选择）；切换后需重新进入应用生效 */
+  @State jvmMode: string = '';
+  /** 当前应用图标 id，与 AppStorage 双向同步；切换后首页图标即时刷新 */
+  @StorageLink('appIconId') appIconId: string = DEFAULT_ICON_ID;
+  @State showIconPicker: boolean = false;
   @State loading: boolean = false;
   /** 加载配置的实时进度文案（对话框内显示，避免只转圈让用户以为卡死） */
   @State loadHint: string = '';
   @State showRuntimeDialog: boolean = false;
-  @State waitingText: string = '正在载入配置源，请稍候…';
+  @State waitingText: string = '正在载入配置源并检测环境，请稍候…';
+  /** 加载配置已等待秒数（对话框内实时刷新，避免看起来卡死） */
+  @State loadElapsedSec: number = 0;
+  private loadTickTimer: number = -1;
+  private loadStartTs: number = 0;
   /** 配置地址输入的即时校验提示 */
   @State inputUrlHint: string = '';
   @State localImportHint: string = '';
@@ -419,6 +438,7 @@ struct SettingsPage {
     this.scanGeneration++;
     if (this.scanTimerId >= 0) { clearTimeout(this.scanTimerId); this.scanTimerId = -1; }
     if (this.statusRefreshTimer >= 0) { clearTimeout(this.statusRefreshTimer); this.statusRefreshTimer = -1; }
+    this.stopLoadTicker();
     SourceStage.setListener(null);
     this.stopLanConfig();
     if (this.kbWin && this.kbCb) {
@@ -490,6 +510,7 @@ struct SettingsPage {
       } else { this.failedConfigUrls = []; }
       this.liveUrl = await PreferencesUtil.get('live_url', '');
     this.showNetSpeed = PreferencesUtil.getBoolSync('show_net_speed', true);
+      try { this.jvmMode = await getRecordedJvmMode(); } catch (_eJvm) { this.jvmMode = ''; }
       this.inputLiveUrl = this.liveUrl;
       this.sourceList = config.getSources();
       this.currentSourceKey = config.getHomeSourceKey();
@@ -1361,9 +1382,7 @@ struct SettingsPage {
   /** 尝试加载单个 URL。不额外重试：底层 httpGet 已内置 3 次×20s 重试，
    *  这里再套 3 次会把单 URL 拖到 190s，用户以为卡死。返回 '' 表示成功，否则为错误原因。 */
   private async tryLoadOnce(url: string): Promise<string> {
-    this.loadHint = getApiConfig().isRuntimeSwitchNeeded(url)
-      ? '正在切换运行环境，请稍候…'
-      : '正在下载配置…（约几秒到几十秒，请勿退出）';
+    this.loadHint = '正在下载配置…（约几秒到几十秒，请勿退出）';
     try {
       const ok: boolean = await getApiConfig().loadConfig(url);
       return ok ? '' : '配置返回空内容';
@@ -1384,8 +1403,49 @@ struct SettingsPage {
     await this.loadConfig(url);
   }
 
-  /** 加载配置 */
+  /** 【P1-4】UI 层配置加载防重入：递归调用走 _loadConfigInner，不触碰此守卫 */
+  private loadingConfig: boolean = false;
+
+  /** 启动加载计时：对话框内显示“已等待 N 秒”，让长耗时阶段有明确反馈 */
+  private startLoadTicker(): void {
+    this.stopLoadTicker();
+    this.loadStartTs = Date.now();
+    this.loadElapsedSec = 0;
+    this.loadTickTimer = setInterval((): void => {
+      this.loadElapsedSec = Math.floor((Date.now() - this.loadStartTs) / 1000);
+    }, 1000);
+  }
+
+  private stopLoadTicker(): void {
+    if (this.loadTickTimer !== -1) {
+      clearInterval(this.loadTickTimer);
+      this.loadTickTimer = -1;
+    }
+  }
+
   async loadConfig(explicitUrl?: string): Promise<void> {
+    if (this.loadingConfig) {
+      hilog.info(0x0001, 'YSC', 'loadConfig: ignored, another config load in progress');
+      return;
+    }
+    this.loadingConfig = true;
+    const cfgApi = getApiConfig();
+    // 用户手动切换配置：先置切换屏障（挡住旧配置的新 spider 调用，drain 不会被续期），
+    // 并通知后台自动刷新让路/丢弃过期结果，整个加载流程结束再放行。
+    cfgApi.markUserConfigLoadStart();
+    cfgApi.beginConfigSwitch();
+    try {
+      await this._loadConfigInner(explicitUrl);
+    } finally {
+      cfgApi.endConfigSwitch();
+      cfgApi.markUserConfigLoadEnd();
+      this.loadingConfig = false;
+    }
+  }
+
+  /** 加载配置（内部实现，允许递归调用） */
+  private async _loadConfigInner(explicitUrl?: string): Promise<void> {
+    const tPageStart: number = Date.now();
     this.scanGeneration++; // 换配置：让正在跑的旧扫描 worker 退出，不写回覆盖新配置
     if (this.scanTimerId >= 0) { clearTimeout(this.scanTimerId); this.scanTimerId = -1; }
     const raw: string = (explicitUrl !== undefined ? explicitUrl : this.inputConfigUrl);
@@ -1409,20 +1469,51 @@ struct SettingsPage {
       promptAction.showToast({ message: '配置地址最多 10 条，当前 ' + urls.length + ' 条，请删除多余地址' } as ToastOptions);
       return;
     }
-    // 点击加载后立刻显示等待遮罩，避免仓库检测/下载/切换运行时期间用户以为没反应
-    const runtimeSwitch: boolean = urls.some((u: string): boolean => getApiConfig().isRuntimeSwitchNeeded(u));
+    // 点击加载后立刻进入加载态：对话框内显示转圈 + 阶段文案 + 已等待秒数，
+    // 按钮同步置灰，避免 drain / 解析地址等长耗时阶段界面看起来没反应。
+    this.loading = true;
+    this.lastLoadErr = '';
+    this.loadHint = '正在准备加载配置…';
     this.showRuntimeDialog = true;
-    this.waitingText = runtimeSwitch ? '正在切换运行环境，请稍候…' : '正在载入配置源，请稍候…';
+    this.waitingText = '正在载入配置源并检测环境，请稍候…';
+    this.startLoadTicker();
+    // 遮罩已显示后再 drain：Promise.race 超时后底层扫描仍在跑，
+    // drain 可能等 15s（csp 源 240s）。先给界面反馈，避免用户以为点击无响应。
+    // 【方案2】切换前先等在途 spider native 调用全部结束，避免随后 ApiConfig
+    // 的 resetConfigData 销毁 handle 时与在途调用交错（猫源↔TVBox 切换 SIGSEGV）。
+    this.loadHint = '正在等待当前任务结束…';
+    const tDrain: number = Date.now();
+    try {
+      await getApiConfig().drainAllSpiderOps();
+      hilog.info(0x0001, 'YSC', 'loadConfigPage: drained in %{public}dms', Date.now() - tDrain);
+    } catch (_e) {
+      hilog.warn(0x0001, 'YSC', 'loadConfig: drain spider ops failed: %{public}s', formatError(_e as Object));
+    }
     // 多仓配置：先把所有线路列出来让用户选，选中后只解析那一条，不合并全部源。
     if (urls.length === 1) {
-      const lines: Object[] = await getApiConfig().getWarehouseLines(urls[0]);
+      this.loadHint = '正在解析配置地址…';
+      let lines: Object[] = [];
+      const tWh: number = Date.now();
+      try {
+        lines = await getApiConfig().getWarehouseLines(urls[0]);
+      } catch (eWh) {
+        hilog.warn(0x0001, 'YSC', 'getWarehouseLines failed: %{public}s', formatError(eWh as Object));
+        lines = [];
+      }
+      hilog.info(0x0001, 'YSC', 'loadConfigPage: warehouse check in %{public}dms lines=%{public}d', Date.now() - tWh, lines.length);
       if (lines.length > 0) {
         // 多仓/单线路容器：所有线路一次性存入「线路切换」；多线路让用户选一条
-        await this.persistWarehouseLines(lines);
+        try {
+          await this.persistWarehouseLines(lines);
+        } catch (ePersist) {
+          hilog.warn(0x0001, 'YSC', 'persistWarehouseLines failed: %{public}s', formatError(ePersist as Object));
+        }
         if (lines.length > 1) {
           this.warehouseLines = lines;
           this.loadHint = '检测到多仓配置，请选择一条线路';
           this.showRuntimeDialog = false;
+          this.loading = false;
+          this.stopLoadTicker();
           this.openWarehouseDialog();
           return;
         }
@@ -1431,17 +1522,16 @@ struct SettingsPage {
         if (oneUrl.length > 0 && oneUrl !== urls[0]) {
           this.inputConfigUrl = oneUrl;
           this.configUrl = oneUrl;
-          return await this.loadConfig(oneUrl);
+          // 单线路容器：直接替换为实际线路地址继续走下面的加载流程（不递归，避免重复校验与计时重置）
+          urls.length = 0;
+          urls.push(oneUrl);
         }
       }
     }
-    this.loading = true;
-    this.lastLoadErr = '';
-    this.loadHint = runtimeSwitch
-      ? '正在切换运行环境，请稍候…'
-      : (urls.length > 1
-        ? '正在加载第 1/' + urls.length + ' 个配置地址…'
-        : '正在连接配置地址…');
+    this.loadHint = urls.length > 1
+      ? '正在加载第 1/' + urls.length + ' 个配置地址…'
+      : '正在连接配置地址…';
+    const tLoad: number = Date.now();
     let holdDialog: boolean = false;
     try {
       let successUrl: string = '';
@@ -1518,15 +1608,18 @@ struct SettingsPage {
         AppStorage.setOrCreate<number>('runtime_version', Date.now());
         this.loadHint = '配置加载成功，正在检测可用源…';
         holdDialog = true;
-        this.waitingText = '正在准备检测源，请稍候…';
+        hilog.info(0x0001, 'YSC', 'loadConfigPage: loaded in %{public}dms, total %{public}dms', Date.now() - tLoad, Date.now() - tPageStart);
+        // 保持遮罩文案与等待期一致，不在成功瞬间再变一次（避免"弹两次"观感）
+        this.waitingText = '正在载入配置源并检测环境，请稍候…';
         promptAction.showToast({ message: '配置加载成功，正在检测可用源' } as ToastOptions);
-        // 加载配置后弹出全源检测界面，自动检测并记录正确的源（不再直接返回首页）
+        // 加载配置后立刻切到全源检测界面：遮罩关闭与状态对话框打开放在同一帧，
+        // 避免遮罩先关、检测界面后起造成"空档"和"遮罩没及时同步"的观感。
         this.scanTimerId = setTimeout((): void => {
           this.scanTimerId = -1;
           this.showRuntimeDialog = false;
           this.openStatus();
           this.scanAllSources();
-        }, 300);
+        }, 16);
       } else {
         // 失败时保留对话框、保留用户输入，给出可操作的具体原因
         this.loadHint = '';
@@ -1540,6 +1633,7 @@ struct SettingsPage {
       hilog.error(DOMAIN, TAG, 'loadConfig failed: %{public}s', emsg);
     } finally {
       this.loading = false;
+      this.stopLoadTicker();
       if (!holdDialog) { this.showRuntimeDialog = false; }
     }
   }
@@ -1616,6 +1710,53 @@ struct SettingsPage {
     const next: OrientMode = order[index];
     this.orientMode = next;
     await OrientationManager.saveMode(next);
+  }
+
+  private jvmModeLabel(): string {
+    if (this.jvmMode === 'jit') { return 'JIT 模式'; }
+    if (this.jvmMode === 'interp') { return '解释模式'; }
+    return '未选择';
+  }
+
+  /** 设置页切换 JVM 运行模式：写记录后自动重启；JIT 试用崩溃时下次启动自动回落解释模式 */
+  private async onSelectJvmMode(index: number): Promise<void> {
+    const target: string = index === 0 ? 'jit' : 'interp';
+    const label: string = target === 'jit' ? 'JIT 模式' : '解释模式';
+    if (this.jvmMode === target) {
+      promptAction.showToast({ message: '当前已是' + label } as ToastOptions);
+      return;
+    }
+    const ok: boolean = await setRecordedJvmMode(target);
+    if (!ok) {
+      promptAction.showToast({ message: '运行模式保存失败，请重试' } as ToastOptions);
+      return;
+    }
+    this.jvmMode = target;
+    const message: string = target === 'jit'
+      ? '已切换为 JIT 模式，应用即将自动重启生效。\n如果闪退，下次启动会自动切回解释模式；也可在启动弹窗选择「解释模式」。'
+      : '已切换为解释模式，应用即将自动重启生效。';
+    promptAction.showToast({ message: message, duration: 3000 } as ToastOptions);
+    // 标记为预期重启，避免新进程把这次主动重启误判为 JIT 闪退
+    await markJvmRestartExpected();
+    // 留出提示时间后自动重启，JVM 是进程级单例，必须重建进程才能切换启动参数
+    setTimeout((): void => { this.restartAppForModeSwitch(); }, 2500);
+  }
+
+  /** 复用清数据流程的重启方式，切换运行模式后重建进程 */
+  private restartAppForModeSwitch(): void {
+    try {
+      const ctx: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      const want: Want = {
+        bundleName: ctx.abilityInfo.bundleName,
+        abilityName: ctx.abilityInfo.name
+      };
+      ctx.getApplicationContext().restartApp(want);
+    } catch (e) {
+      hilog.error(DOMAIN, TAG, 'restartApp(mode switch) failed: %{public}s', formatError(e));
+      try {
+        (this.getUIContext().getHostContext() as common.UIAbilityContext).terminateSelf();
+      } catch (_eTerm) {}
+    }
   }
 
   private applyDanmakuFontSize(): void {
@@ -2445,6 +2586,7 @@ struct SettingsPage {
       return;
     }
     this.statusTotal = keys.length;
+    const scanStartTs: number = Date.now();
     const CONCURRENCY: number = 12;
     const generation: number = this.scanGeneration; // 本轮扫描代际，重载后旧 worker 退出
     let cursor: number = 0;
@@ -2483,12 +2625,12 @@ struct SettingsPage {
         try {
           // 单源硬超时：底层 HttpUtil 单次 20s×2 重试 + homeVideoContent 串行，
           // 12 个 worker 被卡死源占满时 Promise.all 永不返回、statusBusy 永真。
-          // csp_ 源走内嵌 JVM，类不在内置 jar 时要现场「下载站点 jar → 解压 → dex2jar 转换」
-          // （首次转换 7MB dex 可达 1-3 分钟），给更长超时否则转换未完成就被判超时。
+          // csp_ 源走内嵌 JVM，dex2jar 首选纯 Go 原生转换（毫秒级），
+          // 90s 足够覆盖 Java 回退 + 下载；过长会导致切换配置时 drain 久等（P1-3）。
           let TIMEOUT_MS: number = 15000;
           try {
             const sb = getApiConfig().getSource(key);
-            if (sb !== null && sb.api.startsWith('csp_')) { TIMEOUT_MS = 240000; }
+            if (sb !== null && sb.api.startsWith('csp_')) { TIMEOUT_MS = 90000; }
           } catch (_e) {}
           let timerId: number = -1;
           const timeoutP: Promise<HomeResult> = new Promise<HomeResult>(
@@ -2637,6 +2779,8 @@ struct SettingsPage {
       this.refreshStatusListNow();
       this.statusStage = '检测完成';
       const hiddenN: number = hiddenKeys.length;
+      hilog.info(0x0001, 'YSC', 'scanKeys: done in %{public}dms total=%{public}d ok=%{public}d fail=%{public}d',
+        Date.now() - scanStartTs, keys.length, okKeys.length, keys.length - okKeys.length);
       // 用模态对话框停留展示结果，避免 toast 一闪而过用户不知道什么情况
       try {
         this.getUIContext().getPromptAction().showDialog({
@@ -2695,7 +2839,9 @@ struct SettingsPage {
       show: true,
       title: '全源解析状态',
       sheetHeight: 560,
-      onClose: () => { this.showStatusDialog = false; }
+      // 检测中禁止关闭：拦截下拉/返回键/点遮罩，且隐藏关闭按钮
+      cancelable: !this.statusBusy,
+      onClose: () => { if (!this.statusBusy) { this.showStatusDialog = false; } }
     }) {
       Column({ space: 10 }) {
         // 阶段进度：准备规则 / 检测源 / 检测完成——用户随时知道进行到哪一步
@@ -2717,10 +2863,17 @@ struct SettingsPage {
             .layoutWeight(1)
             .enabled(!this.statusBusy)
             .onClick((): void => { this.scanAllSources(); })
-          Button('关闭')
+          Button(this.statusBusy ? '检测中…' : '关闭')
             .btnSecondarySettings(this.bp, this.isDark)
             .layoutWeight(1)
-            .onClick((): void => { this.showStatusDialog = false; })
+            .enabled(!this.statusBusy)
+            .onClick((): void => {
+              if (this.statusBusy) {
+                promptAction.showToast({ message: '检测完成后才能关闭' } as ToastOptions);
+                return;
+              }
+              this.showStatusDialog = false;
+            })
         }
         .width('100%')
         Row({ space: 8 }) {
@@ -2783,6 +2936,10 @@ struct SettingsPage {
               .borderRadius(8)
               .backgroundColor(Palette.surface(this.isDark))
               .onClick((): void => {
+                if (this.statusBusy) {
+                  promptAction.showToast({ message: '检测完成后才能查看诊断' } as ToastOptions);
+                  return;
+                }
                 this.showStatusDialog = false;
                 this.openDiag((obj as SourceStatusItem).key);
               })
@@ -3381,16 +3538,35 @@ struct SettingsPage {
   /** 清除全部应用数据并重启到初始状态 */
   async confirmClearData(): Promise<void> {
     if (this.clearingData) return;
+    if (!this.clearSubscription && !this.clearJvmMode && !this.clearPrefs &&
+      !this.clearHistory && !this.clearCollect && !this.clearFiles && !this.clearCache) {
+      promptAction.showToast({ message: '请至少选择一项要清除的数据' } as ToastOptions);
+      return;
+    }
     this.clearingData = true;
     try {
       const ctx: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
-      const err: string = await resetAppData(ctx);
+      const err: string = await resetAppDataSelective(ctx, {
+        subscription: this.clearSubscription,
+        jvmMode: this.clearJvmMode,
+        preferences: this.clearPrefs,
+        history: this.clearHistory,
+        collect: this.clearCollect,
+        files: this.clearFiles,
+        cache: this.clearCache
+      });
       if (err.length > 0) {
         this.clearingData = false;
         promptAction.showToast({ message: '部分数据清除失败：' + err } as ToastOptions);
         return;
       }
       this.showClearDataDialog = false;
+      // 清除任一偏好类（订阅配置/运行模式/其他偏好）涉及内存态，需重启；仅清历史/收藏/文件/缓存无需重启
+      if (!this.clearSubscription && !this.clearJvmMode && !this.clearPrefs) {
+        this.clearingData = false;
+        promptAction.showToast({ message: '已清除所选数据' } as ToastOptions);
+        return;
+      }
       promptAction.showToast({ message: '已清除，应用将重启' } as ToastOptions);
       const want: Want = {
         bundleName: ctx.abilityInfo.bundleName,
@@ -3410,6 +3586,33 @@ struct SettingsPage {
       this.clearingData = false;
       promptAction.showToast({ message: '清除失败：' + formatError(e) } as ToastOptions);
     }
+  }
+
+  /** 清除数据对话框中的单个可勾选项 */
+  @Builder
+  ClearDataItem(title: string, desc: string, checked: boolean, onChange: (v: boolean) => void) {
+    Row({ space: 12 }) {
+      Checkbox({ name: title, group: 'clear_data_group' })
+        .select(checked)
+        .selectedColor($r('app.color.brand'))
+        .width(22)
+        .height(22)
+        .onChange((value: boolean): void => { onChange(value); })
+      Column({ space: 2 }) {
+        Text(title)
+          .fontSize(14)
+          .fontColor(Palette.textPrimary(this.isDark))
+        Text(desc)
+          .fontSize(11)
+          .fontColor(Palette.textSecondary(this.isDark))
+          .lineHeight(16)
+      }
+      .layoutWeight(1)
+      .alignItems(HorizontalAlign.Start)
+      .onClick((): void => { onChange(!checked); })
+    }
+    .width('100%')
+    .padding({ top: 8, bottom: 8 })
   }
 
   // 统一页面转场：淡入淡出替代系统默认滑动，消除大屏切换跳切感
@@ -3458,6 +3661,10 @@ struct SettingsPage {
                   this.RowDivider()
                   this.SettingToggleRow({ label: '显示实时网速', subtitle: '直播与两个播放器顶部显示当前下载速度', isOn: this.showNetSpeed,
                     onChange: (v: boolean): void => { this.showNetSpeed = v; PreferencesUtil.putBool('show_net_speed', v).catch((): void => {}); } })
+                  this.RowDivider()
+                  this.SettingSelectRow({ label: '运行模式', subtitle: 'JIT 更快；解释模式更稳定，切换后自动重启生效', value: this.jvmModeLabel(), options: ['JIT 模式', '解释模式'], onSelect: (index: number): void => { this.onSelectJvmMode(index); } })
+                  this.RowDivider()
+                  this.SettingRow({ label: '应用图标', subtitle: isAlternateIconSupported() ? '选择桌面与应用内显示图标' : '当前系统版本仅支持应用内图标切换', value: getIconById(this.appIconId).label, isPill: false, action: (): void => { this.showIconPicker = true; } })
                 }
                 .backgroundColor(Palette.surface(this.isDark))
                 .borderRadius(16)
@@ -3485,7 +3692,7 @@ struct SettingsPage {
 
                   this.GroupTitle('存储')
                 Column() {
-                  this.SettingRow({ label: '清除缓存', subtitle: '清除所有配置、缓存、观看记录与本地文件，恢复初始状态', value: this.clearingData ? '清理中…' : '清除', isPill: false, action: (): void => { if (!this.clearingData) this.showClearDataDialog = true; } })
+                  this.SettingRow({ label: '清除缓存', subtitle: '选择要清除的数据类别，按需勾选', value: this.clearingData ? '清理中…' : '清除', isPill: false, action: (): void => { if (!this.clearingData) this.showClearDataDialog = true; } })
                 }
                 .backgroundColor(Palette.surface(this.isDark))
                 .borderRadius(16)
@@ -3733,25 +3940,47 @@ struct SettingsPage {
             this.SourceStatusDialog()
           }
 
-          // ========== 清除缓存与数据确认对话框 ==========
+          // ========== 清除缓存与数据选择对话框 ==========
           if (this.showClearDataDialog) {
             BottomSheet({
               show: true,
               title: '清除缓存与数据',
-              sheetHeight: 380,
+              sheetHeight: 600,
               onClose: () => { if (!this.clearingData) { this.showClearDataDialog = false; } }
             }) {
               Column() {
-                Text('将清除订阅配置、筛选与播放设置、观看与搜索历史、收藏、本地包、弹幕与字幕、缓存及应用内下载文件，恢复为刚安装时的初始状态。')
-                  .fontSize(14)
+                Text('请选择要清除的数据类别，未勾选的类别将保留。')
+                  .fontSize(13)
                   .fontColor(Palette.textSecondary(this.isDark))
                   .width('100%')
-                  .lineHeight(22)
-                Text('此操作不可撤销；已下载到公共目录的文件不受影响。')
-                  .fontSize(12)
+                  .lineHeight(20)
+
+                Column({ space: 2 }) {
+                  this.ClearDataItem('订阅配置', '订阅地址、订阅内容、订阅历史与失败地址记录',
+                    this.clearSubscription, (v: boolean): void => { this.clearSubscription = v; })
+                  this.ClearDataItem('运行模式', 'JIT/解释模式选择及各运行时标记',
+                    this.clearJvmMode, (v: boolean): void => { this.clearJvmMode = v; })
+                  this.ClearDataItem('其他偏好设置', '弹幕/播放设置、主题、图标、首页排序等',
+                    this.clearPrefs, (v: boolean): void => { this.clearPrefs = v; })
+                  this.ClearDataItem('观看历史', '全部观看记录与搜索历史',
+                    this.clearHistory, (v: boolean): void => { this.clearHistory = v; })
+                  this.ClearDataItem('收藏', '已收藏的影片与剧集',
+                    this.clearCollect, (v: boolean): void => { this.clearCollect = v; })
+                  this.ClearDataItem('应用文件', '本地媒体包、弹幕、字幕及应用内下载文件',
+                    this.clearFiles, (v: boolean): void => { this.clearFiles = v; })
+                  this.ClearDataItem('应用缓存', '临时缓存文件',
+                    this.clearCache, (v: boolean): void => { this.clearCache = v; })
+                }
+                .width('100%')
+                .margin({ top: 6 })
+
+                Text('此操作不可撤销；已下载到公共目录的文件不受影响。勾选任一偏好类后应用将重启。')
+                  .fontSize(11)
                   .fontColor($r('app.color.warning'))
                   .width('100%')
-                  .margin({ top: 10 })
+                  .lineHeight(16)
+                  .margin({ top: 8 })
+
                 Row({ space: 12 }) {
                   Button('取消')
                     .btnSecondarySettings(this.bp, this.isDark)
@@ -3767,7 +3996,7 @@ struct SettingsPage {
                     .onClick(() => { this.confirmClearData().catch((): void => {}); })
                 }
                 .width('100%')
-                .margin({ top: 18 })
+                .margin({ top: 14 })
               }
               .width('100%')
             }
@@ -3826,7 +4055,8 @@ struct SettingsPage {
             BottomSheet({
               show: true,
               title: '配置地址',
-              sheetHeight: 580,
+              // 自适应内容高度：原先固定 580 会在弹窗上方/下方留下大片空白
+              sheetHeight: 0,
               onClose: () => { this.showConfigUrlDialog = false; }
             }) {
               Column() {
@@ -3839,6 +4069,7 @@ struct SettingsPage {
                       .borderRadius(8)
                       .padding({ left: 12, right: 12, top: 8, bottom: 8 })
                       .copyOption(CopyOptions.LocalDevice)
+                      .enabled(!this.loading)
                       .onChange((val: string): void => {
                         this.inputConfigUrl = val;
                         this.inputUrlHint = this.validateConfigInput(val);
@@ -3893,25 +4124,39 @@ struct SettingsPage {
                         LoadingProgress()
                           .width(24)
                           .height(24)
-                          .color(Palette.textPrimary(this.isDark))
-                        Text(this.loadHint.length > 0 ? this.loadHint : '正在加载…')
-                          .fontSize(DS.smallFont(this.bp))
-                          .fontColor(Palette.textSecondary(this.isDark))
-                          .margin({ left: 10 })
-                          .layoutWeight(1)
+                          .color(Palette.accent())
+                        Column({ space: 3 }) {
+                          Text(this.loadHint.length > 0 ? this.loadHint : '正在加载…')
+                            .fontSize(DS.smallFont(this.bp))
+                            .fontColor(Palette.textPrimary(this.isDark))
+                            .width('100%')
+                          Text('已等待 ' + String(this.loadElapsedSec) + ' 秒，请勿退出')
+                            .fontSize(DS.smallFont(this.bp) - 2)
+                            .fontColor(Palette.textTertiary(this.isDark))
+                            .width('100%')
+                        }
+                        .layoutWeight(1)
+                        .alignItems(HorizontalAlign.Start)
+                        .margin({ left: 10 })
                       }
                       .width('100%')
-                      .margin({ top: 16 })
+                      .alignItems(VerticalAlign.Center)
+                      .padding({ left: 12, right: 12, top: 10, bottom: 10 })
+                      .backgroundColor($r('app.color.comp_background_chip'))
+                      .borderRadius(8)
+                      .margin({ top: 12 })
                     }
 
                     Row({ space: 8 }) {
                       Button('选择本地配置')
                         .btnSecondarySettings(this.bp, this.isDark)
                         .layoutWeight(1)
+                        .enabled(!this.loading)
                         .onClick(() => { this.importLocalConfigFromPicker(false); })
                       Button('导入本地包 ZIP')
                         .btnSecondarySettings(this.bp, this.isDark)
                         .layoutWeight(1)
+                        .enabled(!this.loading)
                         .onClick(() => { this.importLocalConfigFromPicker(true); })
                     }
                     .width('100%')
@@ -3931,6 +4176,7 @@ struct SettingsPage {
                         .btnSecondarySettings(this.bp, this.isDark)
                         .width('100%')
                         .margin({ top: 10 })
+                        .enabled(!this.loading)
                         .onClick(() => { this.startLanConfig(); })
                     } else {
                       Column() {
@@ -3948,12 +4194,12 @@ struct SettingsPage {
                     }
 
                     Row() {
-                      Button('取消')
+                      Button(this.loading ? '隐藏' : '取消')
                         .btnSecondarySettings(this.bp, this.isDark)
                         .layoutWeight(1)
                         .onClick(() => { this.showConfigUrlDialog = false; })
 
-                      Button('加载')
+                      Button(this.loading ? '加载中…' : '加载')
                         .btnSecondarySettings(this.bp, this.isDark)
                         .layoutWeight(1)
                         .margin({ left: 12 })
@@ -4601,8 +4847,73 @@ struct SettingsPage {
       if (this.showRuntimeDialog) {
         this.RuntimeSwitchDialog()
       }
+      if (this.showIconPicker) {
+        this.IconPickerDialog()
+      }
     }
     .width('100%')
     .height('100%')
+  }
+
+  @Builder
+  IconPickerDialog() {
+    BottomSheet({
+      show: true,
+      title: '选择应用图标',
+      sheetHeight: 420,
+      onClose: (): void => { this.showIconPicker = false; }
+    }) {
+      Column({ space: 6 }) {
+        Text(isAlternateIconSupported()
+          ? '选择后立即切换桌面图标与应用内图标'
+          : '当前系统版本仅支持应用内图标切换，桌面图标保持默认')
+          .fontSize(DS.smallFont(this.bp))
+          .fontColor(Palette.textSecondary(this.isDark))
+          .width('100%')
+          .margin({ top: -8 })
+
+        Grid() {
+          ForEach(APP_ICONS, (item: IconItem): void => {
+            GridItem() {
+              Column({ space: 4 }) {
+                Image(item.res)
+                  .width(56)
+                  .height(56)
+                  .borderRadius(12)
+                  .objectFit(ImageFit.Cover)
+                Text(item.label)
+                  .fontSize(11)
+                  .fontColor(item.id === this.appIconId ? Palette.accent() : Palette.textSecondary(this.isDark))
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+              }
+              .width('100%')
+              .onClick((): void => { this.onSelectAppIcon(item.id); })
+            }
+          }, (item: IconItem): string => item.id)
+        }
+        .columnsTemplate('1fr 1fr 1fr 1fr 1fr')
+        .rowsTemplate('1fr 1fr 1fr')
+        .columnsGap(6)
+        .rowsGap(10)
+        .width('100%')
+        .height(258)
+        .margin({ top: 2 })
+      }
+      .width('100%')
+      .padding({ top: 4 })
+    }
+  }
+
+  private async onSelectAppIcon(id: string): Promise<void> {
+    const ok: boolean = await applyAppIcon(id);
+    this.showIconPicker = false;
+    if (!isAlternateIconSupported()) {
+      promptAction.showToast({ message: '已切换应用内图标（当前系统不支持动态桌面图标）' } as ToastOptions);
+    } else if (!ok) {
+      promptAction.showToast({ message: '应用内图标已切换，桌面图标切换失败（可能被主题图标占用）' } as ToastOptions);
+    } else {
+      promptAction.showToast({ message: '已切换图标' } as ToastOptions);
+    }
   }
 }

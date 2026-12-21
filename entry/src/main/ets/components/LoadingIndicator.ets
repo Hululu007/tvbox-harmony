@@ -12,15 +12,18 @@ export struct LoadingIndicator {
   @StorageProp('isDarkMode') isDark: boolean = true;
 
   build() {
-    Column({ space: this.text.length > 0 ? 8 : 0 }) {
+    Column({ space: this.text.length > 0 ? 12 : 0 }) {
       LoadingProgress()
         .width(this.iconSize)
         .height(this.iconSize)
-        .color(Palette.textPrimary(this.isDark))
+        .color(Palette.accent())
       if (this.text.length > 0) {
         Text(this.text)
-          .fontSize(14)
-          .fontColor(Palette.textSecondary(this.isDark))
+          .fontSize(15)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(Palette.textPrimary(this.isDark))
+          .textAlign(TextAlign.Center)
+          .maxLines(2)
       }
     }
     .width('100%')

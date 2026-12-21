@@ -33,9 +33,9 @@
         "name": "EntryAbility",
         "srcEntry": "./ets/entryability/EntryAbility.ets",
         "description": "$string:EntryAbility_desc",
-        "icon": "$media:app_icon_layered_v2",
+        "icon": "$media:app_icon_white_gold",
         "label": "$string:EntryAbility_label",
-        "startWindowIcon": "$media:startIcon_v2",
+        "startWindowIcon": "$media:start_window_transparent",
         "startWindowBackground": "$color:start_window_background",
         "exported": true,
         "skills": [
@@ -51,9 +51,9 @@
         "name": "MpvPlayerAbility",
         "srcEntry": "./ets/entryability/MpvPlayerAbility.ets",
         "description": "$string:EntryAbility_desc",
-        "icon": "$media:app_icon_layered_v2",
+        "icon": "$media:app_icon_white_gold",
         "label": "$string:EntryAbility_label",
-        "startWindowIcon": "$media:startIcon_v2",
+        "startWindowIcon": "$media:app_icon_white_gold",
         "startWindowBackground": "$color:start_window_background",
         "startWindow": "$profile:start_window_mpv",
         "exported": true,
@@ -96,7 +96,11 @@
       },
       {
         "name": "ohos.permission.kernel.ALLOW_WRITABLE_CODE_MEMORY",
-        "reason": "$string:reason_jvm_jit"
+        "reason": "$string:reason_jvm_jit",
+        "usedScene": {
+          "abilities": ["EntryAbility"],
+          "when": "always"
+        }
       }
     ]
   }

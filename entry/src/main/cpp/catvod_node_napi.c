@@ -42,6 +42,11 @@ static uv_async_t g_stop_async;
 static int g_stop_async_inited = 0;
 static volatile int g_node_exited = 0;
 static pthread_t g_node_tid;
+/* Node(V8) 启动会安装全局 SIGSEGV/SIGBUS 等 handler，破坏 JVM 的信号处理链。
+   在 startNode 前保存 JVM 已装好的 handler，Node 完全就绪后恢复。 */
+static const int kRestoreSigs[5] = {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT};
+static struct sigaction g_savedSig[5];
+static int g_savedSigDone = 0;
 typedef int (*uv_async_init_fn)(uv_loop_t*, uv_async_t*, uv_async_cb);
 typedef int (*uv_async_send_fn)(uv_async_t*);
 typedef void (*uv_stop_fn)(uv_loop_t*);
@@ -228,6 +233,14 @@ static napi_value js_start(napi_env env, napi_callback_info info) {
     }
   }
 
+  /* 先保存 JVM 的信号处理器，V8 启动后会覆盖它们 */
+  /* 【P1-1】每次启动都重新采样，禁止沿用上一次的快照（stopNode 后可能已失效） */
+  g_savedSigDone = 0;
+  for (int i = 0; i < 5; i++) {
+    sigaction(kRestoreSigs[i], NULL, &g_savedSig[i]);
+  }
+  g_savedSigDone = 1;
+
   StartArgs *a = (StartArgs *)calloc(1, sizeof(StartArgs));
   if (a == NULL) {
     napi_value out; napi_create_string_utf8(env, "calloc failed", NAPI_AUTO_LENGTH, &out); return out;
@@ -260,6 +273,19 @@ static napi_value js_is_started(napi_env env, napi_callback_info info) {
   napi_value out; napi_get_boolean(env, g_started ? true : false, &out); return out;
 }
 
+/** Node 就绪后恢复 JVM 的信号处理器，避免 V8 handler 抢占 JVM 的 SIGSEGV */
+static napi_value js_restore_signals(napi_env env, napi_callback_info info) {
+  int n = 0;
+  if (g_savedSigDone) {
+    for (int i = 0; i < 5; i++) {
+      if (sigaction(kRestoreSigs[i], &g_savedSig[i], NULL) == 0) n++;
+    }
+  }
+  char buf[64];
+  snprintf(buf, sizeof(buf), "restored=%d", n);
+  napi_value out; napi_create_string_utf8(env, buf, NAPI_AUTO_LENGTH, &out); return out;
+}
+
 static napi_value js_last_error(napi_env env, napi_callback_info info) {
   napi_value out; napi_create_string_utf8(env, g_last_error, NAPI_AUTO_LENGTH, &out); return out;
 }
@@ -281,6 +307,8 @@ static napi_value js_stop(napi_env env, napi_callback_info info) {
   if (g_handle != NULL) { dlclose(g_handle); g_handle = NULL; g_start = NULL; }
   g_started = 0;
   g_stop_async_inited = 0;
+  /* 【P1-1】停止后作废信号快照，重启时重新采样避免恢复过期 handler */
+  g_savedSigDone = 0;
   napi_value out; napi_get_boolean(env, true, &out); return out;
 }
 
@@ -290,6 +318,7 @@ static napi_value Init(napi_env env, napi_value exports) {
     {"isNodeStarted", NULL, js_is_started, NULL, NULL, NULL, napi_default, NULL},
     {"stopNode", NULL, js_stop, NULL, NULL, NULL, napi_default, NULL},
     {"lastNodeError", NULL, js_last_error, NULL, NULL, NULL, napi_default, NULL},
+    {"restoreJvmSignals", NULL, js_restore_signals, NULL, NULL, NULL, napi_default, NULL},
   };
   napi_define_properties(env, exports, sizeof(desc) / sizeof(desc[0]), desc);
   return exports;

@@ -8,7 +8,7 @@
  * 纯逻辑模块，不 import 任何 ArkUI 模块，可在 Node 里直接单测。
  */
 
-export type ParseFailKind = 'timeout' | 'http' | 'format' | 'script' | 'empty' | 'unknown';
+export type ParseFailKind = 'timeout' | 'http' | 'format' | 'script' | 'empty' | 'host_pending' | 'unknown';
 
 export interface ParseRecord {
   sourceKey: string;
@@ -53,6 +53,11 @@ export function classifyError(err: string, status: number): ParseFailKind {
   }
   if (s.indexOf('referenceerror') >= 0 || s.indexOf('typeerror') >= 0 || s.indexOf('not defined') >= 0) {
     return 'script';
+  }
+  // FishGuard 加固爬虫未获准入：返回的是占位 JSON，不是可用内容
+  if (s.indexOf('hostadmission') >= 0 || s.indexOf('host_pending') >= 0 ||
+      s.indexOf('加固爬虫组件未就绪') >= 0) {
+    return 'host_pending';
   }
   if (s.indexOf('empty') >= 0 || s.indexOf('无数据') >= 0) {
     return 'empty';
@@ -134,6 +139,7 @@ export function kindLabel(k: ParseFailKind): string {
     case 'format': return '格式错误';
     case 'script': return '脚本异常';
     case 'empty': return '返回空';
+    case 'host_pending': return '组件未就绪';
     default: return '未知错误';
   }
 }

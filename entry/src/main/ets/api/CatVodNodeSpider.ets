@@ -6,6 +6,7 @@ import { PlayInfo } from '../model/Movie';
 import { SourceBean } from '../model/SourceBean';
 import { Spider } from './Spider';
 import { httpPost, formatError } from '../utils/HttpUtil';
+import { getCatVodNodeRuntime, resolveSavedCatVodMd5Url } from './CatVodNodeRuntime';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 
 const DOMAIN: number = 0x0001;
@@ -24,6 +25,7 @@ function str(rec: Record<string, Object>, key: string): string {
 
 export class CatVodNodeSpider extends Spider {
   private base: string = '';
+  private md5Url: string = '';
 
   init(bean: SourceBean): void {
     super.init(bean);
@@ -36,7 +38,31 @@ export class CatVodNodeSpider extends Spider {
     return this.siteApi.replace(/\/$/, '') + '/' + action;
   }
 
-  private async post(action: string, body: Record<string, Object>): Promise<string> {
+  /** 是否指向本机内嵌 Node 服务 */
+  private isLocalRuntime(): boolean {
+    return this.base.indexOf('127.0.0.1') >= 0 || this.base.indexOf('localhost') >= 0;
+  }
+
+  /** 取数前确保 Node 运行时就绪（冷启动/后台进程被回收后自动拉起，single-flight） */
+  private async ensureNodeReady(): Promise<boolean> {
+    const rt = getCatVodNodeRuntime();
+    if (rt.isStarted()) { return true; }
+    let url: string = this.md5Url;
+    if (url.length === 0) {
+      try { url = await resolveSavedCatVodMd5Url(); } catch (_e) { url = ''; }
+      this.md5Url = url;
+    }
+    if (url.length === 0) { return false; }
+    try {
+      await rt.ensure(url);
+      return rt.isStarted();
+    } catch (e) {
+      hilog.warn(DOMAIN, 'CatVodSpider', 'ensure node failed: %{public}s', formatError(e));
+      return false;
+    }
+  }
+
+  private async postOnce(action: string, body: Record<string, Object>): Promise<string> {
     try {
       return await httpPost(this.actionUrl(action), JSON.stringify(body), undefined, 30000, 1);
     } catch (e) {
@@ -45,14 +71,38 @@ export class CatVodNodeSpider extends Spider {
     }
   }
 
+  private async post(action: string, body: Record<string, Object>): Promise<string> {
+    const local: boolean = this.isLocalRuntime();
+    if (local && !getCatVodNodeRuntime().isStarted()) {
+      await this.ensureNodeReady();
+    }
+    const t0: number = Date.now();
+    let out: string = await this.postOnce(action, body);
+    if (out.length === 0 && local && Date.now() - t0 < 8000) {
+      // Node 可能刚启动完成/连接短暂被拒：确保就绪后重试一次
+      const ok: boolean = await this.ensureNodeReady();
+      if (ok) { out = await this.postOnce(action, body); }
+    }
+    return out;
+  }
+
+  /** Node 运行时未就绪导致空响应：抛出明确错误，避免界面误显示为“暂无数据” */
+  private runtimeDownError(out: string): void {
+    if (out.length === 0 && this.isLocalRuntime() && !getCatVodNodeRuntime().isStarted()) {
+      throw new Error('Node.js 运行环境未就绪，请稍候重试');
+    }
+  }
+
   async homeContent(filter: boolean): Promise<string> {
     const body: Record<string, Object> = { 'filter': filter };
     const out: string = await this.post('home', body);
+    this.runtimeDownError(out);
     return out.length > 0 ? out : '{"class":[],"filters":{},"list":[]}';
   }
 
   async homeVideoContent(): Promise<string> {
     const out: string = await this.post('home', {});
+    this.runtimeDownError(out);
     return out.length > 0 ? out : '{"list":[]}';
   }
 
@@ -63,6 +113,7 @@ export class CatVodNodeSpider extends Spider {
       'id': tid, 'tid': tid, 'page': pg, 'pg': pg, 'filters': filters, 'extend': filters
     };
     const out: string = await this.post('category', body);
+    this.runtimeDownError(out);
     return out.length > 0 ? out : '{"list":[],"pagecount":0}';
   }
 
@@ -70,6 +121,7 @@ export class CatVodNodeSpider extends Spider {
     const id: string = ids.length > 0 ? ids[0] : '';
     const body: Record<string, Object> = { 'id': id, 'ids': ids };
     const out: string = await this.post('detail', body);
+    this.runtimeDownError(out);
     return out.length > 0 ? out : '{"list":[]}';
   }
 
@@ -78,6 +130,7 @@ export class CatVodNodeSpider extends Spider {
       'wd': key, 'key': key, 'page': pg ?? 1, 'pg': pg ?? 1, 'quick': quick
     };
     const out: string = await this.post('search', body);
+    this.runtimeDownError(out);
     return out.length > 0 ? out : '{"list":[]}';
   }
 

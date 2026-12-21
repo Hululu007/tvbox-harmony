@@ -17,6 +17,7 @@
     "pages/UcTvLoginPage",
     "pages/PanBrowsePage",
     "pages/WebDavBrowsePage",
-    "pages/BiliLoginPage"
+    "pages/BiliLoginPage",
+    "pages/ImageViewerPage"
   ]
 }
