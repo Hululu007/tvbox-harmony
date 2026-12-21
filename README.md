@@ -187,6 +187,8 @@ sha256sum entry/build/default/outputs/default/entry-default-signed.hap
 
 按项目约定复制到 `/vol2/1000/DevEco/hap/`，命名 `包名-版本-时间-标签.hap` 并 `chmod 644`。
 
+> 打包所需的每个原生组件（JVM 运行时、jvm-host、Go dex2jar、dexvm、mbedTLS、AMNS 等）的来源与重建方式见 `HANDOFF-STATE.md §2「打包依赖清单」`；Go dex2jar 的重建脚本在 `tools/go-dex2jar/build.sh`。
+
 > 不要把 `/vol2/1000/DevEco/scripts/build.sh` 用于本工程：它硬编码了另一个项目的路径。
 
 > `@fellow99/node-runtime` 的 HAR 默认只声明 `tablet / 2in1`；根 `oh-package.json5` 的 `postInstall` 钩子会自动补上 `phone` 声明（`scripts/patch-node-device-types.js`），`ohpm install --all` 后无需手工处理。

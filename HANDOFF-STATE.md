@@ -83,6 +83,23 @@ JVM 运行时资产已随仓库提交（之前被 .gitignore 排除，会导致�
 - `entry/libs/arm64-v8a/jre/`（107MB，含 `libjvm.so`、`lib/modules` 等）
 - `entry/src/main/resources/resfile/jvm-host/`（17MB，含 `SpiderRunner.class` 和 jar）
 
+### 打包依赖清单（每一项都已明确来源/是否需要重建）
+
+| 打包内容 | 仓库位置 / 获取方式 | 是否入库 | 来源与重建方式 |
+|---|---|---|---|
+| Node.js 运行时（`libnode.so`、`libc++_shared.so`） | ohpm `@fellow99/node-runtime 24.2.0` → `oh_modules` → HAP `libs/` | ❌ 不入库（`libnode.so` 126MB 超 GitHub 单文件限制） | `oh-package-lock.json5` 锁定；`ohpm install --all` 自动拉取；`postInstall` 运行 `scripts/patch-node-device-types.js` 补 phone 声明 |
+| mpv 播放器（`libmpv.so`、`libmpv_wrapper.so` 等） | ohpm `@mpv-ohos/mpv-arkts 1.0.0` | ❌ 不入库（随 ohpm 依赖） | `entry/oh-package-lock.json5` 锁定；`ohpm install --all` 拉取 |
+| JVM 运行时（OpenJDK17 aarch64/musl，含 `libjvm.so`、`lib/modules`） | `entry/libs/arm64-v8a/jre/`（107MB） | ✅ 已入库 | `tools/jvm-host/README.md`：ohos JDK17 zip 下载地址 + SHA256；解压复制到 `jre/` |
+| JVM host（`SpiderRunner.class`、`jvm-host/lib/*.jar`、amns shim） | `entry/src/main/resources/resfile/jvm-host/`（17MB） | ✅ 已入库 | 源码 `tools/jvm-host/src*`；`bash tools/jvm-host/build-host.sh`（默认 JDK17 `/usr/lib/jvm/java-17-openjdk-amd64`，可用 `JH=` 覆盖）；Java dex2jar 2.4 已打补丁，补丁脚本 `tools/jvm-host/dex2jar-patch/apply.sh` |
+| Go dex2jar（`libgo_dex2jar.so`，纯 Go `classes.dex → jar`） | `entry/libs/arm64-v8a/libgo_dex2jar.so`（6.7MB） | ✅ 已入库 | 复用桥接壳在 `tools/go-dex2jar/`（`main.go`/`go.mod`/`go.sum`/`build.sh`/`ohos-cc.sh`）；依赖 `javajive` v1.4.1（commit `cda6154…`）+ `ohos_golang_go` go1.26.7；`bash tools/go-dex2jar/build.sh` 已验证可重建；当前二进制由仓库外 `/vol2/1000/DevEco/tools/javajive` 编译 |
+| dexvm 原生桥（`libdexvm_bridge.so`） | `entry/src/main/cpp/third_party/dexvm/lib/arm64-v8a/` | ✅ 已入库 | Rust 源码 `scripts/dexvm-poc`；交叉编译命令见 `scripts/dexvm-poc/README.md` |
+| QuickJS 引擎 | `entry/src/main/cpp/quickjs/`（源码） | ✅ 已入库 | CMake 直接编译，无额外二进制 |
+| mbedTLS 3.6.4 静态库 | `entry/src/main/cpp/third_party/mbedtls/lib/{libmbedtls,libmbedx509,libmbedcrypto}.a` | ✅ 已入库 | 预编译静态库（上游 mbedTLS 3.6.4）；编译 HAP 直接链接，一般无需重建；升级时用 SDK/NDK 重新交叉编译并替换 |
+| JDK JNI 头文件 | `entry/src/main/cpp/third_party/ohos-jdk/include/` | ✅ 已入库 | 从 ohos JDK include 复制，编译 `jvm_napi` 需要 |
+| AMNS / awdm 二进制（`aowunnn.amns`、`libawdm-v8.so`） | `entry/libs/arm64-v8a/` | ✅ 已入库 | 上游 AMNS 私有 native 资源，当前只随包内置，仓库无源码/重建脚本；不要删除（`jvm_napi.cpp` 加载 `libawdm-v8.so`，`SpiderRunner` 读取 `aowunnn.amns`） |
+
+**结论**：克隆后执行 `ohpm install --all` 即可获得全部编译输入；仓库内已包含 `jre`、`jvm-host`、`libgo_dex2jar.so`、dexvm 桥、mbedtls 静态库和全部源码。Go dex2jar 现在也有重建壳和文档；唯一没有源码的是 AMNS/awdm 私有二进制（只能随包使用，不能从本仓库重建）。干净克隆实测可完成 `hvigorw assembleHap --no-daemon`（见上）。
+
 **不要用** `/vol2/1000/DevEco/scripts/build.sh` 编本工程：其内部硬编码
 `PROJ=/vol3/1000/hermes/legado-harmony`，会编出 legado 的 HAP。
 
