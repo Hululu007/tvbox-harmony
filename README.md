@@ -43,6 +43,8 @@
 | `csp_<Java类名>` | `api: csp_Hxq` 等，站点 jar 或内置类 | `JvmSpider`（内嵌 HotSpot JVM） | ✅ 支持；jar 运行时 dex2jar、child-first 类加载 |
 | jar 内 JS 源 | `csp_*` + `jar`，jar 内是 JS | `CspSpider` + QuickJS | ✅ 支持 |
 | `csp_*Guard` 加密源 | 外层 jar 伪装 `.jpg`，内含加密 payload | `WexDecrypt` + 规则引擎 + `JvmSpider` | ⚠️ 部分支持；规则驱动已覆盖一部分，JVM payload 路线本地 63/85 类出真实片单 |
+| 猫源 Node 整包 | `api: https://.../index.js.md5`，同目录 `index.js` 为 Node bundle | `CatVodNodeRuntime` + 内嵌 Node.js | ✅ 支持；映射首页/分类/详情/搜索/播放，网盘与 B 站 Cookie 自动同步 |
+| 本地配置文件 / ZIP 本地包 | 「设置 → 数据」导入本地配置或 ZIP 包 | `LocalPackageManager` + `ApiConfig` | ✅ 支持；按内容识别 JSON、兼容多种目录结构，相对路径与直播地址自动改写 |
 | Python spider | `api: ./py/xxx.py` 或 `.py` URL | — | ❌ 不支持：代码显式拒绝，`ApiConfig` 无 Python 执行器 |
 
 > 判定口径是「代码层能实际分发并调用」，不等于站点一定存活。真实订阅里大量源本身会超时、403、返回畸形 JSON 或已停服；这类失败可以在「全源检测」里逐条看到原因。
@@ -112,6 +114,26 @@
 - 检测行实时刷新（120ms 节流更新），完成后统计成功/失败总数；
 - 加载配置后自动进入检测，并把耗时最短的可用源设为默认源（用户手选优先级更高）；
 - 诊断导出与 JVM Spider 诊断入口统一放在「设置 → 关于 → 诊断信息」，反馈入口也在关于页；源状态 / 全源状态 / 源检测在「设置 → 数据」页；
+
+### 7. 猫源 Node 整包运行时（`.js.md5`）
+
+- 订阅地址以 `.js.md5` 结尾时走 `CatVodNodeRuntime` / `CatVodNodeSpider`，不进 TVBox JSON / JS / jar 链路；`.md5` 为 32 字节校验值，真正的服务端是同目录 `index.js`（Node bundle）；
+- 内嵌 Node.js 运行时（`@fellow99/node-runtime` 的 `libnode.so`，随包按需启动），通过自编译 NAPI + fetch 垫片把 Node 源接入首页/分类/详情/搜索/播放；
+- 猫源与 TVBox 源可共存切换：输入猫源/切线路自动停 JVM 切 Node，反向自动启 JVM，切换过程有等待提示；首页按当前配置地址标注实际运行方式（Node.js / JVM·JIT / JVM·解释）；
+- 网盘凭证与 B 站 Cookie 从设置统一同步到猫源运行时，配置切换时保持一致。
+
+### 8. 本地配置与 ZIP 本地包
+
+- 「设置 → 数据」支持导入本地配置文件与 ZIP 本地包，不必须联网订阅；
+- 兼容多种目录结构、前导空格、`listFileSync` 绝对路径与绝对沙箱路径；按内容识别 JSON，修复 `本地仓.txt` 被当纯文本导致 0 个源的问题；
+- 支持带 `//` 注释的配置与直播相对路径改写；切换线路显示名称并支持删除；
+- 备份还原独立分页：多版本时间戳备份、WebDAV / 本地导出导入、退出自动备份，恢复后重载配置并触发源检测。
+
+### 9. 网盘与播放器
+
+- 网盘：AList v3、WebDAV 目录浏览可直接播放；光鸭云盘、联通云盘分享直链解析；115 分享链接解析与 UC TV Token（手动配置 / 扫码获取 / 过期自动刷新）；凭证统一在「Cookie 配置」维护；
+- 播放器：AVPlayer 与可选 mpv 双内核，投屏（DLNA / Cast+）、右侧滑调音量、左侧滑调亮度、画中画、倍速、字幕、片头片尾、续播、弹幕（自配 API / 本地 XML/JSON / dandanplay 兼容接口）；
+- 小窗播放支持拖动与缩放；封面磁盘缓存同步解码避免起播黑闪；历史/收藏缺封面自动补全；大图按设备断点选竖版海报或横版背景。
 
 ---
 
@@ -202,7 +224,13 @@ sha256sum entry/build/default/outputs/default/entry-default-signed.hap
 
 ## 订阅地址
 
-在「设置 → 数据 → 配置地址」填入订阅 JSON 地址。支持多线路 `urls` 配置、相对路径脚本、注释行与尾部杂项。首页展示当前源的推荐内容，可在设置里切换默认源或运行全源检测。
+在「设置 → 数据 → 配置地址」填入订阅地址。配置来源有三种：
+
+- **远程订阅**：标准 TVBox JSON 地址，支持多线路 `urls` 配置、相对路径脚本、注释行与尾部杂项；
+- **本地包**：不联网时可在「设置 → 数据」导入本地配置文件或 ZIP 本地包（详见「新增能力详解 §8」）；
+- **猫源整包**：以 `.js.md5` 结尾的地址走内嵌 Node.js 运行时（详见「新增能力详解 §7」）。
+
+首页展示当前源的推荐内容，可在设置里切换默认源或运行全源检测。
 
 ## 首次启动与版本提示
 
