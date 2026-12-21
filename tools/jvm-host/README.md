@@ -16,7 +16,10 @@ tools/jvm-host/
 └── README.md     本文件
 ```
 
-## 运行时资产（不入 git，需重新拉取）
+## 运行时资产
+
+> 当前仓库已提交 `entry/libs/arm64-v8a/jre/` 和 `entry/src/main/resources/resfile/jvm-host/`，
+> 克隆后无需再手工拉取即可编译/运行。以下命令保留为将来调整体积策略时的重建参考。
 
 ### 1. ohos JDK17（aarch64/musl，API26 验证版）
 
