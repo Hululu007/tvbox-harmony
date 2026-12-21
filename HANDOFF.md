@@ -1,0 +1,287 @@
+# 鸿视（tvbox-harmony）交接手册（权威版）
+
+> **接手第一件事**：先读本文件全文，再按需要查 `README.md`（产品说明）与 `docs/`（历史审查存档）。
+> 本文件是当前唯一权威交接入口，快照时间 **2026-12-22 00:05 CST**。
+>
+> ⚠️ `HANDOFF-STATE.md` / `HANDOFF-VERIFY.md` 是 **v0.8.0 时代的旧文档**（Linux 路径 `/vol3/...`、旧 SHA、旧版本号），
+> 已归档，**不要照它执行**。以本文件为准。
+
+---
+
+## 1. 项目速览
+
+| 项 | 当前值（2026-12-22 实测） |
+|---|---|
+| 产品 | 鸿视，`com.wyf.tvbox`，ArkTS / HarmonyOS NEXT（API 26） |
+| 版本 | **0.9.0**（`versionCode=9000000`，`versionName=0.9.0`） |
+| 工程根 | `D:\HarmonyOS\Workspace\tvbox-harmony` |
+| 本地分支 | `main`，已追踪 `origin/main` |
+| 本地 HEAD | `71e1665`（docs: README 正文补充猫源/本地包/网盘/播放器等能力说明） |
+| 远端 | `https://github.com/Wyf841015/tvbox-harmony.git`（直连 + `http.sslBackend=schannel`） |
+| tag | `v0.9.0` → `71e1665`（已重建并强推，与 main 一致） |
+| GitHub Release | `v0.9.0`，附件 `com.wyf.tvbox-0.9.0-20261222-0001-unsigned.hap`（313,997,366 字节） |
+| 编译状态 | 全量清缓存编译 `BUILD SUCCESSFUL`（34 tasks executed, 0 up-to-date），0 ERROR |
+| 真机 | 有线连接，device id `4DT0224C18033421` |
+| 工作区 | 干净（`git status` 无输出） |
+
+**一句话**：0.9.0 已发布，代码/分支/tag/Release 全部同步一致；主题异常已通过"清缓存全量重编"解决。
+
+---
+
+## 2. 环境事实（本机 Windows 路径，命令可照抄）
+
+### 2.1 工具链路径
+
+```bash
+# Git Bash 中
+export PATH="/d/HarmonyOS/DevEcoStudio/tools/hvigor/bin:$PATH"
+export DEVECO_SDK_HOME="/d/HarmonyOS/DevEcoStudio/sdk"
+HDC="/d/HarmonyOS/DevEcoStudio/sdk/default/openharmony/toolchains/hdc.exe"
+```
+
+- `DEVECO_SDK_HOME` **必须**指向 DevEcoStudio 的 sdk，否则报
+  `Cannot find the corresponding SDK version under SDK path: D:/HarmonyOS/command-line-tools/sdk`。
+- hdc 在 Git Bash 下路径会被错误转换，涉及截图 / 拉取的操作建议用 PowerShell 或注意相对路径。
+
+### 2.2 编译（后台 + --no-daemon，用户明确要求）
+
+```bash
+cd /d/HarmonyOS/Workspace/tvbox-harmony
+export PATH="/d/HarmonyOS/DevEcoStudio/tools/hvigor/bin:$PATH"
+export DEVECO_SDK_HOME="/d/HarmonyOS/DevEcoStudio/sdk"
+hvigorw assembleHap --mode module -p product=default -p module=entry@default --no-daemon
+```
+
+- **必须后台执行 + `--no-daemon`**：用户明确要求，避免命令行黑窗口一直弹窗。
+- 正常情况下会**同时产出** signed 和 unsigned HAP，无需改 `build-profile.json5` 删签名配置。
+- 产物：
+  - `entry/build/default/outputs/default/entry-default-signed.hap`（约 305 MB）
+  - `entry/build/default/outputs/default/entry-default-unsigned.hap`（约 300 MB）
+
+### 2.3 主题异常的标准处理（重要，反复踩过）
+
+**症状**：设置页变黑底、文字看不清，浅色主题选了也黑。
+**根因**：编译缓存导致颜色 token 资源没有正确编译进 HAP，源码本身是对的。
+**处理**（每次改主题/图标后如出现，照做）：
+
+```bash
+# 1. 停应用
+hdc -t 4DT0224C18033421 shell aa force-stop com.wyf.tvbox
+# 2. 清编译缓存（关键）
+rm -rf entry/build .hvigor/cache entry/.cxx
+# 3. 全量重编（确认日志 34 tasks executed, 0 up-to-date）
+# 4. 安装 + 截图验证浅色主题恢复
+```
+
+主题资源完整性基线：`base/element/color.json` 与 `dark/element/color.json` 各 **74 个 `"value"`**。
+
+### 2.4 安装到真机
+
+```bash
+HDC="/d/HarmonyOS/DevEcoStudio/sdk/default/openharmony/toolchains/hdc.exe"
+"$HDC" -t 4DT0224C18033421 app install -r entry/build/default/outputs/default/entry-default-signed.hap
+"$HDC" -t 4DT0224C18033421 shell aa start -a EntryAbility -b com.wyf.tvbox
+"$HDC" -t 4DT0224C18033421 shell "bm dump -n com.wyf.tvbox | grep -E 'versionName|versionCode'"
+```
+
+- 有线 device id：`4DT0224C18033421`（每次重连可能变，用 `hdc list targets` 确认）。
+- 截图：`hdc shell snapshot_display -f /data/local/tmp/x.jpeg` 再 `hdc file recv`，**扩展名必须 `.jpeg`**。
+
+---
+
+## 3. 当前运行架构（必须理解，不要随意改回旧方案）
+
+### 3.1 Node.js 猫源（`.js.md5`）
+- 入口：`ApiConfig.ets` 识别 `.js.md5` → `CatVodNodeRuntime.ets` + `CatVodNodeSpider.ets`。
+- 运行时：`@fellow99/node-runtime 24.2.0`，经自编译 NAPI `catvod_node_napi.c` 裸名 `dlopen("libnode.so")`。
+- 手机不能申请 `ohos.permission.kernel.ALLOW_WRITABLE_CODE_MEMORY`，走 `--jitless` + fetch polyfill，内部端口 `127.0.0.1:18988`。
+- 映射首页/分类/详情/搜索/播放；网盘与 B 站 Cookie 自动同步。
+
+### 3.2 JVM（TVBox 普通源）与常驻共存
+- 入口：`JvmBoot.ets` + `entry/src/main/cpp/jvm_napi.cpp`。
+- **硬限制**：同一进程 `DestroyJavaVM` 后不能再次 `JNI_CreateJavaVM`（`rc=-5`）。因此 JVM 常驻，不销毁。
+- Node 活跃时 `JvmSpider` 跳过 `guardWarmup`，避免 `guard-warmup` 线程 SIGSEGV。
+- 首页运行方式标注按 `config_url` 判断：`.js.md5` 结尾 → `Node.js`，否则按 `jvm_run_mode` → `JVM · JIT` / `JVM · 解释`。
+- 运行模式切换（JIT / 解释）在「设置 → 通用」，选择后自动重启生效；若 JIT 闪退需重进 App 选解释模式。
+
+### 3.3 主题系统
+- `ThemeManager.getSavedMode()` 读用户保存主题；`AppStorage('isDarkMode')` 驱动 UI。
+- `SplashOverlay.isDarkTheme()` 直接读 `ThemeManager.getSavedMode()`，避免启动瞬间 AppStorage 滞后。
+- 主题异常多为**编译缓存**问题，不是源码问题（见 §2.3）。
+
+### 3.4 其他 0.9.0 能力
+- **应用图标库**：`AppIconManager.ets`，`app.json5` 的 `alternateIcons` + `bundleManager.setAlternateIcon`，桌面/应用内同步切换，默认「白底·暖金」。
+- **开机闪屏**：`SplashOverlay.ets`，单一时间源 `Date.now()` 同时驱动圆环/图标/文字，2.7 秒。
+- **清除数据分类**：`AppReset.ets` 的 `ClearDataOptions` + `PreferencesUtil.deleteKeys()` 按 key 精确清除。
+- **详情页**：刮削后替换高清海报、相册图片放大页 `ImageViewerPage.ets`、演员/制作方 TMDB 详情、代表作直达搜索。
+
+---
+
+## 4. 已知坑（接手先看）
+
+1. **编译弹窗**：必须后台 + `--no-daemon`，否则黑窗口一直弹（用户明确要求）。
+2. **主题缓存**：改主题/图标后若变黑，清缓存全量重编（§2.3）。
+3. **SDK 路径**：`DEVECO_SDK_HOME` 必须指向 DevEcoStudio/sdk。
+4. **构建删除失败**：偶发 `ProcessLibs` / `SignHap` 删除中间产物失败，手动删 `entry/build` 后重编。
+5. **TLS 推送失败**：已设本地 `http.sslBackend=schannel`；若仍失败可临时用 gh-proxy 克隆/推送。
+6. **git 历史**：早已不是无父提交，本地 `main` 已追踪 `origin/main`，**直接 `git push` 即可，无需隔离目录**。
+7. **tag 与分支**：`v0.9.0` 已移到 `71e1665`，与 main 一致；若移动 tag 需 `git push --force origin v0.9.0`。
+8. **测试基线**：`scripts/parse-tests` 有 1 个既有失败 `diagnostic.test.js`（期望 200 实际 210，实现 `MAX_RECORDS=2000`），属历史漂移，不要改松断言。
+9. **协作节奏**：用户常用单字「继续/已操作」推进；同一 bug 类连续 3 次修补无效就换方案；改动后立即 commit、编译、安装验证。
+
+---
+
+## 5. 【强制】提交规范：每次提交必须标记更新了什么
+
+> **这是本交接的核心要求。** 目的是让每一笔提交都能被追溯，后续整理发布新版本时可直接汇总，不必翻聊天记录。
+
+### 5.1 提交信息格式
+
+```
+<类型>: <一句话概述>
+
+【更新内容】
+- <具体改动 1>
+- <具体改动 2>
+【影响范围】<涉及模块/文件，可选>
+【验证】<编译/真机/单测结果，可选>
+```
+
+**类型**取其一：
+- `feat` 新功能
+- `fix` 修复
+- `perf` 性能优化
+- `refactor` 重构（无功能变化）
+- `docs` 文档
+- `build` 构建/依赖/签名
+- `chore` 杂项
+
+### 5.2 示例
+
+```
+fix: 修复猫源切 TVBox 时配置销毁竞态闪退
+
+【更新内容】
+- CatVodNodeRuntime 停止时先解绑回调，再释放配置，避免与 native 销毁交错
+- 预热 jar 改为加锁串行，消除多源并发竞态
+【影响范围】entry/src/main/ets/api/CatVodNodeRuntime.ets、JvmBoot.ets
+【验证】全量编译 BUILD SUCCESSFUL；真机双向切换 3 次无闪退
+```
+
+### 5.3 纪律
+
+- **禁止**只写 `update` / `修改` / `wip` / `修复bug` 这类无信息量的提交信息。
+- 一笔提交只做一件事；多件事拆成多笔。
+- 涉及用户可见变化的提交，必须写清"更新内容"，这是后续写版本说明的原料。
+- 提交后如需追踪，用 `git log --format='%h %s'` 或 `git show <sha>` 查看。
+
+---
+
+## 6. 【强制】发布新版本流程
+
+> 发布一个版本 = 汇总期间所有提交的「更新内容」→ 写入三处 → 编译 → 推代码 → 打 tag → 发 Release。
+
+### 6.1 确定更新范围（关键）
+
+- **以上一个发布 tag 为界**，取之后的全部提交：
+  ```bash
+  git log --format='%h %s' v0.8.0..HEAD
+  ```
+- 从每笔提交的「更新内容」里汇总，按 **【新增】/【修复】** 两类整理（可选【优化】）。
+- 不要凭记忆写，逐条对照提交信息。
+
+### 6.2 改版本号
+
+`AppScope/app.json5`：
+```json5
+"versionCode": 10000000,   // 0.10.0 示例：主版本*1000000 + 次版本*10000 + 补丁*100
+"versionName": "0.10.0",
+```
+命名规则：`X.Y.Z` → `versionCode = X*1000000 + Y*10000 + Z*100`（0.9.0 = 9000000）。
+
+### 6.3 写三处更新说明（保持一致）
+
+1. **`README.md` 的 `## 版本历史`** 下新增 `### X.Y.Z`，按【新增】/【修复】列条目。
+2. **`entry/src/main/ets/utils/ReleaseNotes.ets`**：新增 `NOTE_XYZ` 常量，注册到 `NOTES` 字典，并把版本号加进 `VERSION_ORDER`（新版本放最前）。
+3. **`docs/CHANGELOG.md`**：追加一段（可选，历史较简略）。
+
+正文能力说明也要同步：若新增了用户可见能力，在 README 正文「各类源解析能力」表格和「新增能力详解」中补上，不要只写在版本历史里。
+
+### 6.4 编译与验证
+
+```bash
+# 清缓存全量重编（避免主题缓存问题）
+rm -rf entry/build .hvigor/cache entry/.cxx
+# 后台 + --no-daemon 编译，确认 BUILD SUCCESSFUL / 0 ERROR
+# 安装真机，截图验证主题与关键功能
+```
+
+### 6.5 推代码、打 tag、发 Release
+
+```bash
+# 1. 提交并推送
+git add . && git commit -m "release: 升级 X.Y.Z ..." # 按 §5 格式写全更新内容
+git push
+
+# 2. 建 annotated tag（保持 tagger 信息与说明风格）
+git tag -a vX.Y.Z -m "鸿视 X.Y.Z 发布"
+git push origin vX.Y.Z
+# 若要移动已有 tag：git tag -d vX.Y.Z && git tag -a vX.Y.Z -m "..." && git push --force origin vX.Y.Z
+
+# 3. 创建 GitHub Release 并上传无签名 HAP
+#    Release 标题："鸿视 X.Y.Z（未签名 HAP）"
+#    资产命名：com.wyf.tvbox-X.Y.Z-YYYYMMDD-HHMM-unsigned.hap
+```
+
+**GitHub Release 操作**（本机 `gh` 不可用，用 REST API + 缓存 token）：
+```bash
+TOKEN=$(printf "protocol=https\nhost=github.com\n" | git credential fill 2>/dev/null | grep '^password=' | cut -d= -f2-)
+# 创建 Release / 上传 asset / 删除旧 asset 均走 api.github.com 与 uploads.github.com
+# 注意：Git Bash 下 /tmp 路径偶发不可读，上传结果直接管道给 python 解析，不要落 /tmp
+```
+
+### 6.6 发布后核对清单
+
+- [ ] `git status` 干净
+- [ ] `origin/main` == 本地 HEAD == tag 指向的 commit
+- [ ] Release 只剩新的 unsigned HAP，大小与本地产物一致
+- [ ] 真机安装的是新版本（`bm dump` 确认 versionName）
+- [ ] 主题为浅色且文字清晰（截图验证）
+
+---
+
+## 7. 文档地图
+
+| 文档 | 状态 |
+|---|---|
+| `HANDOFF.md`（本文） | ✅ 当前权威交接入口，2026-12-22 |
+| `HANDOFF-STATE.md` / `HANDOFF-VERIFY.md` | ⚠️ v0.8.0 旧文档，已归档，勿照做 |
+| `README.md` | 产品说明 + 版本历史 + 编译步骤（权威） |
+| `entry/src/main/ets/utils/ReleaseNotes.ets` | 应用内版本说明（升级弹窗/关于页读取） |
+| `docs/CHANGELOG.md` | 施工记录（较简略） |
+| `docs/*.md`（大量） | 历史审查报告，按日期存档；与本文冲突时以本文为准 |
+
+---
+
+## 8. 快速命令速查
+
+```bash
+cd /d/HarmonyOS/Workspace/tvbox-harmony
+
+# 同步
+git pull                       # 拉取（已追踪 origin/main）
+git push                       # 推送（无需指定分支）
+git status -sb                 # 查看分支与追踪状态
+
+# 编译（后台 + no-daemon）
+export PATH="/d/HarmonyOS/DevEcoStudio/tools/hvigor/bin:$PATH"
+export DEVECO_SDK_HOME="/d/HarmonyOS/DevEcoStudio/sdk"
+hvigorw assembleHap --mode module -p product=default -p module=entry@default --no-daemon
+
+# 主题异常：清缓存全量重编
+rm -rf entry/build .hvigor/cache entry/.cxx
+
+# 真机
+hdc -t 4DT0224C18033421 app install -r entry/build/default/outputs/default/entry-default-signed.hap
+hdc -t 4DT0224C18033421 shell aa start -a EntryAbility -b com.wyf.tvbox
+```
