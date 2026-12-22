@@ -379,23 +379,17 @@ struct DetailPage {
           this.fetchDoubanRating(info).catch((): void => {});
           startMeta = info;
         } else {
-          // 详情彻底失败(占位/空)：才回退到聚合搜索找可播版本
-          this.loading = false;
-          await this.startAggregateSearch();
+          // 详情为空：停留在错误态，由用户选择重试或手动跨源搜索，不自动进入聚合搜索。
+          this.vodInfo = null;
+          this.hasError = true;
+          this.errorMsg = '未找到该影片详情（当前源可能不支持详情接口）';
         }
       }
     } catch (e) {
-      // 详情源失效/超时：按片名自动聚合搜索找其他可播放源（与详情为空时一致），
-      // 不再停在白屏 LoadingIndicator 或死路错误页。
-      const kw: string = this.getSearchKeyword();
-      if (kw.length > 0) {
-        this.hasError = false;
-        this.errorMsg = '';
-        await this.startAggregateSearch();
-      } else {
-        this.hasError = true;
-        this.errorMsg = formatError(e);
-      }
+      // 详情请求异常：停留在错误态，由用户选择重试或手动跨源搜索，不自动进入聚合搜索。
+      this.vodInfo = null;
+      this.hasError = true;
+      this.errorMsg = '详情加载失败：' + formatError(e);
     } finally {
       this.loading = false;
       if (startMeta !== null) {
@@ -2752,9 +2746,9 @@ struct DetailPage {
     Stack() {
       PageNav({
         title: this.aggregateMode ? this.getSearchKeyword() : this.metaTitle(),
-        showBack: this.aggregateMode,
-        hideTitleBar: !this.aggregateMode,
-        topInset: this.aggregateMode ? Math.max(this.topInset, 38) : 0,
+        showBack: this.aggregateMode || this.hasError,
+        hideTitleBar: !this.aggregateMode && !this.hasError,
+        topInset: (this.aggregateMode || this.hasError) ? Math.max(this.topInset, 38) : 0,
         isDark: this.isDark,
         onBack: () => { this.goBack(); }
       }) {
@@ -2765,8 +2759,21 @@ struct DetailPage {
             LoadingIndicator()
               .layoutWeight(1)
           } else if (this.hasError) {
-            EmptyState({ text: this.errorMsg, onRetry: (): void => { this.loadDetail(); } })
-              .layoutWeight(1)
+            Column() {
+              EmptyState({
+                text: this.errorMsg,
+                hint: this.getSearchKeyword().trim().length > 0
+                  ? '当前源无法加载详情，可重试或跨源搜索其他源'
+                  : '当前源无法加载详情，请稍后重试',
+                onRetry: (): void => { this.loadDetail(); },
+                secondaryText: this.getSearchKeyword().trim().length > 0 ? '跨源搜索' : '',
+                onSecondary: (): void => { this.startAggregateSearch(); }
+              })
+                .layoutWeight(1)
+            }
+            .width('100%')
+            .height('100%')
+            .padding({ top: Math.max(this.topInset, 38) + 56 })
           } else if (this.vodInfo) {
             Scroll() {
               this.FullDetailContent()
