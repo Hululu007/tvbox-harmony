@@ -19,9 +19,10 @@
  *   pythonLastError(): string
  *   pythonLibDir(): string
  *
- * pythonRun 结果约定：launcher 把结果写入 __main__.__py_result，异常写入
- * __main__.__err_text；native 在持有 GIL 期间直接读这两个全局变量，
- * 不经 out/err 文件中转，消除每次调用约 10 次文件 IO。
+ * pythonRun 结果约定：每次调用复制 __main__ 为独立 globals（继承一次性 boot 与
+ * __py_spiders/__py_instances），launcher 把结果写入 __py_result、异常写入
+ * __err_text；native 在持有 GIL 期间从该独立 dict 直读，不经 out/err 文件中转，
+ * 消除每次调用约 10 次文件 IO，且不同调用之间无命名空间冲突。
  */
 #include <napi/native_api.h>
 #include "hilog/log.h"
@@ -55,14 +56,21 @@ typedef void (*FnPy_FinalizeEx)();
 typedef void* (*FnPyImport_AddModule)(const char*);
 typedef void* (*FnPyModule_GetDict)(void*);
 typedef void* (*FnPyDict_GetItemString)(void*, const char*);
-typedef int (*FnPyDict_DelItemString)(void*, const char*);
+typedef void* (*FnPyDict_Copy)(void*);
+typedef void* (*FnPyRun_String)(const char*, int, void*, void*);
+typedef void (*FnPy_DecRef)(void*);
 typedef const char* (*FnPyUnicode_AsUTF8AndSize)(void*, ssize_t*);
 typedef void (*FnPyErr_Clear)();
+
+// Py_file_input (Include/cpython/compile.h, CPython 3.12)
+static const int PY_FILE_INPUT = 257;
 
 static void* g_handle = nullptr;
 static FnPy_Initialize g_init = nullptr;
 static FnPy_IsInitialized g_isInit = nullptr;
-static FnPyRun_SimpleString g_runString = nullptr;
+static FnPyRun_SimpleString g_runSimple = nullptr;
+static FnPyRun_String g_runString = nullptr;
+static FnPy_DecRef g_decRef = nullptr;
 static FnPyGILState_Ensure g_gilEnsure = nullptr;
 static FnPyGILState_Release g_gilRelease = nullptr;
 static FnPyEval_SaveThread g_saveThread = nullptr;
@@ -70,7 +78,7 @@ static FnPy_FinalizeEx g_finalize = nullptr;
 static FnPyImport_AddModule g_addModule = nullptr;
 static FnPyModule_GetDict g_moduleGetDict = nullptr;
 static FnPyDict_GetItemString g_dictGetItem = nullptr;
-static FnPyDict_DelItemString g_dictDelItem = nullptr;
+static FnPyDict_Copy g_dictCopy = nullptr;
 static FnPyUnicode_AsUTF8AndSize g_unicodeAsUtf8 = nullptr;
 static FnPyErr_Clear g_errClear = nullptr;
 static std::string g_libDir;
@@ -97,7 +105,9 @@ static bool load_python_api() {
   }
   g_init = reinterpret_cast<FnPy_Initialize>(dlsym(g_handle, "Py_Initialize"));
   g_isInit = reinterpret_cast<FnPy_IsInitialized>(dlsym(g_handle, "Py_IsInitialized"));
-  g_runString = reinterpret_cast<FnPyRun_SimpleString>(dlsym(g_handle, "PyRun_SimpleString"));
+  g_runSimple = reinterpret_cast<FnPyRun_SimpleString>(dlsym(g_handle, "PyRun_SimpleString"));
+  g_runString = reinterpret_cast<FnPyRun_String>(dlsym(g_handle, "PyRun_String"));
+  g_decRef = reinterpret_cast<FnPy_DecRef>(dlsym(g_handle, "Py_DecRef"));
   g_gilEnsure = reinterpret_cast<FnPyGILState_Ensure>(dlsym(g_handle, "PyGILState_Ensure"));
   g_gilRelease = reinterpret_cast<FnPyGILState_Release>(dlsym(g_handle, "PyGILState_Release"));
   g_saveThread = reinterpret_cast<FnPyEval_SaveThread>(dlsym(g_handle, "PyEval_SaveThread"));
@@ -105,13 +115,14 @@ static bool load_python_api() {
   g_addModule = reinterpret_cast<FnPyImport_AddModule>(dlsym(g_handle, "PyImport_AddModule"));
   g_moduleGetDict = reinterpret_cast<FnPyModule_GetDict>(dlsym(g_handle, "PyModule_GetDict"));
   g_dictGetItem = reinterpret_cast<FnPyDict_GetItemString>(dlsym(g_handle, "PyDict_GetItemString"));
-  g_dictDelItem = reinterpret_cast<FnPyDict_DelItemString>(dlsym(g_handle, "PyDict_DelItemString"));
+  g_dictCopy = reinterpret_cast<FnPyDict_Copy>(dlsym(g_handle, "PyDict_Copy"));
   g_unicodeAsUtf8 = reinterpret_cast<FnPyUnicode_AsUTF8AndSize>(dlsym(g_handle, "PyUnicode_AsUTF8AndSize"));
   g_errClear = reinterpret_cast<FnPyErr_Clear>(dlsym(g_handle, "PyErr_Clear"));
-  if (g_init == nullptr || g_runString == nullptr || g_gilEnsure == nullptr ||
-      g_gilRelease == nullptr || g_saveThread == nullptr ||
+  if (g_init == nullptr || g_runSimple == nullptr || g_runString == nullptr || g_decRef == nullptr ||
+      g_gilEnsure == nullptr || g_gilRelease == nullptr || g_saveThread == nullptr ||
       g_addModule == nullptr || g_moduleGetDict == nullptr || g_dictGetItem == nullptr ||
-      g_dictDelItem == nullptr || g_unicodeAsUtf8 == nullptr || g_errClear == nullptr) {
+      g_dictCopy == nullptr ||
+      g_unicodeAsUtf8 == nullptr || g_errClear == nullptr) {
     set_err("libpython missing required symbols");
     PY_LOGE("load_python_api: %{public}s", g_lastError.c_str());
     return false;
@@ -127,29 +138,17 @@ static bool load_python_api() {
 }
 
 /**
- * 在持有 GIL 时读取 __main__.__dict__[key]（须为 str），零文件 IO。
- * 任何 CPython 异常都立即 PyErr_Clear，避免污染后续 PyRun_SimpleString。
+ * 在持有 GIL 时读取指定 globals dict[key]（须为 str），零文件 IO。
+ * 任何 CPython 异常都立即 PyErr_Clear，避免污染后续执行。
  */
-static std::string py_main_get_str(const char* key) {
-  void* mainMod = g_addModule("__main__");
-  if (mainMod == nullptr) { g_errClear(); return std::string(); }
-  void* dict = g_moduleGetDict(mainMod);
-  if (dict == nullptr) { g_errClear(); return std::string(); }
+static std::string py_dict_get_str(void* dict, const char* key) {
+  if (dict == nullptr) return std::string();
   void* obj = g_dictGetItem(dict, key);
   if (obj == nullptr) { g_errClear(); return std::string(); }
   ssize_t len = 0;
   const char* utf8 = g_unicodeAsUtf8(obj, &len);
   if (utf8 == nullptr) { g_errClear(); return std::string(); }
   return std::string(utf8, static_cast<size_t>(len));
-}
-
-/** 执行前清掉上次的 __py_result/__err_text，防止 launcher 语法错误导致结果串数据 */
-static void py_main_del(const char* key) {
-  void* mainMod = g_addModule("__main__");
-  if (mainMod == nullptr) { g_errClear(); return; }
-  void* dict = g_moduleGetDict(mainMod);
-  if (dict == nullptr) { g_errClear(); return; }
-  if (g_dictDelItem(dict, key) != 0) g_errClear();
 }
 
 static std::string js_string_arg(napi_env env, napi_value v, size_t cap) {
@@ -215,12 +214,12 @@ static napi_value js_init(napi_env env, napi_callback_info info) {
     napi_create_string_utf8(env, g_lastError.c_str(), NAPI_AUTO_LENGTH, &out); return out;
   }
   g_started = 1;
-  // 一次性 Python 层 boot：CA/超时/导入只做一次，常驻 __main__ globals，
-  // 避免每次 pythonRun 的 launcher 重复 import/赋值/import certifi。
+  // 一次性 Python 层 boot：通用导入、全局 spider 注册表、CA/超时只做一次，
+  // 常驻 __main__ globals 并随每次 pythonRun 的 PyDict_Copy 继承到独立命名空间。
   // 在 Py_Initialize 之后、g_saveThread() 之前执行，当前线程仍持有 GIL。
+  std::string boot = "import os, sys, json, traceback, socket\n";
   if (!certFile.empty()) {
-    std::string boot =
-        "import os, sys, json, traceback, socket\n"
+    boot +=
         "os.environ[\"SSL_CERT_FILE\"] = r'" + certFile + "'\n"
         "os.environ[\"REQUESTS_CA_BUNDLE\"] = r'" + certFile + "'\n"
         "os.environ[\"CURL_CA_BUNDLE\"] = r'" + certFile + "'\n"
@@ -230,9 +229,12 @@ static napi_value js_init(napi_env env, napi_callback_info info) {
         "    certifi.where = lambda: r'" + certFile + "'\n"
         "except BaseException:\n"
         "    pass\n";
-    int brc = g_runString(boot.c_str());
-    if (brc != 0) PY_LOGE("python boot script failed rc=%{public}d", brc);
   }
+  boot +=
+      "if \"__py_spiders\" not in globals(): __py_spiders = {}\n"
+      "if \"__py_instances\" not in globals(): __py_instances = {}\n";
+  int brc = g_runSimple(boot.c_str());
+  if (brc != 0) PY_LOGE("python boot script failed rc=%{public}d", brc);
   // Py_Initialize 会让当前(UI)线程持有 GIL；必须显式释放，否则异步 worker 线程
   // 调用 PyGILState_Ensure() 会永久等待导致任务卡死。
   g_saveThread();
@@ -246,7 +248,6 @@ struct AsyncPyRun {
   napi_deferred deferred = nullptr;
   std::string code;
   std::string result;
-  int rc = -1;
 };
 
 // 忙时 FIFO 队列：并发调用排队等待，前一个完成后由 CompletePyRun 依次触发，
@@ -266,21 +267,35 @@ static void ExecutePyRun(napi_env /*env*/, void* data) {
   g_lastError.clear();
 
   int state = g_gilEnsure();
-  // 先清残留，再执行 launcher，最后读 __main__ 全局变量，全程持有 GIL
-  py_main_del("__py_result");
-  py_main_del("__err_text");
-  run->rc = g_runString(run->code.c_str());
-  std::string errout = py_main_get_str("__err_text");
-  run->result = py_main_get_str("__py_result");
+  // 每次调用复制 __main__ 作为独立 globals（继承 A 方案的一次性 boot 与
+  // __py_spiders/__py_instances），业务 body 的 RESULT/__sp/__py_result 等
+  // 全部落在 taskDict 内，天然隔离，为后续受控并发打基础。
+  void* mainMod = g_addModule("__main__");
+  void* bootDict = (mainMod != nullptr) ? g_moduleGetDict(mainMod) : nullptr;
+  void* taskDict = (bootDict != nullptr) ? g_dictCopy(bootDict) : nullptr;
+  void* res = nullptr;
+  std::string errout;
+  if (taskDict == nullptr) {
+    g_errClear();
+    run->result = "ERR:PyDict_Copy failed";
+    PY_LOGE("pythonRun: PyDict_Copy failed");
+  } else {
+    res = g_runString(run->code.c_str(), PY_FILE_INPUT, taskDict, taskDict);
+    errout = py_dict_get_str(taskDict, "__err_text");
+    run->result = py_dict_get_str(taskDict, "__py_result");
+    g_decRef(taskDict);
+    if (res != nullptr) g_decRef(res);
+    else g_errClear();
+  }
   g_gilRelease(state);
 
   if (!errout.empty()) {
     run->result = "ERR:" + errout;
   }
-  if (run->result.empty() && run->rc != 0) {
-    run->result = "ERR:PyRun_SimpleString rc=" + std::to_string(run->rc);
+  if (run->result.empty() && res == nullptr) {
+    run->result = "ERR:PyRun_String failed";
   }
-  PY_LOGI("pythonRun rc=%{public}d resultLen=%{public}zu", run->rc, run->result.size());
+  PY_LOGI("pythonRun rc=%{public}d resultLen=%{public}zu", res != nullptr ? 0 : -1, run->result.size());
 }
 
 static void CompletePyRun(napi_env env, napi_status status, void* data) {
@@ -321,7 +336,7 @@ static void CompletePyRun(napi_env env, napi_status status, void* data) {
 
 /**
  * pythonRun(code) -> Promise<string>
- * launcher 约定：结果写 __main__.__py_result，异常写 __main__.__err_text；
+ * launcher 约定：结果写独立 globals 的 __py_result，异常写 __err_text；
  * native 在持有 GIL 期间直接读回并 resolve，零文件 IO。
  */
 static napi_value js_run(napi_env env, napi_callback_info info) {

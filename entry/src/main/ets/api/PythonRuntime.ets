@@ -136,14 +136,9 @@ class PythonRuntimeImpl {
       const err: string = python.pythonInit(home, extraPath, certFile);
       hilog.info(DOMAIN, TAG, 'init err=%{public}s cost=%{public}dms home=%{public}s',
         err.length === 0 ? 'none' : err, Date.now() - t0, home);
-      if (err.length > 0) return err;
-      // 初始化全局 spider 注册表（解释器生命周期内常驻）
-      const boot: string = 'if "__py_spiders" not in globals(): __py_spiders = {}\n' +
-        'if "__py_instances" not in globals(): __py_instances = {}\n' +
-        'RESULT = "ok"';
-      const r: string = await this.execRaw(boot, 'boot');
-      if (r.startsWith('ERR:')) return r;
-      return '';
+      // 解释器 boot（通用导入、CA、__py_spiders/__py_instances 注册表）已在 native
+      // pythonInit 中一次性完成，常驻 __main__ 并由每次调用的独立 globals 继承。
+      return err;
     } catch (e) {
       return String(e);
     }
@@ -162,7 +157,7 @@ class PythonRuntimeImpl {
   }
 
   /** 生成 launcher；CA/超时/通用 import 已在 native pythonInit 一次性 boot 中完成。
-   *  body 需设置 RESULT；结果/异常写入 __main__ 全局变量供 native 直读，无文件中转。 */
+   *  body 需设置 RESULT；结果/异常写入本次调用的独立 globals 供 native 直读，无文件中转、无跨调用串数据。 */
   private buildLauncher(body: string): string {
     const indentBody: string = body.split('\n').map((line: string): string => '    ' + line).join('\n');
     return 'RESULT = ""\n' +

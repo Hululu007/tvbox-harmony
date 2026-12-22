@@ -9,6 +9,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { SourceBean } from '../model/SourceBean';
 import { PlayInfo } from '../model/Movie';
 import { PythonSpider } from '../api/PythonSpider';
+import { getPythonRuntime } from '../api/PythonRuntime';
 import { httpGet, isGithubUrl, getMirrorSites } from '../utils/HttpUtil';
 import python from 'libpython_napi.so';
 
@@ -212,6 +213,46 @@ struct PythonTestPage {
     this.busy = false;
     hilog.info(DOMAIN, 'PythonNapi', 'PoC result:\n%{public}s', this.result);
     await this.runPySpiderTest();
+    await this.runIsolationTest();
+  }
+
+  /** 验证每次 pythonRun 的独立 globals 隔离：并发 4 路不同结果 + 1 路异常混合 */
+  private async runIsolationTest(): Promise<void> {
+    this.stage = '5/5 验证并发隔离';
+    const bodies: string[] = [];
+    const want: string[] = [];
+    for (let i: number = 0; i < 4; i++) {
+      bodies.push('import time\ntime.sleep(0.12)\nRESULT = "iso_' + i + '_" + str(' + (i * 7) + ')\n');
+      want.push('iso_' + i + '_' + String(i * 7));
+    }
+    const results: string[] = await Promise.all(
+      bodies.map((b: string): Promise<string> => getPythonRuntime().exec(b, 'iso'))
+    );
+    let ok: boolean = results.length === want.length;
+    for (let i: number = 0; i < want.length; i++) {
+      if (results[i] !== want[i]) ok = false;
+    }
+    const errBodies: string[] = [
+      'RESULT = "ok_a"',
+      'raise RuntimeError("iso_err_1")',
+      'RESULT = "ok_c"'
+    ];
+    const errResults: string[] = await Promise.all(
+      errBodies.map((b: string): Promise<string> => getPythonRuntime().exec(b, 'iso_err'))
+    );
+    const errOk: boolean = errResults.length === 3
+      && errResults[0] === 'ok_a'
+      && errResults[1].startsWith('ERR:') && errResults[1].includes('iso_err_1')
+      && errResults[2] === 'ok_c';
+    this.result += ok
+      ? '[OK] 并发隔离 4/4 结果正确（无串数据）\n'
+      : '[FAIL] 并发隔离串数据: ' + JSON.stringify(results) + '\n';
+    this.result += errOk
+      ? '[OK] 异常隔离正确（ERR 仅落在对应调用）\n'
+      : '[FAIL] 异常隔离: ' + JSON.stringify(errResults) + '\n';
+    hilog.info(DOMAIN, 'PythonNapi', 'isolation ok=%{public}d errOk=%{public}d results=%{public}s',
+      ok ? 1 : 0, errOk ? 1 : 0, JSON.stringify(results));
+    this.stage = '5/5 完成';
   }
 
   build() {
