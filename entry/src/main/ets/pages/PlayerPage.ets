@@ -3634,14 +3634,13 @@ struct PlayerPage {
 
                 // 横竖屏切换：与投屏按钮放在一起
                 Stack() {
-                  SymbolGlyph(this.orientationMode === 'portrait'
-                    ? $r('sys.symbol.rectangle_portrait')
-                    : this.orientationMode === 'landscape'
-                      ? $r('sys.symbol.rectangle_portrait_rotate')
-                      : $r('sys.symbol.auto_mode'))
+                  SymbolGlyph(this.orientationMode === 'system'
+                    ? $r('sys.symbol.screen_rotation_1')
+                    : $r('sys.symbol.rectangle_portrait'))
                     .fontSize(20)
                     .fontColor([$r('app.color.media_text')])
                     .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+                    .rotate({ angle: this.orientationMode === 'landscape' ? 90 : 0 })
                 }
                 .width(32)
                 .height(32)
