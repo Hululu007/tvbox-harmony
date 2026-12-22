@@ -17,6 +17,7 @@ import { HomeResult } from '../model/Movie';
 import { ParseBean } from '../model/ParseBean';
 import { formatError } from '../utils/HttpUtil';
 import { findFastestGhProxies, GhProxyResult } from '../utils/GhProxySpeedTest';
+import { saveSourceScanCosts } from '../utils/SourceScanCost';
 import { probeMetaNetworks, MetaProbeResult, META_DOH } from '../utils/MetaNetworkProbe';
 import { clearEngineCaches, collectEngineDiagnostics } from '../utils/EngineCacheUtil';
 import { PreferencesUtil } from '../utils/PreferencesUtil';
@@ -375,6 +376,11 @@ struct SettingsPage {
     if (AppStorage.get<boolean>('poc_auto_ghproxy') === true) {
       AppStorage.setOrCreate('poc_auto_ghproxy', false);
       setTimeout((): void => { this.autoDetectBestProxies().catch((): void => {}); }, 600);
+    }
+    // 真机自动化入口：--ps poc scan 启动后自动跑一次全源检测（验证耗时落盘）
+    if (AppStorage.get<boolean>('poc_auto_scan') === true) {
+      AppStorage.setOrCreate('poc_auto_scan', false);
+      setTimeout((): void => { this.scanAllSources().catch((): void => {}); }, 600);
     }
     try { this.responsiveObserver.attach(this.getUIContext().getHostContext() as common.UIAbilityContext); } catch (_eResp) {}
     try {
@@ -2907,6 +2913,8 @@ struct SettingsPage {
       this.sourceList = cfg.getSources();
       this.refreshStatusListNow();
       this.statusStage = '检测完成';
+      // 持久化本轮检测耗时：首页源选择列表据此显示耗时并按从快到慢排序
+      await saveSourceScanCosts(sourceCostMs);
       const hiddenN: number = hiddenKeys.length;
       hilog.info(0x0001, 'YSC', 'scanKeys: done in %{public}dms total=%{public}d ok=%{public}d fail=%{public}d',
         Date.now() - scanStartTs, keys.length, okKeys.length, keys.length - okKeys.length);

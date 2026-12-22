@@ -142,11 +142,12 @@ export default class EntryAbility extends UIAbility {
     // 断点/窗口尺寸必须在 loadContent 前写入 AppStorage，避免首帧按回退值渲染
     this.enableImmersive(windowStage);
     const pocTarget: string = String(this.mPocWant?.parameters?.['poc'] ?? '');
-    // 自动化测试入口：--ps poc python/settings/ghproxy 直接作为入口页加载（真机无 input 命令，无法模拟点击）。
+    // 自动化测试入口：--ps poc python/settings/ghproxy/scan 直接作为入口页加载（真机无 input 命令，无法模拟点击）。
     // 注意：不能在此用 router.pushUrl 跳转——loadContent 回调里 router 尚未就绪，跳转不生效。
     const entryPage: string = pocTarget === 'python' ? 'pages/PythonTestPage'
-      : (pocTarget === 'settings' || pocTarget === 'ghproxy' ? 'pages/SettingsPage' : 'pages/HomePage');
+      : (pocTarget === 'settings' || pocTarget === 'ghproxy' || pocTarget === 'scan' ? 'pages/SettingsPage' : 'pages/HomePage');
     if (pocTarget === 'ghproxy') AppStorage.setOrCreate('poc_auto_ghproxy', true);
+    if (pocTarget === 'scan') AppStorage.setOrCreate('poc_auto_scan', true);
     windowStage.loadContent(entryPage, (err) => {
       if (err.code) {
         hilog.error(DOMAIN, 'EntryAbility', 'Failed to load content. %{public}s', JSON.stringify(err) ?? '');

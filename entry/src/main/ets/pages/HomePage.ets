@@ -35,6 +35,7 @@ import { PageNav } from '../components/PageNav';
 import { ArrayDataSource } from '../components/ListDataSource';
 import { getIconById, initAppIcon, DEFAULT_ICON_ID } from '../utils/AppIconManager';
 import { SplashOverlay } from '../components/SplashOverlay';
+import { getSourceScanCosts, formatScanCost, sortSourcesByScanCost } from '../utils/SourceScanCost';
 const WEEK_DAYS: string[] = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
 
 interface RowData {
@@ -68,7 +69,9 @@ struct HomePage {
   @State loadingHint: string = '';
   @State sourceName: string = '';
   /** 订阅源下拉菜单缓存：避免每次 build 都重新过滤 getSources() */
-  private sourceMenuList: SourceBean[] = [];
+  @State private sourceMenuList: SourceBean[] = [];
+  /** 全源检测耗时（源 key -> ms），用于菜单显示与按快到慢排序 */
+  private sourceCostMap: Map<string, number> = new Map<string, number>();
   @State bootGateVisible: boolean = false;
   @State bootGateDone: boolean = false;
   @State bootGateResult: string = '';
@@ -1293,14 +1296,28 @@ struct HomePage {
     .alignItems(VerticalAlign.Center)
   }
   private refreshSourceMenuList(): void {
-    try { this.sourceMenuList = getApiConfig().getSources(); } catch (_e) {}
+    try {
+      this.sourceCostMap = getSourceScanCosts();
+      this.sourceMenuList = sortSourcesByScanCost(getApiConfig().getSources(), this.sourceCostMap);
+      hilog.info(0x0001, 'HomePage', 'source menu sorted: entries=%{public}d top=%{public}s',
+        this.sourceCostMap.size,
+        this.sourceMenuList.slice(0, 5).map((b: SourceBean): string =>
+          b.key + '=' + (this.sourceCostMap.get(b.key) ?? 0) + 'ms').join(','));
+    } catch (_e) {}
+  }
+
+  /** 源菜单显示文案：名称 + 全源检测耗时（无记录时不显示） */
+  private sourceMenuItemLabel(bean: SourceBean): string {
+    const cost: number = this.sourceCostMap.get(bean.key) ?? 0;
+    const label: string = bean.name.length > 0 ? bean.name : bean.key;
+    return label + (cost > 0 ? '  ' + formatScanCost(cost) : '');
   }
 
   @Builder
   SourceSwitchMenu() {
     Menu() {
       ForEach(this.sourceMenuList, (bean: SourceBean, index: number) => {
-        MenuItem({ content: bean.name.length > 0 ? bean.name : bean.key })
+        MenuItem({ content: this.sourceMenuItemLabel(bean) })
           .selected(bean.key === this.sourceKey)
           .contentFontColor(bean.key === this.sourceKey ? Palette.textPrimary(this.isDark) : Palette.textPrimary(this.isDark))
           .onClick((): void => { this.switchHomeSource(bean.key); })
