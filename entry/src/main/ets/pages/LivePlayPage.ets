@@ -185,7 +185,7 @@ struct LivePlayPage {
     this.loadTimeoutPref();
     this.showNetSpeed = PreferencesUtil.getBoolSync('show_net_speed', true);
     this.loadLiveHistory();
-    this.useMpv = PreferencesUtil.getSync('player_engine', '系统内核') === 'mpv 内核';
+    this.useMpv = PreferencesUtil.getSync('player_engine', 'mpv 内核') === 'mpv 内核';
     if (this.useMpv) {
       // mpv 内核：绑定事件 hub，不创建 AVPlayer
       this.initMpvEvents();

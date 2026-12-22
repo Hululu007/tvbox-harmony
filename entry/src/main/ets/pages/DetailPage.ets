@@ -1006,7 +1006,7 @@ struct DetailPage {
     const series = info.seriesMap.get(flag.name);
     if (!series || epIndex >= series.length) return;
 
-    const engine: string = PreferencesUtil.getSync('player_engine', '系统内核');
+    const engine: string = PreferencesUtil.getSync('player_engine', 'mpv 内核');
     const episodes: MpvEpisodeParam[] = series.map((s: VodSeries): MpvEpisodeParam => ({ name: s.name, url: s.url }));
 
     if (engine === 'mpv 内核') {

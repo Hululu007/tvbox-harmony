@@ -346,7 +346,7 @@ struct PlayerPage {
         this.epName = this.epName.length > 0 ? this.epName : '预告片';
       }
     }
-    const engine: string = await PreferencesUtil.get('player_engine', '系统内核');
+    const engine: string = await PreferencesUtil.get('player_engine', 'mpv 内核');
     this.mpvBridge = engine === 'mpv 内核';
     this.engineResolved = true;
     if (this.mpvBridge) {
@@ -1455,7 +1455,7 @@ struct PlayerPage {
           return;
         }
       }
-      const engine: string = await PreferencesUtil.get('player_engine', '系统内核');
+      const engine: string = await PreferencesUtil.get('player_engine', 'mpv 内核');
       if (seq !== this.playRequestSeq || this.disposed) { return; }
       if (engine === 'mpv 内核') {
         this.loading = false;

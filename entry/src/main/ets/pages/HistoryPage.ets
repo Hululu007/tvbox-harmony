@@ -149,7 +149,7 @@ struct HistoryPage {
   }
 
   private async openDetail(rec: HistoryRecord): Promise<void> {
-    const engine: string = await PreferencesUtil.get('player_engine', '系统内核');
+    const engine: string = await PreferencesUtil.get('player_engine', 'mpv 内核');
     const epUrl: string = rec.epUrl ?? '';
     if (engine === 'mpv 内核' && epUrl.length > 0) {
       let episodes: MpHistoryEpisode[] = [];
