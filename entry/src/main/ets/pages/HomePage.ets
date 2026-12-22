@@ -123,6 +123,11 @@ struct HomePage {
   @State scrollViewportHeight: number = 0;
   /** 累计滚动位置（onDidScroll 的 yOffset 是每帧增量，这里本地累加成绝对位置，避免每帧同步查 scroller） */
   private scrollPos: number = 0;
+  /** 顶部长下滑强制刷新：仅当 scrollPos<=0 时按手指位移累积，松手达阈值触发 */
+  private static readonly PULL_REFRESH_THRESHOLD: number = 90;
+  @State pullDistance: number = 0;
+  private pullTouchStartY: number = -1;
+  private pullRefreshing: boolean = false;
   @StorageProp('isDarkMode') isDark: boolean = true;
   @StorageProp('materialRevision') materialRevision: number = 0;
   @StorageProp('emptyProbing') emptyProbing: boolean = false;
@@ -922,17 +927,21 @@ struct HomePage {
   }
 
   async loadHomeContent() {
+    // 绑定请求发起时的源与代际：缓存命中会把加载压到几毫秒，
+    // 必须作废上一个源在途的分类请求，并防止旧源结果回写覆盖新源。
+    const sourceKey: string = this.sourceKey;
     const seq: number = ++this.homeLoadSeq;
-    hilog.info(0x0001, 'YSC', 'loadHomeContent started, sourceKey=%{public}s seq=%{public}d', this.sourceKey, seq);
+    this.categoryReqSeq++;
+    hilog.info(0x0001, 'YSC', 'loadHomeContent started, sourceKey=%{public}s seq=%{public}d', sourceKey, seq);
     this.loading = true;
     this.hasError = false;
     try {
-      const result = await SourceViewModel.getHomeContent(this.sourceKey);
-      if (seq !== this.homeLoadSeq) return; // 旧请求已被新请求取代，丢弃结果
+      const result = await SourceViewModel.getHomeContent(sourceKey);
+      if (sourceKey !== this.sourceKey || seq !== this.homeLoadSeq) return; // 旧请求已被新请求取代，丢弃结果
       hilog.info(0x0001, 'YSC', 'loadHomeContent result: sortList=%{public}d videoList=%{public}d',
         result.sort.sortList.length, result.list.videoList.length);
       let loadedSort: SortData[] = result.sort.sortList;
-      const orderStr: string = PreferencesUtil.getSync('home_sort_' + this.sourceKey, '');
+      const orderStr: string = PreferencesUtil.getSync('home_sort_' + sourceKey, '');
       if (orderStr.length > 0 && loadedSort.length > 1) {
         const orderIds: string[] = orderStr.split(',');
         // 保持首个分类(推荐/豆瓣)不参与排序，其余按保存顺序
@@ -955,7 +964,7 @@ struct HomePage {
           await this.loadCategoryContent(this.currentTid, 1, true);
         }
       } else {
-        const bean = getApiConfig().getSource(this.sourceKey);
+        const bean = getApiConfig().getSource(sourceKey);
         if (bean && bean.type === 3) {
           const isJar: boolean = !bean.api.startsWith('http://') && !bean.api.startsWith('https://') && !bean.api.endsWith('.js') && !bean.api.includes('.js?');
           if (isJar) {
@@ -974,7 +983,7 @@ struct HomePage {
       // 分类页仍走当前源的 categoryContent，不受影响。
       try {
         const cats: DoubanCategory[] = await DoubanRecommend.getCategories();
-        if (seq !== this.homeLoadSeq) return;
+        if (sourceKey !== this.sourceKey || seq !== this.homeLoadSeq) return;
         const flat: VodItem[] = [];
         for (const cat of cats) { for (const v of cat.items) flat.push(v); }
         if (flat.length > 0) {
@@ -992,12 +1001,12 @@ struct HomePage {
         }
       } catch (_e) {}
     } catch (e) {
-      if (seq !== this.homeLoadSeq) return;
+      if (sourceKey !== this.sourceKey || seq !== this.homeLoadSeq) return;
       this.hasError = true;
       this.errorMsg = formatError(e);
       hilog.error(0x0001, 'YSC', 'loadHomeContent error: %{public}s', formatError(e));
     } finally {
-      if (seq === this.homeLoadSeq) {
+      if (sourceKey === this.sourceKey && seq === this.homeLoadSeq) {
         this.loading = false;
         hilog.info(0x0001, 'YSC', 'loadHomeContent finished, loading=false seq=%{public}d', seq);
       }
@@ -1005,6 +1014,7 @@ struct HomePage {
   }
 
   async loadCategoryContent(tid: string, page: number, isRefresh: boolean) {
+    const sourceKey: string = this.sourceKey;
     const seq: number = ++this.categoryReqSeq;
     if (isRefresh) {
       this.loading = true;
@@ -1024,8 +1034,8 @@ struct HomePage {
           if (v && v.length > 0) extend.set(k, v);
         });
       }
-      const result = await SourceViewModel.getCategoryContent(this.sourceKey, tid, page, extend);
-      if (seq !== this.categoryReqSeq) {
+      const result = await SourceViewModel.getCategoryContent(sourceKey, tid, page, extend);
+      if (sourceKey !== this.sourceKey || seq !== this.categoryReqSeq) {
         return;
       }
       if (isRefresh) {
@@ -1041,12 +1051,12 @@ struct HomePage {
       this.loadingCategoryName = '';
       preloadImages(result.videoList.map((v: VodItem): string => v.pic));
     } catch (e) {
-      if (seq !== this.categoryReqSeq) return;
+      if (sourceKey !== this.sourceKey || seq !== this.categoryReqSeq) return;
       this.hasError = true;
       this.errorMsg = formatError(e);
     } finally {
       // 过期请求不能清掉最新请求的 loading 状态
-      if (seq === this.categoryReqSeq) {
+      if (sourceKey === this.sourceKey && seq === this.categoryReqSeq) {
         this.loading = false;
         this.loadingMore = false;
       }
@@ -1175,6 +1185,8 @@ struct HomePage {
   /** 强制刷新当前页：清掉当前源当前页的缓存，再重新拉取数据 */
   async forceRefreshCurrentPage(): Promise<void> {
     this.animateFilter(false);
+    this.pullDistance = 0;
+    this.pullTouchStartY = -1;
     const prefix: string = this.isRecommendTab
       ? DataCache.keyPrefix(this.sourceKey, 'home')
       : DataCache.buildKey(this.sourceKey, 'category', this.currentTid + '|');
@@ -1399,12 +1411,19 @@ struct HomePage {
     this.sourceName = bean ? bean.name : '';
     // 切换源后立即刷新标题后的运行环境标签（py / 猫源 / JVM）
     this.refreshRuntimeLabel();
-    // 立即进入加载态并给出明确文案，避免清空列表后短暂空白/看不清加载图标
+    // 作废切源前所有在途首页/分类请求，避免旧源分类内容晚于新源首页返回并覆盖列表
+    this.homeLoadSeq++;
+    this.categoryReqSeq++;
     this.loading = true;
     this.hasError = false;
     this.errorMsg = '';
     this.loadingHint = '正在切换源，请稍候…';
+    this.isRecommendTab = true;
+    this.showFilter = false;
+    this.pullDistance = 0;
+    this.pullTouchStartY = -1;
     this.sortList = [];
+    this.onSortListChange();
     this.videoList = [];
     this.refreshRows();
     this.homeVideoList = [];
@@ -1726,8 +1745,65 @@ struct HomePage {
     }, (rowData: RowData): string => 'crow_' + rowData.rowIndex + '_c' + rowData.items.length)
   }
 
+  /** 顶部长下滑手势：只在列表已回到顶部且非加载态时武装 */
+  private onPullTouch(event: TouchEvent): void {
+    if (event.type === TouchType.Down) {
+      if (this.scrollPos <= 0 && !this.loading && !this.pullRefreshing) {
+        this.pullTouchStartY = event.touches[0].screenY;
+      } else {
+        this.pullTouchStartY = -1;
+      }
+      return;
+    }
+    if (this.pullTouchStartY < 0 || this.pullRefreshing) return;
+    if (event.type === TouchType.Move) {
+      if (this.scrollPos > 0) {
+        this.pullTouchStartY = -1;
+        this.pullDistance = 0;
+        return;
+      }
+      // TouchObject.screenY 单位已是 vp，无需 px2vp 再转换
+      const dyVp: number = event.touches[0].screenY - this.pullTouchStartY;
+      if (dyVp <= 0) {
+        this.pullTouchStartY = -1;
+        this.pullDistance = 0;
+        return;
+      }
+      // 0.65 阻尼，最长拉出 130vp，约 140vp 手指位移触发 90vp 阈值
+      this.pullDistance = Math.min(130, dyVp * 0.65);
+      return;
+    }
+    if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+      const shouldRefresh: boolean = this.pullDistance >= HomePage.PULL_REFRESH_THRESHOLD;
+      this.pullTouchStartY = -1;
+      this.pullDistance = 0;
+      if (shouldRefresh) {
+        this.pullRefreshing = true;
+        this.forceRefreshCurrentPage().catch((_e: Error): void => {}).finally((): void => {
+          this.pullRefreshing = false;
+        });
+      }
+    }
+  }
+
   @Builder
   GridContent() {
+    Column() {
+      if (this.pullDistance > 0) {
+        Row({ space: 8 }) {
+          SymbolGlyph($r('sys.symbol.arrow_clockwise'))
+            .fontSize(16)
+            .fontColor([Palette.accent()])
+            .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+          Text(this.pullDistance >= HomePage.PULL_REFRESH_THRESHOLD ? '松开立即刷新' : '下拉刷新数据')
+            .fontSize(12)
+            .fontColor(Palette.textSecondary(this.isDark))
+        }
+        .width('100%')
+        .height(this.pullDistance)
+        .justifyContent(FlexAlign.Center)
+        .alignItems(VerticalAlign.Center)
+      }
     List({ space: DS.gridGap(this.bp), scroller: this.scroller }) {
       ListItem() {
         Row().width('100%').height(12 + this.headerHeight()).accessibilityLevel('no')
@@ -1809,6 +1885,10 @@ struct HomePage {
       } catch (e) {
       }
     })
+    .onTouch((event: TouchEvent): void => { this.onPullTouch(event); })
+    }
+    .width('100%')
+    .height('100%')
   }
 
   @Builder
