@@ -129,4 +129,474 @@ process.on('uncaughtException', (e) => {
 process.on('unhandledRejection', (e) => {
   console.error('[catvod_fetch_polyfill] unhandled rejection: ' + (e && e.stack ? e.stack : String(e)));
 });
+
+// ===== GitHub 镜像加速：拦截 node:http / node:https（axios / follow-redirects 等） =====
+// 猫源 spider 内部请求（axios）走 node:http/https，不经过上面的 fetch polyfill。
+// 这里在 request 层做「镜像优先、失败回落直连」的 URL 改写：
+//   - 仅处理 GitHub 系域名的 GET/HEAD，且不带 Authorization/Cookie（不把凭证交给第三方镜像）
+//   - 镜像配置由 App 写入 catvod_mirror.json，按 mtime 热读取
+//   - 返回兼容 ClientRequest 的 EventEmitter 包装，镜像失败/错误状态自动切下一个候选
+(function installGithubMirrorPatch() {
+  const nodeFs = require('node:fs');
+  const nodePath = require('node:path');
+  const EventEmitter = require('node:events').EventEmitter;
+  const nodeHttp = require('node:http');
+  const nodeHttps = require('node:https');
+  const NodeURL = require('node:url').URL;
+
+  const GITHUB_HOSTS = ['raw.githubusercontent.com', 'github.com', 'gist.githubusercontent.com',
+    'codeload.github.com', 'objects.githubusercontent.com', 'githubusercontent.com', 'github.io'];
+  const DEFAULT_SITES = ['https://gh-proxy.com/', 'https://gitproxy.click/'];
+  const MAX_REDIRECTS = 5;
+
+  const origHttpRequest = nodeHttp.request;
+  const origHttpsRequest = nodeHttps.request;
+
+  function isGithubHost(host) {
+    const h = String(host || '').toLowerCase();
+    if (!h) return false;
+    for (let i = 0; i < GITHUB_HOSTS.length; i++) {
+      const gh = GITHUB_HOSTS[i];
+      if (h === gh || h.endsWith('.' + gh)) return true;
+    }
+    return false;
+  }
+
+  // 这些 GitHub 域名返回的应是文件/二进制；镜像若回 200 text/html 说明被劫持或错误页
+  function isFileGithubHost(host) {
+    const h = String(host || '').toLowerCase();
+    return h === 'raw.githubusercontent.com' || h === 'gist.githubusercontent.com' ||
+      h === 'objects.githubusercontent.com' || h === 'codeload.github.com';
+  }
+
+  let mirrorMtime = -1;
+  let mirrorCfg = { enabled: true, sites: DEFAULT_SITES.slice() };
+
+  function loadMirrorCfg() {
+    try {
+      const cfgPath = nodePath.join(process.cwd(), 'catvod_mirror.json');
+      const st = nodeFs.statSync(cfgPath);
+      const mt = st.mtimeMs || st.mtime || 0;
+      if (mt !== mirrorMtime) {
+        mirrorMtime = mt;
+        const raw = JSON.parse(nodeFs.readFileSync(cfgPath, 'utf8'));
+        const arr = raw && Array.isArray(raw.sites) ? raw.sites : [];
+        const sites = [];
+        for (let i = 0; i < arr.length; i++) {
+          let s = String(arr[i] || '').trim();
+          if (!s) continue;
+          if (s.indexOf('http://') !== 0 && s.indexOf('https://') !== 0) s = 'https://' + s;
+          if (s.charAt(s.length - 1) !== '/') s += '/';
+          if (sites.indexOf(s) < 0) sites.push(s);
+        }
+        mirrorCfg = { enabled: !(raw && raw.enabled === false), sites: sites };
+      }
+    } catch (_e) {}
+    return mirrorCfg;
+  }
+
+  function parseArgs(args, defaultProtocol) {
+    let urlArg = null;
+    let options = {};
+    let cb = null;
+    const a0 = args[0];
+    if (typeof a0 === 'string' || a0 instanceof NodeURL) {
+      urlArg = a0;
+      if (typeof args[1] === 'function') {
+        cb = args[1];
+      } else if (args[1] && typeof args[1] === 'object') {
+        options = args[1];
+        if (typeof args[2] === 'function') cb = args[2];
+      }
+    } else if (a0 && typeof a0 === 'object') {
+      options = a0;
+      if (typeof args[1] === 'function') cb = args[1];
+    } else {
+      return { targetUrl: null, options: options, cb: cb };
+    }
+    let targetUrl = null;
+    try {
+      if (urlArg) {
+        targetUrl = new NodeURL(String(urlArg));
+      } else {
+        const proto = options.protocol || defaultProtocol;
+        let hostname = options.hostname || '';
+        let port = options.port || '';
+        if (!hostname && options.host) {
+          const parts = String(options.host).split(':');
+          hostname = parts[0];
+          if (!port && parts[1]) port = parts[1];
+        }
+        let p = options.path || options.pathname || '/';
+        if (!options.path && options.search) p += options.search;
+        if (p.charAt(0) !== '/') p = '/' + p;
+        targetUrl = new NodeURL(proto + '//' + hostname + (port ? ':' + port : '') + p);
+      }
+    } catch (_e) {
+      targetUrl = null;
+    }
+    return { targetUrl: targetUrl, options: options, cb: cb };
+  }
+
+  function shouldRewrite(parsed) {
+    const u = parsed.targetUrl;
+    if (!u) return false;
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
+    if (!isGithubHost(u.hostname)) return false;
+    const method = String(parsed.options.method || 'GET').toUpperCase();
+    if (method !== 'GET' && method !== 'HEAD') return false;
+    if (parsed.options.auth) return false;
+    const headers = parsed.options.headers || {};
+    const keys = Object.keys(headers);
+    for (let i = 0; i < keys.length; i++) {
+      const lk = String(keys[i]).toLowerCase();
+      if (lk === 'authorization' || lk === 'cookie' || lk === 'proxy-authorization') return false;
+    }
+    const cfg = loadMirrorCfg();
+    return cfg.enabled && cfg.sites.length > 0;
+  }
+
+  function buildOptions(parsed, targetUrl, isMirror) {
+    const base = parsed.options || {};
+    const out = {};
+    const keys = Object.keys(base);
+    for (let i = 0; i < keys.length; i++) {
+      const k = keys[i];
+      if (k === 'protocol' || k === 'host' || k === 'hostname' || k === 'port' || k === 'path' ||
+          k === 'pathname' || k === 'search' || k === 'href' || k === 'origin' || k === 'servername' ||
+          k === 'auth' || k === 'createConnection') continue;
+      if (isMirror && (k === 'agent' || k === 'lookup')) continue;
+      out[k] = base[k];
+    }
+    out.protocol = targetUrl.protocol;
+    out.hostname = targetUrl.hostname;
+    if (targetUrl.port) out.port = targetUrl.port;
+    out.path = targetUrl.pathname + targetUrl.search;
+    out.method = String(base.method || 'GET').toUpperCase();
+    const headers = {};
+    const src = base.headers || {};
+    const hkeys = Object.keys(src);
+    for (let i = 0; i < hkeys.length; i++) {
+      const hk = hkeys[i];
+      const lk = String(hk).toLowerCase();
+      if (lk === 'host' || lk === 'hostname' || lk === 'content-length') continue;
+      headers[hk] = src[hk];
+    }
+    out.headers = headers;
+    return out;
+  }
+
+  function discardRes(res) {
+    try { res.on('error', function () {}); } catch (_e) {}
+    try { res.resume(); } catch (_e) {}
+  }
+
+  class MirrorRequest extends EventEmitter {
+    constructor(parsed) {
+      super();
+      this._parsed = parsed;
+      this._destroyed = false;
+      this._ended = false;
+      this._chunks = [];
+      this._current = null;
+      this._candidates = [];
+      this._timeoutMs = 0;
+      this._noDelay = null;
+      this._keepAlive = null;
+      this._headerOverrides = {};
+      this._removedHeaders = {};
+      this._redirects = 0;
+      this._visited = {};
+      this._finished = false;
+      const initial = parsed.targetUrl.href;
+      this._visited[initial] = true;
+      this._buildCandidates(initial);
+      if (typeof parsed.cb === 'function') this.on('response', parsed.cb);
+      this._start(0);
+    }
+
+    _buildCandidates(href) {
+      this._targetHref = href;
+      try { this._targetHost = new NodeURL(href).hostname; } catch (_e) { this._targetHost = ''; }
+      const cfg = loadMirrorCfg();
+      const list = [];
+      if (cfg.enabled) {
+        for (let i = 0; i < cfg.sites.length; i++) {
+          list.push({ href: cfg.sites[i] + href, mirror: true });
+        }
+      }
+      list.push({ href: href, mirror: false });
+      this._candidates = list;
+    }
+
+    _start(index) {
+      if (this._destroyed) return;
+      const cand = this._candidates[index];
+      if (!cand) {
+        const err = new Error('gh-mirror: no candidate');
+        process.nextTick(() => { if (!this._destroyed) this.emit('error', err); });
+        return;
+      }
+      let req = null;
+      try {
+        const u = new NodeURL(cand.href);
+        const opts = buildOptions(this._parsed, u, cand.mirror);
+        const ovKeys = Object.keys(this._headerOverrides);
+        for (let i = 0; i < ovKeys.length; i++) {
+          const k = ovKeys[i];
+          if (!this._removedHeaders[k]) opts.headers[k] = this._headerOverrides[k];
+        }
+        const isHttps = u.protocol === 'https:';
+        const fn = isHttps ? origHttpsRequest : origHttpRequest;
+        req = fn.call(isHttps ? nodeHttps : nodeHttp, opts);
+      } catch (e) {
+        if (index < this._candidates.length - 1) {
+          this._start(index + 1);
+          return;
+        }
+        const err = e;
+        process.nextTick(() => { if (!this._destroyed) this.emit('error', err); });
+        return;
+      }
+      if (cand.mirror) {
+        console.log('[gh-mirror] ' + String(this._parsed.options.method || 'GET').toUpperCase() + ' ' + cand.href);
+      }
+      this._attach(req, index);
+    }
+
+    _attach(req, index) {
+      const self = this;
+      this._current = req;
+      if (this._timeoutMs > 0) { try { req.setTimeout(this._timeoutMs); } catch (_e) {} }
+      if (this._noDelay !== null) { try { req.setNoDelay(this._noDelay); } catch (_e) {} }
+      if (this._keepAlive !== null) { try { req.setSocketKeepAlive(this._keepAlive[0], this._keepAlive[1]); } catch (_e) {} }
+      const forward = ['socket', 'timeout', 'upgrade', 'connect', 'continue', 'information', 'finish', 'drain', 'abort', 'close'];
+      for (let i = 0; i < forward.length; i++) {
+        (function (ev) {
+          req.on(ev, function () {
+            if (self._current !== req) return;
+            const a = Array.prototype.slice.call(arguments);
+            self.emit.apply(self, [ev].concat(a));
+          });
+        })(forward[i]);
+      }
+      req.on('error', function (err) {
+        if (self._current !== req) return;
+        self._onReqError(err, index);
+      });
+      req.on('response', function (res) {
+        if (self._current !== req) { discardRes(res); return; }
+        self._onRes(res, index, req);
+      });
+      if (this._ended) {
+        for (let i = 0; i < this._chunks.length; i++) {
+          try { req.write(this._chunks[i]); } catch (_e) {}
+        }
+        try { req.end(); } catch (_e) {}
+      }
+    }
+
+    _detachAndDestroy() {
+      const old = this._current;
+      this._current = null;
+      if (old) { try { old.destroy(); } catch (_e) {} }
+    }
+
+    _onReqError(err, index) {
+      if (this._destroyed) {
+        this.emit('error', err);
+        return;
+      }
+      if (index < this._candidates.length - 1) {
+        console.log('[gh-mirror] fallback after error: ' + (err && err.message ? err.message : String(err)));
+        this._detachAndDestroy();
+        this._start(index + 1);
+        return;
+      }
+      this.emit('error', err);
+    }
+
+    _onRes(res, index, req) {
+      const code = res.statusCode || 0;
+      const cand = this._candidates[index];
+      const loc = res.headers ? res.headers.location : undefined;
+      // 镜像返回 200 text/html（被劫持/错误页）：文件类 GitHub 域名直接换下一个候选
+      if (cand.mirror && code === 200 && isFileGithubHost(this._targetHost) && index < this._candidates.length - 1) {
+        const ct = String((res.headers && res.headers['content-type']) || '').toLowerCase();
+        if (ct.indexOf('text/html') === 0) {
+          console.log('[gh-mirror] fallback after html page');
+          discardRes(res);
+          this._detachAndDestroy();
+          this._start(index + 1);
+          return;
+        }
+      }
+      if (code >= 300 && code < 400 && loc) {
+        let nextUrl = null;
+        try { nextUrl = new NodeURL(String(loc), cand.href); } catch (_e) {}
+        if (nextUrl && isGithubHost(nextUrl.hostname) && this._redirects < MAX_REDIRECTS && !this._visited[nextUrl.href]) {
+          discardRes(res);
+          this._redirects++;
+          this._visited[nextUrl.href] = true;
+          this._detachAndDestroy();
+          this._buildCandidates(nextUrl.href);
+          this._start(0);
+          return;
+        }
+        if (cand.mirror && index < this._candidates.length - 1) {
+          console.log('[gh-mirror] fallback after redirect ' + code + ' -> ' + String(loc).substring(0, 100));
+          discardRes(res);
+          this._detachAndDestroy();
+          this._start(index + 1);
+          return;
+        }
+        this._emitResponse(res);
+        return;
+      }
+      if (code >= 400 && index < this._candidates.length - 1) {
+        console.log('[gh-mirror] fallback after status ' + code);
+        discardRes(res);
+        this._detachAndDestroy();
+        this._start(index + 1);
+        return;
+      }
+      this._emitResponse(res);
+    }
+
+    _emitResponse(res) {
+      if (this._finished) { discardRes(res); return; }
+      this._finished = true;
+      this.emit('response', res);
+    }
+
+    write(chunk, encoding, cb) {
+      if (typeof encoding === 'function') { cb = encoding; encoding = undefined; }
+      let buf;
+      if (typeof chunk === 'string') buf = Buffer.from(chunk, encoding || 'utf8');
+      else if (Buffer.isBuffer(chunk)) buf = chunk;
+      else if (chunk instanceof Uint8Array) buf = Buffer.from(chunk);
+      else buf = Buffer.from(String(chunk));
+      this._chunks.push(buf);
+      if (this._current) return this._current.write(chunk, encoding, cb);
+      if (typeof cb === 'function') process.nextTick(cb);
+      return true;
+    }
+
+    end(chunk, encoding, cb) {
+      if (typeof chunk === 'function') { cb = chunk; chunk = undefined; encoding = undefined; }
+      else if (typeof encoding === 'function') { cb = encoding; encoding = undefined; }
+      if (chunk !== undefined && chunk !== null) {
+        let buf;
+        if (typeof chunk === 'string') buf = Buffer.from(chunk, encoding || 'utf8');
+        else if (Buffer.isBuffer(chunk)) buf = chunk;
+        else buf = Buffer.from(chunk);
+        this._chunks.push(buf);
+      }
+      this._ended = true;
+      if (this._current) {
+        if (chunk !== undefined && chunk !== null) this._current.end(chunk, encoding, cb);
+        else if (typeof cb === 'function') this._current.end(cb);
+        else this._current.end();
+      } else if (typeof cb === 'function') {
+        process.nextTick(cb);
+      }
+      return this;
+    }
+
+    abort() {
+      if (this._destroyed) return;
+      this._destroyed = true;
+      if (this._current) { try { this._current.abort(); } catch (_e) {} }
+    }
+
+    destroy(err) {
+      if (this._destroyed) return this;
+      this._destroyed = true;
+      if (this._current) { try { this._current.destroy(err); } catch (_e) {} }
+      return this;
+    }
+
+    setTimeout(ms, cb) {
+      this._timeoutMs = ms;
+      if (typeof cb === 'function') this.once('timeout', cb);
+      if (this._current && this._current.setTimeout) this._current.setTimeout(ms);
+      return this;
+    }
+
+    setNoDelay(v) {
+      this._noDelay = v === undefined ? true : v;
+      if (this._current && this._current.setNoDelay) this._current.setNoDelay(this._noDelay);
+      return this;
+    }
+
+    setSocketKeepAlive(enable, initialDelay) {
+      this._keepAlive = [enable, initialDelay];
+      if (this._current && this._current.setSocketKeepAlive) this._current.setSocketKeepAlive(enable, initialDelay);
+      return this;
+    }
+
+    flushHeaders() {
+      if (this._current && this._current.flushHeaders) this._current.flushHeaders();
+    }
+
+    setHeader(name, value) {
+      const key = String(name);
+      this._headerOverrides[key] = value;
+      delete this._removedHeaders[key];
+      if (this._current && this._current.setHeader) this._current.setHeader(name, value);
+      return this;
+    }
+
+    removeHeader(name) {
+      const key = String(name);
+      delete this._headerOverrides[key];
+      this._removedHeaders[key] = true;
+      if (this._current && this._current.removeHeader) this._current.removeHeader(name);
+    }
+
+    getHeader(name) {
+      if (Object.prototype.hasOwnProperty.call(this._headerOverrides, name)) return this._headerOverrides[name];
+      if (this._current && this._current.getHeader) return this._current.getHeader(name);
+      return undefined;
+    }
+
+    getHeaders() {
+      if (this._current && this._current.getHeaders) return this._current.getHeaders();
+      return {};
+    }
+
+    get socket() { return this._current ? this._current.socket : null; }
+    get connection() { return this.socket; }
+    get aborted() { return this._destroyed; }
+    get destroyed() { return this._destroyed; }
+    get writableEnded() { return this._ended; }
+  }
+
+  function dispatch(defaultProtocol, mod, origFn, args) {
+    let parsed = null;
+    try { parsed = parseArgs(args, defaultProtocol); } catch (_e) { parsed = null; }
+    if (!parsed || !parsed.targetUrl || !shouldRewrite(parsed)) {
+      return origFn.apply(mod, args);
+    }
+    return new MirrorRequest(parsed);
+  }
+
+  nodeHttp.request = function request() {
+    return dispatch('http:', nodeHttp, origHttpRequest, Array.prototype.slice.call(arguments));
+  };
+  nodeHttps.request = function request() {
+    return dispatch('https:', nodeHttps, origHttpsRequest, Array.prototype.slice.call(arguments));
+  };
+  nodeHttp.get = function get() {
+    const req = nodeHttp.request.apply(nodeHttp, arguments);
+    req.end();
+    return req;
+  };
+  nodeHttps.get = function get() {
+    const req = nodeHttps.request.apply(nodeHttps, arguments);
+    req.end();
+    return req;
+  };
+})();
+
 console.log('[catvod_fetch_polyfill] loaded');

@@ -1890,7 +1890,9 @@ struct SettingsPage {
     const value: string = kept.join('\n');
     this.mirrorSites = value;
     this.mirrorSitesInput = value;
-    PreferencesUtil.put('mirror_sites', value).catch((): void => {});
+    PreferencesUtil.put('mirror_sites', value).then((): void => {
+      getCatVodNodeRuntime().writeMirrorConfig();
+    }).catch((): void => {});
     this.showMirrorDialog = false;
     promptAction.showToast({ message: '已保存 ' + kept.length + ' 个镜像站点' } as ToastOptions);
   }
@@ -1917,6 +1919,7 @@ struct SettingsPage {
       this.mirrorEnabled = true;
       await PreferencesUtil.put('mirror_sites', value);
       await PreferencesUtil.putBool('mirror_enabled', true);
+      getCatVodNodeRuntime().writeMirrorConfig();
       const first: string = fastest[0].prefix.replace('https://', '').replace(/\/$/, '');
       this.ghProxyTestProgress = '已写入 ' + fastest.length + ' 个最佳节点，最快 ' + first + ' ' + fastest[0].latencyMs + 'ms';
       promptAction.showToast({ message: '已写入 ' + fastest.length + ' 个最佳节点' } as ToastOptions);
@@ -3879,8 +3882,8 @@ struct SettingsPage {
 
                   this.GroupTitle('网络代理')
                 Column() {
-                  this.SettingToggleRow({ label: 'GitHub 镜像加速', subtitle: '开启后 GitHub 下载优先走代理，失败自动回落直连（仅配置/脚本/jar 等下载）', isOn: this.mirrorEnabled,
-                    onChange: (v: boolean): void => { this.mirrorEnabled = v; PreferencesUtil.putBool('mirror_enabled', v).catch((): void => {}); } })
+                  this.SettingToggleRow({ label: 'GitHub 镜像加速', subtitle: '开启后 GitHub 请求优先走代理，失败自动回落直连（下载与猫源内部请求）', isOn: this.mirrorEnabled,
+                    onChange: (v: boolean): void => { this.mirrorEnabled = v; PreferencesUtil.putBool('mirror_enabled', v).then((): void => { getCatVodNodeRuntime().writeMirrorConfig(); }).catch((): void => {}); } })
                   this.RowDivider()
                   this.SettingRow({ label: '镜像站点', subtitle: '一行一个代理/镜像地址，下载时依次优先尝试', value: this.mirrorSites.split('\n').filter((s: string): boolean => s.trim().length > 0).length + ' 个', isPill: false,
                     action: (): void => { this.mirrorSitesInput = this.mirrorSites; this.showMirrorDialog = true; } })

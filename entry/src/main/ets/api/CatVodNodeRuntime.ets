@@ -8,7 +8,7 @@
  * 与 libjvm_napi.so 同 namespace；不用 HAR 的 libnode_bridge.so（真机闪退）。
  * 网盘 / B 站 Cookie 从 App 设置读取后通过猫源本地管理接口写进去。
  */
-import { httpGet, httpGetBytes, httpPut, formatError } from '../utils/HttpUtil';
+import { httpGet, httpGetBytes, httpPut, formatError, getMirrorSites } from '../utils/HttpUtil';
 import { PreferencesUtil, getInjectedContext } from '../utils/PreferencesUtil';
 import { md5 } from '../util/AESUtil';
 import { PanConfig, PanCredential, PanKind } from '../utils/PanConfig';
@@ -97,6 +97,8 @@ class CatVodNodeRuntime {
       'BILIBILI_COOKIE': biliCookie
     };
     this.writeText(dir, 'catvod_env.json', JSON.stringify(envObj));
+    // GitHub 镜像配置落盘，preload 会在请求时热读取
+    this.writeMirrorConfig();
 
     const logPath: string = dir + '/node.log';
     if (!isNodeStarted()) {
@@ -127,6 +129,23 @@ class CatVodNodeRuntime {
       fileIo.writeSync(f.fd, buffer.from(text, 'utf8').buffer);
     } finally {
       fileIo.closeSync(f);
+    }
+  }
+
+  /**
+   * 把 GitHub 镜像配置写入猫源目录，供 Node preload 改写 axios 等内部 GitHub 请求。
+   * 设置页修改镜像开关/站点后调用；Node 未启动时写文件也无副作用，下次启动直接生效。
+   */
+  writeMirrorConfig(): void {
+    try {
+      const ctx = getInjectedContext();
+      if (ctx === null) { return; }
+      const dir: string = ctx.filesDir + '/' + SUB_DIR;
+      if (!fileIo.accessSync(dir)) { fileIo.mkdirSync(dir, true); }
+      const sites: string[] = getMirrorSites();
+      this.writeText(dir, 'catvod_mirror.json', JSON.stringify({ enabled: sites.length > 0, sites: sites }));
+    } catch (e) {
+      hilog.warn(DOMAIN, 'CatVodNode', 'writeMirrorConfig failed: %{public}s', formatError(e));
     }
   }
 
