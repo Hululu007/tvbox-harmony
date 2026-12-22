@@ -312,7 +312,13 @@ public class SpiderRunner {
                     Method m = cachedMethod(c, "homeContent", 1);
                     if (m == null) return "{\"ok\":false,\"error\":\"no homeContent\"}";
                     m.setAccessible(true);
-                    out = m.invoke(spider, false);
+                    // TVBox homeContent(boolean filter)：filter=true 时 spider 才会解析站点 ext 里的筛选配置
+                    // 并返回 filters。豆瓣 NewDouBanGuard 等源只在 true 时请求 ext 中的筛选 txt，
+                    // false 时 filters 为空 → 前端因 filters.length===0 不显示筛选入口。
+                    // arg1 由 JvmSpider.homeContent(filter) 透传：'1'=带筛选，'0'=不带；
+                    // 空值（未传参的旧调用点）默认 true，避免再写死 false。
+                    boolean homeFilter = !"0".equals(arg1);
+                    out = m.invoke(spider, homeFilter);
                     break;
                 }
                 case "homeVideo": {
@@ -617,7 +623,8 @@ public class SpiderRunner {
                     Method m = cachedMethod(c, "homeContent", 1);
                     if (m == null) { line("❌ 没有 homeContent 方法"); return; }
                     m.setAccessible(true);
-                    out = m.invoke(spider, false);
+                    // 与 JNI 的 case "home" 对齐：默认带筛选，便于 CLI 侧验证 filters。
+                    out = m.invoke(spider, true);
                 }
             }
             if (out == null) {

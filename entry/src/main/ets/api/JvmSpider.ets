@@ -569,7 +569,10 @@ export class JvmSpider extends Spider {
     }
   }
 
-  async homeContent(filter: boolean): Promise<string> { return await this.call('home'); }
+  // filter 必须透传到 SpiderRunner：homeContent(boolean filter) 只有 filter=true 时
+  // 才会请求站点 ext 中的筛选配置并返回 filters（如豆瓣 csp_NewDouBanGuard）。
+  // 之前写死 call('home') 导致 arg1 恒为空、宿主侧固定 invoke(spider,false)，筛选入口消失。
+  async homeContent(filter: boolean): Promise<string> { return await this.call('home', filter ? '1' : '0'); }
   async homeVideoContent(): Promise<string> { return await this.call('homeVideo'); }
   async categoryContent(tid: string, pg: number, extend: Map<string, string>): Promise<string> {
     // 关键：很多 catvod spider 的 categoryContent 读的是 extend.get("cateId")，不是 tid。
