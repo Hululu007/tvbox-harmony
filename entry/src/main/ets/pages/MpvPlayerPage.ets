@@ -1276,7 +1276,7 @@ struct MpvPlayerPage {
       this.audioTracks = audioList;
       this.embeddedSubtitleTracks = subtitleList;
       const selectedAudio: PlayerTrackOption | undefined = audioList.find((t: PlayerTrackOption): boolean => t.selected);
-      this.audioLabel = selectedAudio === undefined ? '音轨' : '音轨✓';
+      this.audioLabel = selectedAudio === undefined ? '音轨' : '音轨';
       hilog.info(0x0001, 'MpvPlayerPage', 'tracks refreshed audio=%{public}d subtitle=%{public}d audioSel=%{public}s subSel=%{public}s',
         audioList.length, subtitleList.length, currentAudioId, currentSubId);
     } catch (e) {
@@ -1289,7 +1289,7 @@ struct MpvPlayerPage {
     if (idx < 0) { return; }
     try {
       this.player.setAudioTrack(this.mpvAudioTracks[idx]);
-      this.audioLabel = '音轨✓';
+      this.audioLabel = '音轨';
       promptAction.showToast({ message: '音轨：' + item.label });
       this.refreshTracks();
     } catch (e) {
@@ -1336,7 +1336,7 @@ struct MpvPlayerPage {
       const path: string = this.makeSubtitleSession(ctx.filesDir).findLocal();
       if (path.length > 0) {
         this.subtitlePath = path;
-        this.subtitleLabel = '字幕✓';
+        this.subtitleLabel = '字幕';
         this.attachSavedSubtitle();
         hilog.info(0x0001, 'MpvPlayerPage', 'auto subtitle loaded %{public}s', path);
       }
@@ -1357,7 +1357,7 @@ struct MpvPlayerPage {
 
   private async applySubtitlePath(path: string): Promise<void> {
     this.subtitlePath = path;
-    this.subtitleLabel = '字幕✓';
+    this.subtitleLabel = '字幕';
     this.attachSavedSubtitle();
   }
 
@@ -2258,31 +2258,19 @@ struct MpvPlayerPage {
                         .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
                         .onClick(() => this.cycleScale())
 
-                      Text(this.audioLabel)
+                      Text('音轨/字幕')
                         .fontSize(14)
-                        .fontColor(this.audioTracks.length > 0 ? Palette.accent() : $r('app.color.media_text'))
+                        .fontColor(this.showSubtitleMenu || this.subtitlePath.length > 0 ? Palette.accent() : $r('app.color.media_text'))
                         .height(36)
                         .padding({ left: 12, right: 12 })
                         .borderRadius(999)
                         .backgroundColor($r('app.color.media_overlay'))
-                        .border({ width: 1, color: this.audioTracks.length > 0 ? Palette.accent() : $r('app.color.media_text_tertiary') })
+                        .border({ width: 1, color: this.showSubtitleMenu || this.subtitlePath.length > 0 ? Palette.accent() : $r('app.color.media_text_tertiary') })
                         .margin({ left: 8 })
                         .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
                         .onClick(() => this.openTrackMenu())
 
-                      Text(this.subtitleLabel)
-                        .fontSize(14)
-                        .fontColor(this.showSubtitleMenu || this.subtitlePath.length > 0 || this.embeddedSubtitleTracks.length > 0 ? Palette.accent() : $r('app.color.media_text'))
-                        .height(36)
-                        .padding({ left: 12, right: 12 })
-                        .borderRadius(999)
-                        .backgroundColor($r('app.color.media_overlay'))
-                        .border({ width: 1, color: this.showSubtitleMenu || this.subtitlePath.length > 0 || this.embeddedSubtitleTracks.length > 0 ? Palette.accent() : $r('app.color.media_text_tertiary') })
-                        .margin({ left: 8 })
-                        .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
-                        .onClick(() => this.openTrackMenu())
-
-                      Text('片头片尾')
+                      Text('片头/片尾')
                         .fontSize(14)
                         .fontColor(this.showSkipSettings || this.videoSkipEnabled ? Palette.accent() : $r('app.color.media_text'))
                         .height(36)
@@ -2571,7 +2559,7 @@ struct MpvPlayerPage {
               show: this.showSkipSettings,
               sidePanel: this.useSidePanel(),
               panelWidth: this.skipDockWidth(),
-              title: '片头片尾',
+              title: '片头/片尾',
               sheetHeight: 0,
               mediaStyle: true,
               onClose: () => { this.showSkipSettings = false; }
