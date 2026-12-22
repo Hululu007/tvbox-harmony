@@ -100,9 +100,12 @@ class CatVodNodeRuntime {
 
     const logPath: string = dir + '/node.log';
     if (!isNodeStarted()) {
-      // 启用 V8 JIT 提升猫源 JS 解析性能（真机已验证 RWX 权限可用、无 WASM/SIGSYS 崩溃）。
-      // 若个别机型不支持可执行内存，回退为 true 走 --jitless（polyfill 已兜底 undici/WASM 依赖）。
-      const err: string = startNode(jsPath, dir, logPath, false);
+      // 读取用户选择的 Node.js 运行模式：'jit' 启用 V8 JIT（快），'nojit' 走 --jitless（兼容性好）。
+      // 默认 'jit'（真机已验证 RWX 权限可用、无 WASM/SIGSYS 崩溃）。
+      const nodeMode: string = await getNodeRunMode();
+      const jitless: boolean = nodeMode !== 'jit';
+      hilog.info(DOMAIN, 'CatVodNode', 'startNode mode=%{public}s jitless=%{public}d', nodeMode, jitless ? 1 : 0);
+      const err: string = startNode(jsPath, dir, logPath, jitless);
       hilog.info(DOMAIN, 'CatVodNode', 'startNode err=%{public}s native=%{public}s',
         err, lastNodeError());
       if (err.length > 0) { throw new Error('CatVod Node 启动失败: ' + err); }
@@ -228,6 +231,31 @@ class CatVodNodeRuntime {
 }
 
 const instance: CatVodNodeRuntime = new CatVodNodeRuntime();
+
+/** Node.js 运行模式偏好 key：'jit'（V8 JIT，默认）/ 'nojit'（--jitless，兼容性好） */
+const NODE_RUN_MODE_KEY: string = 'node_run_mode';
+
+/** 读取用户选择的 Node.js 运行模式，未设置时默认 'jit' */
+export async function getNodeRunMode(): Promise<string> {
+  try {
+    const v: string = await PreferencesUtil.get(NODE_RUN_MODE_KEY, '');
+    return v === 'nojit' ? 'nojit' : 'jit';
+  } catch (_e) {
+    return 'jit';
+  }
+}
+
+/** 保存 Node.js 运行模式；'jit' 或 'nojit' */
+export async function saveNodeRunMode(mode: string): Promise<boolean> {
+  const m: string = mode === 'nojit' ? 'nojit' : 'jit';
+  try {
+    const ok: boolean = await PreferencesUtil.put(NODE_RUN_MODE_KEY, m);
+    if (ok) { AppStorage.setOrCreate<string>('nodeRunMode', m); }
+    return ok;
+  } catch (_e) {
+    return false;
+  }
+}
 
 export function getCatVodNodeRuntime(): CatVodNodeRuntime {
   return instance;

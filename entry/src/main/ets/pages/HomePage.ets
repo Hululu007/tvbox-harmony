@@ -7,7 +7,7 @@ import { router, promptAction } from '@kit.ArkUI';
 import { curves } from '@kit.ArkUI';
 import { getApiConfig } from '../api/ApiConfig';
 import { waitJvmBoot, waitJvmBootWithTimeout, bootJvmAsync, isJvmBootDone, isJvmStarted, getRecordedJvmMode, startJvmWithChoice, getLastJvmError, isLastJitPending } from '../api/JvmBoot';
-import { isCatVodMd5Url, getCatVodNodeRuntime } from '../api/CatVodNodeRuntime';
+import { isCatVodMd5Url, getCatVodNodeRuntime, saveNodeRunMode } from '../api/CatVodNodeRuntime';
 import { DoubanRecommend, DoubanCategory, DOUBAN_SOURCE_KEY } from '../utils/DoubanRecommend';
 import { SourceViewModel } from '../viewmodel/SourceViewModel';
 import { AbsXml, VodItem, emptyAbsXml, HomeResult } from '../model/Movie';
@@ -75,6 +75,9 @@ struct HomePage {
   @State bootChoiceError: string = '';
   @State bootStarting: boolean = false;
   @State bootLastJitCrashed: boolean = false;
+  @State bootJvmChosen: boolean = false;
+  @State bootNodeChosen: boolean = false;
+  @State bootNodeMode: string = 'jit';
   @State configLoaded: boolean = false;
   @State hasHomeSource: boolean = false;
   @State currentDate: string = '';
@@ -251,13 +254,16 @@ struct HomePage {
     });
   }
 
-  /** 首次运行：弹出运行模式选择对话框（JIT 推荐 / 解释模式） */
+  /** 首次运行：弹出运行模式选择对话框（JVM 与 Node.js 两组） */
   private showBootGateChoice(): void {
     this.bootGateVisible = true;
     this.bootGateDone = false;
     this.bootGateResult = '';
     this.bootChoiceError = '';
     this.bootStarting = false;
+    this.bootJvmChosen = false;
+    this.bootNodeChosen = false;
+    this.bootNodeMode = 'jit';
     // 上次 JIT 启动是否闪退（pending 标记残留）→ 提示用户选解释模式
     isLastJitPending().then((crashed: boolean): void => {
       this.bootLastJitCrashed = crashed;
@@ -282,10 +288,9 @@ struct HomePage {
     startJvmWithChoice(ctx, choice).then((ok: boolean): void => {
       this.bootStarting = false;
       if (ok) {
-        const modeTxt: string = AppStorage.get<string>('jvmRunMode') ?? '';
-        this.bootGateResult = '运行模式: ' + modeTxt + '\n（已保存，后续启动自动使用）';
-        this.bootGateDone = true;
-        setTimeout((): void => { this.afterBootGate(); }, 800);
+        this.bootJvmChosen = true;
+        this.bootChoiceError = '';
+        this.maybeFinishBootGate();
       } else {
         const errTxt: string = getLastJvmError();
         this.bootChoiceError = (choice === 'jit' ? 'JIT 启动失败' : '解释模式启动失败') +
@@ -296,6 +301,33 @@ struct HomePage {
       this.bootStarting = false;
       this.bootChoiceError = '启动异常: ' + String(e);
     });
+  }
+
+  /** 首次弹窗：选 Node.js 运行模式（懒加载，无需启动验证，直接落盘） */
+  private onChooseNodeMode(choice: string): void {
+    const m: string = choice === 'nojit' ? 'nojit' : 'jit';
+    saveNodeRunMode(m).then((ok: boolean): void => {
+      if (!ok) {
+        this.bootChoiceError = 'Node.js 运行模式保存失败，请重试';
+        return;
+      }
+      this.bootNodeMode = m;
+      this.bootNodeChosen = true;
+      this.bootChoiceError = '';
+      this.maybeFinishBootGate();
+    }).catch((e: Object): void => {
+      this.bootChoiceError = 'Node.js 运行模式保存异常: ' + String(e);
+    });
+  }
+
+  /** 两组运行模式都选定后，汇总结果并进入首页 */
+  private maybeFinishBootGate(): void {
+    if (!this.bootJvmChosen || !this.bootNodeChosen) { return; }
+    const jvmTxt: string = AppStorage.get<string>('jvmRunMode') ?? '';
+    const nodeTxt: string = this.bootNodeMode === 'jit' ? 'Node.js · JIT' : 'Node.js · 无 JIT';
+    this.bootGateResult = 'JVM: ' + jvmTxt + '\n' + nodeTxt + '\n（已保存，后续启动自动使用）';
+    this.bootGateDone = true;
+    setTimeout((): void => { this.afterBootGate(); }, 800);
   }
 
   /** 首次运行：弹出运行模式检测门，显示检测结果后再进首页 */
@@ -2050,56 +2082,104 @@ struct HomePage {
               .fontWeight(FontWeight.Medium)
               .fontColor(Palette.textPrimary(this.isDark))
             if (!this.bootGateDone) {
-              Text('推荐 JIT 模式（速度更快）。\n若选择 JIT 后应用闪退，请重新打开并选择「解释模式」。')
-                .fontSize(14)
-                .lineHeight(22)
+              Text('选择两个运行环境的模式，选完自动进入首页。\nJVM 用于 TVBox 源，Node.js 用于猫源。')
+                .fontSize(13)
+                .lineHeight(20)
                 .fontColor(Palette.textSecondary(this.isDark))
-                .margin({ top: 14 })
+                .margin({ top: 12 })
                 .textAlign(TextAlign.Center)
-              if (this.bootLastJitCrashed) {
-                Text('检测到上次 JIT 启动闪退，建议选择「解释模式」')
+
+              // 第一组：JVM 运行模式（选择后立即启动验证）
+              Text('Java 虚拟机（TVBox 源）')
+                .fontSize(13)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(Palette.textPrimary(this.isDark))
+                .margin({ top: 14, bottom: 4 })
+              if (this.bootJvmChosen) {
+                Text('✓ ' + (AppStorage.get<string>('jvmRunMode') ?? '已选择'))
                   .fontSize(13)
-                  .fontColor('#FF9F0A')
-                  .margin({ top: 10 })
-                  .textAlign(TextAlign.Center)
+                  .fontColor('#30D158')
+                  .margin({ top: 6 })
+              } else if (this.bootStarting) {
+                LoadingProgress()
+                  .width(26)
+                  .height(26)
+                  .color(Palette.accent())
+                  .margin({ top: 8 })
+                Text('正在启动 JVM…')
+                  .fontSize(12)
+                  .fontColor(Palette.textSecondary(this.isDark))
+                  .margin({ top: 4 })
+              } else {
+                if (this.bootLastJitCrashed) {
+                  Text('上次 JIT 启动闪退，建议选「解释模式」')
+                    .fontSize(12)
+                    .fontColor('#FF9F0A')
+                    .margin({ top: 4 })
+                }
+                Row() {
+                  Button('JIT 模式（推荐）')
+                    .fontSize(14)
+                    .fontColor(Palette.textPrimary(this.isDark))
+                    .backgroundColor(tintFor(GlassScene.FLOATING_PILL, this.materialRevision))
+                    .borderRadius(16)
+                    .border({ width: 1, color: $r('app.color.glass_border_bright') })
+                    .padding({ left: 18, right: 18, top: 8, bottom: 8 })
+                    .onClick(() => { this.onChooseBootMode('jit'); })
+                  Button('解释模式')
+                    .fontSize(14)
+                    .fontColor(Palette.textPrimary(this.isDark))
+                    .backgroundColor(tintFor(GlassScene.FLOATING_PILL, this.materialRevision))
+                    .borderRadius(16)
+                    .border({ width: 1, color: Palette.glassBorder(this.isDark) })
+                    .padding({ left: 18, right: 18, top: 8, bottom: 8 })
+                    .margin({ left: 10 })
+                    .onClick(() => { this.onChooseBootMode('interp'); })
+                }
+                .margin({ top: 8 })
               }
+
+              // 第二组：Node.js 运行模式（懒加载，选择即记录，无需启动）
+              Text('Node.js（猫源）')
+                .fontSize(13)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(Palette.textPrimary(this.isDark))
+                .margin({ top: 16, bottom: 4 })
+              if (this.bootNodeChosen) {
+                Text('✓ ' + (this.bootNodeMode === 'jit' ? 'JIT 模式' : '无 JIT 模式'))
+                  .fontSize(13)
+                  .fontColor('#30D158')
+                  .margin({ top: 6 })
+              } else {
+                Row() {
+                  Button('JIT 模式（推荐）')
+                    .fontSize(14)
+                    .fontColor(Palette.textPrimary(this.isDark))
+                    .backgroundColor(tintFor(GlassScene.FLOATING_PILL, this.materialRevision))
+                    .borderRadius(16)
+                    .border({ width: 1, color: $r('app.color.glass_border_bright') })
+                    .padding({ left: 18, right: 18, top: 8, bottom: 8 })
+                    .onClick(() => { this.onChooseNodeMode('jit'); })
+                  Button('无 JIT 模式')
+                    .fontSize(14)
+                    .fontColor(Palette.textPrimary(this.isDark))
+                    .backgroundColor(tintFor(GlassScene.FLOATING_PILL, this.materialRevision))
+                    .borderRadius(16)
+                    .border({ width: 1, color: Palette.glassBorder(this.isDark) })
+                    .padding({ left: 18, right: 18, top: 8, bottom: 8 })
+                    .margin({ left: 10 })
+                    .onClick(() => { this.onChooseNodeMode('nojit'); })
+                }
+                .margin({ top: 8 })
+              }
+
               if (this.bootChoiceError.length > 0) {
                 Text(this.bootChoiceError)
-                  .fontSize(13)
-                  .lineHeight(20)
+                  .fontSize(12)
+                  .lineHeight(18)
                   .fontColor('#FF9F0A')
-                  .margin({ top: 10 })
+                  .margin({ top: 12 })
                   .textAlign(TextAlign.Center)
-              }
-              if (this.bootStarting) {
-                LoadingProgress()
-                  .width(30)
-                  .height(30)
-                  .color(Palette.accent())
-                  .margin({ top: 16 })
-                Text('正在启动 JVM…')
-                  .fontSize(13)
-                  .fontColor(Palette.textSecondary(this.isDark))
-                  .margin({ top: 8 })
-              } else {
-                Button('JIT 模式（推荐）')
-                  .fontSize(15)
-                  .fontColor(Palette.textPrimary(this.isDark))
-                  .backgroundColor(tintFor(GlassScene.FLOATING_PILL, this.materialRevision))
-                  .borderRadius(18)
-                  .border({ width: 1, color: $r('app.color.glass_border_bright') })
-                  .padding({ left: 26, right: 26, top: 10, bottom: 10 })
-                  .margin({ top: 18 })
-                  .onClick(() => { this.onChooseBootMode('jit'); })
-                Button('解释模式')
-                  .fontSize(15)
-                  .fontColor(Palette.textPrimary(this.isDark))
-                  .backgroundColor(tintFor(GlassScene.FLOATING_PILL, this.materialRevision))
-                  .borderRadius(18)
-                  .border({ width: 1, color: Palette.glassBorder(this.isDark) })
-                  .padding({ left: 26, right: 26, top: 10, bottom: 10 })
-                  .margin({ top: 10 })
-                  .onClick(() => { this.onChooseBootMode('interp'); })
               }
             } else {
               Text(this.bootGateResult)

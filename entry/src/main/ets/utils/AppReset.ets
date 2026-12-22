@@ -28,10 +28,11 @@ const SUBSCRIPTION_KEYS: string[] = [
 ];
 const SUBSCRIPTION_PREFIXES: string[] = ['csp_entry_'];
 
-/** 运行模式类 key：JVM/JIT 相关 */
+/** 运行模式类 key：JVM/JIT 与 Node.js 运行模式 */
 const JVM_KEYS: string[] = [
   'jvm_run_mode', 'jvm_jit_pending', 'jvm_jit_retry_v2',
-  'jvm_jit_trial', 'jvm_probe', 'jvm_restart_expected'
+  'jvm_jit_trial', 'jvm_probe', 'jvm_restart_expected',
+  'node_run_mode'
 ];
 const JVM_PREFIXES: string[] = ['jvm_'];
 

@@ -43,7 +43,8 @@ import { appendCrashLog } from '../utils/CrashLog';
 import { FIRST_LICENSE_NOTICE, releaseNotesFor, allReleaseNotes } from '../utils/ReleaseNotes';
 import { showTextDialog } from '../utils/LaunchNotice';
 import { QuietStartUpdate } from '../utils/QuietStartUpdate';
-import { getRecordedJvmMode, setRecordedJvmMode, markJvmRestartExpected } from '../api/JvmBoot';
+import { getRecordedJvmMode, setRecordedJvmMode, markJvmRestartExpected, isJvmStarted } from '../api/JvmBoot';
+import { getNodeRunMode, saveNodeRunMode, getCatVodNodeRuntime } from '../api/CatVodNodeRuntime';
 import { APP_ICONS, applyAppIcon, getIconById, isAlternateIconSupported, DEFAULT_ICON_ID, IconItem } from '../utils/AppIconManager';
 import { resetAppDataSelective } from '../utils/AppReset';
 import { PageNav } from '../components/PageNav';
@@ -288,6 +289,8 @@ struct SettingsPage {
   @State showNetSpeed: boolean = true;
   /** 已记录的 JVM 运行模式：'jit' / 'interp' / ''（未选择）；切换后需重新进入应用生效 */
   @State jvmMode: string = '';
+  /** 已记录的 Node.js 运行模式：'jit' / 'nojit'；切换后下次启动猫源生效 */
+  @State nodeMode: string = 'jit';
   /** 当前应用图标 id，与 AppStorage 双向同步；切换后首页图标即时刷新 */
   @StorageLink('appIconId') appIconId: string = DEFAULT_ICON_ID;
   @State showIconPicker: boolean = false;
@@ -511,6 +514,7 @@ struct SettingsPage {
       this.liveUrl = await PreferencesUtil.get('live_url', '');
     this.showNetSpeed = PreferencesUtil.getBoolSync('show_net_speed', true);
       try { this.jvmMode = await getRecordedJvmMode(); } catch (_eJvm) { this.jvmMode = ''; }
+      try { this.nodeMode = await getNodeRunMode(); } catch (_eNode) { this.nodeMode = 'jit'; }
       this.inputLiveUrl = this.liveUrl;
       this.sourceList = config.getSources();
       this.currentSourceKey = config.getHomeSourceKey();
@@ -1718,6 +1722,32 @@ struct SettingsPage {
     return '未选择';
   }
 
+  private nodeModeLabel(): string {
+    return this.nodeMode === 'nojit' ? '无 JIT 模式' : 'JIT 模式';
+  }
+
+  /** 设置页切换 Node.js 运行模式：写记录即可，Node 为懒加载，下次启动猫源生效（已启动则需重启应用） */
+  private async onSelectNodeMode(index: number): Promise<void> {
+    const target: string = index === 0 ? 'jit' : 'nojit';
+    const label: string = this.nodeModeLabel();
+    if (this.nodeMode === target) {
+      promptAction.showToast({ message: '当前已是' + label } as ToastOptions);
+      return;
+    }
+    const ok: boolean = await saveNodeRunMode(target);
+    if (!ok) {
+      promptAction.showToast({ message: 'Node.js 运行模式保存失败，请重试' } as ToastOptions);
+      return;
+    }
+    this.nodeMode = target;
+    this.refreshAboutDiag();
+    const nodeRunning: boolean = getCatVodNodeRuntime().isStarted();
+    const message: string = nodeRunning
+      ? '已切换为' + this.nodeModeLabel() + '。Node.js 已在运行，需重启应用后生效。'
+      : '已切换为' + this.nodeModeLabel() + '，下次启动猫源时生效。';
+    promptAction.showToast({ message: message, duration: 3000 } as ToastOptions);
+  }
+
   /** 设置页切换 JVM 运行模式：写记录后自动重启；JIT 试用崩溃时下次启动自动回落解释模式 */
   private async onSelectJvmMode(index: number): Promise<void> {
     const target: string = index === 0 ? 'jit' : 'interp';
@@ -2283,8 +2313,11 @@ struct SettingsPage {
         '\n源: ' + config.getSourceKeys().length + ' 个（可用 ' + config.getSources().length + '）' +
         '\n解析: ' + config.getParseBeanList().length + ' 个' +
         '\n方向: ' + OrientationManager.modeLabel(this.orientMode) +
-        '\n运行模式: ' + (AppStorage.get<string>('jvmRunMode') ?? '读取中…') +
-        '\nRWX 探测: ' + (AppStorage.get<string>('jvmProbe') ?? '未探测') +
+        '\nJVM 模式: ' + (AppStorage.get<string>('jvmRunMode') ?? '读取中…') +
+        '\nJVM 状态: ' + (isJvmStarted() ? '已启动' : '未启动') +
+        '\nJVM RWX 探测: ' + (AppStorage.get<string>('jvmProbe') ?? '未探测') +
+        '\nNode.js 模式: ' + this.nodeModeLabel() +
+        '\nNode.js 状态: ' + (getCatVodNodeRuntime().isStarted() ? '已启动' : '未启动（懒加载）') +
         '\njar 转换: Go 原生 (javajive)' +
         '\n数据目录: ' + ctx.filesDir;
     } catch (e) {
@@ -2305,8 +2338,11 @@ struct SettingsPage {
       lines.push('源总数: ' + keys.length + '，可用: ' + config.getSources().length);
       lines.push('解析数量: ' + config.getParseBeanList().length);
       lines.push('方向设置: ' + OrientationManager.modeLabel(this.orientMode));
-      lines.push('运行模式: ' + (AppStorage.get<string>('jvmRunMode') ?? '未知'));
-      lines.push('RWX 探测: ' + (AppStorage.get<string>('jvmProbe') ?? '未探测'));
+      lines.push('JVM 模式: ' + (AppStorage.get<string>('jvmRunMode') ?? '未知'));
+      lines.push('JVM 状态: ' + (isJvmStarted() ? '已启动' : '未启动'));
+      lines.push('JVM RWX 探测: ' + (AppStorage.get<string>('jvmProbe') ?? '未探测'));
+      lines.push('Node.js 模式: ' + this.nodeModeLabel());
+      lines.push('Node.js 状态: ' + (getCatVodNodeRuntime().isStarted() ? '已启动' : '未启动（懒加载）'));
       lines.push('jar 转换: Go 原生 (javajive, MIT)');
       lines.push('数据目录: ' + ctx.filesDir);
       lines.push('配置地址: ' + this.configUrl);
@@ -3662,7 +3698,9 @@ struct SettingsPage {
                   this.SettingToggleRow({ label: '显示实时网速', subtitle: '直播与两个播放器顶部显示当前下载速度', isOn: this.showNetSpeed,
                     onChange: (v: boolean): void => { this.showNetSpeed = v; PreferencesUtil.putBool('show_net_speed', v).catch((): void => {}); } })
                   this.RowDivider()
-                  this.SettingSelectRow({ label: '运行模式', subtitle: 'JIT 更快；解释模式更稳定，切换后自动重启生效', value: this.jvmModeLabel(), options: ['JIT 模式', '解释模式'], onSelect: (index: number): void => { this.onSelectJvmMode(index); } })
+                  this.SettingSelectRow({ label: 'JVM 模式', subtitle: 'JIT 更快；解释模式更稳定，切换后自动重启生效', value: this.jvmModeLabel(), options: ['JIT 模式', '解释模式'], onSelect: (index: number): void => { this.onSelectJvmMode(index); } })
+                  this.RowDivider()
+                  this.SettingSelectRow({ label: 'Node.js 模式', subtitle: '猫源运行环境：JIT 更快；无 JIT 兼容性更好，下次启动猫源生效', value: this.nodeModeLabel(), options: ['JIT 模式', '无 JIT 模式'], onSelect: (index: number): void => { this.onSelectNodeMode(index); } })
                   this.RowDivider()
                   this.SettingRow({ label: '应用图标', subtitle: isAlternateIconSupported() ? '选择桌面与应用内显示图标' : '当前系统版本仅支持应用内图标切换', value: getIconById(this.appIconId).label, isPill: false, action: (): void => { this.showIconPicker = true; } })
                 }
