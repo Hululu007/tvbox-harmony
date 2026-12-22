@@ -33,7 +33,7 @@ import { PlaybackTimerBag } from '../utils/PlaybackTimerBag';
 import fs from '@ohos.file.fs';
 import { PageNav } from '../components/PageNav';
 import { BottomSheet } from '../components/BottomSheet';
-import { PlayerTrackOption } from '../model/PlayerTrack';
+import { PlayerTrackOption, buildTrackLabel } from '../model/PlayerTrack';
 import { describeMpvError, isTransientMpvError } from '../utils/PlayerErrorUtil';
 import { MpvProgressControl, PlaybackProgressV2 } from '../components/PlayerProgressV2';
 import { PlaybackClock } from '../utils/PlaybackClock';
@@ -158,13 +158,17 @@ struct MpvPlayerPage {
   @Local subtitleBusy: boolean = false;
   @Local subtitleCandidates: SubtitleCandidate[] = [];
   private subtitlePath: string = '';
-  private subtitleUserDisabled: boolean = false;
+  /** 用户通过统一开关关闭了所有字幕；同时阻止自动加载本地字幕 */
+  @Local subtitleUserDisabled: boolean = false;
   private subtitleService: SubtitleService = new SubtitleService();
   @Local audioLabel: string = '音轨';
   @Local audioTracks: PlayerTrackOption[] = [];
   @Local embeddedSubtitleTracks: PlayerTrackOption[] = [];
   private mpvAudioTracks: AudioTrack[] = [];
   private mpvSubtitleTracks: SubtitleTrack[] = [];
+  /** 用户显式选择的音轨/字幕 id：优先于播放器异步 state.track，保证再次打开菜单回显当前选中项。'' = 尚未显式选择；'off' = 显式关闭字幕 */
+  private selectedAudioTrackId: string = '';
+  private selectedSubtitleTrackId: string = '';
   @Local videoSkipEnabled: boolean = false;
   @Local videoSkipIntroSec: number = 0;
   @Local videoSkipOutroSec: number = 0;
@@ -714,6 +718,8 @@ struct MpvPlayerPage {
     this.embeddedSubtitleTracks = [];
     this.mpvAudioTracks = [];
     this.mpvSubtitleTracks = [];
+    this.selectedAudioTrackId = '';
+    this.selectedSubtitleTrackId = '';
     try {
       this.player.open(new Media(url, { httpHeaders: headers }));
     } catch (e) {
@@ -1228,11 +1234,20 @@ struct MpvPlayerPage {
   private refreshTracks(): void {
     try {
       const all: Tracks = this.player.state.tracks;
-      const current: Track = this.player.state.track;
-      let currentAudioId: string = '';
-      let currentSubId: string = '';
-      try { currentAudioId = String(current.audio.id ?? ''); } catch (_e) {}
-      try { currentSubId = String(current.subs.id ?? ''); } catch (_e) {}
+      // 选中态以 mpv 原生 aid/sid 数值为准：state.track.id 首帧是 'auto'/'no' 字面值，
+      // 约 300ms 后才变成数字，直接用它匹配会匹配不到任何轨道 -> 默认全不选中。
+      let aidNum: number = -1;
+      let sidNum: number = -1;
+      try { aidNum = this.player.native.getProperty('aid'); } catch (_e) {}
+      try { sidNum = this.player.native.getProperty('sid'); } catch (_e) {}
+      let audioSelId: string = aidNum > 0 ? String(aidNum) : '';
+      if (audioSelId.length === 0 && this.selectedAudioTrackId.length > 0) {
+        audioSelId = this.selectedAudioTrackId;
+      }
+      let subSelId: string = sidNum > 0 ? String(sidNum) : '';
+      if (subSelId.length === 0 && this.selectedSubtitleTrackId.length > 0 && this.selectedSubtitleTrackId !== 'off') {
+        subSelId = this.selectedSubtitleTrackId;
+      }
       const audioList: PlayerTrackOption[] = [];
       const subtitleList: PlayerTrackOption[] = [];
       const audioRaw: AudioTrack[] = [];
@@ -1244,12 +1259,13 @@ struct MpvPlayerPage {
           const lang: string = String(t.lang ?? '');
           const codec: string = String(t.codec ?? '');
           audioRaw.push(t);
+          const label: string = buildTrackLabel(title, lang, codec, id, true);
           audioList.push({
             id: id,
             type: 'audio',
-            label: title.length > 0 ? title : (lang.length > 0 ? lang : (codec.length > 0 ? codec : '音轨 ' + id)),
+            label: label,
             lang: lang,
-            selected: id === currentAudioId,
+            selected: audioSelId.length > 0 && id === audioSelId,
             external: false
           });
         }
@@ -1261,12 +1277,13 @@ struct MpvPlayerPage {
           const lang: string = String(t.lang ?? '');
           const codec: string = String(t.codec ?? '');
           subtitleRaw.push(t);
+          const label: string = buildTrackLabel(title, lang, codec, id, false);
           subtitleList.push({
             id: id,
             type: 'subtitle',
-            label: title.length > 0 ? title : (lang.length > 0 ? lang : (codec.length > 0 ? codec : '字幕 ' + id)),
+            label: label,
             lang: lang,
-            selected: id === currentSubId,
+            selected: subSelId.length > 0 && id === subSelId,
             external: false
           });
         }
@@ -1277,8 +1294,8 @@ struct MpvPlayerPage {
       this.embeddedSubtitleTracks = subtitleList;
       const selectedAudio: PlayerTrackOption | undefined = audioList.find((t: PlayerTrackOption): boolean => t.selected);
       this.audioLabel = selectedAudio === undefined ? '音轨' : '音轨';
-      hilog.info(0x0001, 'MpvPlayerPage', 'tracks refreshed audio=%{public}d subtitle=%{public}d audioSel=%{public}s subSel=%{public}s',
-        audioList.length, subtitleList.length, currentAudioId, currentSubId);
+      hilog.info(0x0001, 'MpvPlayerPage', 'tracks refreshed audio=%{public}d subtitle=%{public}d audioSel=%{public}s subSel=%{public}s aid=%{public}d sid=%{public}d',
+        audioList.length, subtitleList.length, audioSelId, subSelId, aidNum, sidNum);
     } catch (e) {
       hilog.warn(0x0001, 'MpvPlayerPage', 'refreshTracks failed %{public}s', String(e));
     }
@@ -1289,6 +1306,7 @@ struct MpvPlayerPage {
     if (idx < 0) { return; }
     try {
       this.player.setAudioTrack(this.mpvAudioTracks[idx]);
+      this.selectedAudioTrackId = item.id;
       this.audioLabel = '音轨';
       promptAction.showToast({ message: '音轨：' + item.label });
       this.refreshTracks();
@@ -1303,20 +1321,13 @@ struct MpvPlayerPage {
     if (idx < 0) { return; }
     try {
       this.player.setSubtitleTrack(this.mpvSubtitleTracks[idx]);
+      this.subtitleUserDisabled = false;
+      this.selectedSubtitleTrackId = item.id;
       promptAction.showToast({ message: '字幕：' + item.label });
       this.refreshTracks();
     } catch (e) {
       hilog.error(0x0001, 'MpvPlayerPage', 'setSubtitleTrack failed %{public}s', String(e));
       promptAction.showToast({ message: '字幕切换失败' });
-    }
-  }
-
-  private deselectEmbeddedSubtitleTrack(): void {
-    try {
-      this.player.disableSubtitleTrack();
-      this.refreshTracks();
-    } catch (e) {
-      hilog.warn(0x0001, 'MpvPlayerPage', 'disableSubtitleTrack failed %{public}s', String(e));
     }
   }
 
@@ -1408,16 +1419,32 @@ struct MpvPlayerPage {
     }
   }
 
-  private closeSubtitle(): void {
+  private closeSubtitle(keepMenu: boolean = false): void {
     try { this.player.disableSubtitleTrack(); } catch (_e) {}
     try { this.player.native.command(['sub-remove']); } catch (_e) {}
     this.subtitlePath = '';
     this.subtitleLabel = '字幕';
     this.subtitleCandidates = [];
     this.subtitleUserDisabled = true;
-    this.showSubtitleMenu = false;
+    this.selectedSubtitleTrackId = 'off';
+    if (!keepMenu) this.showSubtitleMenu = false;
     this.refreshTracks();
     promptAction.showToast({ message: '字幕已关闭' });
+  }
+
+  /** 字幕统一开关：关闭所有字幕，开启时恢复首条内嵌字幕或允许添加外挂字幕 */
+  private setSubtitleEnabled(isOn: boolean): void {
+    if (!isOn) {
+      this.closeSubtitle(true);
+      return;
+    }
+    this.subtitleUserDisabled = false;
+    if (this.embeddedSubtitleTracks.length > 0) {
+      this.selectMpvSubtitleTrack(this.embeddedSubtitleTracks[0]);
+    } else {
+      this.refreshTracks();
+      promptAction.showToast({ message: '字幕已开启，可添加外挂字幕' });
+    }
   }
 
   onBackPress(): boolean {
@@ -2446,6 +2473,17 @@ struct MpvPlayerPage {
               onClose: () => { this.showSubtitleMenu = false; }
             }) {
               Column({ space: 10 }) {
+                Row() {
+                  Text('字幕显示').fontSize(13).fontColor($r('app.color.media_text_secondary'))
+                  Blank()
+                  Toggle({ type: ToggleType.Switch, isOn: !this.subtitleUserDisabled })
+                    .onChange((isOn: boolean): void => { this.setSubtitleEnabled(isOn); })
+                }
+                .width('100%')
+                .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+                .backgroundColor($r('app.color.media_overlay'))
+                .borderRadius(14)
+
                 Text('内嵌音轨').fontSize(13).fontColor($r('app.color.media_text_secondary')).width('100%')
                 if (this.audioTracks.length > 0) {
                   Scroll() {
@@ -2468,7 +2506,7 @@ struct MpvPlayerPage {
                         .borderRadius(14)
                         .stateStyles({ pressed: { opacity: 0.6 } })
                         .onClick(() => this.selectMpvAudioTrack(item))
-                      }, (item: PlayerTrackOption): string => 'mpvaudio-' + item.id)
+                      }, (item: PlayerTrackOption): string => 'mpvaudio-' + item.id + '-' + (item.selected ? '1' : '0'))
                     }
                     .width('100%')
                   }
@@ -2492,11 +2530,6 @@ struct MpvPlayerPage {
                           if (item.selected) {
                             Text('✓').fontSize(14).fontColor(Palette.accent())
                           }
-                          Text('关闭').fontSize(12).fontColor($r('app.color.media_text_secondary'))
-                            .padding({ left: 8, right: 8, top: 4, bottom: 4 })
-                            .backgroundColor($r('app.color.media_panel'))
-                            .borderRadius(10)
-                            .onClick(() => this.deselectEmbeddedSubtitleTrack())
                         }
                         .width('100%')
                         .padding(10)
@@ -2504,7 +2537,7 @@ struct MpvPlayerPage {
                         .borderRadius(14)
                         .stateStyles({ pressed: { opacity: 0.6 } })
                         .onClick(() => this.selectMpvSubtitleTrack(item))
-                      }, (item: PlayerTrackOption): string => 'mpvsub-' + item.id)
+                      }, (item: PlayerTrackOption): string => 'mpvsub-' + item.id + '-' + (item.selected ? '1' : '0'))
                     }
                     .width('100%')
                   }
@@ -2523,12 +2556,6 @@ struct MpvPlayerPage {
                     .padding({ left: 12, right: 12, top: 8, bottom: 8 })
                     .backgroundColor($r('app.color.media_overlay')).borderRadius(16)
                     .onClick(() => this.pickLocalSubtitle())
-                  if (this.subtitlePath.length > 0 || this.embeddedSubtitleTracks.length > 0) {
-                    Text('关闭字幕').fontSize(14).fontColor($r('app.color.media_text'))
-                      .padding({ left: 12, right: 12, top: 8, bottom: 8 })
-                      .backgroundColor($r('app.color.media_overlay')).borderRadius(16)
-                      .onClick(() => this.closeSubtitle())
-                  }
                 }
                 if (this.subtitleBusy) {
                   LoadingProgress().width(28).height(28)

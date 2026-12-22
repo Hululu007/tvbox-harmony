@@ -55,7 +55,7 @@ import { image } from '@kit.ImageKit';
 import { SubtitleService, SubtitleCandidate } from '../utils/SubtitleService';
 import { PageNav } from '../components/PageNav';
 import { BottomSheet } from '../components/BottomSheet';
-import { PlayerTrackOption } from '../model/PlayerTrack';
+import { PlayerTrackOption, buildTrackLabel } from '../model/PlayerTrack';
 
 interface PlayerParams {
   vodId: string;
@@ -158,12 +158,16 @@ struct PlayerPage {
   @State subtitleCandidates: SubtitleCandidate[] = [];
   private subtitlePath: string = '';
   private subtitleFd: number = -1;
-  private subtitleUserDisabled: boolean = false;
+  /** 用户通过统一开关关闭了所有字幕；同时阻止自动加载本地字幕 */
+  @State private subtitleUserDisabled: boolean = false;
   private subtitleService: SubtitleService = new SubtitleService();
   @State audioLabel: string = '音轨';
   @State audioTracks: PlayerTrackOption[] = [];
   @State embeddedSubtitleTracks: PlayerTrackOption[] = [];
   private trackRefreshSeq: number = 0;
+  /** 用户显式选择的音轨/字幕 id：优先于播放器异步查询，保证再次打开菜单回显当前选中项。'' = 尚未显式选择（按播放器查询结果）；'off' = 显式关闭字幕 */
+  private selectedAudioTrackId: string = '';
+  private selectedSubtitleTrackId: string = '';
   @State videoSkipEnabled: boolean = false;
   @State videoSkipIntroSec: number = 0;
   @State videoSkipOutroSec: number = 0;
@@ -1955,6 +1959,9 @@ struct PlayerPage {
       }
       const audioList: PlayerTrackOption[] = [];
       const subtitleList: PlayerTrackOption[] = [];
+      // 用户显式选择的轨道优先，避免播放器异步查询结果滞后导致回显成默认值
+      const chosenAudioId: string = this.selectedAudioTrackId;
+      const chosenSubtitleId: string = this.selectedSubtitleTrackId;
       for (const track of descriptions) {
         const type: number = Number(track[media.MediaDescriptionKey.MD_KEY_TRACK_TYPE]);
         if (type !== media.MediaType.MEDIA_TYPE_AUD && type !== media.MediaType.MEDIA_TYPE_SUBTITLE) continue;
@@ -1963,14 +1970,18 @@ struct PlayerPage {
         const lang: string = String(track[media.MediaDescriptionKey.MD_KEY_LANGUAGE] ?? '');
         const name: string = String(track[media.MediaDescriptionKey.MD_KEY_TRACK_NAME] ?? '');
         const codec: string = String(track[media.MediaDescriptionKey.MD_KEY_CODEC_MIME] ?? '');
-        const fallback: string = type === media.MediaType.MEDIA_TYPE_AUD ? '音轨 ' + index : '字幕 ' + index;
-        const label: string = name.length > 0 ? name : (lang.length > 0 ? lang : (codec.length > 0 ? codec : fallback));
+        const isAudio: boolean = type === media.MediaType.MEDIA_TYPE_AUD;
+        const label: string = buildTrackLabel(name, lang, codec, String(index), isAudio);
+        const chosenId: string = isAudio ? chosenAudioId : chosenSubtitleId;
+        const isSelected: boolean = chosenId.length > 0
+          ? chosenId === String(index)
+          : selected.indexOf(index) >= 0;
         const option: PlayerTrackOption = {
           id: String(index),
-          type: type === media.MediaType.MEDIA_TYPE_AUD ? 'audio' : 'subtitle',
+          type: isAudio ? 'audio' : 'subtitle',
           label: label,
           lang: lang,
-          selected: selected.indexOf(index) >= 0,
+          selected: isSelected,
           external: false
         };
         if (type === media.MediaType.MEDIA_TYPE_AUD) {
@@ -1996,6 +2007,7 @@ struct PlayerPage {
     if (!player) return;
     try {
       await player.selectTrack(Number(item.id));
+      this.selectedAudioTrackId = item.id;
       this.audioLabel = '音轨';
       promptAction.showToast({ message: '音轨：' + item.label });
       await this.refreshTracks();
@@ -2010,22 +2022,13 @@ struct PlayerPage {
     if (!player) return;
     try {
       await player.selectTrack(Number(item.id));
+      this.subtitleUserDisabled = false;
+      this.selectedSubtitleTrackId = item.id;
       promptAction.showToast({ message: '字幕：' + item.label });
       await this.refreshTracks();
     } catch (e) {
       hilog.error(0x0001, 'PlayerPage', 'select embedded subtitle failed %{public}s', String(e));
       promptAction.showToast({ message: '字幕切换失败' });
-    }
-  }
-
-  private async deselectEmbeddedSubtitleTrack(item: PlayerTrackOption): Promise<void> {
-    const player: media.AVPlayer | null = this.avPlayer;
-    if (!player) return;
-    try {
-      await player.deselectTrack(Number(item.id));
-      await this.refreshTracks();
-    } catch (e) {
-      hilog.warn(0x0001, 'PlayerPage', 'deselect subtitle failed %{public}s', String(e));
     }
   }
 
@@ -2159,13 +2162,14 @@ struct PlayerPage {
     }
   }
 
-  private async closeSubtitle(): Promise<void> {
+  private async closeSubtitle(keepMenu: boolean = false): Promise<void> {
     if (this.subtitleFd >= 0) { try { fs.closeSync(this.subtitleFd); } catch (_e) {} this.subtitleFd = -1; }
     this.subtitlePath = '';
     this.subtitleLabel = '字幕';
     this.subtitleCandidates = [];
     this.subtitleUserDisabled = true;
-    this.showSubtitleMenu = false;
+    this.selectedSubtitleTrackId = 'off';
+    if (!keepMenu) this.showSubtitleMenu = false;
     const player: media.AVPlayer | null = this.avPlayer;
     if (player !== null) {
       for (const track of this.embeddedSubtitleTracks) {
@@ -2173,6 +2177,21 @@ struct PlayerPage {
       }
     }
     promptAction.showToast({ message: '字幕已关闭' });
+  }
+
+  /** 字幕统一开关：关闭所有字幕，开启时恢复首条内嵌字幕或允许添加外挂字幕 */
+  private async setSubtitleEnabled(isOn: boolean): Promise<void> {
+    if (!isOn) {
+      await this.closeSubtitle(true);
+      return;
+    }
+    this.subtitleUserDisabled = false;
+    if (this.embeddedSubtitleTracks.length > 0) {
+      await this.selectEmbeddedSubtitleTrack(this.embeddedSubtitleTracks[0]);
+    } else {
+      await this.refreshTracks();
+      promptAction.showToast({ message: '字幕已开启，可添加外挂字幕' });
+    }
   }
 
   // 一次只能打开一个弹框：关闭所有悬浮弹框（
@@ -2787,6 +2806,8 @@ struct PlayerPage {
     this.audioLabel = '音轨';
     this.audioTracks = [];
     this.embeddedSubtitleTracks = [];
+    this.selectedAudioTrackId = '';
+    this.selectedSubtitleTrackId = '';
     this.loading = true;
 
     try {
@@ -3678,6 +3699,17 @@ struct PlayerPage {
               onClose: () => { this.showSubtitleMenu = false; }
             }) {
               Column({ space: 10 }) {
+                Row() {
+                  Text('字幕显示').fontSize(13).fontColor($r('app.color.media_text_secondary'))
+                  Blank()
+                  Toggle({ type: ToggleType.Switch, isOn: !this.subtitleUserDisabled })
+                    .onChange((isOn: boolean): void => { void this.setSubtitleEnabled(isOn); })
+                }
+                .width('100%')
+                .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+                .backgroundColor($r('app.color.media_overlay'))
+                .borderRadius(14)
+
                 Text('内嵌音轨').fontSize(13).fontColor($r('app.color.media_text_secondary')).width('100%')
                 if (this.audioTracks.length > 0) {
                   Scroll() {
@@ -3700,7 +3732,7 @@ struct PlayerPage {
                         .borderRadius(14)
                         .stateStyles({ pressed: { opacity: 0.6 } })
                         .onClick(() => this.selectAudioTrack(item))
-                      }, (item: PlayerTrackOption): string => 'audio-' + item.id)
+                      }, (item: PlayerTrackOption): string => 'audio-' + item.id + '-' + (item.selected ? '1' : '0'))
                     }
                     .width('100%')
                   }
@@ -3724,11 +3756,6 @@ struct PlayerPage {
                           if (item.selected) {
                             Text('✓').fontSize(14).fontColor(Palette.accent())
                           }
-                          Text('关闭').fontSize(12).fontColor($r('app.color.media_text_secondary'))
-                            .padding({ left: 8, right: 8, top: 4, bottom: 4 })
-                            .backgroundColor($r('app.color.media_panel'))
-                            .borderRadius(10)
-                            .onClick(() => this.deselectEmbeddedSubtitleTrack(item))
                         }
                         .width('100%')
                         .padding(10)
@@ -3736,13 +3763,16 @@ struct PlayerPage {
                         .borderRadius(14)
                         .stateStyles({ pressed: { opacity: 0.6 } })
                         .onClick(() => this.selectEmbeddedSubtitleTrack(item))
-                      }, (item: PlayerTrackOption): string => 'sub-' + item.id)
+                      }, (item: PlayerTrackOption): string => 'sub-' + item.id + '-' + (item.selected ? '1' : '0'))
                     }
                     .width('100%')
                   }
                   .height(140).width('100%').scrollBar(BarState.Off)
                 } else {
-                  Text('未检测到影片内嵌字幕').fontSize(12).fontColor($r('app.color.media_text_secondary'))
+                  Column() {
+                    Text('系统播放器未识别到影片内嵌字幕').fontSize(12).fontColor($r('app.color.media_text_secondary'))
+                    Text('PGS/ASS 等内封字幕请在设置中切换 mpv 内核播放').fontSize(11).fontColor($r('app.color.media_text_secondary'))
+                  }
                 }
 
                 Text('外挂字幕').fontSize(13).fontColor($r('app.color.media_text_secondary')).width('100%')
@@ -3755,12 +3785,6 @@ struct PlayerPage {
                     .padding({ left: 12, right: 12, top: 8, bottom: 8 })
                     .backgroundColor($r('app.color.media_overlay')).borderRadius(16)
                     .onClick(() => this.pickLocalSubtitle())
-                  if (this.subtitlePath.length > 0 || this.embeddedSubtitleTracks.length > 0) {
-                    Text('关闭字幕').fontSize(14).fontColor($r('app.color.media_text'))
-                      .padding({ left: 12, right: 12, top: 8, bottom: 8 })
-                      .backgroundColor($r('app.color.media_overlay')).borderRadius(16)
-                      .onClick(() => this.closeSubtitle())
-                  }
                 }
                 if (this.subtitleBusy) {
                   LoadingProgress().width(28).height(28)
