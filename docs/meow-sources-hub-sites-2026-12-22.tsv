@@ -1,0 +1,429 @@
+pack	key	name	type	api	probe_status	probe_detail	app_support	gap
+scripts	jszy	极速资源	1	https://jszyapi.com/api.php/provide/vod	http_0	curl: (28) Connection timed out after 15001 milliseconds	yes_http_cms	url_unreachable_or_unstable
+scripts	hhzy	黄河资源	1	https://hhzyapi.com/api.php/provide/vod	http_200	curl: (28) Operation timed out after 15001 milliseconds with 4098 bytes received	yes_http_cms	url_unreachable_or_unstable
+scripts	app7555	555影视	1	https://app7.555618.xyz/api.php/provide/vod	http_200	size=5610	yes_http_cms	
+scripts	dyttzy	电影天堂	1	http://caiji.dyttzyapi.com/api.php/provide/vod	http_0	curl: (28) Connection timed out after 15001 milliseconds	yes_http_cms	url_unreachable_or_unstable
+scripts	360zyzz	360资源	1	https://360zyzz.com/api.php/provide/vod	http_200	size=6845	yes_http_cms	
+scripts	donw	DONW影视	1	https://in.donw.work/api.php/provide/vod	http_0	curl: (35) OpenSSL/3.0.19: error:0A000458:SSL routines::tlsv1 unrecognized name	yes_http_cms	url_unreachable_or_unstable
+scripts	qijicms	奇迹影视	1	http://v12-1-hulucms.nmgzxrl.com/api.php/provide/vod	http_404	size=4775	yes_http_cms	url_unreachable_or_unstable
+scripts	builtin_闪电资源	闪电资源	1	https://sdzyapi.com/api.php/provide/vod	http_200	size=7067	yes_http_cms	
+scripts	builtin_光速资源	光速资源	1	https://api.guangsuapi.com/api.php/provide/vod	http_200	size=7249	yes_http_cms	
+scripts	builtin_量子资源	量子资源	1	https://cj.lziapi.com/api.php/provide/vod	http_0	curl: (28) Connection timed out after 15000 milliseconds	yes_http_cms	url_unreachable_or_unstable
+scripts	builtin_多多资源	多多资源	1	https://tv.yydsys.top/api.php/provide/vod	http_520	size=16	yes_http_cms	url_unreachable_or_unstable
+scripts	builtin_至臻影视	至臻影视	1	http://www.miqk.cc/api.php/provide/vod	http_0	curl: (6) Could not resolve host: www.miqk.cc	yes_http_cms	url_unreachable_or_unstable
+scripts	js_剧迷	影视 | 剧迷[js]	3	https://upchr.github.io/meow-sources-hub/packs/scripts/js/jumi.js	http_200		yes_js_verify	verify_js_runtime_regression
+scripts	js_韩小圈	影视 | 韩小圈[js]	3	https://upchr.github.io/meow-sources-hub/packs/scripts/js/hanxiaoquan.js	http_200		yes_js_verify	verify_js_runtime_regression
+scripts	js_袋鼠影视	影视 | 袋鼠影视[js]	3	https://upchr.github.io/meow-sources-hub/packs/scripts/js/daishu_video.js	http_200		yes_js_verify	verify_js_runtime_regression
+scripts	js_TY影视	影视 | TY影视[js]	3	https://upchr.github.io/meow-sources-hub/packs/scripts/js/tyyszy.js	http_200		yes_js_verify	verify_js_runtime_regression
+scripts	js_珈珈搜索	网盘 | 珈珈搜索[js]	3	https://upchr.github.io/meow-sources-hub/packs/scripts/js/jiasou.js	http_200		yes_js_verify	verify_js_runtime_regression
+scripts	js_奇点搜索	网盘 | 奇点搜索[js]	3	https://upchr.github.io/meow-sources-hub/packs/scripts/js/duanjutv.js	http_200		yes_js_verify	verify_js_runtime_regression
+scripts	js_库库光影	网盘 | 库库光影[js]	3	https://upchr.github.io/meow-sources-hub/packs/scripts/js/kzzy.js	http_200		yes_js_verify	verify_js_runtime_regression
+scripts	js_GG盘	网盘 | GG盘[js]	3	https://upchr.github.io/meow-sources-hub/packs/scripts/js/ggpan.js	http_200		yes_js_verify	verify_js_runtime_regression
+scripts	js_清欢短剧	网盘 | 清欢短剧[js]	3	https://upchr.github.io/meow-sources-hub/packs/scripts/js/earxo.js	http_200		yes_js_verify	verify_js_runtime_regression
+scripts	js_追新番	网盘 | 追新番[js]	3	https://upchr.github.io/meow-sources-hub/packs/scripts/js/fanxinzhui.js	http_200		yes_js_verify	verify_js_runtime_regression
+scripts	js_盘搜	网盘 | 盘搜[js]	3	https://upchr.github.io/meow-sources-hub/packs/scripts/js/pansou_top.js	http_200		yes_js_verify	verify_js_runtime_regression
+scripts	js_无名小站	网盘 | 无名小站[js]	3	https://upchr.github.io/meow-sources-hub/packs/scripts/js/wmxz.js	http_200		yes_js_verify	verify_js_runtime_regression
+scripts	js_TRex	网盘 | T-Rex[js]	3	https://upchr.github.io/meow-sources-hub/packs/scripts/js/trex.js	http_200		yes_js_verify	verify_js_runtime_regression
+scripts	js_TG搜索	网盘 | TG搜索[js]	3	https://upchr.github.io/meow-sources-hub/packs/scripts/js/Pan_tgs.js	http_200		yes_js_verify	verify_js_runtime_regression
+scripts	javdb_py	JavDB	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/javdb.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	missav_py	MissAV	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/missav.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	mw_py	漫蛙	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/mw.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	mmmh_py	迷妹漫画	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/mmmh.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	hdb_py	黄豆瓣	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/hdb.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	hhlz_py	嘿嘿连载	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/hhlz.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	hsck_py	黄色仓库	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/hsck.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	hjsq_py	海角社区	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/hjsq.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	km_py	快猫	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/km.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	kpsp_py	看片视频	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/kpsp.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	lclf_py	绿茶楼凤	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/lclf.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	mdtv_py	麻豆TV	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/mdtv.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	mmav_py	猫咪AV	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/mmav.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	rryy_py	2048	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/rryy.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	one_py	one	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/one.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	aijav_py	AiJav	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/aijav.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	live_py	直播盒子	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/live.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	daily_battle_daluandou_py	每日大乱斗(Python)	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/daily_battle.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	hubff_py	hubff	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/hubff.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	acfan_py	AcFan	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/acfan.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	aidan_video	艾旦福利视频	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/aidan.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	lusushequ_py	六速社区(Python)	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/lusushequ.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	zangjige_py	藏姬阁	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/zangjige.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	jpsn_py	极品少女	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/jpsn.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	chimei_py	魑魅魍魉	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/chimei.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	xgongchang_py	X工厂	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/xgongchang.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	huangdou_new_py	黄豆短剧	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/huangdou.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	shenshi_comic_py	绅士漫画	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/shenshi_comic.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	miyun_py	蜜云视频	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/miyun.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	sise_image_py	四色图片	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/sise_image.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	fuli74p_py	74P福利图	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/fuli74p.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	qimao_py	七猫高清	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/qimao.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	kuangbiao_py	狂飙短剧	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/kuangbiao.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	madouyy_py	麻豆影院	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/madouyy.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	yidouge_py	一抖阁	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/yidouge.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	tuiimg_py	推图网	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/tuiimg.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	aituitu_py	爱推图	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/aituitu.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	aidjst_py	Ai顶级涩图	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/aidjst.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	pandalive_py	熊猫直播	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/pandalive.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	ytblive_py	YouTube直播	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/ytblive.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	pandalive_pro_py	PandaLive专业版	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/pandalive_pro.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	mimei_py	迷妹网	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/mimei.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	baopianku_py	爆片库	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/baopianku.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	juhe_py	采集聚合	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/juhe.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	xiongmao_py	熊猫福利	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/xiongmao.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	yuesetv_py	悦色TV	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/yuesetv.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	sise_py	四色	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/sise.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	huoporn_py	HuoPorn	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/huoporn.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	wuyuexingkong_py	五月星空	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/wuyuexingkong.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	zhizhewanshui_py	智者玩水	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/zhizhewanshui.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	haolaiwu_py	好莱污影院	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/haolaiwu.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	vvvideo_py	VV视频	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/vvvideo.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	fanhaowang_py	番号网	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/fanhaowang.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	avtop10_py	AVTOP10	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/avtop10.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	luwangi_py	撸王宝典	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/luwangi.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	xjjjuhe_py	小姐姐聚合	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/xjjjuhe.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	jinricp_py	JinriCP韩国女团	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/jinricp.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	wangluo_zhibo_py	网络直播	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/wangluo_zhibo.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	bili_zhibo_py	哔哩直播	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/bili_zhibo.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	kafei_zhibo_py	咖啡直播	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/kafei_zhibo.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	aw51_py	51暗网	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/aw51.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	zhibo_pingtai_py	直播平台	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/zhibo_pingtai.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	tuite_py	推特APP	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/tuite.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	91porna_py	91porna	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/91porna.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	pipixia_py	皮皮虾	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/pipixia.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	91kdw_py	91Porn蝌蚪窝	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/91kdw.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	kugou_py	酷狗直播	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/kugou.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	zhiboluping_py	直播录屏	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/zhiboluping.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	oumei_py	欧美大片直播	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/oumei.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	tiktok_lianbo_py	TikTok连播	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/tiktok_lianbo.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	51papaya_py	51木瓜	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/51papaya.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	javgg_py	JavGG	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/javgg.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	luojubj_py	萝莉聚集	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/luojubj.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	pektino_py	推特涩涩	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/pektino.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	knm111_py	口爆大全AV	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/knm111.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	mitao_py	蜜桃源	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/mitao.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	6182104_py	618大扫荡	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/6182104.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	airav_py	疯AV	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/airav.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	yemah_py	野马中文	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/yemah.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	nvshenxuesheng_py	女神学生	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/nvshenxuesheng.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	sifangyanjiushuo_py	私房研究所	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/sifangyanjiushuo.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	91dashen_py	91大神	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/91dashen.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	xiuxiu_py	秀秀	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/xiuxiu.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	yaseyingku_py	亚色影库	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/yaseyingku.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	yeshe_py	夜社	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/yeshe.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	mamazipai_py	妈妈自拍	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/mamazipai.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	xiaoxuemei_py	小学妹	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/xiaoxuemei.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	yeyehanmeng_py	夜夜春梦	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/yeyehanmeng.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	mitaoyuan_py	蜜桃源	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/mitaoyuan.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	wuyuetian_py	五月天	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/wuyuetian.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	siwaletu_py	丝袜乐土	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/siwaletu.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	rijiushengqing_py	日久生情	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/rijiushengqing.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	guotianxiang_py	国色天香	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/guotianxiang.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	douyin_py	抖阴	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/douyin.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	911baoliao_py	911爆料网	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/911baoliao.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	fcjav_py	FCJAV	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/fcjav.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	jiuheyi_py	九合一	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/jiuheyi.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	thisav_py	蝴蝶·ThisAV完整版	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/thisav.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	qzjp_py	茄子精品	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/qzjp.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	duanju_57_py	57短剧(Python)	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/57duanju.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	yumeige_agg_py	阅妹阁聚合	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/yumeige_agg.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	xiaohetang_py	蝴蝶影视·小荷塘	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/xiaohetang.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	jinguo_py	禁果短剧	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/jinguo.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	jingxian_py	精仙阁	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/jingxian.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	gaokao_py	三年高考五年模拟	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/gaokao.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	getav_py	GetAV	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/getav.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	18av_py	18av	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/18av.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	cartoonporno_py	成人卡通	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/cartoonporno.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	x99dh_video_py	X99视频导航	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/x99dh_video.py	http_200		no_python_runtime	python_spider_unsupported
+scripts	x99dh_comic_py	X99漫画导航	3	https://upchr.github.io/meow-sources-hub/packs/scripts/py/x99dh_comic.py	http_200		no_python_runtime	python_spider_unsupported
+aiwex	Douban	🐮【免费分享】🐮	3	csp_NewDouBanGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	Doubanaaaa	🐮【更新日期:20261208】🐮	3	csp_NewDouBanGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	Wexconfig	🐮配置┃中心🐮	3	csp_PanConfigGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	MyPan	🐮我的┃网盘🐮	3	csp_MyPanGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	花卷	💓花卷┃4K💓‍	3	csp_AiNewHuaJuanGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	玩偶	💓‍玩偶┃4K💓‍	3	csp_AiNewWoggGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	AiNewGuanYing	💓‍观影┃4K💓‍	3	csp_AiNewGuanYingGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	AiQwMkv	💓‍七味┃4K💓‍	3	csp_AiQwMkvGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	AiNewPianKu	💓盘库┃4K💓	3	csp_AiNewPianKuGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	AiNewHuBan	💓虎斑┃4K💓	3	csp_AiNewHuBanGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	AiNewMuOu	💓木偶┃4K💓	3	csp_AiNewMuOuGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	AiNewDuoDuo	💓多多┃4K💓	3	csp_AiNewDuoDuoGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	AiNewKuaiYing	💓快影┃4K💓	3	csp_AiNewKuaiYingGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	AiNewLaBi	💓蜡笔┃4K💓	3	csp_AiNewLaBiGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	AiNewJuTou	💓剧透┃4K💓	3	csp_AiNewJuTouGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	AiNewLibvio	💓立播┃4K💓	3	csp_AiNewLibvioGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	原盘	💓‍原盘┃4K💓‍	3	csp_AiNewZhiNan4KGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	蜗牛	💓‍蜗牛┃4K💓‍	3	csp_AiNewWoNiu4KGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	AiPan1Me	💓盘迷┃4K💓	3	csp_AiPan1MeGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	AiNewYiDong4K	💓逸动┃4K💓	3	csp_AiNewYiDong4KGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	WexHanXiaoQuan	💥韩剧┃秒播💥	3	csp_WexAiHanXiaoQuanGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	WexAiGuaZi	💥瓜子┃秒播💥	3	csp_WexAiGuaZiGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	WexAiGuLu	💥咕噜┃秒播💥	3	csp_WexAiGuLuGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	WexAiDuBoKu	💥独播┃秒播💥	3	csp_WexAiDuBoKuGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	WexAiYueYue	💥闪电┃秒播💥	3	csp_WexAiYueYueGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	WexAiWenCai	💥文才┃秒播💥	3	csp_WexAiWenCaiGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	WexFengYe4K	💥小枫┃秒播💥	3	csp_WexFengYe4KGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	賤賤	💥贱片┃秒播💥	3	csp_WexAiJianPianGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	WexAiPingGuo	💥苹果┃秒播💥	3	csp_WexAiPingGuoGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	WexAiJuZhi	💥橘汁┃秒播💥	3	csp_WexAiJuZhiGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	下饭	💥下饭┃秒播💥	3	csp_WexAiJuXiaFanGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	AppV7 | 大师兄	💥师兄┃秒播💥	3	csp_WexAppV7Guard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	AppV7 | 粉猪追剧	💥粉猪┃秒播💥	3	csp_WexAppV7Guard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	AppV7 | 追剧达人	💥追剧┃秒播💥	3	csp_WexAppV7Guard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	AppV7 | 小柚子	💥柚子┃秒播💥	3	csp_WexAppV7Guard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	AppV7 | 蒙太奇	💥太奇┃秒播💥	3	csp_WexAppV7Guard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	AppV7 | 小黄人	💥黄人┃秒播💥	3	csp_WexAppV7Guard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	WexAiYiYs	💥伊影┃秒播💥	3	csp_WexAiYiYsGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	WexAiReBo	💥热播┃秒播💥	3	csp_WexAiReBoGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	WexAiBoBo	🎇伯伯┃秒播🎇	3	csp_WexAiBoBoGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	WexAiIkanBot	🎇爱看┃采集🎇	3	csp_WexAiIkanBotGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	LiveAiHuYa	🐯‍虎牙┃直播🐯‍	3	csp_LiveAiHuYaGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	LiveAiDouYu	🐳斗鱼┃直播🐳	3	csp_LiveAiDouYuGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	ManJuAiHongGuo	🍉漫短┃小红🍉	3	csp_ManJuAiHongGuoGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	ManJuAiHuoLong	🍉漫剧┃小龙🍉	3	csp_ManJuAiHuoLongGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	ManJuAiQiMao	🍉漫剧┃小猫🍉	3	csp_ManJuAiQiMaoGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	ManJuAiXiFan	🍉漫短┃小喜🍉	3	csp_ManJuAiXiFanGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	ManJuAiHeMa	🍉漫短┃小马🍉	3	csp_ManJuAiHeMaGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	DuanJuAiHaoKan	🍉短剧┃好看🍉	3	csp_DuanJuAiHaoKanGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	DuanJuAiQiMiao	🍉短剧┃小猫🍉	3	csp_DuanJuAiQiMiaoGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	DuanJuAiXingYa	🍉短剧┃星星🍉	3	csp_DuanJuAiXingYaGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	DuanJuAiWeiGuan	🍉短剧┃小薇🍉	3	csp_DuanJuAiWeiGuanGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	AnimeAiGongHeGuo	🤡共和┃动漫🤡	3	csp_AnimeAiGongHeGuoGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	AnimeXiFan	🤡稀饭┃动漫🤡	3	csp_AnimeXiFanGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	AnimeCiYuanCheng	🤡次元┃动漫🤡	3	csp_AnimeCiYuanChengGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	AnimeAiMoDu	🤡魔都┃动漫🤡	3	csp_AnimeAiMoDuGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	BookHongGuo	🎃‍小红┃听书🎃	3	csp_BookHongGuoGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	BookHeMa	🎃‍小马┃听书🎃	3	csp_BookHeMaGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	BookAiYueTing	🎃‍悦庭┃听书🎃	3	csp_BookAiYueTingGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	BookAi23TingShu	🎃‍爱上┃听书🎃	3	csp_BookAi23TingShuGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	ChildrenAiBaoBao	👼宝宝┃儿歌👼	3	csp_ChildrenAiBaoBaoGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	ChildrenAiBeiWa	👼贝贝┃儿歌👼	3	csp_ChildrenAiBeiWaGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	ChildrenAiTuTu	👼兔兔┃儿歌👼	3	csp_ChildrenAiTuTuGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	MusicAiTangDou	💃跳舞┃教学💃	3	csp_MusicAiTangDouGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	MusicAiLiYuan	🎎戏曲┃秒播🎎	3	csp_MusicAiLiYuanGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	MusicAiQingTing	🎼蜻蜓┃电台🎼	3	csp_MusicAiQingTingGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	MusicAiIKtv	🎼KTV┃音乐🎼	3	csp_MusicAiIKtvGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	MusicAiKuWoa	🎼小酷┃音乐🎼	3	csp_MusicAiKuWoaGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	MusicAi163	🎼易听┃音乐🎼	3	csp_MusicAi163Guard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	MusicAiKuWo	🎼酷听┃音乐🎼	3	csp_MusicAiKuWoGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	MusicAiLunHui	🎼轮回┃舞曲🎼	3	csp_MusicAiLunHuiGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	SportAiFeiQiu	🌐飞球┃体育🌐	3	csp_SportAiFeiQiuGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	SportAiGuaZi	🌐瓜子┃体育🌐	3	csp_SportAiGuaZiGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	SportAiKanQiuTong	🌐球通┃体育🌐	3	csp_SportAiKanQiuTongGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	SportAiKanqiu	🌐八八┃体育🌐	3	csp_SportAiKanqiuGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	SportAiKaFei	🌐咖啡┃体育🌐	3	csp_SportAiKaFeiGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	SportAiWwe	🌐WWE┃体育🌐	3	csp_SportAiWweGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	FakeAi115Share	💓115┃分享💓‍	3	csp_FakeAi115ShareGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	Emby	💓Emby┃4K💓	3	csp_EmbyGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	Emby001	💓Emby001┃4K💓	3	csp_EmbyDiyGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	AList	👁️Alist┃DIY👁️	3	csp_AListGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	webdav	👁️WebDav┃DIY👁️	3	csp_WebDAVGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	DiyVod	👁Vod┃DIY👁️	3	csp_DiyVodGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	biliys	🅱哔哩┃影视🅱	3	csp_BiliYsGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	bilibili	 🅱‍哔哩┃合集🅱‍	3	csp_BiliGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	bilixiqu	 🅱‍哔哩┃戏曲🅱‍	3	csp_BiliGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	biliych	 🅱‍哔哩┃歌曲🅱‍	3	csp_BiliGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	少儿教育	📚少儿┃教育📚	3	csp_BiliGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	小学课堂	📚小学┃课堂📚	3	csp_BiliGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	初中课堂	📚初中┃课堂📚	3	csp_BiliGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	高中教育	📚高中┃课堂📚	3	csp_BiliGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	SoAiHaiYin	🎠盘搜┃综合🎠	3	csp_SoAiHaiYinGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	SoAiPanSoo	🎠九七┃综合🎠	3	csp_SoAiPanSooGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	SoAiAiPanSo	🎠爱盘┃综合🎠	3	csp_SoAiAiPanSoGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	SoKaKa	🎠卡卡┃综合🎠	3	csp_SoKaKaGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	SoAiQuanPanGuard	🎠全盘┃综合🎠	3	csp_SoAiQuanPanGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+aiwex	push_agent	推送	3	csp_PushGuard	shared_jar_200	spider.jar 1,070,203B; 85/85 unique classes present; 97 entries	yes_jvm	jvm_guard_runtime_verify; jvm_home_filter_false_for_all_97
+park	asmrgay	ASMR Gay	3	park:asmrgay	health_bad	空列表	no_park_protocol	park_protocol_unsupported
+park	asmrhoney	ASMRHoney	3	park:asmrhoney	health_ok	n=48 ms=277	no_park_protocol	park_protocol_unsupported
+park	asmrmoon	ASMR Moon	3	park:asmrmoon	health_bad	空列表	no_park_protocol	park_protocol_unsupported
+park	av123	123AV	3	park:av123	health_bad	空列表	no_park_protocol	park_protocol_unsupported
+park	book18	色文网	3	park:book18	health_bad	空列表	no_park_protocol	park_protocol_unsupported
+park	cam4	CAM4	3	park:cam4	health_ok	n=20 ms=402	no_park_protocol	park_protocol_unsupported
+park	camwhoresbay_recording	CamwhoresBay 亚洲录播	3	park:camwhoresbay_recording	health_ok	n=74 ms=711	no_park_protocol	park_protocol_unsupported
+park	canovel	CA情色小说	3	park:canovel	health_bad	空列表	no_park_protocol	park_protocol_unsupported
+park	character_tavern	Character Tavern	3	park:character_tavern	health_ok	n=29 ms=633	no_park_protocol	park_protocol_unsupported
+park	chub	Chub AI	3	park:chub	health_ok	n=24 ms=265	no_park_protocol	park_protocol_unsupported
+park	cool18	禁忌书屋	3	park:cool18	health_ok	n=200 ms=334	no_park_protocol	park_protocol_unsupported
+park	cosplaytele	CosplayTele	3	park:cosplaytele	health_ok	n=15 ms=2067	no_park_protocol	park_protocol_unsupported
+park	cycg	次元茶馆	3	park:cycg	health_bad	空列表	no_park_protocol	park_protocol_unsupported
+park	danbooru	Danbooru	3	park:danbooru	health_bad	空列表	no_park_protocol	park_protocol_unsupported
+park	drama91	91短剧	3	park:drama91	health_ok	n=8 ms=310	no_park_protocol	park_protocol_unsupported
+park	ehentai	E-Hentai	3	park:ehentai	health_bad	空列表	no_park_protocol	park_protocol_unsupported
+park	eporner	Eporner	3	park:eporner	health_ok	n=20 ms=562	no_park_protocol	park_protocol_unsupported
+park	eroasmr	EroASMR	3	park:eroasmr	health_ok	n=10 ms=685	no_park_protocol	park_protocol_unsupported
+park	fanbox	pixivFANBOX	3	park:fanbox	health_bad	空列表	no_park_protocol	park_protocol_unsupported
+park	fansly	Fansly	3	park:fansly	health_ok	n=10 ms=641	no_park_protocol	park_protocol_unsupported
+park	feed51cg	51吃瓜网	3	park:feed51cg	health_ok	n=23 ms=366	no_park_protocol	park_protocol_unsupported
+park	feedheiliao	黑料网	3	park:feedheiliao	health_ok	n=16 ms=862	no_park_protocol	park_protocol_unsupported
+park	feedmrds	每日大赛	3	park:feedmrds	health_ok	n=26 ms=558	no_park_protocol	park_protocol_unsupported
+park	fyptt	Fyptt	3	park:fyptt	health_bad	空列表	no_park_protocol	park_protocol_unsupported
+park	galgamex	GalgameX	3	park:galgamex	health_bad	空列表	no_park_protocol	park_protocol_unsupported
+park	gamcore	Gamcore	3	park:gamcore	health_ok	n=30 ms=385	no_park_protocol	park_protocol_unsupported
+park	gelbooru	Gelbooru	3	park:gelbooru	health_bad	空列表	no_park_protocol	park_protocol_unsupported
+park	hanime	Hanime.tv	3	park:hanime	health_ok	n=24 ms=177	no_park_protocol	park_protocol_unsupported
+park	hanime1	Hanime1	3	park:hanime1	health_bad	空列表	no_park_protocol	park_protocol_unsupported
+park	hentaiasmr	Hentai ASMR	3	park:hentaiasmr	health_bad	空列表	no_park_protocol	park_protocol_unsupported
+park	hentaihaven	HentaiHaven	3	park:hentaihaven	health_bad	空列表	no_park_protocol	park_protocol_unsupported
+park	huangdou	黄豆短剧	3	park:huangdou	health_ok	n=5 ms=363	no_park_protocol	park_protocol_unsupported
+park	huangguo	黄果短剧	3	park:huangguo	health_ok	n=28 ms=184	no_park_protocol	park_protocol_unsupported
+park	itchio	itch.io	3	park:itchio	health_bad	空列表	no_park_protocol	park_protocol_unsupported
+park	iwara	Iwara	3	park:iwara	health_bad	空列表	no_park_protocol	park_protocol_unsupported
+park	ixxx	iXXX	3	park:ixxx	health_bad	空列表	no_park_protocol	park_protocol_unsupported
+park	jable	JableTV	3	park:jable	health_bad	空列表	no_park_protocol	park_protocol_unsupported
+park	jasmr	JASMR	3	park:jasmr	health_ok	n=24 ms=441	no_park_protocol	park_protocol_unsupported
+park	jm	禁漫天堂	3	park:jm	health_bad	空列表	no_park_protocol	park_protocol_unsupported
+park	koreanbj_recording	KoreanBJ.club 录播	3	park:koreanbj_recording	health_ok	n=20 ms=1102	no_park_protocol	park_protocol_unsupported
+park	kungal	鲲 Galgame	3	park:kungal	health_ok	n=24 ms=642	no_park_protocol	park_protocol_unsupported
+park	literotica	Literotica	3	park:literotica	health_bad	空列表	no_park_protocol	park_protocol_unsupported
+park	literotica_audio	Literotica Audio	3	park:literotica_audio	health_bad	空列表	no_park_protocol	park_protocol_unsupported
+park	lushstories	Lush Stories	3	park:lushstories	health_ok	n=15 ms=99	no_park_protocol	park_protocol_unsupported
+park	missav	MissAV	3	park:missav	health_bad	空列表	no_park_protocol	park_protocol_unsupported
+park	myfans	myfans.jp	3	park:myfans	health_ok	n=4 ms=467	no_park_protocol	park_protocol_unsupported
+park	nhentai	nhentai	3	park:nhentai	health_ok	n=25 ms=1444	no_park_protocol	park_protocol_unsupported
+park	nudecosplay	NudeCosplay	3	park:nudecosplay	health_ok	n=20 ms=1188	no_park_protocol	park_protocol_unsupported
+park	pica	哔咔漫画	3	park:pica	health_bad	空列表	no_park_protocol	park_protocol_unsupported
+park	pixibb	PixiBB	3	park:pixibb	health_ok	n=6 ms=495	no_park_protocol	park_protocol_unsupported
+park	pixiv	Pixiv	3	park:pixiv	health_ok	n=6 ms=1118	no_park_protocol	park_protocol_unsupported
+park	popkontv_recording	PopkonTV 录播	3	park:popkontv_recording	health_ok	n=20 ms=1131	no_park_protocol	park_protocol_unsupported
+park	popkontv_shortvideo	PopkonTV 短视频	3	park:popkontv_shortvideo	health_ok	n=20 ms=953	no_park_protocol	park_protocol_unsupported
+park	porn91	91视频	3	park:porn91	health_ok	n=24 ms=475	no_park_protocol	park_protocol_unsupported
+park	pornhub	Pornhub	3	park:pornhub	health_ok	n=62 ms=1006	no_park_protocol	park_protocol_unsupported
+park	pornpics	PornPics	3	park:pornpics	health_bad	空列表	no_park_protocol	park_protocol_unsupported
+park	reddit	红迪	3	park:reddit	health_bad	空列表	no_park_protocol	park_protocol_unsupported
+park	redgifs	RedGifs	3	park:redgifs	health_ok	n=14 ms=343	no_park_protocol	park_protocol_unsupported
+park	risu_realm	RisuRealm	3	park:risu_realm	health_bad	空列表	no_park_protocol	park_protocol_unsupported
+park	rouvideo-drama	肉视频短剧	3	park:rouvideo-drama	health_bad	空列表	no_park_protocol	park_protocol_unsupported
+park	rouvideo	肉视频	3	park:rouvideo	health_bad	空列表	no_park_protocol	park_protocol_unsupported
+park	rule34video	Rule34Video	3	park:rule34video	health_bad	空列表	no_park_protocol	park_protocol_unsupported
+park	shorties	Pornhub Shorties	3	park:shorties	health_ok	n=5 ms=760	no_park_protocol	park_protocol_unsupported
+park	shuishi	睡时游戏站	3	park:shuishi	health_ok	n=10 ms=1508	no_park_protocol	park_protocol_unsupported
+park	sinparty	SinParty	3	park:sinparty	health_ok	n=18 ms=2024	no_park_protocol	park_protocol_unsupported
+park	soop	SOOP	3	park:soop	health_ok	n=4 ms=1334	no_park_protocol	park_protocol_unsupported
+park	soop_recording	SOOP 录播	3	park:soop_recording	health_ok	n=23 ms=1536	no_park_protocol	park_protocol_unsupported
+park	soop_shortvideo	SOOP 短视频	3	park:soop_shortvideo	health_ok	n=17 ms=1309	no_park_protocol	park_protocol_unsupported
+park	spankbang	SpankBang	3	park:spankbang	health_bad	空列表	no_park_protocol	park_protocol_unsupported
+park	storiesonline	StoriesOnline	3	park:storiesonline	health_ok	n=100 ms=500	no_park_protocol	park_protocol_unsupported
+park	story69	69成人小说网	3	park:story69	health_ok	n=45 ms=366	no_park_protocol	park_protocol_unsupported
+park	stripchat_asia	Stripchat 亚洲直播	3	park:stripchat_asia	health_ok	n=33 ms=445	no_park_protocol	park_protocol_unsupported
+park	supjav	SupJav	3	park:supjav	health_bad	空列表	no_park_protocol	park_protocol_unsupported
+park	swag_shortvideo	SWAG 短视频	3	park:swag_shortvideo	health_ok	n=7 ms=6424	no_park_protocol	park_protocol_unsupported
+park	telegram	电报	3	park:telegram	health_bad	空列表	no_park_protocol	park_protocol_unsupported
+park	thumbzilla	Thumbzilla	3	park:thumbzilla	health_ok	n=28 ms=704	no_park_protocol	park_protocol_unsupported
+park	tikporn	Tik.porn	3	park:tikporn	health_bad	空列表	no_park_protocol	park_protocol_unsupported
+park	tubesafari	TubeSafari	3	park:tubesafari	health_bad	空列表	no_park_protocol	park_protocol_unsupported
+park	wnacg	绅士漫画	3	park:wnacg	health_ok	n=20 ms=963	no_park_protocol	park_protocol_unsupported
+park	x	推特（X）	3	park:x	health_bad	空列表	no_park_protocol	park_protocol_unsupported
+park	xhamster	xHamster	3	park:xhamster	health_ok	n=50 ms=1000	no_park_protocol	park_protocol_unsupported
+park	xiuren	秀人网	3	park:xiuren	health_ok	n=30 ms=352	no_park_protocol	park_protocol_unsupported
+park	xlovecam	XloveCam	3	park:xlovecam	health_ok	n=63 ms=337	no_park_protocol	park_protocol_unsupported
+park	xvideos	XVideos	3	park:xvideos	health_ok	n=24 ms=1068	no_park_protocol	park_protocol_unsupported
+park	yandere	yande.re	3	park:yandere	health_ok	n=20 ms=771	no_park_protocol	park_protocol_unsupported
+lunatv	iqiyizyapi.com	🎬-爱奇艺-	1	https://iqiyizyapi.com/api.php/provide/vod	health_ok	n=20 ms=1689	yes_http_cms	
+lunatv	dbzy.tv	🎬豆瓣资源	1	https://caiji.dbzy5.com/api.php/provide/vod	health_bad	<urlopen error [Errno -5] No address associated with hostname>	yes_http_cms	url_unreachable_or_bad_response
+lunatv	mtzy.me	🎬茅台资源	1	https://caiji.maotaizy.cc/api.php/provide/vod	health_ok	n=20 ms=1651	yes_http_cms	
+lunatv	wolongzyw.com	🎬卧龙资源	1	https://wolongzyw.com/api.php/provide/vod	health_bad	Expecting value: line 1 column 1 (char 0)	yes_http_cms	url_unreachable_or_bad_response
+lunatv	ikunzy.com	🎬iKun资源	1	https://ikunzyapi.com/api.php/provide/vod	health_ok	n=20 ms=322	yes_http_cms	
+lunatv	dyttzyapi.com	🎬电影天堂	1	http://caiji.dyttzyapi.com/api.php/provide/vod	health_ok	n=20 ms=2964	yes_http_cms	
+lunatv	www.maoyanzy.com	🎬猫眼资源	1	https://api.maoyanapi.top/api.php/provide/vod	health_bad	HTTP Error 500: Internal Server Error	yes_http_cms	url_unreachable_or_bad_response
+lunatv	cj.lzcaiji.com	🎬量子资源	1	https://cj.lzcaiji.com/api.php/provide/vod	health_ok	n=20 ms=1398	yes_http_cms	
+lunatv	360zy.com	🎬360 资源	1	https://360zyzz.com/api.php/provide/vod	health_ok	n=20 ms=267	yes_http_cms	
+lunatv	jszyapi.com	🎬极速资源	1	https://jszyapi.com/api.php/provide/vod	health_ok	n=20 ms=167	yes_http_cms	
+lunatv	www.moduzy.net	🎬魔都资源	1	https://www.mdzyapi.com/api.php/provide/vod	health_ok	n=20 ms=660	yes_http_cms	
+lunatv	ffzyapi.com	🎬非凡资源	1	https://api.ffzyapi.com/api.php/provide/vod	health_bad	Remote end closed connection without response	yes_http_cms	url_unreachable_or_bad_response
+lunatv	bfzy.tv	🎬暴风资源	1	https://bfzyapi.com/api.php/provide/vod	health_ok	n=20 ms=779	yes_http_cms	
+lunatv	zuida.xyz	🎬最大资源	1	https://api.zuidapi.com/api.php/provide/vod	health_ok	n=20 ms=245	yes_http_cms	
+lunatv	wujinzy.me	🎬无尽资源	1	https://api.wujinapi.me/api.php/provide/vod	health_ok	n=20 ms=130	yes_http_cms	
+lunatv	xinlangapi.com	🎬新浪资源	1	https://api.xinlangapi.com/xinlangapi.php/provide/vod	health_ok	n=20 ms=219	yes_http_cms	
+lunatv	api.wwzy.tv	🎬旺旺资源	1	https://api.wwzy.tv/api.php/provide/vod	health_bad	Expecting value: line 1 column 1 (char 0)	yes_http_cms	url_unreachable_or_bad_response
+lunatv	www.subozy.com	🎬速播资源	1	https://subocaiji.com/api.php/provide/vod	health_ok	n=20 ms=600	yes_http_cms	
+lunatv	jinyingzy.com	🎬金鹰点播	1	https://jyzyapi.com/provide/vod/from/jinyingyun/at/json	health_ok	n=20 ms=119	yes_http_cms	
+lunatv	p2100.net	🎬飘零资源	1	https://p2100.net/api.php/provide/vod	health_bad	HTTP Error 403: Forbidden	yes_http_cms	url_unreachable_or_bad_response
+lunatv	api.ukuapi88.com	🎬U酷影视	1	https://api.ukuapi88.com/api.php/provide/vod	health_ok	n=20 ms=199	yes_http_cms	
+lunatv	api.guangsuapi.com	🎬光速资源	1	https://api.guangsuapi.com/api.php/provide/vod	health_ok	n=20 ms=140	yes_http_cms	
+lunatv	www.hongniuzy.com	🎬红牛资源	1	https://www.hongniuzy2.com/api.php/provide/vod	health_ok	n=20 ms=106	yes_http_cms	
+lunatv	caiji.moduapi.cc	🎬魔都动漫	1	https://caiji.moduapi.cc/api.php/provide/vod	health_ok	n=20 ms=383	yes_http_cms	
+lunatv	www.ryzyw.com	🎬如意资源	1	https://cj.rycjapi.com/api.php/provide/vod	health_ok	n=20 ms=2742	yes_http_cms	
+lunatv	www.haohuazy.com	🎬豪华资源	1	https://hhzyapi.com/api.php/provide/vod	health_ok	n=20 ms=253	yes_http_cms	
+lunatv	bdzy1.com	🎬百度云zy	1	https://pz.v88.qzz.io/?url=https://api.apibdzy.com/api.php/provide/vod	health_bad	HTTP Error 404: Not Found	yes_http_cms	url_unreachable_or_bad_response
+lunatv	lovedan.net	🎬艾旦影视	1	https://pz.v88.qzz.io/?url=https://lovedan.net/api.php/provide/vod	health_bad	HTTP Error 404: Not Found	yes_http_cms	url_unreachable_or_bad_response
+lunatv	lzizy.net	🎬量子影视	1	https://cj.lziapi.com/api.php/provide/vod	health_ok	n=20 ms=1252	yes_http_cms	
+lunatv	zuidazy.co	🎬最大点播	1	https://zuidazy.me/api.php/provide/vod	health_ok	n=20 ms=229	yes_http_cms	
+lunatv	wujinzy.com	🎬无尽影视	1	https://api.wujinapi.com/api.php/provide/vod	health_ok	n=20 ms=237	yes_http_cms	
+lunatv	wwzy.tv	🎬旺旺短剧	1	https://wwzy.tv/api.php/provide/vod	health_bad	Expecting value: line 1 column 1 (char 0)	yes_http_cms	url_unreachable_or_bad_response
+lunatv	1080zyk4.com	🎬优质资源	1	https://api.yzzy-api.com/inc/apijson.php	health_ok	n=20 ms=1276	yes_http_cms	
+lunatv	www.huyaapi.com	🎬虎牙资源	1	https://www.huyaapi.com/api.php/provide/vod	health_ok	n=20 ms=134	yes_http_cms	
+lunatv	yayazy3.com	🎬鸭鸭资源	1	https://cj.yayazy.net/api.php/provide/vod	health_ok	n=20 ms=309	yes_http_cms	
+lunatv	suonizy.net	🎬索尼资源	1	https://suoniapi.com/api.php/provide/vod	health_ok	n=20 ms=298	yes_http_cms	
+lunatv	kuaichezy.com	🎬快车资源	1	https://caiji.kuaichezy.org/api.php/provide/vod	health_ok	n=20 ms=392	yes_http_cms	
+lunatv	shandianzy.com	🎬闪电资源	1	https://xsd.sdzyapi.com/api.php/provide/vod	health_ok	n=20 ms=361	yes_http_cms	
+lunatv	yhzy.cc	🎬樱花资源	1	https://m3u8.apiyhzy.com/api.php/provide/vod	health_ok	n=20 ms=667	yes_http_cms	
+lunatv	91md.me	🔞麻豆视频	1	https://91md.me/api.php/provide/vod	health_ok	n=30 ms=192	yes_http_cms	
+lunatv	155zy2.com	🔞155-资源	1	https://155api.com/api.php/provide/vod	health_ok	n=20 ms=308	yes_http_cms	
+lunatv	apiyutu.com	🔞玉兔资源	1	https://apiyutu.com/api.php/provide/vod	health_ok	n=10 ms=140	yes_http_cms	
+lunatv	fhapi9.com	🔞番号资源	1	http://fhapi9.com/api.php/provide/vod	health_ok	n=20 ms=494	yes_http_cms	
+lunatv	apilsbzy1.com	🔞-老色逼-	1	https://apilsbzy1.com/api.php/provide/vod	health_ok	n=10 ms=207	yes_http_cms	
+lunatv	xiaojizy.live	🔞小鸡资源	1	https://api.xiaojizy.live/provide/vod	health_ok	n=20 ms=256	yes_http_cms	
+lunatv	hsckzy.xyz	🔞黄色仓库	1	https://hsckzy.xyz/api.php/provide/vod	health_ok	n=20 ms=215	yes_http_cms	
+lunatv	apidanaizi.com	🔞-大奶子-	1	https://apidanaizi.com/api.php/provide/vod	health_ok	n=20 ms=456	yes_http_cms	
+lunatv	jkunzyapi.com	🔞jkun资源	1	https://jkunzyapi.com/api.php/provide/vod	health_ok	n=20 ms=118	yes_http_cms	
+lunatv	lbapi9.com	🔞乐播资源	1	https://lbapi9.com/api.php/provide/vod	health_ok	n=20 ms=737	yes_http_cms	
+lunatv	Naixxzy.com	🔞奶香资源	1	https://Naixxzy.com/api.php/provide/vod	health_ok	n=50 ms=937	yes_http_cms	
+lunatv	slapibf.com	🔞森林资源	1	https://beiyong.slapibf.com/api.php/provide/vod	health_ok	n=20 ms=309	yes_http_cms	
+lunatv	apilj.com	🔞辣椒资源	1	https://apilj.com/api.php/provide/vod	health_ok	n=20 ms=816	yes_http_cms	
+lunatv	shayuapi.com	🔞鲨鱼资源	1	https://shayuapi.com/api.php/provide/vod	health_ok	n=20 ms=897	yes_http_cms	
+lunatv	doudouzy.com	🔞豆豆资源	1	https://api.douapi.cc/api.php/provide/vod	health_ok	n=20 ms=375	yes_http_cms	
+lunatv	didizy.com	🔞滴滴资源	1	https://api.ddapi.cc/api.php/provide/vod	health_ok	n=20 ms=392	yes_http_cms	
+lunatv	heiliaozy.cc	🔞黑料资源	1	https://www.heiliaozyapi.com/api.php/provide/vod	health_ok	n=50 ms=779	yes_http_cms	
+lunatv	thzy8.me	🔞桃花资源	1	https://thzy1.me/api.php/provide/vod	health_ok	n=20 ms=1068	yes_http_cms	
+lunatv	www.jingpinx.com	🔞精品资源	1	https://www.jingpinx.com/api.php/provide/vod	health_ok	n=20 ms=1009	yes_http_cms	
+lunatv	ckzy.me	🔞 CK-资源	1	https://ckzy.me/api.php/provide/vod	health_ok	n=20 ms=241	yes_http_cms	
+lunatv	souavzyw.com	🔞souavZY	1	https://api.souavzyw.net/api.php/provide/vod	health_bad	<urlopen error [Errno -2] Name or service not known>	yes_http_cms	url_unreachable_or_bad_response
+lunatv	www.xxibaozyw.com	🔞细胞资源	1	https://www.xxibaozyw.com/api.php/provide/vod	health_bad	<urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify fai	yes_http_cms	url_unreachable_or_bad_response
+lunatv	xiangjiaozyw.com	🔞香蕉资源	1	https://www.xiangjiaozyw.com/api.php/provide/vod	health_bad	<urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify fai	yes_http_cms	url_unreachable_or_bad_response
+lunatv	www.msnii.com	🔞-美少女-	1	https://www.msnii.com/api/json.php	health_ok	n=20 ms=966	yes_http_cms	
+lunatv	www.pgxdy.com	🔞-黄AVZY	1	https://www.pgxdy.com/api/json.php	health_ok	n=20 ms=583	yes_http_cms	
+lunatv	www.kxgav.com	🔞白嫖资源	1	https://www.kxgav.com/api/json.php	health_ok	n=20 ms=208	yes_http_cms	
+lunatv	xingba111.com	🔞杏吧资源	1	https://xingba222.com/api.php/provide/vod	health_ok	n=20 ms=428	yes_http_cms	
+lunatv	dadizy11.com	🔞大地资源	1	https://dadiapi.com/feifei	health_bad	Expecting value: line 1 column 1 (char 0)	yes_http_cms	url_unreachable_or_bad_response
+lunatv	semaozy1.com	🔞色猫资源	1	https://caiji.semaozy.net/inc/apijson_vod.php/provide/vod	health_bad	空列表	yes_http_cms	url_unreachable_or_bad_response
+lunatv	aosikazy.com	🔞-奥斯卡-	1	https://aosikazy.com/api.php/provide/vod	health_ok	n=50 ms=10254	yes_http_cms	
+fndepot	豪华资源	豪华资源	1	https://hhzyapi.com/api.php/provide/vod/	health_ok	n=20 ms=240	yes_http_cms	
+fndepot	快车资源	快车资源	1	https://caiji.kuaichezy.org/api.php/provide/vod/	health_ok	n=20 ms=304	yes_http_cms	
+fndepot	影视工厂	影视工厂	1	https://cj.lziapi.com/api.php/provide/vod/	health_ok	n=20 ms=552	yes_http_cms	
+fndepot	鸭鸭资源	鸭鸭资源	1	https://cj.yayazy.net/api.php/provide/vod/	health_ok	n=20 ms=315	yes_http_cms	
+fndepot	步步高资源	步步高资源	1	https://api.yparse.com/api/json	health_ok	n=20 ms=1194	yes_http_cms	
+fndepot	红牛资源	红牛资源	1	https://www.hongniuzy2.com/api.php/provide/vod/	health_ok	n=20 ms=90	yes_http_cms	
+fndepot	牛牛点播	牛牛点播	1	https://api.niuniuzy.me/api.php/provide/vod/	health_ok	n=20 ms=385	yes_http_cms	
+fndepot	新浪点播	新浪点播	1	https://api.xinlangapi.com/xinlangapi.php/provide/vod/	health_ok	n=20 ms=239	yes_http_cms	
+fndepot	光速资源	光速资源	1	https://api.guangsuapi.com/api.php/provide/vod/	health_ok	n=20 ms=85	yes_http_cms	
+fndepot	丫丫点播	丫丫点播	1	https://cj.yayazy.net/api.php/provide/vod/	health_ok	n=20 ms=180	yes_http_cms	
+fndepot	U酷资源	U酷资源	1	https://api.ukuapi.com/api.php/provide/vod/	health_ok	n=20 ms=221	yes_http_cms	
+fndepot	CK资源	CK资源	1	https://ckzy.me/api.php/provide/vod/	health_ok	n=20 ms=123	yes_http_cms	
+fndepot	1080资源库	1080资源库	1	https://api.1080zyku.com/inc/api_mac10.php/	health_ok	n=20 ms=986	yes_http_cms	
+fndepot	飘零资源	飘零资源	1	https://p2100.net/api.php/provide/vod/	health_bad	HTTP Error 403: Forbidden	yes_http_cms	url_unreachable_or_bad_response
+fndepot	閃電资源	閃電资源	1	https://sdzyapi.com/api.php/provide/vod/	health_ok	n=20 ms=281	yes_http_cms	
+fndepot	金鹰资源	金鹰资源	1	https://jyzyapi.com/api.php/provide/vod/	health_ok	n=20 ms=89	yes_http_cms	
+fndepot	虎牙资源	虎牙资源	1	https://www.huyaapi.com/api.php/provide/vod/	health_ok	n=20 ms=87	yes_http_cms	
+fndepot	索尼资源	索尼资源	1	https://suoniapi.com/api.php/provide/vod/	health_ok	n=20 ms=207	yes_http_cms	
+fndepot	速播资源	速播资源	1	https://subocaiji.com/api.php/provide/vod/	health_ok	n=20 ms=536	yes_http_cms	
+fndepot	卧龙资源2	卧龙资源2	1	https://collect.wolongzyw.com/api.php/provide/vod/	health_bad	Expecting value: line 1 column 1 (char 0)	yes_http_cms	url_unreachable_or_bad_response
+fndepot	茅台资源	茅台资源	1	https://caiji.maotaizy.cc/api.php/provide/vod/	health_ok	n=20 ms=1663	yes_http_cms	
+fndepot	量子资源站	量子资源站	1	https://cj.lziapi.com/api.php/provide/vod/	health_ok	n=20 ms=602	yes_http_cms	
+fndepot	iKun资源	iKun资源	1	https://ikunzyapi.com/api.php/provide/vod/	health_ok	n=20 ms=177	yes_http_cms	
+fndepot	旺旺短剧	旺旺短剧	1	https://wwzy.tv/api.php/provide/vod/	health_bad	Expecting value: line 1 column 1 (char 0)	yes_http_cms	url_unreachable_or_bad_response
+fndepot	无尽资源	无尽资源	1	https://api.wujinapi.me/api.php/provide/vod/	health_ok	n=20 ms=119	yes_http_cms	
+fndepot	百度云资源	百度云资源	1	https://api.apibdzy.com/api.php/provide/vod/	health_ok	n=20 ms=201	yes_http_cms	
+fndepot	樱花资源	樱花资源	1	https://m3u8.apiyhzy.com/api.php/provide/vod/	health_ok	n=20 ms=588	yes_http_cms	
+fndepot	最大资源	最大资源	1	https://api.zuidapi.com/api.php/provide/vod/	health_ok	n=20 ms=201	yes_http_cms	
+fndepot	魔都资源	魔都资源	1	https://www.mdzyapi.com/api.php/provide/vod/	health_ok	n=20 ms=702	yes_http_cms	
+fndepot	魔爪资源	魔爪资源	1	https://mozhuazy.com/api.php/provide/vod/	health_bad	<urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify fai	yes_http_cms	url_unreachable_or_bad_response
+fndepot	豆瓣资源	豆瓣资源	1	https://dbzy.tv/api.php/provide/vod/	health_bad	<urlopen error [Errno -2] Name or service not known>	yes_http_cms	url_unreachable_or_bad_response
+fndepot	卧龙资源	卧龙资源	1	https://wolongzyw.com/api.php/provide/vod/	health_bad	Expecting value: line 1 column 1 (char 0)	yes_http_cms	url_unreachable_or_bad_response
+fndepot	360资源	360资源	1	https://360zy.com/api.php/provide/vod/	health_ok	n=20 ms=624	yes_http_cms	
+fndepot	天涯资源	天涯资源	1	https://tyyszy.com/api.php/provide/vod/	health_ok	n=20 ms=228	yes_http_cms	
+fndepot	暴风资源	暴风资源	1	https://bfzyapi.com/api.php/provide/vod/	health_ok	n=20 ms=740	yes_http_cms	
+fndepot	电影天堂资源	电影天堂资源	1	https://caiji.dyttzyapi.com/api.php/provide/vod/	health_ok	n=20 ms=276	yes_http_cms	
+fndepot	如意资源	如意资源	1	http://cj.rycjapi.com/api.php/provide/vod/	health_ok	n=20 ms=919	yes_http_cms	
+fndepot	极速资源	极速资源	1	https://jszyapi.com/api.php/provide/vod/	health_ok	n=20 ms=125	yes_http_cms	
+fndepot	非凡影视	非凡影视	1	http://ffzy5.tv/api.php/provide/vod/	health_ok	n=20 ms=1252	yes_http_cms	
+18no	Jable	Jable	3	csp_Jable	shared_jar_200	spider-ext-dex.jar 3,505B	yes_jvm_verify	spiderJvm_field_ignored; verify_site_jar_conversion
+18no	hsck	黄色仓库	3	hgx:com.zaka.hsck	hgx_manifest_200	hgxSources/com.zaka.hsck.json 22,306B	no_hgx_protocol	hgx_protocol_unsupported
