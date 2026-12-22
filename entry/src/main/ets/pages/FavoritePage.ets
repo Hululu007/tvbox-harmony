@@ -242,8 +242,18 @@ struct FavoritePage {
                       this.openDetail(rec);
                     })
                     .gesture(
-                      LongPressGesture({ repeat: false, duration: 500 })
-                        .onAction((): void => { this.selectedKey = this.recordKey(rec); })
+                      GestureGroup(GestureMode.Exclusive,
+                        // 长按或图片向左滑动：选中该记录并弹出删除按钮
+                        LongPressGesture({ repeat: false, duration: 500 })
+                          .onAction((): void => { this.selectedKey = this.recordKey(rec); }),
+                        // 用 PanGesture 而不是 SwipeGesture：SwipeGesture 受 speed 阈值限制，慢速拖动不触发
+                        PanGesture({ fingers: 1, direction: PanDirection.Left, distance: 24 })
+                          .onActionEnd((event: GestureEvent): void => {
+                            if (event.offsetX <= -24) {
+                              this.selectedKey = this.recordKey(rec);
+                            }
+                          })
+                      )
                     )
                     // 长按选中后卡片右上角弹出删除按钮
                     if (this.selectedKey === this.recordKey(rec)) {
@@ -267,7 +277,7 @@ struct FavoritePage {
                   }
                   .width('100%')
                 }
-              }, (rec: CollectRecord, index: number): string => index + '_' + rec.vodId + '_' + rec.sourceKey)
+              }, (rec: CollectRecord, index: number): string => index + '_' + rec.vodId + '_' + rec.sourceKey + '_' + (this.selectedKey === this.recordKey(rec) ? '1' : '0'))
               }
               .padding({ left: 12, right: 12, top: 12, bottom: 12 + this.bottomSafe })
               .width('100%')

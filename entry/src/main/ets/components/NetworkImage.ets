@@ -436,6 +436,8 @@ export struct NetworkImage {
           .objectFit(this.imageFit)
           .borderRadius(this.radius)
           .syncLoad(false)
+          // Image 默认 draggable=true 会拦截父级长按/滑动等自定义手势
+          .draggable(false)
       } else if (this.useNativeImage) {
         Image(this.realUrl(this.imageUrl))
           .width('100%')
@@ -444,6 +446,7 @@ export struct NetworkImage {
           .borderRadius(this.radius)
           .backgroundColor($r('app.color.comp_background_card'))
           .syncLoad(false)
+          .draggable(false)
           .onError(() => { this.useNativeImage = false; })
       } else {
         Column()
