@@ -69,6 +69,12 @@ interface PlayerParams {
   resumeMs?: number;
   directUrl?: string;
   directTitle?: string;
+  /** 由 mpv 失败页回退拉起时强制使用系统内核，避免再次被默认 mpv 接管 */
+  forceSystemEngine?: boolean;
+  /** 直链播放时携带的请求头（如 mpv 回退时保留已解析的 headers） */
+  directHeaders?: Record<string, string>;
+  /** 拉起时继承的播放速度（mpv 回退时保持当前倍速） */
+  speed?: number;
 }
 
 interface MpvEpisodeParam {
@@ -138,6 +144,9 @@ struct PlayerPage {
   @State savedResumeEpIndex: number = -1;
   private incomingResumeMs: number = 0;
   private directUrl: string = '';
+  private directHeaders: Map<string, string> = new Map<string, string>();
+  private forceSystemEngine: boolean = false;
+  private incomingSpeed: number = 0;
   private paramPic: string = '';
   @State transCoverOpacity: number = 1;
   @State transCoverVisible: boolean = false;
@@ -338,15 +347,24 @@ struct PlayerPage {
       this.incomingResumeMs = params.resumeMs !== undefined ? params.resumeMs : 0;
       this.paramPic = params.pic !== undefined ? params.pic : '';
       this.directUrl = params.directUrl !== undefined ? params.directUrl : '';
+      this.forceSystemEngine = params.forceSystemEngine === true;
+      this.incomingSpeed = params.speed !== undefined && params.speed > 0 ? params.speed : 0;
+      this.directHeaders = new Map<string, string>();
+      if (params.directHeaders !== undefined) {
+        const record: Record<string, string> = params.directHeaders;
+        Object.keys(record).forEach((key: string): void => { this.directHeaders.set(key, record[key]); });
+      }
       this.transCoverPixel = this.loadCachedCover(this.coverPicUrl());
       this.startCoverTransition();
       if (this.directUrl.length > 0) {
         this.name = params.directTitle !== undefined ? params.directTitle : this.name;
         this.playUrl = this.directUrl;
-        this.epName = this.epName.length > 0 ? this.epName : '预告片';
+        this.epName = this.epName.length > 0 ? this.epName : (params.directTitle === undefined ? '预告片' : '');
       }
     }
-    const engine: string = await PreferencesUtil.get('player_engine', 'mpv 内核');
+    const engine: string = this.forceSystemEngine
+      ? '系统内核'
+      : await PreferencesUtil.get('player_engine', 'mpv 内核');
     this.mpvBridge = engine === 'mpv 内核';
     this.engineResolved = true;
     if (this.mpvBridge) {
@@ -377,7 +395,9 @@ struct PlayerPage {
       }, 500);
     }
     loadDanmakuPrefs().then((p: DanmakuPrefs): void => { this.applyDanmakuPrefs(p); }).catch((): void => {});
-    const savedSpeed: number = Number(PreferencesUtil.getSync('default_play_speed', '1')) || 1;
+    const savedSpeed: number = this.incomingSpeed > 0
+      ? this.incomingSpeed
+      : (Number(PreferencesUtil.getSync('default_play_speed', '1')) || 1);
     this.playbackSpeed = savedSpeed;
     this.setPlayerSpeed(savedSpeed);
     this.castHelper.ensure(this.getUIContext().getHostContext() as common.UIAbilityContext).then((): void => { this.updateCastMetadata(); });
@@ -1335,10 +1355,10 @@ struct PlayerPage {
       // 预告片等外部直链：不解析源、不套网盘代理，直接起播
       if (this.directUrl.length > 0) {
         this.playUrl = this.directUrl;
-        this.playHeaders = new Map<string, string>();
-        this.basePlayHeaders = new Map<string, string>();
+        this.playHeaders = new Map<string, string>(this.directHeaders);
+        this.basePlayHeaders = new Map<string, string>(this.directHeaders);
         this.updateCastMetadata();
-        if (this.mpvBridge) { this.openMpvPage(true); } else { this.startPlayback(); }
+        if (this.mpvBridge && !this.forceSystemEngine) { this.openMpvPage(true); } else { this.startPlayback(); }
         return;
       }
       const playInfo = await SourceViewModel.getPlayContentWithPrefetch(this.sourceKey, this.flag, this.epUrl);
@@ -1455,7 +1475,9 @@ struct PlayerPage {
           return;
         }
       }
-      const engine: string = await PreferencesUtil.get('player_engine', 'mpv 内核');
+      const engine: string = this.forceSystemEngine
+        ? '系统内核'
+        : await PreferencesUtil.get('player_engine', 'mpv 内核');
       if (seq !== this.playRequestSeq || this.disposed) { return; }
       if (engine === 'mpv 内核') {
         this.loading = false;
@@ -2917,6 +2939,8 @@ struct PlayerPage {
   }
 
   private async tryMpvFallback(): Promise<void> {
+    // 由 mpv 失败页回退而来时禁止再自动切回 mpv，避免两边反复弹窗
+    if (this.forceSystemEngine) { return; }
     const enabled: boolean = await PreferencesUtil.getBool('player_mpv_fallback', false);
     if (enabled) { this.openMpvPage(); }
   }

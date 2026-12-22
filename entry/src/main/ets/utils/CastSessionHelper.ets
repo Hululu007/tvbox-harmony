@@ -9,10 +9,28 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 const DOMAIN: number = 0x0001;
 const TAG: string = 'CastSessionHelper';
 
+/** AVSession 就绪前缓存的媒体元数据 */
+class PendingCastMetadata {
+  title: string;
+  mediaImage: string;
+  subtitle: string;
+  mediaUri: string;
+
+  constructor(title: string, mediaImage: string, subtitle: string, mediaUri: string) {
+    this.title = title;
+    this.mediaImage = mediaImage;
+    this.subtitle = subtitle;
+    this.mediaUri = mediaUri;
+  }
+}
+
 export class CastSessionHelper {
   private session: avSession.AVSession | null = null;
   private castController: avSession.AVCastController | null = null;
   private queueItem: avSession.AVQueueItem | null = null;
+  /** AVSession 创建前先记住目标播放态/元数据，避免首帧起播早于 ensure 完成时投屏状态不同步 */
+  private desiredPlaying: boolean = false;
+  private pendingMetadata: PendingCastMetadata | null = null;
 
   /** 投播是否活跃（设备已连接且正在投屏） */
   isCasting: boolean = false;
@@ -85,6 +103,15 @@ export class CastSessionHelper {
     // 检查是否已有设备连接（页面重建场景）
     this.checkCurrentDevice();
     hilog.info(DOMAIN, TAG, 'AVSession ready, isCasting=%{public}s', this.isCasting.toString());
+    const pendingMeta = this.pendingMetadata;
+    if (pendingMeta !== null) {
+      this.pendingMetadata = null;
+      this.updateMetadata(pendingMeta.title, pendingMeta.mediaImage, pendingMeta.subtitle, pendingMeta.mediaUri)
+        .catch((): void => {});
+    }
+    if (this.desiredPlaying) {
+      this.setPlaying(true).catch((): void => {});
+    }
   }
 
   /** 检查当前输出设备，若已连接则标记 isCasting */
@@ -105,6 +132,7 @@ export class CastSessionHelper {
 
   /** 更新媒体元数据（标题 + 封面 + 播放地址），投屏时使用 */
   async updateMetadata(title: string, mediaImage: string, subtitle: string, mediaUri: string): Promise<void> {
+    this.pendingMetadata = new PendingCastMetadata(title, mediaImage, subtitle, mediaUri);
     if (!this.session) return;
     try {
       const metadata: avSession.AVMetadata = {
@@ -157,12 +185,14 @@ export class CastSessionHelper {
 
   /** 更新播放状态 */
   async setPlaying(playing: boolean): Promise<void> {
+    this.desiredPlaying = playing;
     if (!this.session) return;
     try {
       const state: avSession.AVPlaybackState = {
         state: playing ? avSession.PlaybackState.PLAYBACK_STATE_PLAY : avSession.PlaybackState.PLAYBACK_STATE_PAUSE
       };
       await this.session.setAVPlaybackState(state);
+      hilog.info(DOMAIN, TAG, 'setPlaying(%{public}s) ok', playing.toString());
     } catch (e) {
       hilog.error(DOMAIN, TAG, 'setPlaying failed: %{public}s', (e as Error).message);
     }

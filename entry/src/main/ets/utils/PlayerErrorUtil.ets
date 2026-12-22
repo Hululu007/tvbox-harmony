@@ -6,6 +6,7 @@ export function describeMpvError(raw: string): string {
   const text: string = raw.trim();
   const lower: string = text.toLowerCase();
   if (lower.indexOf('could not resolve host') >= 0
+    || lower.indexOf('failed to resolve hostname') >= 0
     || lower.indexOf('network is unreachable') >= 0
     || lower.indexOf('connection refused') >= 0
     || lower.indexOf('no route to host') >= 0
@@ -36,6 +37,7 @@ export function describeMpvError(raw: string): string {
 export function isTransientMpvError(raw: string): boolean {
   const lower: string = raw.toLowerCase();
   return lower.indexOf('could not resolve host') >= 0
+    || lower.indexOf('failed to resolve hostname') >= 0
     || lower.indexOf('network is unreachable') >= 0
     || lower.indexOf('connection refused') >= 0
     || lower.indexOf('no route to host') >= 0

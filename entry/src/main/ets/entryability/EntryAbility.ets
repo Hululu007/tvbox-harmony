@@ -39,17 +39,41 @@ interface PipMpvParams {
 
 const DOMAIN: number = 0x0001;
 
+/** mpv 播放失败页点击「用系统内核播放」时带回主进程的 PlayerPage 参数 */
+interface SystemPlayerRouteParams {
+  forceSystemEngine: boolean;
+  vodId: string;
+  sourceKey: string;
+  name: string;
+  flag: string;
+  epIndex: number;
+  epName: string;
+  epUrl: string;
+  pic: string;
+  resumeMs: number;
+  directUrl: string;
+  directTitle: string;
+  directHeaders: Record<string, string>;
+  speed: number;
+}
+
 export default class EntryAbility extends UIAbility {
   /** 启动参数（用于自动化测试入口，如 --ps poc python 直达 PythonTestPage） */
   private mPocWant?: Want;
   /** mpv 播放失败页点击「搜索」时带来的关键词（冷启动暂存，页面就绪后再跳转） */
   private pendingSearchKeyword: string = '';
+  /** mpv 播放失败页点击「用系统内核播放」时带来的播放参数（冷启动暂存） */
+  private pendingPlayerParams: SystemPlayerRouteParams | null = null;
 
   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
     hilog.info(DOMAIN, 'EntryAbility', 'onCreate');
     this.mPocWant = want;
     const searchKw: string = String(want.parameters?.['searchKeyword'] ?? '').trim();
     if (searchKw.length > 0) { this.pendingSearchKeyword = searchKw; }
+    const rawPlayer: Object | undefined = want.parameters?.['playerParams'];
+    if (rawPlayer !== undefined && rawPlayer !== null) {
+      this.pendingPlayerParams = rawPlayer as SystemPlayerRouteParams;
+    }
     setPreferencesContext(this.context);
     BackupService.runScheduledIfDue().catch((_e: Object): void => {});
     AppStorage.setOrCreate('currentColorMode', this.context.config.colorMode);
@@ -112,11 +136,33 @@ export default class EntryAbility extends UIAbility {
     this.updateSystemBarContentColor(AppStorage.get<boolean>('isDarkMode') ?? true);
   }
 
-  /** 已在前台/后台复用实例时接收 mpv 播放页的搜索请求 */
+  /** 已在前台/后台复用实例时接收 mpv 播放页的搜索 / 系统内核回退请求 */
   onNewWant(want: Want, _launchParam: AbilityConstant.LaunchParam): void {
+    const rawPlayer: Object | undefined = want.parameters?.['playerParams'];
+    if (rawPlayer !== undefined && rawPlayer !== null) {
+      this.openPlayerPage(rawPlayer as SystemPlayerRouteParams);
+      return;
+    }
     const searchKw: string = String(want.parameters?.['searchKeyword'] ?? '').trim();
     if (searchKw.length === 0) { return; }
     this.openSearchPage(searchKw);
+  }
+
+  /** 在主进程路由栈打开系统内核播放器（强制系统内核，避免再次被默认 mpv 拉起） */
+  private openPlayerPage(params: SystemPlayerRouteParams): void {
+    try {
+      const win: window.Window | null = this.mainWindow;
+      if (win === null) {
+        this.pendingPlayerParams = params;
+        return;
+      }
+      win.getUIContext().getRouter().pushUrl({ url: 'pages/PlayerPage', params: params as Object })
+        .catch((e: Object): void => {
+          hilog.warn(DOMAIN, 'EntryAbility', 'openPlayerPage failed: %{public}s', JSON.stringify(e) ?? '');
+        });
+    } catch (e) {
+      hilog.warn(DOMAIN, 'EntryAbility', 'openPlayerPage error: %{public}s', JSON.stringify(e) ?? '');
+    }
   }
 
   /** 在主进程路由栈打开搜索页并按关键词自动搜索 */
@@ -188,7 +234,15 @@ export default class EntryAbility extends UIAbility {
         this.pendingSearchKeyword = '';
         setTimeout((): void => { this.openSearchPage(kw); }, 300);
       }
-      if (pocTarget === 'python' || pocTarget === 'settings') {
+      // 冷启动由 mpv 播放失败页的「用系统内核播放」拉起：首帧后再路由到播放页
+      let openedFromMpvFallback: boolean = false;
+      if (this.pendingPlayerParams !== null) {
+        const pp: SystemPlayerRouteParams = this.pendingPlayerParams;
+        this.pendingPlayerParams = null;
+        openedFromMpvFallback = true;
+        setTimeout((): void => { this.openPlayerPage(pp); }, 300);
+      }
+      if (pocTarget === 'python' || pocTarget === 'settings' || openedFromMpvFallback) {
         return;
       }
       // 应用可能恢复到非首页（如设置页），提示必须在 Ability 层触发，不能依赖 HomePage.aboutToAppear

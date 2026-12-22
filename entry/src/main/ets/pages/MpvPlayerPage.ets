@@ -83,6 +83,24 @@ interface MpvPlayerParams {
   speed?: number;
 }
 
+/** mpv 失败页点击「用系统内核播放」时回传主进程 PlayerPage 的参数 */
+interface SystemPlayerFallbackParams {
+  forceSystemEngine: boolean;
+  vodId: string;
+  sourceKey: string;
+  name: string;
+  flag: string;
+  epIndex: number;
+  epName: string;
+  epUrl: string;
+  pic: string;
+  resumeMs: number;
+  directUrl: string;
+  directTitle: string;
+  directHeaders: Record<string, string>;
+  speed: number;
+}
+
 @Entry
 @ComponentV2
 struct MpvPlayerPage {
@@ -118,6 +136,10 @@ struct MpvPlayerPage {
   @Local rightInset: number = 0;
   private safeArea: SafeAreaBinding = new SafeAreaBinding();
   @Local screenLocked: boolean = false;
+  /** 长按临时 2x 倍速（与系统播放器一致，松开恢复） */
+  private longPressActive: boolean = false;
+  private speedBeforeLongPress: number = 1.0;
+  private lastLongPressEndTime: number = 0;
   @Local bp: Breakpoint = BP_SM;
   /** 投屏（AVCastPicker + AVSession，样式与 AVPlayer 一致） */
   @Local castPickerOpen: boolean = false;
@@ -325,6 +347,7 @@ struct MpvPlayerPage {
       this.actualPlaying = value;
       this.danmakuPlaying = value;
       this.setMpvPiPAutoStart(value);
+      this.castHelper.setPlaying(value).catch((): void => {});
       if (value) {
         this.stablePlaySince = Date.now();
         this.error = '';
@@ -389,13 +412,23 @@ struct MpvPlayerPage {
     sink.onError = (value: string): void => {
       if (this.disposed) { return; }
       hilog.warn(0x0001, 'MpvPlayerPage', 'mpv stream error: %{public}s actualPlaying=%{public}s', value, String(this.actualPlaying));
-      this.pendingError = value;
+      const lowerErr: string = value.toLowerCase();
+      // PiP 裁剪截图失败与播放无关，不能覆盖真实播放错误
+      if (lowerErr.indexOf('taking screenshot failed') >= 0) { return; }
+      // mpv 打开失败常连续上报：先是具体原因（DNS/拒绝连接），再是一条笼统的 Failed to open，
+      // 保留具体原因，避免失败页只剩英文 URL
+      const genericOpenFail: boolean = lowerErr.indexOf('failed to open ') >= 0 && this.pendingError.length > 0;
+      if (!genericOpenFail) { this.pendingError = value; }
       this.clearErrorTimer();
       this.clearSeekBuffering();
-      const delay: number = this.actualPlaying ? 1800 : 1200;
+      // mpv 在打开文件时就会上报 playing=true，不能用 actualPlaying 判断"真的在播"；
+      // 只有已真正出画面（位置推进过）且仍在播时才把错误视为可恢复的瞬时抖动。
+      const reallyPlaying: boolean = this.actualPlaying && this.hasStarted;
+      const delay: number = reallyPlaying ? 1800 : 1200;
       this.errorTimerId = this.scheduleTimer((): void => {
         this.errorTimerId = -1;
-        if (this.disposed || this.actualPlaying || this.pendingError.length === 0) { return; }
+        if (this.disposed || this.pendingError.length === 0) { return; }
+        if (this.actualPlaying && this.hasStarted) { return; }
         const retryKey: string = this.url + '|' + String(this.epIndex);
         if (isTransientMpvError(this.pendingError) && this.autoRetryKey !== retryKey) {
           this.autoRetryKey = retryKey;
@@ -404,6 +437,7 @@ struct MpvPlayerPage {
           return;
         }
         this.error = describeMpvError(this.pendingError);
+        this.castHelper.setPlaying(false).catch((): void => {});
       }, delay);
     };
     sink.onVideoParams = (vp: MpvVideoParams): void => {
@@ -562,7 +596,6 @@ struct MpvPlayerPage {
       if (seq !== this.playRequestSeq || this.disposed) { return; }
       this.url = playUrl;
       this.headers = playHeaders;
-      this.updateCastMetadata();
       this.pipCropDetected = false;
       this.videoDisplayAspect = 0;
       this.loadVideoSkipConfig().catch((): void => {});
@@ -721,10 +754,12 @@ struct MpvPlayerPage {
     this.mpvSubtitleTracks = [];
     this.selectedAudioTrackId = '';
     this.selectedSubtitleTrackId = '';
+    this.updateCastMetadata();
     try {
       this.player.open(new Media(url, { httpHeaders: headers }));
     } catch (e) {
       this.error = '打开播放地址失败：' + describeMpvError(String(e));
+      this.castHelper.setPlaying(false).catch((): void => {});
       return;
     }
     this.ensureMpvPiP();
@@ -871,7 +906,9 @@ struct MpvPlayerPage {
     this.forceBlackSystemBars().catch((): void => {});
     this.reloadDanmakuStyle();
     this.initSystemVolume();
-    this.castHelper.ensure(this.getUIContext().getHostContext() as common.UIAbilityContext).catch((): void => {});
+    this.castHelper.ensure(this.getUIContext().getHostContext() as common.UIAbilityContext)
+      .then((): void => { this.updateCastMetadata(); })
+      .catch((): void => {});
   }
 
   /** 监听系统媒体音量，保证手势起点取到当前真实音量 */
@@ -1059,6 +1096,56 @@ struct MpvPlayerPage {
       } catch (_eStart) {}
     }
     finish();
+  }
+
+  /**
+   * 失败页一键回退系统内核：:mpv 进程无法直接打开主进程路由，
+   * 通过 startAbility 把播放参数交回 EntryAbility，由其在主进程打开 PlayerPage 并强制系统内核。
+   */
+  private fallbackToSystemPlayer(): void {
+    if (this.disposed) { return; }
+    const finish = (): void => {
+      try { (getContext(this) as common.UIAbilityContext).terminateSelf().catch((): void => {}); } catch (_e) {}
+    };
+    const hasEp: boolean = this.episodes.length > 0 && this.epIndex >= 0 && this.epIndex < this.episodes.length;
+    const epUrl: string = hasEp ? this.episodes[this.epIndex].url : '';
+    const epName: string = hasEp ? this.episodes[this.epIndex].name : '';
+    const canResolve: boolean = this.sourceKey.length > 0 && this.flag.length > 0 && epUrl.length > 0;
+    const headersRecord: Record<string, string> = {};
+    this.headers.forEach((v: string, k: string): void => { headersRecord[k] = v; });
+    const posSec: number = this.currentPositionSec > 0 ? this.currentPositionSec : this.resumeSec;
+    const resumeMs: number = posSec > 0 ? Math.round(posSec * 1000) : 0;
+    const displayName: string = this.videoName.length > 0 ? this.videoName : this.baseTitle;
+    const params: SystemPlayerFallbackParams = {
+      forceSystemEngine: true,
+      vodId: this.vodId,
+      sourceKey: canResolve ? this.sourceKey : '',
+      name: displayName,
+      flag: canResolve ? this.flag : '',
+      epIndex: canResolve ? this.epIndex : 0,
+      epName: canResolve ? epName : '',
+      epUrl: canResolve ? epUrl : '',
+      pic: this.pic,
+      resumeMs: resumeMs,
+      directUrl: canResolve ? '' : this.url,
+      directTitle: canResolve ? '' : displayName,
+      directHeaders: headersRecord,
+      speed: this.speed
+    };
+    try {
+      const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+      ctx.startAbility({
+        bundleName: 'com.wyf.tvbox',
+        abilityName: 'EntryAbility',
+        parameters: { playerParams: params }
+      }).then((): void => {
+        finish();
+      }).catch((): void => {
+        finish();
+      });
+    } catch (_e) {
+      finish();
+    }
   }
 
   /** 播放失败时回到主进程搜索页：:mpv 进程没有 JVM/配置运行时，交给 EntryAbility 打开搜索 */
@@ -1941,6 +2028,29 @@ struct MpvPlayerPage {
     try { this.player.setSpeed(value); } catch (_e) {}
   }
 
+  /** 长按临时 2x 倍速：按下记录当前速度并切到 2x，松开/取消恢复 */
+  private onLongPressStart(): void {
+    if (this.screenLocked) { return; }
+    if (this.error.length > 0 || !this.playing) { return; }
+    this.longPressActive = true;
+    this.speedBeforeLongPress = this.speed > 0 ? this.speed : 1.0;
+    this.speed = 2.0;
+    try { this.player.setSpeed(2.0); } catch (_e) {}
+    hilog.info(0x0001, 'MpvPlayerPage', 'long press 2x start, prev=%{public}s', this.speedBeforeLongPress.toFixed(1));
+    this.showGestureFeedback('2.0X 倍速');
+  }
+
+  private onLongPressEnd(): void {
+    if (!this.longPressActive) { return; }
+    this.longPressActive = false;
+    this.lastLongPressEndTime = Date.now();
+    const restore: number = this.speedBeforeLongPress > 0 ? this.speedBeforeLongPress : 1.0;
+    this.speed = restore;
+    try { this.player.setSpeed(restore); } catch (_e) {}
+    hilog.info(0x0001, 'MpvPlayerPage', 'long press 2x end, restore=%{public}s', restore.toFixed(1));
+    this.showGestureFeedback('x' + restore.toFixed(1));
+  }
+
   private cycleScale(): void {
     this.scaleMode = (this.scaleMode + 1) % this.scaleNames.length;
     try {
@@ -2116,6 +2226,18 @@ struct MpvPlayerPage {
                   disabled: { opacity: 0.4 }
                 })
                 .onClick(() => this.searchCurrentMovie())
+              Text('用系统内核播放')
+                .fontSize(14)
+                .fontColor($r('app.color.media_text'))
+                .backgroundColor($r('app.color.brand'))
+                .borderRadius(8)
+                .padding({ left: 20, right: 20, top: 8, bottom: 8 })
+                .margin({ top: 10 })
+                .stateStyles({
+                  pressed: { opacity: 0.6 },
+                  disabled: { opacity: 0.4 }
+                })
+                .onClick(() => this.fallbackToSystemPlayer())
             }
             .width('100%')
             .height('100%')
@@ -2872,6 +2994,7 @@ struct MpvPlayerPage {
           }
         })
         .onClick(() => {
+          if (this.longPressActive || Date.now() - this.lastLongPressEndTime < 300) { return; }
           if (this.castPickerOpen) { return; }
           if (this.showSpeedMenu) { this.showSpeedMenu = false; return; }
           if (this.showSubtitleMenu || this.showAudioMenu) { this.showSubtitleMenu = false; this.showAudioMenu = false; return; }
@@ -2880,13 +3003,19 @@ struct MpvPlayerPage {
           this.showControls = !this.showControls;
         })
         .gesture(
-          PanGesture({ direction: PanDirection.Vertical, distance: 8 })
-            .onActionStart((e: GestureEvent): void => {
-              this.onMpvPanStart(e.fingerList[0]?.localX ?? 0, e.fingerList[0]?.localY ?? -1);
-            })
-            .onActionUpdate((e: GestureEvent): void => { this.onMpvPanUpdate(e.offsetY); })
-            .onActionEnd((): void => { this.onMpvPanEnd(); })
-            .onActionCancel((): void => { this.onMpvPanEnd(); })
+          GestureGroup(GestureMode.Exclusive,
+            LongPressGesture({ repeat: false, duration: 400 })
+              .onAction((_e: GestureEvent): void => { this.onLongPressStart(); })
+              .onActionEnd((_e: GestureEvent): void => { this.onLongPressEnd(); })
+              .onActionCancel((): void => { this.onLongPressEnd(); }),
+            PanGesture({ direction: PanDirection.Vertical, distance: 8 })
+              .onActionStart((e: GestureEvent): void => {
+                this.onMpvPanStart(e.fingerList[0]?.localX ?? 0, e.fingerList[0]?.localY ?? -1);
+              })
+              .onActionUpdate((e: GestureEvent): void => { this.onMpvPanUpdate(e.offsetY); })
+              .onActionEnd((): void => { this.onMpvPanEnd(); })
+              .onActionCancel((): void => { this.onMpvPanEnd(); })
+          )
         )
       }
 
