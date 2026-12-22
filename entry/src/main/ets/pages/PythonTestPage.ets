@@ -215,11 +215,12 @@ struct PythonTestPage {
     await this.runPySpiderTest();
     await this.runIsolationTest();
     await this.runOverlapTest();
+    await this.runKeyedMutexTest();
   }
 
   /** 验证每次 pythonRun 的独立 globals 隔离：并发 4 路不同结果 + 1 路异常混合 */
   private async runIsolationTest(): Promise<void> {
-    this.stage = '5/6 验证并发隔离';
+    this.stage = '5/7 验证并发隔离';
     const bodies: string[] = [];
     const want: string[] = [];
     for (let i: number = 0; i < 4; i++) {
@@ -253,7 +254,7 @@ struct PythonTestPage {
       : '[FAIL] 异常隔离: ' + JSON.stringify(errResults) + '\n';
     hilog.info(DOMAIN, 'PythonNapi', 'isolation ok=%{public}d errOk=%{public}d results=%{public}s',
       ok ? 1 : 0, errOk ? 1 : 0, JSON.stringify(results));
-    this.stage = '5/6 完成';
+    this.stage = '5/7 完成';
   }
 
   /**
@@ -262,7 +263,7 @@ struct PythonTestPage {
    *  - 5 路应被 3 路上限约束，总耗时约 2 个批次，验证 FIFO 排队生效。
    */
   private async runOverlapTest(): Promise<void> {
-    this.stage = '6/6 验证并发重叠耗时';
+    this.stage = '6/7 验证并发重叠耗时';
     const body: string = 'import time\ntime.sleep(0.5)\nRESULT = "sleep_ok"\n';
 
     const t0: number = Date.now();
@@ -312,7 +313,93 @@ struct PythonTestPage {
       singleMs, threeMs, fiveMs);
     hilog.info(DOMAIN, 'PythonNapi', 'overlapOk=%{public}d boundedOk=%{public}d allOk=%{public}d',
       overlapOk ? 1 : 0, boundedOk ? 1 : 0, allOk ? 1 : 0);
-    this.stage = '6/6 完成';
+    this.stage = '6/7 完成';
+  }
+
+  /** 构造带 sleep 的源级串行测试 spider（复用同一个离线脚本，key 不同即视为不同源） */
+  private makeKmSpider(key: string, api: string): PythonSpider {
+    const bean: SourceBean = {
+      key: key, name: key, api: api, type: 3,
+      searchable: 1, quickSearch: 1, filterable: 1, playerUrl: '',
+      ext: '', jar: '', categories: [], playerType: -1, timeout: 0,
+      clickSelector: '', style: ''
+    };
+    const sp: PythonSpider = new PythonSpider();
+    sp.init(bean);
+    return sp;
+  }
+
+  /**
+   * 验证源级 KeyedMutex：同一 spider 实例的操作串行（约 2×0.35s），
+   * 不同 key 的操作并发（约 1×0.35s，仍走 native 3 路并发池）。
+   */
+  private async runKeyedMutexTest(): Promise<void> {
+    this.stage = '7/7 验证源级串行';
+    try {
+      const home: string = this.context.filesDir + '/python';
+      const spiderDir: string = home + '/spiders';
+      if (!fs.accessSync(spiderDir)) fs.mkdirSync(spiderDir, true);
+      const script: string =
+        '# -*- coding: utf-8 -*-\n' +
+        'import time\n' +
+        'from base.spider import Spider\n' +
+        'class Spider(Spider):\n' +
+        '    def init(self, extend=""):\n' +
+        '        pass\n' +
+        '    def homeContent(self, filter):\n' +
+        '        time.sleep(0.35)\n' +
+        '        return \'{"list":[]}\'\n';
+      const pathA: string = spiderDir + '/py_km_a.py';
+      const pathB: string = spiderDir + '/py_km_b.py';
+      const paths: string[] = [pathA, pathB];
+      for (const p of paths) {
+        const f = fs.openSync(p, fs.OpenMode.CREATE | fs.OpenMode.TRUNC | fs.OpenMode.READ_WRITE);
+        fs.writeSync(f.fd, script);
+        fs.closeSync(f);
+      }
+      const spA: PythonSpider = this.makeKmSpider('py_km_a', pathA);
+      const spB: PythonSpider = this.makeKmSpider('py_km_b', pathB);
+
+      // 预热：首次加载含 import/init，不计入耗时
+      await Promise.all([spA.homeContent(true), spB.homeContent(true)]);
+
+      const t0: number = Date.now();
+      const same: string[] = await Promise.all([
+        spA.homeContent(true), spA.homeContent(true)
+      ]);
+      const sameMs: number = Date.now() - t0;
+
+      const t1: number = Date.now();
+      const cross: string[] = await Promise.all([
+        spA.homeContent(true), spB.homeContent(true)
+      ]);
+      const crossMs: number = Date.now() - t1;
+
+      let resultsOk: boolean = same.length === 2 && cross.length === 2;
+      for (const s of same) {
+        if (!s.includes('"list"')) resultsOk = false;
+      }
+      for (const s of cross) {
+        if (!s.includes('"list"')) resultsOk = false;
+      }
+      // 同源串行约 2×350ms；跨源并发约 1×350ms
+      const serialOk: boolean = sameMs > 550 && sameMs < 1400;
+      const parallelOk: boolean = crossMs > 250 && crossMs < 800;
+
+      this.result += '[INFO] 源级串行: 同源2路=' + sameMs + 'ms 跨源2路=' + crossMs + 'ms\n';
+      this.result += serialOk ? '[OK] 同源操作已串行（避免实例竞争）\n' : '[FAIL] 同源未串行\n';
+      this.result += parallelOk ? '[OK] 跨源操作并发（native 并发池生效）\n' : '[FAIL] 跨源未并发\n';
+      this.result += resultsOk ? '[OK] 串行/并发结果均正确\n' : '[FAIL] 结果异常\n';
+      hilog.info(DOMAIN, 'PythonNapi', 'keyedMutex same=%{public}dms cross=%{public}dms', sameMs, crossMs);
+      hilog.info(DOMAIN, 'PythonNapi', 'keyed serialOk=%{public}d parallelOk=%{public}d resultsOk=%{public}d',
+        serialOk ? 1 : 0, parallelOk ? 1 : 0, resultsOk ? 1 : 0);
+      spA.destroy();
+      spB.destroy();
+    } catch (e) {
+      this.result += '[EXCEPTION] 源级串行测试: ' + String(e) + '\n';
+      hilog.error(DOMAIN, 'PythonNapi', 'keyedMutex test error: %{public}s', String(e));
+    }
+    this.stage = '7/7 完成';
   }
 
   build() {

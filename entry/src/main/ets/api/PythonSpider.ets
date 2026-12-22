@@ -17,6 +17,7 @@ import { isVipUrl } from '../util/DefaultConfig';
 import { getApiConfig } from './ApiConfig';
 import { Spider } from './Spider';
 import { getPythonRuntime } from './PythonRuntime';
+import { KeyedMutex } from '../utils/KeyedMutex';
 import { httpGet } from '../utils/HttpUtil';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { buffer } from '@kit.ArkTS';
@@ -62,6 +63,20 @@ export class PythonSpider extends Spider {
 
   private moduleName(): string {
     return 'tvbox_py_' + this.safeKey();
+  }
+
+  /**
+   * 源级串行锁：Python 侧 __py_instances[key] 是同一 spider 实例，
+   * 同源的 home/category/detail/search/play 并发会竞争 self.session 与临时缓存；
+   * 这里按 key 串行化，跨 key 仍走 native 3 路并发池，网络等待期可重叠。
+   */
+  private async withKeyLock<T>(op: () => Promise<T>): Promise<T> {
+    const unlock: () => void = await KeyedMutex.acquire('py:' + this.safeKey());
+    try {
+      return await op();
+    } finally {
+      unlock();
+    }
   }
 
   private async callPy(body: string, tag: string): Promise<string> {
@@ -241,32 +256,42 @@ export class PythonSpider extends Spider {
   }
 
   async homeContent(filter: boolean): Promise<string> {
-    if (!await this.ensureLoaded()) return '';
-    return await this.callMethod('homeContent', filter ? 'True' : 'False', 'home');
+    return await this.withKeyLock(async (): Promise<string> => {
+      if (!await this.ensureLoaded()) return '';
+      return await this.callMethod('homeContent', filter ? 'True' : 'False', 'home');
+    });
   }
 
   async homeVideoContent(): Promise<string> {
-    if (!await this.ensureLoaded()) return '';
-    return await this.callMethod('homeVideoContent', '', 'homeVod');
+    return await this.withKeyLock(async (): Promise<string> => {
+      if (!await this.ensureLoaded()) return '';
+      return await this.callMethod('homeVideoContent', '', 'homeVod');
+    });
   }
 
   async categoryContent(tid: string, pg: number, extend: Map<string, string>): Promise<string> {
-    if (!await this.ensureLoaded()) return '';
-    const extObj: Record<string, string> = {};
-    extend.forEach((v: string, k: string): void => { extObj[k] = v; });
-    return await this.callMethod('categoryContent',
-      pyLit(tid) + ', ' + String(pg) + ', True, ' + pyLit(extObj), 'category');
+    return await this.withKeyLock(async (): Promise<string> => {
+      if (!await this.ensureLoaded()) return '';
+      const extObj: Record<string, string> = {};
+      extend.forEach((v: string, k: string): void => { extObj[k] = v; });
+      return await this.callMethod('categoryContent',
+        pyLit(tid) + ', ' + String(pg) + ', True, ' + pyLit(extObj), 'category');
+    });
   }
 
   async detailContent(ids: string[]): Promise<string> {
-    if (!await this.ensureLoaded()) return '';
-    return await this.callMethod('detailContent', '[' + pyLit(ids.length > 0 ? ids[0] : '') + ']', 'detail');
+    return await this.withKeyLock(async (): Promise<string> => {
+      if (!await this.ensureLoaded()) return '';
+      return await this.callMethod('detailContent', '[' + pyLit(ids.length > 0 ? ids[0] : '') + ']', 'detail');
+    });
   }
 
   async searchContent(key: string, quick: boolean, pg?: number): Promise<string> {
-    if (!await this.ensureLoaded()) return '';
-    return await this.callMethod('searchContent',
-      pyLit(key) + ', ' + (quick ? 'True' : 'False') + ', ' + pyLit(String(pg ?? 1)), 'search');
+    return await this.withKeyLock(async (): Promise<string> => {
+      if (!await this.ensureLoaded()) return '';
+      return await this.callMethod('searchContent',
+        pyLit(key) + ', ' + (quick ? 'True' : 'False') + ', ' + pyLit(String(pg ?? 1)), 'search');
+    });
   }
 
   /** 兼容 py 源 playerContent 返回的 url / header 多种形态 */
@@ -314,11 +339,14 @@ export class PythonSpider extends Spider {
   }
 
   async playerContent(flag: string, id: string): Promise<PlayInfo | null> {
-    if (!await this.ensureLoaded()) return null;
     const cfg = getApiConfig();
     const vipFlags: string[] = cfg.getVipParseFlags();
-    const raw: string = await this.callMethod('playerContent',
-      pyLit(flag) + ', ' + pyLit(id) + ', ' + pyLit(vipFlags), 'play');
+    // 仅 Python spider 调用需要源级串行；后续 sniff 是纯网络探测，可并发
+    const raw: string = await this.withKeyLock(async (): Promise<string> => {
+      if (!await this.ensureLoaded()) return '';
+      return await this.callMethod('playerContent',
+        pyLit(flag) + ', ' + pyLit(id) + ', ' + pyLit(vipFlags), 'play');
+    });
     if (raw.length > 0) {
       try {
         const parsed: Record<string, Object> = JSON.parse(raw) as Record<string, Object>;
@@ -389,12 +417,15 @@ export class PythonSpider extends Spider {
   }
 
   destroy(): void {
-    // 解释器常驻：仅清除当前源的实例引用，不终止 CPython
+    // 解释器常驻：仅清除当前源的实例引用，不终止 CPython。
+    // 与同源方法共用一把锁，避免正在调用时把实例 pop 掉。
     const key: string = this.safeKey();
-    void getPythonRuntime().exec(
-      '__py_spiders.pop(' + pyLit(key) + ', None)\n' +
-      '__py_instances.pop(' + pyLit(key) + ', None)\n' +
-      'RESULT = "ok"', 'py_destroy').catch((_e: Object): void => {});
+    void this.withKeyLock(async (): Promise<void> => {
+      await getPythonRuntime().exec(
+        '__py_spiders.pop(' + pyLit(key) + ', None)\n' +
+        '__py_instances.pop(' + pyLit(key) + ', None)\n' +
+        'RESULT = "ok"', 'py_destroy');
+    }).catch((_e: Object): void => {});
     this.loaded = false;
     super.destroy();
   }
