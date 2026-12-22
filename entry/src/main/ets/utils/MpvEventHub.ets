@@ -12,6 +12,7 @@ export interface MpvVideoParams {
 /** mpv 播放器事件回调槽：页面实现需要的回调，其余空实现即可 */
 export class MpvEventSink {
   onPlaying: (value: boolean) => void = (_value: boolean): void => {};
+  onEof: (value: boolean) => void = (_value: boolean): void => {};
   onPosition: (value: number) => void = (_value: number): void => {};
   onDuration: (value: number) => void = (_value: number): void => {};
   onBuffering: (value: boolean) => void = (_value: boolean): void => {};
@@ -44,6 +45,10 @@ export class MpvPlayerEventHub {
     player.stream.playing.listen((value: boolean): void => {
       const sink: MpvEventSink | null = MpvPlayerEventHub.sink;
       if (sink !== null) { sink.onPlaying(value); }
+    });
+    player.stream.eof.listen((value: boolean): void => {
+      const sink: MpvEventSink | null = MpvPlayerEventHub.sink;
+      if (sink !== null) { sink.onEof(value); }
     });
     player.stream.position.listen((value: number): void => {
       const sink: MpvEventSink | null = MpvPlayerEventHub.sink;

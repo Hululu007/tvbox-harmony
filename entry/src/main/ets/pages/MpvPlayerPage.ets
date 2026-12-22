@@ -43,6 +43,7 @@ import { PlayerHistorySaver } from '../utils/PlayerHistorySaver';
 import { decideSkipSeek, SkipSeekDecision } from '../utils/VideoSkipDecision';
 import { SubtitleSession } from '../utils/SubtitleSession';
 import { CastSessionHelper } from '../utils/CastSessionHelper';
+import { MpvAudioEffect, MPV_EQ_FREQS, MPV_PRESETS } from '../utils/MpvAudioEffect';
 
 interface MpvXComponentContext {
   getXComponentSurfaceId(): string;
@@ -177,6 +178,22 @@ struct MpvPlayerPage {
   @Local showSkipSettings: boolean = false;
   @Local showSubtitleMenu: boolean = false;
   @Local showAudioMenu: boolean = false;
+  @Local showAudioEffectMenu: boolean = false;
+  @Local showDelayMenu: boolean = false;
+  @Local showInfoPanel: boolean = false;
+  @Local audioEffectPreset: string = '原声';
+  @Local eqGains: number[] = [0, 0, 0, 0, 0];
+  @Local audioDelaySec: number = 0;
+  @Local subDelaySec: number = 0;
+  @Local playbackInfoText: string = '';
+  @Local showAbLoopMenu: boolean = false;
+  @Local showLoopMenu: boolean = false;
+  @Local abLoopA: number = -1;
+  @Local abLoopB: number = -1;
+  @Local abLoopCount: number = 0;
+  @Local loopMode: string = '不循环';
+  @Local shuffleEnabled: boolean = false;
+  private screenshotPaths: string[] = [];
   @Local subtitleLabel: string = '字幕';
   @Local subtitleBusy: boolean = false;
   @Local subtitleCandidates: SubtitleCandidate[] = [];
@@ -219,6 +236,7 @@ struct MpvPlayerPage {
   private autoRetryKey: string = '';
   private currentPositionSec: number = 0;
   private currentDurationSec: number = 0;
+  private lastEofHandledAt: number = 0;
   private resumeSec: number = 0;
   private resumeApplied: boolean = false;
   private listenersBound: boolean = false;
@@ -296,6 +314,8 @@ struct MpvPlayerPage {
     const darkVal: boolean | undefined = AppStorage.get<boolean>('isDarkMode');
     this.isDark = darkVal === undefined ? false : darkVal;
     this.timerBag.reset();
+    this.loadAudioEffectPrefs();
+    this.loadPlaybackModePrefs();
     this.forceBlackSystemBars().catch((): void => {});
     try { this.responsiveObserver.attach(this.getUIContext().getHostContext() as common.UIAbilityContext); } catch (_eResp) {}
     this.safeArea.init(this.getUIContext().getHostContext() as common.UIAbilityContext, {
@@ -374,6 +394,10 @@ struct MpvPlayerPage {
         this.stablePlaySince = 0;
         this.saveHistory(true);
       }
+    };
+    sink.onEof = (value: boolean): void => {
+      if (this.disposed) { return; }
+      if (value) { this.handleMpvEof(); }
     };
     sink.onPosition = (value: number): void => {
       if (this.disposed) { return; }
@@ -796,6 +820,10 @@ struct MpvPlayerPage {
     this.updateCastMetadata();
     try {
       this.player.open(new Media(url, { httpHeaders: headers }));
+      this.resetDelays();
+      this.applyAudioEffect();
+      this.resetAbLoopSilent();
+      this.applyLoopSettings();
     } catch (e) {
       this.showError('打开播放地址失败：' + describeMpvError(String(e)));
       this.castHelper.setPlaying(false).catch((): void => {});
@@ -995,10 +1023,7 @@ struct MpvPlayerPage {
     if (this.screenLocked || this.panAxis !== '') return;
     if (fingerY >= 0 && (fingerY < 48 || (this.containerH > 0 && fingerY > this.containerH - 48))) return;
     // 拖拽前收起浮层，避免误触
-    this.showSpeedMenu = false;
-    this.showSubtitleMenu = false;
-    this.showAudioMenu = false;
-    this.showSkipSettings = false;
+    this.closeAllToolSheets();
     this.panAxis = 'v';
     this.gestureIsLeft = this.containerW > 0 ? (fingerX < this.containerW / 2) : true;
     this.gestureStartBrightness = this.screenBrightness;
@@ -1534,6 +1559,325 @@ struct MpvPlayerPage {
       this.refreshTracks();
       this.scheduleTimer((): void => { this.refreshTracks(); }, 400);
     }
+  }
+
+  /** 读取并应用持久化的 mpv 独立音效预设 */
+  private loadAudioEffectPrefs(): void {
+    PreferencesUtil.get('mpv_audio_effect_preset', '原声').then((preset: string): void => {
+      if (this.disposed) { return; }
+      this.audioEffectPreset = MPV_PRESETS.indexOf(preset) >= 0 ? preset : '原声';
+      this.eqGains = MpvAudioEffect.presetGains(this.audioEffectPreset);
+      PreferencesUtil.get('mpv_audio_eq_gains', '').then((raw: string): void => {
+        if (this.disposed || raw.length === 0) {
+          this.applyAudioEffect();
+          return;
+        }
+        const parts: string[] = raw.split(',');
+        if (parts.length === MPV_EQ_FREQS.length) {
+          const gains: number[] = [];
+          for (let i: number = 0; i < parts.length; i++) {
+            const v: number = Number(parts[i]);
+            gains.push(Number.isFinite(v) ? Math.max(-12, Math.min(12, v)) : 0);
+          }
+          this.eqGains = gains;
+        }
+        this.applyAudioEffect();
+      }).catch((): void => { this.applyAudioEffect(); });
+    }).catch((): void => {});
+  }
+
+  private applyAudioEffect(): void {
+    const ok: boolean = MpvAudioEffect.apply(this.player, this.audioEffectPreset, this.eqGains);
+    if (!ok && this.audioEffectPreset !== '原声') {
+      promptAction.showToast({ message: '当前内核不支持所选音效' });
+    }
+  }
+
+  private selectAudioEffectPreset(preset: string): void {
+    this.audioEffectPreset = preset;
+    this.eqGains = MpvAudioEffect.presetGains(preset);
+    PreferencesUtil.put('mpv_audio_effect_preset', preset).catch((): void => {});
+    PreferencesUtil.put('mpv_audio_eq_gains', this.eqGains.join(',')).catch((): void => {});
+    this.applyAudioEffect();
+  }
+
+  private setEqGain(index: number, gain: number): void {
+    const clamped: number = Math.max(-12, Math.min(12, Math.round(gain * 2) / 2));
+    const next: number[] = this.eqGains.slice();
+    next[index] = clamped;
+    this.eqGains = next;
+    this.audioEffectPreset = '自定义';
+    PreferencesUtil.put('mpv_audio_effect_preset', '自定义').catch((): void => {});
+    PreferencesUtil.put('mpv_audio_eq_gains', next.join(',')).catch((): void => {});
+    this.applyAudioEffect();
+  }
+
+  private closeAllToolSheets(): void {
+    this.showSpeedMenu = false;
+    this.showSubtitleMenu = false;
+    this.showAudioMenu = false;
+    this.showAudioEffectMenu = false;
+    this.showDelayMenu = false;
+    this.showInfoPanel = false;
+    this.showAbLoopMenu = false;
+    this.showLoopMenu = false;
+    this.showSkipSettings = false;
+  }
+
+  private openAudioEffectMenu(): void {
+    const willOpen: boolean = !this.showAudioEffectMenu;
+    this.closeAllToolSheets();
+    this.showAudioEffectMenu = willOpen;
+  }
+
+  private openDelayMenu(): void {
+    const willOpen: boolean = !this.showDelayMenu;
+    this.closeAllToolSheets();
+    this.showDelayMenu = willOpen;
+    if (willOpen) {
+      try { this.audioDelaySec = this.player.native.getProperty('audio-delay'); } catch (_e) {}
+      try { this.subDelaySec = this.player.native.getProperty('sub-delay'); } catch (_e) {}
+    }
+  }
+
+  private setAudioDelay(value: number): void {
+    this.audioDelaySec = Math.round(Math.max(-5, Math.min(5, value)) * 10) / 10;
+    try { this.player.native.setProperty('audio-delay', this.audioDelaySec); } catch (_e) {}
+    hilog.info(0x0001, 'MpvPlayerPage', 'audio delay set to %{public}s', this.audioDelaySec.toFixed(1));
+  }
+
+  private setSubDelay(value: number): void {
+    this.subDelaySec = Math.round(Math.max(-5, Math.min(5, value)) * 10) / 10;
+    try { this.player.native.setProperty('sub-delay', this.subDelaySec); } catch (_e) {}
+    hilog.info(0x0001, 'MpvPlayerPage', 'subtitle delay set to %{public}s', this.subDelaySec.toFixed(1));
+  }
+
+  private resetDelays(): void {
+    this.audioDelaySec = 0;
+    this.subDelaySec = 0;
+    try { this.player.native.setProperty('audio-delay', 0); } catch (_e) {}
+    try { this.player.native.setProperty('sub-delay', 0); } catch (_e) {}
+  }
+
+  private openInfoPanel(): void {
+    const willOpen: boolean = !this.showInfoPanel;
+    this.closeAllToolSheets();
+    this.showInfoPanel = willOpen;
+    if (willOpen) {
+      this.refreshPlaybackInfo();
+      this.scheduleTimer((): void => {
+        if (!this.disposed && this.showInfoPanel) { this.refreshPlaybackInfo(); }
+      }, 1000);
+    }
+  }
+
+  private mpvPropString(name: string): string {
+    try {
+      const v: string = this.player.native.getPropertyString(name);
+      return v === undefined || v === null ? '' : v;
+    } catch (_e) {
+      return '';
+    }
+  }
+
+  private refreshPlaybackInfo(): void {
+    const lines: string[] = [];
+    const fileFmt: string = this.mpvPropString('file-format');
+    const vCodec: string = this.mpvPropString('video-codec');
+    const aCodec: string = this.mpvPropString('audio-codec');
+    const hwdec: string = this.mpvPropString('hwdec-current');
+    if (fileFmt.length > 0) { lines.push('容器：' + fileFmt); }
+    if (vCodec.length > 0) { lines.push('视频编码：' + vCodec); }
+    if (aCodec.length > 0) { lines.push('音频编码：' + aCodec); }
+    try {
+      const vp = this.player.state.videoParams;
+      if (vp !== undefined && vp.w > 0 && vp.h > 0) {
+        lines.push(`分辨率：${vp.w} × ${vp.h}${vp.aspect > 0 ? ' · 比例 ' + vp.aspect.toFixed(2) : ''}`);
+      }
+    } catch (_e) {}
+    try {
+      const ap = this.player.state.audioParams;
+      if (ap !== undefined && ap.sampleRate > 0) {
+        lines.push(`音频：${ap.sampleRate} Hz · ${ap.channels} · ${ap.format}`);
+      }
+    } catch (_e) {}
+    try {
+      const vb: number = this.player.state.videoBitrate;
+      const ab: number = this.player.state.audioBitrate;
+      if (vb > 0) { lines.push('视频码率：' + (vb / 1000).toFixed(0) + ' kbps'); }
+      if (ab > 0) { lines.push('音频码率：' + (ab / 1000).toFixed(0) + ' kbps'); }
+    } catch (_e) {}
+    if (hwdec.length > 0) { lines.push('硬件解码：' + hwdec); }
+    try {
+      const buf: number = this.player.state.buffer;
+      const pct: number = this.player.state.bufferingPercentage;
+      lines.push(`缓冲：${buf.toFixed(1)} 秒${pct > 0 ? ' · ' + pct.toFixed(0) + '%' : ''}`);
+    } catch (_e) {}
+    this.playbackInfoText = lines.length > 0 ? lines.join('\n') : '等待媒体信息加载…';
+  }
+
+  /** 读取循环/随机与 A-B 循环次数偏好 */
+  private loadPlaybackModePrefs(): void {
+    this.loopMode = PreferencesUtil.getSync('mpv_loop_mode', '不循环');
+    if (['不循环', '单集循环', '列表循环'].indexOf(this.loopMode) < 0) { this.loopMode = '不循环'; }
+    this.shuffleEnabled = PreferencesUtil.getBoolSync('mpv_shuffle', false);
+    const cnt: number = Number(PreferencesUtil.getSync('mpv_ab_loop_count', '0'));
+    this.abLoopCount = Number.isFinite(cnt) && cnt >= 0 ? Math.floor(cnt) : 0;
+    this.applyLoopSettings();
+  }
+
+  /** 循环/随机统一由页面在 onEof 调度，mpv 原生 loop 关闭以免双重触发 */
+  private applyLoopSettings(): void {
+    try {
+      this.player.native.setProperty('loop-file', 'no');
+      this.player.native.setProperty('loop-playlist', 'no');
+      this.player.native.setProperty('playlist-shuffle', false);
+    } catch (_e) {}
+  }
+
+  /** 当前文件播完：按循环/随机策略重播、切下一集或停在结束态 */
+  private handleMpvEof(): void {
+    if (!this.hasStarted || this.error.length > 0) { return; }
+    const now: number = Date.now();
+    if (now - this.lastEofHandledAt < 1500) { return; }
+    this.lastEofHandledAt = now;
+    hilog.info(0x0001, 'MpvPlayerPage', 'eof reached, loopMode=%{public}s shuffle=%{public}s ep=%{public}d/%{public}d',
+      this.loopMode, String(this.shuffleEnabled), this.epIndex, this.episodes.length);
+    if (this.loopMode === '单集循环') {
+      try {
+        this.player.seek(0);
+        this.player.play();
+      } catch (e) {
+        hilog.warn(0x0001, 'MpvPlayerPage', 'loop single failed: %{public}s', String(e));
+      }
+      return;
+    }
+    if (this.episodes.length <= 1) { return; }
+    let target: number = -1;
+    if (this.shuffleEnabled) {
+      for (let i: number = 0; i < 8 && (target < 0 || target === this.epIndex); i++) {
+        target = Math.floor(Math.random() * this.episodes.length);
+      }
+      if (target === this.epIndex) { target = (this.epIndex + 1) % this.episodes.length; }
+    } else {
+      const next: number = this.epIndex + 1;
+      if (next < this.episodes.length) {
+        target = next;
+      } else if (this.loopMode === '列表循环') {
+        target = 0;
+      }
+    }
+    if (target >= 0 && target < this.episodes.length) {
+      this.openEpisode(target).catch((): void => {});
+    }
+  }
+
+  private pad2(n: number): string {
+    return (n < 10 ? '0' : '') + String(n);
+  }
+
+  /** 截取当前视频帧保存到应用截图目录（滚动保留最近 5 张） */
+  private takeScreenshot(withSub: boolean): void {
+    if (this.disposed || !this.hasStarted) {
+      promptAction.showToast({ message: '请先开始播放' });
+      return;
+    }
+    try {
+      const ctx: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      const dir: string = `${ctx.filesDir}/screenshots`;
+      if (!fs.accessSync(dir)) { fs.mkdirSync(dir, true); }
+      const now: Date = new Date();
+      const stamp: string = `${now.getFullYear()}${this.pad2(now.getMonth() + 1)}${this.pad2(now.getDate())}` +
+        `_${this.pad2(now.getHours())}${this.pad2(now.getMinutes())}${this.pad2(now.getSeconds())}`;
+      const path: string = `${dir}/mpv_${stamp}.png`;
+      this.player.native.commandWithReturn(['screenshot-to-file', path, withSub ? 'subtitles' : 'video']);
+      this.scheduleTimer((): void => {
+        if (this.disposed) { return; }
+        try {
+          const st: fs.Stat = fs.statSync(path);
+          if (st.size <= 0) { promptAction.showToast({ message: '截图失败' }); return; }
+          this.screenshotPaths.push(path);
+          while (this.screenshotPaths.length > 5) {
+            const old: string | undefined = this.screenshotPaths.shift();
+            try { if (old !== undefined) { fs.unlinkSync(old); } } catch (_e) {}
+          }
+          promptAction.showToast({ message: withSub ? '已保存含字幕截图' : '已保存画面截图' });
+          hilog.info(0x0001, 'MpvPlayerPage', 'screenshot saved %{public}s size=%{public}d', path, st.size);
+        } catch (_e) {
+          promptAction.showToast({ message: '截图失败' });
+        }
+      }, 250);
+    } catch (e) {
+      hilog.warn(0x0001, 'MpvPlayerPage', 'screenshot failed: %{public}s', String(e));
+      promptAction.showToast({ message: '截图失败' });
+    }
+  }
+
+  private openAbLoopMenu(): void {
+    const willOpen: boolean = !this.showAbLoopMenu;
+    this.closeAllToolSheets();
+    this.showAbLoopMenu = willOpen;
+  }
+
+  private openLoopMenu(): void {
+    const willOpen: boolean = !this.showLoopMenu;
+    this.closeAllToolSheets();
+    this.showLoopMenu = willOpen;
+  }
+
+  private resetAbLoopSilent(): void {
+    this.abLoopA = -1;
+    this.abLoopB = -1;
+    try {
+      this.player.native.setProperty('ab-loop-a', 'no');
+      this.player.native.setProperty('ab-loop-b', 'no');
+    } catch (_e) {}
+  }
+
+  private setAbLoopPoint(which: 'A' | 'B'): void {
+    const t: number = this.currentPositionSec;
+    if (which === 'A') {
+      this.abLoopA = t;
+      this.abLoopB = -1;
+      try {
+        this.player.native.setProperty('ab-loop-a', t);
+        this.player.native.setProperty('ab-loop-b', 'no');
+      } catch (_e) {}
+      promptAction.showToast({ message: '已设置 A 点 ' + this.formatTime(t) });
+    } else {
+      if (this.abLoopA < 0) { promptAction.showToast({ message: '请先设置 A 点' }); return; }
+      if (t <= this.abLoopA + 0.5) { promptAction.showToast({ message: 'B 点需晚于 A 点' }); return; }
+      this.abLoopB = t;
+      try {
+        this.player.native.setProperty('ab-loop-b', t);
+        this.player.native.setProperty('ab-loop-count', this.abLoopCount);
+      } catch (_e) {}
+      promptAction.showToast({ message: 'A-B 循环已开启' });
+    }
+  }
+
+  private clearAbLoop(): void {
+    this.resetAbLoopSilent();
+    promptAction.showToast({ message: '已清除 A-B 循环' });
+  }
+
+  private setAbLoopCount(count: number): void {
+    this.abLoopCount = count;
+    PreferencesUtil.put('mpv_ab_loop_count', String(count)).catch((): void => {});
+    try { this.player.native.setProperty('ab-loop-count', count); } catch (_e) {}
+  }
+
+  private setLoopMode(mode: string): void {
+    this.loopMode = mode;
+    PreferencesUtil.put('mpv_loop_mode', mode).catch((): void => {});
+    this.applyLoopSettings();
+    promptAction.showToast({ message: '循环模式：' + mode });
+  }
+
+  private setShuffleEnabled(enabled: boolean): void {
+    this.shuffleEnabled = enabled;
+    PreferencesUtil.putBool('mpv_shuffle', enabled).catch((): void => {});
+    this.applyLoopSettings();
   }
 
   private autoLoadLocalSubtitle(): void {
@@ -2384,7 +2728,7 @@ struct MpvPlayerPage {
             .zIndex(5)
           }
 
-          if (this.showControls && !this.screenLocked && !this.showSpeedMenu && !this.showSubtitleMenu && !this.showAudioMenu && !this.showSkipSettings && !(this.useSidePanel() && this.showEpisodes) && this.url.length > 0 && this.error.length === 0) {
+          if (this.showControls && !this.screenLocked && !this.showSpeedMenu && !this.showSubtitleMenu && !this.showAudioMenu && !this.showAudioEffectMenu && !this.showDelayMenu && !this.showInfoPanel && !this.showAbLoopMenu && !this.showLoopMenu && !this.showSkipSettings && !(this.useSidePanel() && this.showEpisodes) && this.url.length > 0 && this.error.length === 0) {
             Column() {
               Row() {
                 Text('‹')
@@ -2566,6 +2910,80 @@ struct MpvPlayerPage {
                         .margin({ left: 8 })
                         .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
                         .onClick(() => { this.showSkipSettings = !this.showSkipSettings; })
+
+                      Text('音效')
+                        .fontSize(14)
+                        .fontColor($r('app.color.media_text'))
+                        .height(36)
+                        .padding({ left: 12, right: 12 })
+                        .borderRadius(999)
+                        .backgroundColor($r('app.color.media_overlay'))
+                        .border({ width: 1, color: $r('app.color.media_text_tertiary') })
+                        .margin({ left: 8 })
+                        .stateStyles({ pressed: { opacity: 0.6 } })
+                        .onClick(() => this.openAudioEffectMenu())
+
+                      Text((this.audioDelaySec !== 0 || this.subDelaySec !== 0) ? '延迟·已调' : '延迟')
+                        .fontSize(14)
+                        .fontColor(this.audioDelaySec !== 0 || this.subDelaySec !== 0 ? Palette.accent() : $r('app.color.media_text'))
+                        .height(36)
+                        .padding({ left: 12, right: 12 })
+                        .borderRadius(999)
+                        .backgroundColor($r('app.color.media_overlay'))
+                        .border({ width: 1, color: this.audioDelaySec !== 0 || this.subDelaySec !== 0 ? Palette.accent() : $r('app.color.media_text_tertiary') })
+                        .margin({ left: 8 })
+                        .stateStyles({ pressed: { opacity: 0.6 } })
+                        .onClick(() => this.openDelayMenu())
+
+                      Text('信息')
+                        .fontSize(14)
+                        .fontColor($r('app.color.media_text'))
+                        .height(36)
+                        .padding({ left: 12, right: 12 })
+                        .borderRadius(999)
+                        .backgroundColor($r('app.color.media_overlay'))
+                        .border({ width: 1, color: $r('app.color.media_text_tertiary') })
+                        .margin({ left: 8 })
+                        .stateStyles({ pressed: { opacity: 0.6 } })
+                        .onClick(() => this.openInfoPanel())
+
+                      Text('截图')
+                        .fontSize(14)
+                        .fontColor($r('app.color.media_text'))
+                        .height(36)
+                        .padding({ left: 12, right: 12 })
+                        .borderRadius(999)
+                        .backgroundColor($r('app.color.media_overlay'))
+                        .border({ width: 1, color: $r('app.color.media_text_tertiary') })
+                        .margin({ left: 8 })
+                        .stateStyles({ pressed: { opacity: 0.6 } })
+                        .onClick(() => this.takeScreenshot(false))
+
+                      Text(this.abLoopB > 0 ? 'A-B·循环中' : (this.abLoopA > 0 ? 'A-B·待设B' : 'A-B'))
+                        .fontSize(14)
+                        .fontColor(this.abLoopA > 0 ? Palette.accent() : $r('app.color.media_text'))
+                        .height(36)
+                        .padding({ left: 12, right: 12 })
+                        .borderRadius(999)
+                        .backgroundColor($r('app.color.media_overlay'))
+                        .border({ width: 1, color: this.abLoopA > 0 ? Palette.accent() : $r('app.color.media_text_tertiary') })
+                        .margin({ left: 8 })
+                        .stateStyles({ pressed: { opacity: 0.6 } })
+                        .onClick(() => this.openAbLoopMenu())
+
+                      Text((this.loopMode !== '不循环' || this.shuffleEnabled)
+                        ? ('循环·' + (this.shuffleEnabled ? '随机' : this.loopMode))
+                        : '循环')
+                        .fontSize(14)
+                        .fontColor((this.loopMode !== '不循环' || this.shuffleEnabled) ? Palette.accent() : $r('app.color.media_text'))
+                        .height(36)
+                        .padding({ left: 12, right: 12 })
+                        .borderRadius(999)
+                        .backgroundColor($r('app.color.media_overlay'))
+                        .border({ width: 1, color: (this.loopMode !== '不循环' || this.shuffleEnabled) ? Palette.accent() : $r('app.color.media_text_tertiary') })
+                        .margin({ left: 8 })
+                        .stateStyles({ pressed: { opacity: 0.6 } })
+                        .onClick(() => this.openLoopMenu())
                       }
                     }
                   }
@@ -2593,7 +3011,7 @@ struct MpvPlayerPage {
           }
 
           // 屏幕中央悬浮播控：播放/暂停、上一集、下一集（仅图标，跟随控制栏显隐，锁屏时隐藏）
-          if (this.showControls && !this.screenLocked && !this.showEpisodes && !this.showSpeedMenu && !this.showSubtitleMenu && !this.showAudioMenu && !this.showSkipSettings && this.url.length > 0 && this.error.length === 0) {
+          if (this.showControls && !this.screenLocked && !this.showEpisodes && !this.showSpeedMenu && !this.showSubtitleMenu && !this.showAudioMenu && !this.showAudioEffectMenu && !this.showDelayMenu && !this.showInfoPanel && !this.showAbLoopMenu && !this.showLoopMenu && !this.showSkipSettings && this.url.length > 0 && this.error.length === 0) {
             Row({ space: 24 }) {
               Button() {
                 SymbolGlyph($r('sys.symbol.backward_end_fill'))
@@ -3013,6 +3431,301 @@ struct MpvPlayerPage {
               }
               .width('100%')
             }
+            BottomSheet({
+              show: this.showAudioEffectMenu,
+              sidePanel: this.useSidePanel(),
+              panelWidth: this.rightDockWidth(),
+              title: 'mpv 独立音效',
+              sheetHeight: 0,
+              mediaStyle: true,
+              onClose: () => { this.showAudioEffectMenu = false; }
+            }) {
+              Column({ space: 8 }) {
+                Scroll() {
+                  Row({ space: 6 }) {
+                    ForEach(MPV_PRESETS, (preset: string): void => {
+                      Text(preset)
+                        .fontSize(13)
+                        .fontColor(preset === this.audioEffectPreset ? Palette.accent() : $r('app.color.media_text'))
+                        .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+                        .borderRadius(999)
+                        .backgroundColor($r('app.color.media_overlay'))
+                        .border({ width: 1, color: preset === this.audioEffectPreset ? Palette.accent() : $r('app.color.media_border') })
+                        .onClick(() => this.selectAudioEffectPreset(preset))
+                    }, (preset: string): string => 'mpv-eq-preset-' + preset)
+                  }
+                }
+                .scrollable(ScrollDirection.Horizontal)
+                .scrollBar(BarState.Off)
+                .width('100%')
+                .margin({ top: 4, bottom: 8 })
+
+                ForEach(MPV_EQ_FREQS, (freq: number, idx: number): void => {
+                  Row({ space: 10 }) {
+                    Text(freq >= 1000 ? (freq / 1000).toFixed(0) + 'k' : String(freq))
+                      .fontSize(12)
+                      .fontColor($r('app.color.media_text_secondary'))
+                      .width(36)
+                    Slider({
+                      value: this.eqGains[idx],
+                      min: -12,
+                      max: 12,
+                      step: 0.5,
+                      style: SliderStyle.OutSet
+                    })
+                      .layoutWeight(1)
+                      .selectedColor(Palette.accent())
+                      .trackColor($r('app.color.media_border'))
+                      .onChange((value: number, mode: SliderChangeMode): void => {
+                        if (mode === SliderChangeMode.Moving || mode === SliderChangeMode.End) {
+                          this.setEqGain(idx, value);
+                        }
+                      })
+                    Text((this.eqGains[idx] >= 0 ? '+' : '') + this.eqGains[idx].toFixed(1) + 'dB')
+                      .fontSize(12)
+                      .fontColor($r('app.color.media_text'))
+                      .width(52)
+                      .textAlign(TextAlign.End)
+                  }
+                  .width('100%')
+                  .height(34)
+                }, (freq: number): string => 'mpv-eq-band-' + freq)
+
+                Text('由 mpv 原生音频滤镜实时处理；系统音效仅对系统内核生效')
+                  .fontSize(12)
+                  .fontColor($r('app.color.media_text_secondary'))
+                  .margin({ top: 8 })
+              }
+              .width('100%')
+            }
+            BottomSheet({
+              show: this.showDelayMenu,
+              sidePanel: this.useSidePanel(),
+              panelWidth: this.rightDockWidth(),
+              title: '音画 / 字幕延迟',
+              sheetHeight: 0,
+              mediaStyle: true,
+              onClose: () => { this.showDelayMenu = false; }
+            }) {
+              Column({ space: 10 }) {
+                Row() {
+                  Text('音频延迟').fontSize(14).fontColor($r('app.color.media_text'))
+                  Text((this.audioDelaySec >= 0 ? '+' : '') + this.audioDelaySec.toFixed(1) + 's')
+                    .fontSize(14).fontColor(Palette.accent())
+                }
+                .width('100%').justifyContent(FlexAlign.SpaceBetween)
+                Slider({ value: this.audioDelaySec, min: -5, max: 5, step: 0.1, style: SliderStyle.OutSet })
+                  .width('100%').selectedColor(Palette.accent()).trackColor($r('app.color.media_border'))
+                  .onChange((value: number, mode: SliderChangeMode): void => {
+                    if (mode === SliderChangeMode.Moving || mode === SliderChangeMode.End) { this.setAudioDelay(value); }
+                  })
+                Row({ space: 8 }) {
+                  Text('−0.1s').fontSize(12).fontColor($r('app.color.media_text'))
+                    .padding({ left: 10, right: 10, top: 4, bottom: 4 }).borderRadius(999)
+                    .backgroundColor($r('app.color.media_overlay'))
+                    .onClick(() => this.setAudioDelay(this.audioDelaySec - 0.1))
+                  Text('+0.1s').fontSize(12).fontColor($r('app.color.media_text'))
+                    .padding({ left: 10, right: 10, top: 4, bottom: 4 }).borderRadius(999)
+                    .backgroundColor($r('app.color.media_overlay'))
+                    .onClick(() => this.setAudioDelay(this.audioDelaySec + 0.1))
+                }
+                .width('100%')
+
+                Row() {
+                  Text('字幕延迟').fontSize(14).fontColor($r('app.color.media_text'))
+                  Text((this.subDelaySec >= 0 ? '+' : '') + this.subDelaySec.toFixed(1) + 's')
+                    .fontSize(14).fontColor(Palette.accent())
+                }
+                .width('100%').justifyContent(FlexAlign.SpaceBetween)
+                Slider({ value: this.subDelaySec, min: -5, max: 5, step: 0.1, style: SliderStyle.OutSet })
+                  .width('100%').selectedColor(Palette.accent()).trackColor($r('app.color.media_border'))
+                  .onChange((value: number, mode: SliderChangeMode): void => {
+                    if (mode === SliderChangeMode.Moving || mode === SliderChangeMode.End) { this.setSubDelay(value); }
+                  })
+                Row({ space: 8 }) {
+                  Text('−0.1s').fontSize(12).fontColor($r('app.color.media_text'))
+                    .padding({ left: 10, right: 10, top: 4, bottom: 4 }).borderRadius(999)
+                    .backgroundColor($r('app.color.media_overlay'))
+                    .onClick(() => this.setSubDelay(this.subDelaySec - 0.1))
+                  Text('+0.1s').fontSize(12).fontColor($r('app.color.media_text'))
+                    .padding({ left: 10, right: 10, top: 4, bottom: 4 }).borderRadius(999)
+                    .backgroundColor($r('app.color.media_overlay'))
+                    .onClick(() => this.setSubDelay(this.subDelaySec + 0.1))
+                }
+                .width('100%')
+
+                Text('重置为 0')
+                  .fontSize(14)
+                  .fontColor($r('app.color.media_text'))
+                  .width('100%')
+                  .height(44)
+                  .textAlign(TextAlign.Center)
+                  .borderRadius(16)
+                  .backgroundColor($r('app.color.media_overlay'))
+                  .border({ width: 1, color: $r('app.color.media_border') })
+                  .onClick(() => this.resetDelays())
+              }
+              .width('100%')
+            }
+            BottomSheet({
+              show: this.showInfoPanel,
+              sidePanel: this.useSidePanel(),
+              panelWidth: this.rightDockWidth(),
+              title: '播放信息',
+              sheetHeight: 0,
+              mediaStyle: true,
+              onClose: () => { this.showInfoPanel = false; }
+            }) {
+              Column({ space: 10 }) {
+                Text(this.playbackInfoText)
+                  .fontSize(13)
+                  .fontColor($r('app.color.media_text'))
+                  .lineHeight(22)
+                  .width('100%')
+                Text('刷新')
+                  .fontSize(14)
+                  .fontColor(Palette.accent())
+                  .width('100%')
+                  .height(44)
+                  .textAlign(TextAlign.Center)
+                  .borderRadius(16)
+                  .backgroundColor($r('app.color.media_overlay'))
+                  .onClick(() => this.refreshPlaybackInfo())
+              }
+              .width('100%')
+            }
+            BottomSheet({
+              show: this.showAbLoopMenu,
+              sidePanel: this.useSidePanel(),
+              panelWidth: this.rightDockWidth(),
+              title: 'A-B 循环',
+              sheetHeight: 0,
+              mediaStyle: true,
+              onClose: () => { this.showAbLoopMenu = false; }
+            }) {
+              Column({ space: 10 }) {
+                Text(`当前 ${this.formatTime(this.currentPositionSec)} · A ${this.abLoopA > 0 ? this.formatTime(this.abLoopA) : '未设'} · B ${this.abLoopB > 0 ? this.formatTime(this.abLoopB) : '未设'}`)
+                  .fontSize(13)
+                  .fontColor($r('app.color.media_text_secondary'))
+                  .width('100%')
+                Row({ space: 8 }) {
+                  Text('设为 A 点')
+                    .fontSize(15)
+                    .fontColor($r('app.color.media_text'))
+                    .height(44)
+                    .layoutWeight(1)
+                    .textAlign(TextAlign.Center)
+                    .borderRadius(16)
+                    .backgroundColor($r('app.color.media_overlay'))
+                    .border({ width: 1, color: $r('app.color.media_border') })
+                    .stateStyles({ pressed: { opacity: 0.6 } })
+                    .onClick(() => this.setAbLoopPoint('A'))
+                  Text('设为 B 点')
+                    .fontSize(15)
+                    .fontColor($r('app.color.media_text'))
+                    .height(44)
+                    .layoutWeight(1)
+                    .textAlign(TextAlign.Center)
+                    .borderRadius(16)
+                    .backgroundColor($r('app.color.media_overlay'))
+                    .border({ width: 1, color: $r('app.color.media_border') })
+                    .stateStyles({ pressed: { opacity: 0.6 } })
+                    .onClick(() => this.setAbLoopPoint('B'))
+                }
+                .width('100%')
+                Text('清除 A-B 循环')
+                  .fontSize(14)
+                  .fontColor($r('app.color.media_text'))
+                  .width('100%')
+                  .height(44)
+                  .textAlign(TextAlign.Center)
+                  .borderRadius(16)
+                  .backgroundColor($r('app.color.media_overlay'))
+                  .border({ width: 1, color: $r('app.color.media_border') })
+                  .stateStyles({ pressed: { opacity: 0.6 } })
+                  .onClick(() => this.clearAbLoop())
+                Text('循环次数（0 = 无限）')
+                  .fontSize(13)
+                  .fontColor($r('app.color.media_text_secondary'))
+                  .width('100%')
+                Row({ space: 8 }) {
+                  ForEach([0, 1, 3, 5], (cnt: number): void => {
+                    Text(cnt === 0 ? '无限' : String(cnt) + ' 次')
+                      .fontSize(14)
+                      .fontColor(cnt === this.abLoopCount ? Palette.accent() : $r('app.color.media_text'))
+                      .height(40)
+                      .layoutWeight(1)
+                      .textAlign(TextAlign.Center)
+                      .borderRadius(14)
+                      .backgroundColor($r('app.color.media_overlay'))
+                      .border({ width: 1, color: cnt === this.abLoopCount ? Palette.accent() : $r('app.color.media_border') })
+                      .stateStyles({ pressed: { opacity: 0.6 } })
+                      .onClick(() => this.setAbLoopCount(cnt))
+                  }, (cnt: number): string => 'abcount' + cnt)
+                }
+                .width('100%')
+                Text('切换剧集后自动清除 A-B 点位')
+                  .fontSize(12)
+                  .fontColor($r('app.color.media_text_muted'))
+                  .width('100%')
+              }
+              .width('100%')
+            }
+            BottomSheet({
+              show: this.showLoopMenu,
+              sidePanel: this.useSidePanel(),
+              panelWidth: this.rightDockWidth(),
+              title: '循环与随机',
+              sheetHeight: 0,
+              mediaStyle: true,
+              onClose: () => { this.showLoopMenu = false; }
+            }) {
+              Column({ space: 8 }) {
+                ForEach(['不循环', '单集循环', '列表循环'], (mode: string): void => {
+                  Text(mode)
+                    .fontSize(16)
+                    .fontColor(mode === this.loopMode ? Palette.accent() : $r('app.color.media_text'))
+                    .width('100%')
+                    .height(44)
+                    .textAlign(TextAlign.Center)
+                    .borderRadius(16)
+                    .backgroundColor($r('app.color.media_overlay'))
+                    .border({ width: 1, color: mode === this.loopMode ? Palette.accent() : $r('app.color.media_border') })
+                    .stateStyles({ pressed: { opacity: 0.6 } })
+                    .onClick(() => this.setLoopMode(mode))
+                }, (mode: string): string => 'loop-' + mode)
+                Row({ space: 8 }) {
+                  Text('随机播放：关')
+                    .fontSize(15)
+                    .fontColor(!this.shuffleEnabled ? Palette.accent() : $r('app.color.media_text'))
+                    .height(44)
+                    .layoutWeight(1)
+                    .textAlign(TextAlign.Center)
+                    .borderRadius(16)
+                    .backgroundColor($r('app.color.media_overlay'))
+                    .border({ width: 1, color: !this.shuffleEnabled ? Palette.accent() : $r('app.color.media_border') })
+                    .stateStyles({ pressed: { opacity: 0.6 } })
+                    .onClick(() => this.setShuffleEnabled(false))
+                  Text('随机播放：开')
+                    .fontSize(15)
+                    .fontColor(this.shuffleEnabled ? Palette.accent() : $r('app.color.media_text'))
+                    .height(44)
+                    .layoutWeight(1)
+                    .textAlign(TextAlign.Center)
+                    .borderRadius(16)
+                    .backgroundColor($r('app.color.media_overlay'))
+                    .border({ width: 1, color: this.shuffleEnabled ? Palette.accent() : $r('app.color.media_border') })
+                    .stateStyles({ pressed: { opacity: 0.6 } })
+                    .onClick(() => this.setShuffleEnabled(true))
+                }
+                .width('100%')
+                Text('随机播放在本集结束后生效，不影响手动选集')
+                  .fontSize(12)
+                  .fontColor($r('app.color.media_text_muted'))
+                  .width('100%')
+              }
+              .width('100%')
+            }
           if (this.useSidePanel() && this.showEpisodes && this.episodes.length > 0) {
             Row() {
               Row()
@@ -3071,9 +3784,13 @@ struct MpvPlayerPage {
         .onClick(() => {
           if (this.longPressActive || Date.now() - this.lastLongPressEndTime < 300) { return; }
           if (this.castPickerOpen) { return; }
-          if (this.showSpeedMenu) { this.showSpeedMenu = false; return; }
-          if (this.showSubtitleMenu || this.showAudioMenu) { this.showSubtitleMenu = false; this.showAudioMenu = false; return; }
-          if (this.showSkipSettings) { this.showSkipSettings = false; return; }
+          if (this.showSpeedMenu || this.showSubtitleMenu || this.showAudioMenu
+            || this.showAudioEffectMenu || this.showDelayMenu || this.showInfoPanel
+            || this.showAbLoopMenu || this.showLoopMenu
+            || this.showSkipSettings) {
+            this.closeAllToolSheets();
+            return;
+          }
           if (this.screenLocked) { return; }
           this.showControls = !this.showControls;
         })

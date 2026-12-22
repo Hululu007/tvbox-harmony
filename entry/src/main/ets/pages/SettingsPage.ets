@@ -3923,7 +3923,7 @@ struct SettingsPage {
                   this.RowDivider()
                   this.SettingSelectRow({ label: '默认播放速度', subtitle: '两个播放器打开视频时自动应用', value: 'x' + this.defaultSpeed.toFixed(1), options: ['x0.5', 'x0.75', 'x1.0', 'x1.25', 'x1.5', 'x2.0', 'x3.0'], onSelect: (index: number): void => { const speeds: number[] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0]; this.defaultSpeed = speeds[index]; PreferencesUtil.put('default_play_speed', this.defaultSpeed.toString()).catch((): void => {}); } })
                   this.RowDivider()
-                  this.SettingToggleRow({ label: '音效', subtitle: this.playerEngine === 'mpv 内核' ? '仅系统内核播放器生效；mpv 内核暂不支持系统音效模式' : '开启系统音效；HiFi / 影院 / 重低音等具体效果由系统音效设置决定', isOn: this.audioEffectEnabled, onChange: (v: boolean): void => { this.audioEffectEnabled = v; PreferencesUtil.putBool('audio_effect_enabled', v).catch((): void => {}); } })
+                  this.SettingToggleRow({ label: '音效', subtitle: this.playerEngine === 'mpv 内核' ? '开启系统音效；mpv 内核的独立音效（均衡器 / 夜听 / 重低音）请在播放页「音效」菜单设置' : '开启系统音效；HiFi / 影院 / 重低音等具体效果由系统音效设置决定', isOn: this.audioEffectEnabled, onChange: (v: boolean): void => { this.audioEffectEnabled = v; PreferencesUtil.putBool('audio_effect_enabled', v).catch((): void => {}); } })
                   this.RowDivider()
                   this.SettingToggleRow({ label: 'mpv 兜底播放', subtitle: '系统内核播放失败时自动用 mpv 重试', isOn: this.mpvFallback, onChange: (v: boolean): void => { this.mpvFallback = v; PreferencesUtil.putBool('player_mpv_fallback', v).catch((): void => {}); } })
                   this.RowDivider()

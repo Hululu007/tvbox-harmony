@@ -62,7 +62,7 @@ export struct EpisodeSidePanel {
                 .textAlign(TextAlign.Center)
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
-                .backgroundColor($r('app.color.media_border'))
+                .backgroundColor($r('app.color.media_overlay'))
                 .borderRadius(16)
                 .border({
                   width: index === this.selectedIndex ? 1.5 : 0,
@@ -88,6 +88,7 @@ export struct EpisodeSidePanel {
     .width('33%')
     .height('100%')
     .padding({ left: 12, right: 16, top: 16, bottom: 16 })
+    .backgroundColor($r('app.color.media_panel'))
     .linearGradient({
       angle: 90,
       colors: [[$r('app.color.transparent'), 0.0], [$r('app.color.media_gradient_start'), 0.45], [$r('app.color.media_side_scrim_2'), 0.85], [$r('app.color.media_side_scrim_3'), 1.0]]
