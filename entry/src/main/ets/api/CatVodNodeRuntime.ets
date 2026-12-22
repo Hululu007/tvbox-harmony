@@ -100,7 +100,9 @@ class CatVodNodeRuntime {
 
     const logPath: string = dir + '/node.log';
     if (!isNodeStarted()) {
-      const err: string = startNode(jsPath, dir, logPath, true);
+      // 启用 V8 JIT 提升猫源 JS 解析性能（真机已验证 RWX 权限可用、无 WASM/SIGSYS 崩溃）。
+      // 若个别机型不支持可执行内存，回退为 true 走 --jitless（polyfill 已兜底 undici/WASM 依赖）。
+      const err: string = startNode(jsPath, dir, logPath, false);
       hilog.info(DOMAIN, 'CatVodNode', 'startNode err=%{public}s native=%{public}s',
         err, lastNodeError());
       if (err.length > 0) { throw new Error('CatVod Node 启动失败: ' + err); }
