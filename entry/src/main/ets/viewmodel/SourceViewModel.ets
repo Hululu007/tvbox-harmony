@@ -14,12 +14,27 @@ import { syncCredentialToBackend, syncUcTvTokensToBackend } from '../util/Backen
 import { syncPanCredentialsToJvm } from '../utils/PanCredentialBridge';
 import { recordOk, recordFail } from '../api/ParseDiagnostic';
 import { deviceSearchCapacity } from '../utils/SearchCapacity';
+import { DataCache } from '../utils/DataCache';
 
 const HOST_PENDING_MSG: string = '加固爬虫组件未就绪（hostAdmission pending）';
 
 export class SourceViewModel {
 
-  static async getHomeContent(sourceKey: string, timeoutMs?: number, retries?: number): Promise<HomeResult> {
+  /** extend Map 转稳定字符串，保证同参数不同插入顺序命中同一缓存 key */
+  private static stableExtendKey(extend: Map<string, string>): string {
+    if (extend.size === 0) return '';
+    const pairs: string[] = [];
+    extend.forEach((v: string, k: string): void => { pairs.push(k + '=' + v); });
+    pairs.sort();
+    return pairs.join('&');
+  }
+
+  static async getHomeContent(
+    sourceKey: string,
+    timeoutMs?: number,
+    retries?: number,
+    cacheable: boolean = true
+  ): Promise<HomeResult> {
     await syncPanCredentialsToJvm();
     const config = getApiConfig();
     // 整个 spider 使用期（含两次 native 调用）在同一把 key 锁内，
@@ -33,8 +48,16 @@ export class SourceViewModel {
 
       const t0: number = Date.now();
       let content: string = '';
+      const homeKey: string = DataCache.buildKey(sourceKey, 'home', 'filter=1');
+      const homeTier: number = DataCache.tierFor('home', 1, false);
       try {
-        content = await spider.homeContent(true);
+        if (cacheable) {
+          content = await DataCache.getOrFetch(homeKey, homeTier, async (): Promise<string> => {
+            return await spider.homeContent(true);
+          });
+        } else {
+          content = await spider.homeContent(true);
+        }
       } catch (e) {
         recordFail(sourceKey, 'home', formatError(e), t0, 0);
         throw new Error(formatError(e));
@@ -84,8 +107,15 @@ export class SourceViewModel {
         try {
           const t0: number = Date.now();
           let recContent: string = '';
+          const recKey: string = DataCache.buildKey(sourceKey, 'homeVideo', '');
           try {
-            recContent = await spider.homeVideoContent();
+            if (cacheable) {
+              recContent = await DataCache.getOrFetch(recKey, 0, async (): Promise<string> => {
+                return await spider.homeVideoContent();
+              });
+            } else {
+              recContent = await spider.homeVideoContent();
+            }
           } catch (e) {
             recordFail(sourceKey, 'homeVideo', formatError(e), t0, 0);
             throw new Error(formatError(e));
@@ -137,7 +167,8 @@ export class SourceViewModel {
     page: number,
     extend: Map<string, string>,
     timeoutMs?: number,
-    retries?: number
+    retries?: number,
+    cacheable: boolean = true
   ): Promise<AbsXml> {
     await syncPanCredentialsToJvm();
     const config = getApiConfig();
@@ -152,8 +183,17 @@ export class SourceViewModel {
     // 对齐 TVBox：categoryContent(tid, pg, true, sortData.filterSelect)，
     // 不注入 cateId、不预填筛选值。
     let content: string = '';
+    const catArg: string = tid + '|' + page + '|' + SourceViewModel.stableExtendKey(extend);
+    const catKey: string = DataCache.buildKey(sourceKey, 'category', catArg);
+    const catTier: number = DataCache.tierFor('category', page, extend.size > 0);
     try {
-      content = await spider.categoryContent(tid, page, extend);
+      if (cacheable) {
+        content = await DataCache.getOrFetch(catKey, catTier, async (): Promise<string> => {
+          return await spider.categoryContent(tid, page, extend);
+        });
+      } else {
+        content = await spider.categoryContent(tid, page, extend);
+      }
     } catch (e) {
       recordFail(sourceKey, 'category', formatError(e), t0, 0);
       throw new Error(formatError(e));

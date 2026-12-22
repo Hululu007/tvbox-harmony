@@ -9,7 +9,7 @@ import { IJKCode } from '../model/IJKCode';
 import { LiveChannelGroup } from '../model/LiveChannel';
 import { httpGet, formatError, isHostPendingContent } from '../utils/HttpUtil';
 import { PreferencesUtil } from '../utils/PreferencesUtil';
-import { findResult, isJson } from '../util/AESUtil';
+import { findResult, isJson, sha256Hex } from '../util/AESUtil';
 import { safeJsonString, safeJsonInt, safeJsonStringList, safeJsonObject, safeJsonArray, trimJsonObject, fixContentPath } from '../util/DefaultConfig';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { Spider } from './Spider';
@@ -31,6 +31,7 @@ import { getInjectedContext } from '../utils/PreferencesUtil';
 import { getLocalPackageManager } from '../utils/LocalPackageManager';
 import { common } from '@kit.AbilityKit';
 import { KeyedMutex } from '../utils/KeyedMutex';
+import { DataCache } from '../utils/DataCache';
 
 interface WarehouseLine {
   name: string;
@@ -1095,6 +1096,12 @@ export class ApiConfig {
   /** 解析配置 JSON - 对?parseJson */
   private async parseConfigJson(jsonStr: string): Promise<void> {
     await this.resetConfigData();
+    // 配置版本哈希 = 配置文本 + 配置 URL；带进 DataCache 的 key，保证同名源换到新站点时不命中旧内容
+    DataCache.loadTier();
+    const cfgUrl: string = PreferencesUtil.getSync(PREF_KEY_CONFIG_URL, '');
+    await DataCache.setConfigVersion(await sha256Hex(jsonStr + '|' + cfgUrl));
+    hilog.info(0x0001, 'YSC', 'DataCache configVersion=%{public}s tier=%{public}s',
+      DataCache.getConfigVersion().substring(0, 8), DataCache.getTier());
     const obj = JSON.parse(jsonStr) as Record<string, Object>;
 
     this.spider = safeJsonString(obj, 'spider', '');
@@ -1267,6 +1274,8 @@ export class ApiConfig {
   private async resetConfigData(): Promise<void> {
     // 换配置后旧 URL 的文本缓存不再代表当前配置，清理避免下次加载命中陈旧内容
     this.textCache.clear();
+    // 业务内容缓存由 parseConfigJson 按配置版本哈希决定是否失效：
+    // 版本未变（如启动恢复、后台刷新同一配置）保留磁盘缓存，避免冷启动误清。
     const tReset: number = Date.now();
     // 【方案2】切换屏障：先挡住新 spider 调用，再等在途调用全部结束。
     // 顺序很重要——若先 drain 再置屏障，drain 期间的新调用会不断续期导致永不收敛。

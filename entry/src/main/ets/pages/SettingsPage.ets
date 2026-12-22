@@ -20,6 +20,7 @@ import { findFastestGhProxies, GhProxyResult } from '../utils/GhProxySpeedTest';
 import { saveSourceScanCosts } from '../utils/SourceScanCost';
 import { probeMetaNetworks, MetaProbeResult, META_DOH } from '../utils/MetaNetworkProbe';
 import { clearEngineCaches, collectEngineDiagnostics } from '../utils/EngineCacheUtil';
+import { DataCache, CACHE_TIER_OFF, CACHE_TIER_LIGHT, CACHE_TIER_STANDARD, CACHE_TIER_WIDE, DataCacheStats } from '../utils/DataCache';
 import { PreferencesUtil } from '../utils/PreferencesUtil';
 import { DanmakuService, DEFAULT_DANMAKU_API } from '../utils/DanmakuService';
 import { BackupService, BackupStatus, BackupTarget } from '../utils/BackupService';
@@ -247,6 +248,8 @@ struct SettingsPage {
   @State showMirrorDialog: boolean = false;
   @State ghProxyTesting: boolean = false;
   @State ghProxyTestProgress: string = '';
+  @State cacheTier: string = CACHE_TIER_STANDARD;
+  @State cacheUsageLabel: string = '0 项 / 0 KB';
   @State audioEffectEnabled: boolean = true;
   @State danmakuEnabled: boolean = false;
   @State danmakuAuto: boolean = false;
@@ -403,6 +406,9 @@ struct SettingsPage {
     this.orientMode = OrientationManager.getSavedMode();
     PreferencesUtil.getBool('player_mpv_fallback', false).then((v: boolean): void => { this.mpvFallback = v; }).catch((): void => {});
     PreferencesUtil.getBool('pan_local_proxy', false).then((v: boolean): void => { this.panLocalProxy = v; }).catch((): void => {});
+    this.cacheTier = DataCache.getTier();
+    DataCache.loadTier();
+    this.refreshCacheUsage();
     PreferencesUtil.getBool('mirror_enabled', true).then((v: boolean): void => { this.mirrorEnabled = v; }).catch((): void => {});
     PreferencesUtil.get('mirror_sites', 'https://gh-proxy.com/\nhttps://gitproxy.click/').then((v: string): void => {
       const val: string = v.trim().length > 0 ? v : 'https://gh-proxy.com/\nhttps://gitproxy.click/';
@@ -2217,15 +2223,53 @@ struct SettingsPage {
     }).catch((_e: Error): void => {});
   }
 
-  /** 导出引擎诊断（文件大小 + JVM 日志尾部） */
+  /** 导出引擎诊断（文件大小 + JVM 日志尾部 + 内容缓存统计） */
   private showEngineDiagnostics(): void {
     let text: string = collectEngineDiagnostics();
+    const cs: DataCacheStats = DataCache.stats();
+    text += '\n--- 内容缓存 ---\n'
+      + '档位: ' + cs.tier + ' 配置版本: ' + cs.configVersion + '\n'
+      + '内存: ' + cs.memEntries + ' 项 / ' + cs.memBytes + ' 字节\n'
+      + '磁盘: ' + cs.diskEntries + ' 项 / ' + cs.diskBytes + ' 字节\n'
+      + '命中: ' + cs.hits + ' 未命中: ' + cs.misses + ' 淘汰: ' + cs.evictions
+      + ' 落盘: ' + cs.diskWrites + ' 读盘: ' + cs.diskReads;
     if (text.length > 3000) text = text.slice(0, 3000) + '\n…（已截断）';
     promptAction.showDialog({
       title: '引擎诊断',
       message: text,
       buttons: [{ text: '关闭', color: $r('app.color.dialog_action_primary') }]
     }).catch((_e: Error): void => {});
+  }
+
+  private cacheTierLabel(): string {
+    if (this.cacheTier === CACHE_TIER_OFF) return '关闭';
+    if (this.cacheTier === CACHE_TIER_LIGHT) return '轻量 8MB';
+    if (this.cacheTier === CACHE_TIER_WIDE) return '宽松 32MB';
+    return '标准 16MB';
+  }
+
+  private refreshCacheUsage(): void {
+    const cs: DataCacheStats = DataCache.stats();
+    const kb: number = Math.round(cs.diskBytes / 1024);
+    this.cacheUsageLabel = cs.diskEntries + ' 项 / ' + kb + ' KB';
+  }
+
+  private setCacheTierByIndex(index: number): void {
+    const tiers: string[] = [CACHE_TIER_OFF, CACHE_TIER_LIGHT, CACHE_TIER_STANDARD, CACHE_TIER_WIDE];
+    const next: string = tiers[index] ?? CACHE_TIER_STANDARD;
+    this.cacheTier = next;
+    DataCache.setTier(next).then((): void => {
+      this.refreshCacheUsage();
+    }).catch((): void => {});
+  }
+
+  private clearDataCache(): void {
+    DataCache.clear().then((): void => {
+      this.refreshCacheUsage();
+      promptAction.showToast({ message: '已清除内容缓存' });
+    }).catch((): void => {
+      promptAction.showToast({ message: '清除内容缓存失败' });
+    });
   }
 
   private openDiag(sourceKey?: string): void {
@@ -2767,7 +2811,8 @@ struct SettingsPage {
                 reject(new Error('检测超时(' + TIMEOUT_MS / 1000 + 's)'));
               }, TIMEOUT_MS);
             });
-          homeP = SourceViewModel.getHomeContent(key, 10000, 0);
+          // 全源检测必须绕过业务缓存写入：否则一次检测 100+ 源会把磁盘缓存打满并挤掉用户常用源
+          homeP = SourceViewModel.getHomeContent(key, 10000, 0, false);
           // 超时后底层仍在跑：挂 catch 防止 unhandled rejection，等它 settle 后再释放上下文
           homeP.then((): void => {}, (): void => {});
           let home: HomeResult | null = null;
@@ -2788,7 +2833,7 @@ struct SettingsPage {
             for (const sort of cats) {
               if (videoCount > 0 || Date.now() - t0 > catBudgetMs) break;
               try {
-                const cat = await SourceViewModel.getCategoryContent(key, sort.id, 1, new Map<string, string>(), 10000, 0);
+                const cat = await SourceViewModel.getCategoryContent(key, sort.id, 1, new Map<string, string>(), 10000, 0, false);
                 videoCount = cat.videoList.length;
               } catch (_ce) {
                 // 当前分类失败：继续下一个分类
@@ -2945,7 +2990,7 @@ struct SettingsPage {
     this.diagBusy = true;
     const key: string = this.diagSourceKey;
     try {
-      const home = await SourceViewModel.getHomeContent(key);
+      const home = await SourceViewModel.getHomeContent(key, undefined, undefined, false);
       let tid: string = '';
       let vid: string = '';
       if (home !== null && home.sort !== null && home.sort.sortList.length > 0) {
@@ -2955,7 +3000,7 @@ struct SettingsPage {
         vid = home.list.videoList[0].id;
       }
       if (tid.length > 0) {
-        await SourceViewModel.getCategoryContent(key, tid, 1, new Map<string, string>());
+        await SourceViewModel.getCategoryContent(key, tid, 1, new Map<string, string>(), undefined, undefined, false);
       }
       if (vid.length > 0) {
         await SourceViewModel.getDetailContent(key, [vid]);
@@ -3842,6 +3887,16 @@ struct SettingsPage {
                   this.RowDivider()
                   this.SettingRow({ label: '自动获取最佳节点', subtitle: this.ghProxyTestProgress.length > 0 ? this.ghProxyTestProgress : '测速内置加速节点，取延迟最短的 5 个写入镜像站点', value: this.ghProxyTesting ? '测速中…' : '开始', isPill: false,
                     action: (): void => { if (!this.ghProxyTesting) this.autoDetectBestProxies().catch((): void => {}); } })
+                }
+                .backgroundColor(Palette.surface(this.isDark))
+                .borderRadius(16)
+                .margin({ left: 20, right: 20, bottom: 18 })
+
+                  this.GroupTitle('数据缓存')
+                Column() {
+                  this.SettingSelectRow({ label: '内容缓存容量', subtitle: '缓存首页与分类原始内容，换配置自动失效；不影响详情与播放地址', value: this.cacheTierLabel(), options: ['关闭', '轻量 8MB', '标准 16MB', '宽松 32MB'], onSelect: (index: number): void => { this.setCacheTierByIndex(index); } })
+                  this.RowDivider()
+                  this.SettingRow({ label: '清除内容缓存', subtitle: '仅清除源内容缓存，不删除配置、历史与收藏', value: this.cacheUsageLabel, isPill: false, action: (): void => { this.clearDataCache(); } })
                 }
                 .backgroundColor(Palette.surface(this.isDark))
                 .borderRadius(16)
