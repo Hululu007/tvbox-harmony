@@ -52,12 +52,13 @@
         "srcEntry": "./ets/entryability/MpvPlayerAbility.ets",
         "description": "$string:EntryAbility_desc",
         "icon": "$media:app_icon_white_gold",
-        "label": "$string:EntryAbility_label",
+        "label": "$string:MpvPlayerAbility_label",
         "startWindowIcon": "$media:app_icon_white_gold",
         "startWindowBackground": "$color:start_window_background",
         "startWindow": "$profile:start_window_mpv",
         "exported": true,
         "process": ":mpv",
+        "removeMissionAfterTerminate": true,
         "orientation": "auto_rotation_restricted"
       }
     ],

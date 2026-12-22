@@ -3,6 +3,7 @@
     { "name": "module_desc", "value": "鸿视" },
     { "name": "EntryAbility_desc", "value": "鸿视视频播放器" },
     { "name": "EntryAbility_label", "value": "鸿视" },
+    { "name": "MpvPlayerAbility_label", "value": "鸿视 · mpv" },
     { "name": "reason_internet", "value": "用于获取视频源数据和在线播放" },
     { "name": "reason_network", "value": "用于检测网络连接状态" },
     { "name": "reason_audio", "value": "用于调节播放音量" },
