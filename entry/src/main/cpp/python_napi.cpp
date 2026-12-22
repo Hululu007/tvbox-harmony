@@ -175,6 +175,24 @@ static napi_value js_init(napi_env env, napi_callback_info info) {
     napi_create_string_utf8(env, g_lastError.c_str(), NAPI_AUTO_LENGTH, &out); return out;
   }
   g_started = 1;
+  // 一次性 Python 层 boot：CA/超时/导入只做一次，常驻 __main__ globals，
+  // 避免每次 pythonRun 的 launcher 重复 import/赋值/import certifi。
+  // 在 Py_Initialize 之后、g_saveThread() 之前执行，当前线程仍持有 GIL。
+  if (!certFile.empty()) {
+    std::string boot =
+        "import os, sys, json, traceback, socket\n"
+        "os.environ[\"SSL_CERT_FILE\"] = r'" + certFile + "'\n"
+        "os.environ[\"REQUESTS_CA_BUNDLE\"] = r'" + certFile + "'\n"
+        "os.environ[\"CURL_CA_BUNDLE\"] = r'" + certFile + "'\n"
+        "socket.setdefaulttimeout(15)\n"
+        "try:\n"
+        "    import certifi\n"
+        "    certifi.where = lambda: r'" + certFile + "'\n"
+        "except BaseException:\n"
+        "    pass\n";
+    int brc = g_runString(boot.c_str());
+    if (brc != 0) PY_LOGE("python boot script failed rc=%{public}d", brc);
+  }
   // Py_Initialize 会让当前(UI)线程持有 GIL；必须显式释放，否则异步 worker 线程
   // 调用 PyGILState_Ensure() 会永久等待导致任务卡死。
   g_saveThread();

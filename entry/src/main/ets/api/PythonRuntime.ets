@@ -161,19 +161,11 @@ class PythonRuntimeImpl {
     try { return python.pythonLibDir(); } catch (_e) { return ''; }
   }
 
-  /** 生成带 CA/超时/异常捕获的 launcher，body 需设置 RESULT */
-  private buildLauncher(body: string, outPath: string, errPath: string, certFile: string): string {
+  /** 生成 launcher；CA/超时/通用 import 已在 native pythonInit 一次性 boot 中完成。
+   *  body 需设置 RESULT；每次调用先清空 RESULT 防止多次调用串数据。 */
+  private buildLauncher(body: string, outPath: string, errPath: string): string {
     const indentBody: string = body.split('\n').map((line: string): string => '    ' + line).join('\n');
-    return 'import os, sys, json, traceback, socket\n' +
-      'os.environ["SSL_CERT_FILE"] = r\'' + certFile + '\'\n' +
-      'os.environ["REQUESTS_CA_BUNDLE"] = r\'' + certFile + '\'\n' +
-      'os.environ["CURL_CA_BUNDLE"] = r\'' + certFile + '\'\n' +
-      'socket.setdefaulttimeout(15)\n' +
-      'try:\n' +
-      '    import certifi\n' +
-      '    certifi.where = lambda: r\'' + certFile + '\'\n' +
-      'except BaseException:\n' +
-      '    pass\n' +
+    return 'RESULT = ""\n' +
       '__out_path = r\'' + outPath + '\'\n' +
       '__err_path = r\'' + errPath + '\'\n' +
       'try:\n' +
@@ -205,7 +197,7 @@ class PythonRuntimeImpl {
     if (!fs.accessSync(scratch)) fs.mkdirSync(scratch, true);
     const outPath: string = scratch + '/out.txt';
     const errPath: string = scratch + '/err.txt';
-    const launcher: string = this.buildLauncher(body, outPath, errPath, this.getCertFile());
+    const launcher: string = this.buildLauncher(body, outPath, errPath);
     const t0: number = Date.now();
     try {
       const res: string = await python.pythonRun(launcher, outPath, errPath);
