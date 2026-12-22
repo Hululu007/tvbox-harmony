@@ -1061,6 +1061,29 @@ struct MpvPlayerPage {
     finish();
   }
 
+  /** 播放失败时回到主进程搜索页：:mpv 进程没有 JVM/配置运行时，交给 EntryAbility 打开搜索 */
+  private searchCurrentMovie(): void {
+    const kw: string = (this.videoName.length > 0 ? this.videoName : this.baseTitle).trim();
+    if (kw.length === 0) { return; }
+    const finish = (): void => {
+      try { (getContext(this) as common.UIAbilityContext).terminateSelf().catch((): void => {}); } catch (_e) {}
+    };
+    try {
+      const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+      ctx.startAbility({
+        bundleName: 'com.wyf.tvbox',
+        abilityName: 'EntryAbility',
+        parameters: { searchKeyword: kw }
+      }).then((): void => {
+        finish();
+      }).catch((): void => {
+        finish();
+      });
+    } catch (_e) {
+      finish();
+    }
+  }
+
   /** 返回/退出前的小窗接入：仅当开关打开且正在播放时进入应用内小窗 */
   private maybeEnterFloatPlay(): void {
     // 应用内手动拉起 PiP 会夺走 surface 导致不播放/无法返回；只保留退桌面自动 PiP。
@@ -2081,6 +2104,18 @@ struct MpvPlayerPage {
                   disabled: { opacity: 0.4 }
                 })
                 .onClick(() => { this.retryMpvPlayback(true).catch((): void => {}); })
+              Text('搜索')
+                .fontSize(14)
+                .fontColor($r('app.color.media_text'))
+                .backgroundColor($r('app.color.brand'))
+                .borderRadius(8)
+                .padding({ left: 20, right: 20, top: 8, bottom: 8 })
+                .margin({ top: 10 })
+                .stateStyles({
+                  pressed: { opacity: 0.6 },
+                  disabled: { opacity: 0.4 }
+                })
+                .onClick(() => this.searchCurrentMovie())
             }
             .width('100%')
             .height('100%')

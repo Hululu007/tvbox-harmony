@@ -42,10 +42,14 @@ const DOMAIN: number = 0x0001;
 export default class EntryAbility extends UIAbility {
   /** 启动参数（用于自动化测试入口，如 --ps poc python 直达 PythonTestPage） */
   private mPocWant?: Want;
+  /** mpv 播放失败页点击「搜索」时带来的关键词（冷启动暂存，页面就绪后再跳转） */
+  private pendingSearchKeyword: string = '';
 
   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
     hilog.info(DOMAIN, 'EntryAbility', 'onCreate');
     this.mPocWant = want;
+    const searchKw: string = String(want.parameters?.['searchKeyword'] ?? '').trim();
+    if (searchKw.length > 0) { this.pendingSearchKeyword = searchKw; }
     setPreferencesContext(this.context);
     BackupService.runScheduledIfDue().catch((_e: Object): void => {});
     AppStorage.setOrCreate('currentColorMode', this.context.config.colorMode);
@@ -108,6 +112,30 @@ export default class EntryAbility extends UIAbility {
     this.updateSystemBarContentColor(AppStorage.get<boolean>('isDarkMode') ?? true);
   }
 
+  /** 已在前台/后台复用实例时接收 mpv 播放页的搜索请求 */
+  onNewWant(want: Want, _launchParam: AbilityConstant.LaunchParam): void {
+    const searchKw: string = String(want.parameters?.['searchKeyword'] ?? '').trim();
+    if (searchKw.length === 0) { return; }
+    this.openSearchPage(searchKw);
+  }
+
+  /** 在主进程路由栈打开搜索页并按关键词自动搜索 */
+  private openSearchPage(keyword: string): void {
+    try {
+      const win: window.Window | null = this.mainWindow;
+      if (win === null) {
+        this.pendingSearchKeyword = keyword;
+        return;
+      }
+      win.getUIContext().getRouter().pushUrl({ url: 'pages/SearchPage', params: { keyword: keyword } })
+        .catch((e: Object): void => {
+          hilog.warn(DOMAIN, 'EntryAbility', 'openSearchPage failed: %{public}s', JSON.stringify(e) ?? '');
+        });
+    } catch (e) {
+      hilog.warn(DOMAIN, 'EntryAbility', 'openSearchPage error: %{public}s', JSON.stringify(e) ?? '');
+    }
+  }
+
   onDestroy(): void {
     hilog.info(DOMAIN, 'EntryAbility', 'onDestroy');
     // 原来这里是空的：后台延时定时器不取消、静态回调不释放、
@@ -154,6 +182,12 @@ export default class EntryAbility extends UIAbility {
         return;
       }
       hilog.info(DOMAIN, 'EntryAbility', 'Succeeded in loading content.');
+      // 冷启动由 mpv 播放页的「搜索」拉起：首帧后再路由到搜索页，loadContent 回调里 router 尚未就绪
+      if (this.pendingSearchKeyword.length > 0) {
+        const kw: string = this.pendingSearchKeyword;
+        this.pendingSearchKeyword = '';
+        setTimeout((): void => { this.openSearchPage(kw); }, 300);
+      }
       if (pocTarget === 'python' || pocTarget === 'settings') {
         return;
       }

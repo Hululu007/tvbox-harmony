@@ -2959,6 +2959,17 @@ struct PlayerPage {
       || msg.indexOf('demuxer or parser failed') >= 0;
   }
 
+  /** 播放失败时按影片名跳转搜索页，寻找其他可用源 */
+  private searchCurrentMovie(): void {
+    const raw: string = this.name.length > 0 ? this.name : (this.vodInfo ? this.vodInfo.name : '');
+    const kw: string = raw.trim();
+    if (kw.length === 0) {
+      promptAction.showToast({ message: '缺少影片名称，无法搜索' });
+      return;
+    }
+    router.pushUrl({ url: 'pages/SearchPage', params: { keyword: kw } }).catch((): void => {});
+  }
+
   private describeAvError(msg: string, code: number): string {
     if (code === 5400101) { return '系统资源不足，请关闭其他应用后重试'; }
     if (code === 5400103) { return '网络或文件读取失败，请检查网络后重试'; }
@@ -3221,6 +3232,18 @@ struct PlayerPage {
                   disabled: { opacity: 0.4 }
                 })
                 .onClick(() => this.loadPlayUrl())
+              Text('搜索')
+                .fontSize(14)
+                .fontColor($r('app.color.media_text'))
+                .backgroundColor(Palette.accent())
+                .borderRadius(8)
+                .padding({ left: 20, right: 20, top: 8, bottom: 8 })
+                .margin({ top: 10 })
+                .stateStyles({
+                  pressed: { opacity: 0.6 },
+                  disabled: { opacity: 0.4 }
+                })
+                .onClick(() => this.searchCurrentMovie())
               Text('用 mpv 播放')
                 .fontSize(14)
                 .fontColor($r('app.color.media_text'))

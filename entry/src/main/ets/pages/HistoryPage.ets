@@ -33,6 +33,10 @@ interface MpHistoryEpisode {
 @Component
 struct HistoryPage {
   @State records: HistoryRecord[] = [];
+  /** 长按选中的记录 key（sourceKey|vodId）：选中后卡片右上角弹出删除按钮 */
+  @State private selectedKey: string = '';
+  /** 点删除按钮时短暂屏蔽卡片点击，防止事件穿透误进播放 */
+  private suppressNavUntil: number = 0;
   @State scrollY: number = 0;
   @State private navTouching: boolean = false;
   @State loading: boolean = true;
@@ -109,6 +113,7 @@ struct HistoryPage {
 
   private async loadRecords(): Promise<void> {
     this.loading = true;
+    this.selectedKey = '';
     try {
       this.records = await HistoryRepository.getAll(100);
       this.repairCovers().catch((): void => {});
@@ -131,19 +136,41 @@ struct HistoryPage {
     });
   }
 
+  /** 清空前二次确认，避免误触清空全部观看历史 */
+  private confirmClearAll(): void {
+    if (this.records.length === 0) return;
+    promptAction.showDialog({
+      title: '清空观看历史',
+      message: '确定清空全部 ' + this.records.length + ' 条观看记录吗？此操作不可撤销。',
+      buttons: [
+        { text: '取消', color: $r('app.color.dialog_action_secondary') },
+        { text: '清空', color: $r('app.color.dialog_action_primary') }
+      ]
+    }).then((r): void => {
+      if (r.index === 1) { this.clearAll(); }
+    }).catch((): void => {});
+  }
+
   private async clearAll(): Promise<void> {
     try {
       await HistoryRepository.clearAll();
       this.records = [];
+      this.selectedKey = '';
       promptAction.showToast({ message: '已清空观看历史' } as ToastOptions);
     } catch (e) {
     }
+  }
+
+  private recordKey(rec: HistoryRecord): string {
+    return rec.sourceKey + '|' + rec.vodId;
   }
 
   private async deleteOne(rec: HistoryRecord): Promise<void> {
     try {
       await HistoryRepository.delete(rec.vodId, rec.sourceKey);
       this.records = this.records.filter((r: HistoryRecord): boolean => !(r.vodId === rec.vodId && r.sourceKey === rec.sourceKey));
+      if (this.selectedKey === this.recordKey(rec)) { this.selectedKey = ''; }
+      promptAction.showToast({ message: '已删除观看记录' } as ToastOptions);
     } catch (e) {
     }
   }
@@ -216,7 +243,7 @@ struct HistoryPage {
 
   build() {
     Stack() {
-      PageNav({ title: '观看历史', topInset: this.topSafe, isDark: this.isDark, actionText: '清空', onAction: () => { this.clearAll(); } , autoHideTopBar: true, scrollY: this.scrollY }) {
+      PageNav({ title: '观看历史', topInset: this.topSafe, isDark: this.isDark, actionText: '清空', onAction: () => { this.confirmClearAll(); } , autoHideTopBar: true, scrollY: this.scrollY }) {
         Column() {
           if (this.records.length > 0) {
             Scroll() {
@@ -228,57 +255,89 @@ struct HistoryPage {
             }) {
               ForEach(this.records, (rec: HistoryRecord, index: number) => {
                 GridCol({ span: 1 }) {
-                  Column() {
-                    Stack({ alignContent: Alignment.BottomStart }) {
-                      if (rec.pic.length > 0) {
-                        NetworkImage({ imageUrl: rec.pic, radius: 4, imageFit: ImageFit.Cover })
-                      } else {
-                        Column()
-                          .width('100%')
-                          .height('100%')
-                          .backgroundColor(Palette.surface(this.isDark))
-                          .borderRadius(4)
+                  Stack({ alignContent: Alignment.TopEnd }) {
+                    Column() {
+                      Stack({ alignContent: Alignment.BottomStart }) {
+                        if (rec.pic.length > 0) {
+                          NetworkImage({ imageUrl: rec.pic, radius: 4, imageFit: ImageFit.Cover })
+                        } else {
+                          Column()
+                            .width('100%')
+                            .height('100%')
+                            .backgroundColor(Palette.surface(this.isDark))
+                            .borderRadius(4)
+                        }
+                        if (rec.epName.length > 0) {
+                          Text(rec.epName)
+                            .fontSize(12)
+                            .fontColor(Palette.textPrimary(this.isDark))
+                            .backgroundColor($r('app.color.media_gradient_start'))
+                            .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                            .borderRadius(4)
+                            .margin({ left: 4, bottom: 4 })
+                            .maxLines(1)
+                            .textOverflow({ overflow: TextOverflow.Ellipsis })
+                        }
                       }
-                      if (rec.epName.length > 0) {
-                        Text(rec.epName)
+                      .width('100%')
+                      .aspectRatio(0.72)
+
+                      Text(rec.name)
+                        .fontSize(14)
+                        .fontColor(Palette.textPrimary(this.isDark))
+                        .maxLines(1)
+                        .textAlign(TextAlign.Center)
+                        .textOverflow({ overflow: TextOverflow.MARQUEE })
+                        .width('100%')
+                        .margin({ top: 4 })
+
+                      if (this.formatProgress(rec.position, rec.duration).length > 0) {
+                        Text(this.formatProgress(rec.position, rec.duration))
                           .fontSize(12)
-                          .fontColor(Palette.textPrimary(this.isDark))
-                          .backgroundColor($r('app.color.media_gradient_start'))
-                          .padding({ left: 6, right: 6, top: 2, bottom: 2 })
-                          .borderRadius(4)
-                          .margin({ left: 4, bottom: 4 })
+                          .fontColor(Palette.textSecondary(this.isDark))
                           .maxLines(1)
-                          .textOverflow({ overflow: TextOverflow.Ellipsis })
+                          .margin({ top: 2 })
                       }
                     }
                     .width('100%')
-                    .aspectRatio(0.72)
-
-                    Text(rec.name)
-                      .fontSize(14)
-                      .fontColor(Palette.textPrimary(this.isDark))
-                      .maxLines(1)
-                      .textAlign(TextAlign.Center)
-                      .textOverflow({ overflow: TextOverflow.MARQUEE })
-                      .width('100%')
-                      .margin({ top: 4 })
-
-                    if (this.formatProgress(rec.position, rec.duration).length > 0) {
-                      Text(this.formatProgress(rec.position, rec.duration))
+                    .alignItems(HorizontalAlign.Center)
+                    .border({
+                      width: this.selectedKey === this.recordKey(rec) ? 2 : 0,
+                      color: Palette.accent(),
+                      radius: 8
+                    })
+                    .clickEffect({ level: ClickEffectLevel.MIDDLE, scale: 0.96 })
+                    .onClick(() => {
+                      if (Date.now() < this.suppressNavUntil) return;
+                      // 有选中项时点击卡片先取消选中，不误进播放
+                      if (this.selectedKey.length > 0) { this.selectedKey = ''; return; }
+                      this.openDetail(rec);
+                    })
+                    .gesture(
+                      LongPressGesture({ repeat: false, duration: 500 })
+                        .onAction((): void => { this.selectedKey = this.recordKey(rec); })
+                    )
+                    // 长按选中后卡片右上角弹出删除按钮
+                    if (this.selectedKey === this.recordKey(rec)) {
+                      Text('删除')
                         .fontSize(12)
-                        .fontColor(Palette.textSecondary(this.isDark))
-                        .maxLines(1)
-                        .margin({ top: 2 })
+                        .fontColor($r('app.color.font_on_brand'))
+                        .backgroundColor($r('app.color.danger'))
+                        .borderRadius(12)
+                        .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+                        .margin({ top: 6, right: 6 })
+                        .stateStyles({
+                          pressed: { opacity: 0.6 },
+                          disabled: { opacity: 0.4 }
+                        })
+                        .accessibilityDescription('删除选中的观看记录')
+                        .onClick(() => {
+                          this.suppressNavUntil = Date.now() + 400;
+                          this.deleteOne(rec);
+                        })
                     }
                   }
                   .width('100%')
-                  .alignItems(HorizontalAlign.Center)
-                  .clickEffect({ level: ClickEffectLevel.MIDDLE, scale: 0.96 })
-                  .onClick(() => this.openDetail(rec))
-                  .gesture(
-                    LongPressGesture({ repeat: false, duration: 500 })
-                      .onAction((): void => { this.deleteOne(rec); })
-                  )
                 }
               }, (rec: HistoryRecord, index: number): string => index + '_' + rec.vodId + '_' + rec.sourceKey)
               }
