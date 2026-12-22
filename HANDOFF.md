@@ -1,7 +1,7 @@
 # 鸿视（tvbox-harmony）交接手册（权威版）
 
 > **接手第一件事**：先读本文件全文，再读 `docs/DEV-EXPERIENCE.md`（踩坑与经验），按需要查 `README.md`（产品说明）与 `docs/`（历史审查存档）。
-> 本文件是当前唯一权威交接入口，快照时间 **2026-12-22 20:40 CST**。
+> 本文件是当前唯一权威交接入口，快照时间 **2026-12-22 23:55 CST**。
 >
 > ⚠️ `HANDOFF-STATE.md` / `HANDOFF-VERIFY.md` 是 **v0.8.0 时代的旧文档**（Linux 路径 `/vol3/...`、旧 SHA、旧版本号），
 > 已归档，**不要照它执行**。以本文件为准。
@@ -13,18 +13,18 @@
 | 项 | 当前值（2026-12-22 实测） |
 |---|---|
 | 产品 | 鸿视，`com.wyf.tvbox`，ArkTS / HarmonyOS NEXT（API 26） |
-| 版本 | **0.9.0**（`versionCode=9000000`，`versionName=0.9.0`） |
+| 版本 | **0.10.0**（`versionCode=10000000`，`versionName=0.10.0`） |
 | 工程根 | `D:\HarmonyOS\Workspace\tvbox-harmony` |
 | 本地分支 | `main`，已追踪 `origin/main` |
-| 本地 HEAD | 以 `git log -1` 为准（本文档整理前为 `42c494f`，后续提交见 `git log --oneline`） |
+| 本地 HEAD | 以 `git log -1` 为准（本次发布提交含版本号与文档升级） |
 | 远端 | `https://github.com/Wyf841015/tvbox-harmony.git`（直连 + `http.sslBackend=schannel`） |
-| tag | `v0.9.0` → `71e1665`（已重建并强推，与 main 一致） |
-| GitHub Release | `v0.9.0`，附件 `com.wyf.tvbox-0.9.0-20261222-0001-unsigned.hap`（313,997,366 字节） |
-| 编译状态 | 全量清缓存编译 `BUILD SUCCESSFUL`（34 tasks executed, 0 up-to-date），0 ERROR |
+| tag | `v0.10.0`（指向本次发布提交，与 `origin/main` 一致） |
+| GitHub Release | `v0.10.0`，标题「鸿视 0.10.0（未签名 HAP）」，仅上传未签名 HAP `com.wyf.tvbox-0.10.0-YYYYMMDD-HHMM-unsigned.hap`（以 Release 页面实际资产为准） |
+| 编译状态 | 后台 `--no-daemon` 编译 `BUILD SUCCESSFUL`，0 ERROR；signed / unsigned HAP 均产出 |
 | 真机 | 有线连接，device id `4DT0224C18033421` |
 | 工作区 | 干净（`git status` 无输出） |
 
-**一句话**：0.9.0 已发布，代码/分支/tag/Release 全部同步一致；主题异常已通过"清缓存全量重编"解决。
+**一句话**：0.10.0 已发布，代码/分支/tag/Release 同步一致；默认播放器为 mpv，新增 CPython 3.12、两级缓存与 GitHub 镜像加速，审查修复已全部落地。
 
 ---
 
@@ -94,15 +94,17 @@ HDC="/d/HarmonyOS/DevEcoStudio/sdk/default/openharmony/toolchains/hdc.exe"
 ### 3.1 Node.js 猫源（`.js.md5`）
 - 入口：`ApiConfig.ets` 识别 `.js.md5` → `CatVodNodeRuntime.ets` + `CatVodNodeSpider.ets`。
 - 运行时：`@fellow99/node-runtime 24.2.0`，经自编译 NAPI `catvod_node_napi.c` 裸名 `dlopen("libnode.so")`。
-- 手机不能申请 `ohos.permission.kernel.ALLOW_WRITABLE_CODE_MEMORY`，走 `--jitless` + fetch polyfill，内部端口 `127.0.0.1:18988`。
-- 映射首页/分类/详情/搜索/播放；网盘与 B 站 Cookie 自动同步。
+- 已启用 V8 JIT（去掉 `--jitless`），`NODE_ENV=production` 减少日志 I/O，探活 100→200→400→500ms 指数退避；首次启动与设置可独立选 Node.js 模式（`node_run_mode`）。
+- 映射首页/分类/详情/搜索/播放；网盘与 B 站 Cookie 自动同步；`preload` 拦截 `node:http/https`，GitHub 系 GET/HEAD 优先走镜像、失败或劫持 HTML 回落，带认证头保持直连。
+- 内部端口 `127.0.0.1:18988`。
 
 ### 3.2 JVM（TVBox 普通源）与常驻共存
 - 入口：`JvmBoot.ets` + `entry/src/main/cpp/jvm_napi.cpp`。
 - **硬限制**：同一进程 `DestroyJavaVM` 后不能再次 `JNI_CreateJavaVM`（`rc=-5`）。因此 JVM 常驻，不销毁。
 - Node 活跃时 `JvmSpider` 跳过 `guardWarmup`，避免 `guard-warmup` 线程 SIGSEGV。
-- 首页运行方式标注按 `config_url` 判断：`.js.md5` 结尾 → `Node.js`，否则按 `jvm_run_mode` → `JVM · JIT` / `JVM · 解释`。
-- 运行模式切换（JIT / 解释）在「设置 → 通用」，选择后自动重启生效；若 JIT 闪退需重进 App 选解释模式。
+- `call/callJar` 的 `methodID` 用线程安全 `cachedMethod` 缓存。
+- 首页运行方式标注按 `config_url` 判断：`.js.md5` → `Node.js`，`.py` → `Python`，否则按 `jvm_run_mode` → `JVM · JIT` / `JVM · 解释`；由 `loadHomeWithRuntimeGate()` + `runtimeLabelSeq` 保证冷启动/切源/重试均准确刷新。
+- 运行模式切换（JIT / 解释、Node JIT / 无 JIT）在「设置 → 通用」，选择后自动重启生效；诊断页显示并导出 JVM / Node.js / CPython 状态。
 
 ### 3.3 主题系统
 - `ThemeManager.getSavedMode()` 读用户保存主题；`AppStorage('isDarkMode')` 驱动 UI。
@@ -115,6 +117,13 @@ HDC="/d/HarmonyOS/DevEcoStudio/sdk/default/openharmony/toolchains/hdc.exe"
 - **清除数据分类**：`AppReset.ets` 的 `ClearDataOptions` + `PreferencesUtil.deleteKeys()` 按 key 精确清除。
 - **详情页**：刮削后替换高清海报、相册图片放大页 `ImageViewerPage.ets`、演员/制作方 TMDB 详情、代表作直达搜索。
 
+### 3.5 0.10.0 核心架构
+- **内嵌 CPython 3.12**：`python_napi.cpp` + `libpython3.12.so` + `PythonRuntime.ets` + `PythonSpider.ets`，仅 `.py` 源懒加载；`Py_Initialize` 后 `PyEval_SaveThread` 释放 GIL，异步 NAPI 执行；launcher 一次性 boot 瘦身、结果走 `__main__.__py_result` 全局变量直读、每次任务复制独立 globals；native 3 路有界并发池 + 源级 `KeyedMutex`（同源串行、跨源并发）；升级按 `<dst>.sha256` stamp 校验重解压；py 检测超时 75s、分类重试预算 30s。
+- **两级数据缓存**：`DataCache.ets` 内存 LRU（64 条 / 4 MiB）+ 磁盘（300 条 / 16 MiB），P0/P1/P2 分级淘汰、80% 低水位回收；key 带配置版本哈希，仅版本变化清空磁盘；全源检测绕过写入，detail/play/search 不缓存；`clearPrefix` 支撑首页强制刷新。
+- **GitHub 代理**：`HttpUtil.downloadCandidates()` 代理优先、失败回落直连（默认 `gh-proxy.com`、`gitproxy.click`），覆盖 ArkTS 层配置/脚本/jar/图片；`GhProxySpeedTest.ets` 并发测速 31 节点；设置页「网络代理」独立成栏；猫源 spider 内部 GitHub 请求另由 `catvod_fetch_polyfill.inc` 拦截镜像。
+- **播放器**：默认 `player_engine` 为 `'mpv 内核'`；`MpvPlayerAbility` 独立进程 `:mpv` + `removeMissionAfterTerminate=true`；mpv 与 AVPlayer 均支持内嵌音轨/字幕、独立音效、播放信息、A-B 循环与循环随机；`OrientationToggle.ets` 统一方向按钮；`BottomSheet` / `EpisodeSidePanel` 用 `HitTestMode.Default` 防穿透，弹窗打开时禁用底层进度条。
+- **安全与并发**：UC TV Token 授权接口走 HTTPS；`LocalProxyServer` 的 `/pan?id=` 用 128-bit 加密随机 + `Origin`/`Sec-Fetch-Site` 校验、不返回 CORS 头；`KeyedMutex` + `inFlightSpiderOps` 同步计数保证切源排空；`Database.getStore()` cached Promise single-flight；`BackupService.writeAllSync/readAllSync` 校验字节数。
+
 ---
 
 ## 4. 已知坑（接手先看）
@@ -125,8 +134,8 @@ HDC="/d/HarmonyOS/DevEcoStudio/sdk/default/openharmony/toolchains/hdc.exe"
 4. **构建删除失败**：偶发 `ProcessLibs` / `SignHap` 删除中间产物失败，手动删 `entry/build` 后重编。
 5. **TLS 推送失败**：已设本地 `http.sslBackend=schannel`；若仍失败可临时用 gh-proxy 克隆/推送。
 6. **git 历史**：早已不是无父提交，本地 `main` 已追踪 `origin/main`，**直接 `git push` 即可，无需隔离目录**。
-7. **tag 与分支**：`v0.9.0` 已移到 `71e1665`，与 main 一致；若移动 tag 需 `git push --force origin v0.9.0`。
-8. **测试基线**：`scripts/parse-tests` 有 1 个既有失败 `diagnostic.test.js`（期望 200 实际 210，实现 `MAX_RECORDS=2000`），属历史漂移，不要改松断言。
+7. **tag 与分支**：`v0.10.0` 与 `origin/main` 指向同一发布提交；若移动 tag 需 `git tag -d vX.Y.Z && git tag -a vX.Y.Z -m "..." && git push --force origin vX.Y.Z`。
+8. **测试基线**：`node --test scripts/parse-tests/*.test.js` 当前 26/26 通过（`diagnostic.test.js` 的历史漂移已随实现修正，不要改松断言）。
 9. **协作节奏**：用户常用单字「继续/已操作」推进；同一 bug 类连续 3 次修补无效就换方案；改动后立即 commit、编译、安装验证。
 10. **ArkUI 高频坑**（详见 `docs/DEV-EXPERIENCE.md`）：
     - `ForEach` key 必须包含影响子组件渲染的状态（如选中态），否则 UI 不刷新；
@@ -191,9 +200,10 @@ fix: 修复猫源切 TVBox 时配置销毁竞态闪退
 
 - **以上一个发布 tag 为界**，取之后的全部提交：
   ```bash
-  git log --format='%h %s' v0.8.0..HEAD
+  git log --format='%h %s' v0.9.0..HEAD
   ```
-- 从每笔提交的「更新内容」里汇总，按 **【新增】/【修复】** 两类整理（可选【优化】）。
+- 从每笔提交的「更新内容」里汇总，按 **【新增】/【优化】/【修复】** 三类整理。
+- **固定约定（用户明确要求，以后所有版本发布一律执行）**：README 版本历史、`ReleaseNotes.ets` 应用内版本说明、Release 正文统一按这三类区分，不合并、不新增其他类别；性能提升与体验增强归【优化】，新能力与新入口归【新增】，缺陷/安全/稳定性问题归【修复】。
 - 不要凭记忆写，逐条对照提交信息。
 
 ### 6.2 改版本号
@@ -260,7 +270,7 @@ TOKEN=$(printf "protocol=https\nhost=github.com\n" | git credential fill 2>/dev/
 
 | 文档 | 状态 |
 |---|---|
-| `HANDOFF.md`（本文） | ✅ 当前权威交接入口，2026-12-22 |
+| `HANDOFF.md`（本文） | ✅ 当前权威交接入口，2026-12-22 23:55（0.10.0） |
 | `AGENTS.md` | ✅ Agent 接手入口，指向本文件与经验文档 |
 | `docs/DEV-EXPERIENCE.md` | ✅ 开发经验与踩坑记录（编译/真机/运行时/缓存/ArkUI/播放器） |
 | `HANDOFF-STATE.md` / `HANDOFF-VERIFY.md` | ⚠️ v0.8.0 旧文档，已归档，勿照做 |

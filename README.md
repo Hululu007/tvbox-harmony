@@ -113,14 +113,17 @@
 - 新增「仅看成功」过滤；
 - 检测行实时刷新（120ms 节流更新），完成后统计成功/失败总数；
 - 加载配置后自动进入检测，并把耗时最短的可用源设为默认源（用户手选优先级更高）；
-- 诊断导出与 JVM Spider 诊断入口统一放在「设置 → 关于 → 诊断信息」，反馈入口也在关于页；源状态 / 全源状态 / 源检测在「设置 → 数据」页；
+- 全源检测耗时落盘（`source_scan_cost_ms_v1`），首页源列表按耗时升序排序并以绿色（<1s）/红色（≥1s）分色显示，无记录源排末尾；
+- 诊断导出与 JVM Spider 诊断入口统一放在「设置 → 关于 → 诊断信息」，反馈入口也在关于页；源状态 / 全源状态 / 源检测在「设置 → 数据」页；关于诊断同时展示 JVM、Node.js 与 CPython 运行模式和状态。
 
 ### 7. 猫源 Node 整包运行时（`.js.md5`）
 
 - 订阅地址以 `.js.md5` 结尾时走 `CatVodNodeRuntime` / `CatVodNodeSpider`，不进 TVBox JSON / JS / jar 链路；`.md5` 为 32 字节校验值，真正的服务端是同目录 `index.js`（Node bundle）；
 - 内嵌 Node.js 运行时（`@fellow99/node-runtime` 的 `libnode.so`，随包按需启动），通过自编译 NAPI + fetch 垫片把 Node 源接入首页/分类/详情/搜索/播放；
-- 猫源与 TVBox 源可共存切换：输入猫源/切线路自动停 JVM 切 Node，反向自动启 JVM，切换过程有等待提示；首页按当前配置地址标注实际运行方式（Node.js / JVM·JIT / JVM·解释）；
-- 网盘凭证与 B 站 Cookie 从设置统一同步到猫源运行时，配置切换时保持一致。
+- 猫源与 TVBox 源可共存切换：输入猫源/切线路自动停 JVM 切 Node，反向自动启 JVM，切换过程有等待提示；首页按当前配置地址标注实际运行方式（Node.js / Python / JVM·JIT / JVM·解释）；
+- 网盘凭证与 B 站 Cookie 从设置统一同步到猫源运行时，配置切换时保持一致；
+- 首次启动与「设置 → 通用」可独立选择 Node.js 运行模式（JIT / 无 JIT）；已启用 V8 JIT（去掉 `--jitless`），`NODE_ENV=production` 减少请求日志 I/O，探活改为指数退避；
+- `preload` 拦截 `node:http/https`，GitHub 系域名 GET/HEAD 优先走用户配置镜像，失败或劫持 HTML 自动回落，带认证头的请求保持直连。
 
 ### 8. 本地配置与 ZIP 本地包
 
@@ -131,9 +134,12 @@
 
 ### 9. 网盘与播放器
 
-- 网盘：AList v3、WebDAV 目录浏览可直接播放；光鸭云盘、联通云盘分享直链解析；115 分享链接解析与 UC TV Token（手动配置 / 扫码获取 / 过期自动刷新）；凭证统一在「Cookie 配置」维护；
-- 播放器：AVPlayer 与可选 mpv 双内核，投屏（DLNA / Cast+）、右侧滑调音量、左侧滑调亮度、画中画、倍速、字幕、片头片尾、续播、弹幕（自配 API / 本地 XML/JSON / dandanplay 兼容接口）；
-- 小窗播放支持拖动与缩放；封面磁盘缓存同步解码避免起播黑闪；历史/收藏缺封面自动补全；大图按设备断点选竖版海报或横版背景。
+- 网盘：AList v3、WebDAV 目录浏览可直接播放；光鸭云盘、联通云盘分享直链解析；115 分享链接解析与 UC TV Token（手动配置 / 扫码获取 / 过期自动刷新，授权接口已切 HTTPS）；凭证统一在「Cookie 配置」维护；本地代理 `/pan?id=` 使用 128-bit 随机索引并校验来源，避免 Cookie 凭据被外部页面探测；
+- 播放器：**默认播放器已改为 mpv 内核**（系统 AVPlayer 作为兼容性备选，可在「设置 → 播放 → 默认播放器」随时切回）；双内核均支持投屏（DLNA / Cast+）、右侧滑调音量、左侧滑调亮度、画中画、倍速、字幕、片头/片尾、续播、弹幕（自配 API / 本地 XML/JSON / dandanplay 兼容接口）；
+- 轨道与字幕：两个播放器统一支持影片内嵌音轨/字幕解析与切换、中文语言名归一化、字幕显示总开关，以及在线自动匹配、本地文件与外挂字幕，菜单统一为全宽 pill 样式；
+- 扩展播放能力：mpv 与 AVPlayer 均支持独立音效（mpv 5 段 EQ 预设与 `af` 滤镜链；AVPlayer `setLoudnessGain` 响度增益）、播放信息面板（编码/分辨率/帧率/采样率/码率/缓冲/卡顿，每秒自动刷新）、A-B 循环、循环模式（不循环/单集/列表）与随机播放；入口仅在横屏显示，竖屏隐藏；mpv 额外支持播放截图（保留最近 5 张）、音画/字幕延迟微调、长按临时 2x 倍速、失败一键回退系统内核及硬解开关；
+- 弹窗命中：横屏侧栏与 BottomSheet 使用 `HitTestMode.Default`，打开时组件获得焦点并禁用底层进度条，避免点击穿透与菜单不可点；
+- 小窗播放支持拖动与缩放；封面磁盘缓存同步解码避免起播黑闪；历史/收藏缺封面自动补全；大图按设备断点选竖版海报或横版背景；历史与收藏支持长按/左滑选中删除与清空二次确认；详情加载失败停留错误态并提供重试/跨源搜索。
 
 ### 10. 内嵌 CPython：运行 TVBox py 类源
 
@@ -141,7 +147,16 @@
 - `PythonRuntime` 懒加载：仅在订阅包含 `.py` 源时才把标准库与依赖释放到沙箱并初始化解释器，不影响现有 TVBox / JS / JVM / 猫源；
 - 内置 `base.spider.Spider` 最小兼容基类及 `requests` 等纯 Python 依赖；自动把应用 CA bundle 注入 `SSL_CERT_FILE` / `REQUESTS_CA_BUNDLE` / `certifi.where()`，HTTPS 可直接访问；
 - `PythonSpider` 映射 `homeContent` / `homeVideoContent` / `categoryContent` / `detailContent` / `searchContent` / `playerContent` 到 Python Spider 同名方法，异步 NAPI（`napi_create_async_work`）+ GIL 释放，避免阻塞 UI；
-- 支持远程 `.py` URL、配置内 `./py/xxx.py` 相对路径以及 ZIP 本地包内的 py 脚本。
+- 支持远程 `.py` URL、配置内 `./py/xxx.py` 相对路径以及 ZIP 本地包内的 py 脚本；
+- 脚本落盘缓存并以 `.url` stamp 复用，避免冷启动重复下载；升级按 SHA256 stamp 校验自动重新解压，检测超时由 15s 提到 75s；
+- 性能优化：launcher 一次性初始化瘦身、结果改走 Python 全局变量直读、独立 globals 隔离命名空间、native 3 路有界并发池 + 源级 `KeyedMutex`（同源串行、跨源并发），首页按当前源准确显示 `Python` 运行环境标签。
+
+### 11. 数据缓存与 GitHub 代理加速
+
+- `DataCache` 两级缓存：内存 LRU（64 条 / 4 MiB）+ 磁盘 `cacheDir/datacache/v1`（300 条 / 16 MiB），P0/P1/P2 分级淘汰与 80% 低水位回收；TTL 首页 10min、分类第 1 页 5min、第 2 页起 2min；
+- 缓存 key 带配置版本哈希，仅版本变化清空磁盘缓存；全源检测与诊断绕过写入，detail/play/search 不缓存；「设置 → 数据」可切换容量档位（关闭/轻量/标准/宽松）与一键清除，引擎诊断显示命中/淘汰统计；
+- 首页搜索后提供强制刷新按钮，顶部回顶后长下滑也可清除当前页缓存并重取；切源采用请求代际校验 + Swiper 状态机 + UI key 重建三层防护，杜绝串源；
+- GitHub 系下载（配置、脚本、jar、图片）统一走 `HttpUtil.downloadCandidates()`：代理开关打开时镜像优先、失败回落直连，默认镜像 `gh-proxy.com`、`gitproxy.click`；「设置 → 网络代理」独立成栏，支持并发测速 31 个内置节点并自动写入最快的 5 个；仅覆盖 ArkTS 层与猫源 spider 内部 GitHub 请求，其他 spider 内部请求不动。
 
 ---
 
@@ -255,6 +270,40 @@ sha256sum entry/build/default/outputs/default/entry-default-signed.hap
 - 播放或解析异常时，可在「设置 → 关于 → 诊断信息」导出诊断报告或打开 JVM Spider 诊断。
 
 ## 版本历史
+
+### 0.10.0
+
+基线：`v0.9.0` → HEAD，共 44 个提交。
+
+**新增**
+
+- **内嵌 CPython 3.12 运行时**：随包分发 ARM64 CPython 3.12.15、`libpython_napi.so` 桥接、`requests` 与最小 `base.spider.Spider` 兼容基类，支持 TVBox `.py` 源（首页/分类/详情/搜索/播放）按需懒加载；脚本本地缓存复用，py 源检测超时由 15s 提到 75s；launcher 一次性初始化瘦身、结果改走全局变量直读、独立 globals 隔离、native 3 路有界并发池与源级 `KeyedMutex`（同源串行、跨源并发）；首页按当前源准确显示 `Python` 标签；
+- **运行模式与诊断**：首次启动与「设置 → 通用」新增 Node.js 运行模式选择（JIT / 无 JIT），「关于 → 诊断」展示并导出 JVM / Node.js / CPython 模式与状态；清除数据-运行模式纳入 `node_run_mode`；
+- **运行时性能**：猫源 Node 启用 V8 JIT（去掉 `--jitless`），`NODE_ENV` 改 `production` 减少请求日志 I/O，探活由固定 500ms 轮询改指数退避；JVM `methodID` 改线程安全缓存；
+- **GitHub 镜像加速与网络代理**：ArkTS 层 GitHub 下载改为代理优先、失败回落直连（`HttpUtil.downloadCandidates()`，默认 `gh-proxy.com` / `gitproxy.click`）；猫源 spider 内部 GitHub 请求经 `preload` 拦截接入镜像，带认证头请求保持直连；设置页「网络代理」独立成栏，支持并发测速 31 个内置节点并自动写入最快的 5 个；
+- **源内容两级缓存与强制刷新**：`DataCache` 内存 LRU（64 条 / 4 MiB）+ 磁盘（300 条 / 16 MiB），P0/P1/P2 分级淘汰、配置版本哈希失效、检测绕过写入；设置页可调容量档位与清除内容缓存，引擎诊断显示命中/淘汰统计；首页搜索后新增强制刷新按钮，顶部长下滑清当前页缓存重取；
+- **全源检测耗时与切源面板**：耗时落盘 `source_scan_cost_ms_v1` 并在首页源列表按快慢排序、1 秒内绿/超 1 秒红分色显示；切源由 `bindMenu` 改为 Half-modal 半模态面板，支持源名搜索与长列表滚动；
+- **播放器能力全面补齐**：默认播放器改为 **mpv 内核**（系统 AVPlayer 保留为兼容备选）；mpv 补齐失败一键回退系统内核、长按临时 2x 倍速、投屏状态同步、独立音效（5 段 EQ / `equalizer` + `dynaudnorm`）、音画与字幕延迟微调、播放信息、截图（保留最近 5 张）、A-B 循环、循环/随机与 mpv 硬解开关；AVPlayer 同步补齐独立音效（`setLoudnessGain` 预设与 -24~+12dB 滑杆）、播放信息、A-B 循环与循环/随机，新增入口仅横屏显示；
+- **内嵌音轨/字幕**：两个播放器统一支持影片内嵌音轨与字幕的解析、选中态展示与手动切换，统一中文语言命名与字幕显示总开关，菜单统一为全宽 pill 样式；
+- **历史与收藏**：支持长按/左滑选中删除与清空二次确认；两个播放器失败页「重试」后新增「搜索」按钮；
+- **文档与工程规范**：新增权威交接手册 `HANDOFF.md`、开发经验 `docs/DEV-EXPERIENCE.md` 与 `AGENTS.md`，固化提交规范与发布流程。
+
+**优化**
+
+- **Node.js / JVM 运行时**：猫源 Node 启用 V8 JIT（去掉 `--jitless`），`NODE_ENV` 改 `production` 减少请求日志 I/O，探活由固定 500ms 轮询改指数退避；JVM `call/callJar` 的 `methodID` 改线程安全缓存；
+- **CPython 并发与冷启动**：launcher 一次性 boot 瘦身、结果改走 `__main__.__py_result` 全局变量直读（省去每次约 10 次文件 IO）、独立 globals 隔离命名空间、native 3 路有界并发池 + 源级 `KeyedMutex`（同源串行、跨源并发）；py 脚本落盘缓存复用，检测超时由 15s 提到 75s；
+- **缓存与组件去重**：两级缓存使首页首屏加载从约 1.1s 降到 8ms；抽取公共 `OrientationToggle` 组件统一两个播放页方向按钮；`BackupService` 还原复用 `readLocalBackup` 减少重复读逻辑。
+
+**修复**
+
+- **安全与并发审查**：UC 网盘授权码与 `refresh_token` 接口由明文 HTTP 切为 HTTPS；本地代理 `/pan?id=` 改 128-bit 加密随机并增加 `Origin` / `Sec-Fetch-Site` 来源校验、移除 CORS 头；`ApiConfig.withSpider()` 同步递增在途计数消除 drain 微任务竞态；`Database.getStore()` 改 single-flight 并补迁移日志；`BackupService` 循环校验读写字节数处理短写/短读、容错非法 `%` 编码；`FloatPlayerPage` 清理 `pipWatchTimer`；抽取公共 `OrientationToggle` 组件；
+- **播放器弹窗与图标**：修复弹窗点击穿透进度条、横屏菜单无法点击与点空白无法关闭，面板获得焦点并禁用底层进度条；播放信息面板改为递归每秒自动刷新，关闭/互斥切换/销毁时通过序号终止；横竖屏按钮图标按 HarmonyOS Symbol 规范修正（`auto_mode` → `screen_rotation_1`，横屏改 `rectangle_portrait` 旋转 90°）；统一横屏选集侧栏底色；
+- **mpv 稳定性与体验**：补齐权限范围与 `audioPlayback` 后台模式，修复 `volumeChange` 监听器泄漏、封面 `PixelMap` 内存累积、裁剪截图内存/CPU 峰值、手动 URL 清空旧请求头、重试锁竞态、轨道刷新抖动、投屏重复下发与错误态播放标志；硬解异常自动落软解重试一次；本地文件错误中文映射；
+- **AVPlayer 播放信息**：修复 `setPlaybackRange` 播放中调用非法状态（先 pause 再设区间）与 `MD_KEY_FRAME_RATE` 帧率单位（/100）；
+- **导航、切源与任务卡片**：修复设置页点击主页偶发无反应（返回栈预检 + `replaceUrl` 兜底）、后台出现两个同名「鸿视」任务卡片（`removeMissionAfterTerminate` + 独立 label）、缓存切源串源与 Swiper 回弹导致分类未复位（请求校验 + Swiper 状态机 + UI key 重建三层防护）；
+- **源解析与运行环境**：修复豆瓣源 `csp_NewDouBanGuard` 首页筛选参数透传失效（重编 `SpiderRunner.class`）；修复 py 升级后旧 `site-packages.zip` 缓存导致加载失败（改 SHA256 stamp 校验）；修复首页运行环境标签未显示 Python；
+- **历史与收藏手势**：`NetworkImage` 加 `.draggable(false)` 避免图片拖拽拦截手势，`ForEach` key 加入选中位，长按/左滑改用 `PanGesture` 替代受速度阈值限制的 `SwipeGesture`；
+- **详情页**：详情加载失败改为停留错误态，不再自动跳转聚合搜索，提供「重试」「跨源搜索」与返回入口。
 
 ### 0.9.0
 
