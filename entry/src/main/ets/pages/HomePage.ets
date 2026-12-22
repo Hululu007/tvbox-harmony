@@ -100,6 +100,8 @@ struct HomePage {
   @State showTabBar: boolean = true;
   @State headerHidden: boolean = false;
   @State runtimeLabel: string = '';
+  /** 运行环境标签刷新序号：丢弃异步读取 JVM 模式时的过期结果，避免覆盖 py/Node 标签 */
+  private runtimeLabelSeq: number = 0;
   @StorageLink('runtime_version') @Watch('onRuntimeVersion') runtimeVersion: number = 0;
   @State showFilter: boolean = false;
   @State filterVersion: number = 0;
@@ -219,6 +221,7 @@ struct HomePage {
 
   /** 品牌名后小字：按当前源的实际运行方式判断（py 源 / 猫源 / JVM 模式） */
   private async refreshRuntimeLabel(): Promise<void> {
+    const seq: number = ++this.runtimeLabelSeq;
     // 1) 当前源为 py 脚本源 → Python
     if (this.isCurrentSourcePy()) {
       this.runtimeLabel = 'Python';
@@ -231,9 +234,10 @@ struct HomePage {
       this.runtimeLabel = 'Node.js';
       return;
     }
-    // 3) 其余 TVBox 源 → JVM 运行模式
+    // 3) 其余 TVBox 源 → JVM 运行模式（异步读取，期间配置可能加载完成，需丢弃过期结果）
     let mode: string = '';
     try { mode = await getRecordedJvmMode(); } catch (_e) { mode = ''; }
+    if (seq !== this.runtimeLabelSeq) return;
     this.runtimeLabel = mode === 'jit' ? 'JVM · JIT' : (mode === 'interp' ? 'JVM · 解释' : 'JVM');
   }
 
@@ -626,6 +630,11 @@ struct HomePage {
    * 首轮仍失败时自动再等一次并重试，避免用户把“环境还在启动”误认为“源数据加载不了”。
    */
   private async loadHomeWithRuntimeGate(nodeCfgHint?: boolean): Promise<void> {
+    // 每次加载前按“当前源”重算运行环境标签。
+    // aboutToAppear 里的刷新早于 initApp→restoreConfig，彼时 getHomeSource() 还是 null，
+    // 会把 py 源误判成 JVM；而 runtime_version 从未递增，@Watch 也不会补刷。
+    // 此方法是冷启动/切源/重试的统一入口，在这里重算可覆盖所有路径。
+    this.refreshRuntimeLabel();
     if (this.runtimeGateRunning) { return; }
     this.runtimeGateRunning = true;
     try {
