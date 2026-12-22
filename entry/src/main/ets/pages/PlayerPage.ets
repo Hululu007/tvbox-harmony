@@ -175,6 +175,7 @@ struct PlayerPage {
   @State abLoopB: number = -1;
   @State abLoopCount: number = 0;
   private abLoopPlayed: number = 0;
+  private infoRefreshSeq: number = 0;
   @State loopMode: string = '不循环';
   @State shuffleEnabled: boolean = false;
   @State playbackInfoText: string = '';
@@ -2251,7 +2252,7 @@ struct PlayerPage {
     if (keep !== 'subtitle' && this.showSubtitleMenu) { this.showSubtitleMenu = false; closedAny = true; }
     if (keep !== 'audio' && this.showAudioMenu) { this.showAudioMenu = false; closedAny = true; }
     if (keep !== 'audioGain' && this.showAudioGainMenu) { this.showAudioGainMenu = false; closedAny = true; }
-    if (keep !== 'info' && this.showInfoPanel) { this.showInfoPanel = false; closedAny = true; }
+    if (keep !== 'info' && this.showInfoPanel) { this.showInfoPanel = false; this.stopInfoAutoRefresh(); closedAny = true; }
     if (keep !== 'abloop' && this.showAbLoopMenu) { this.showAbLoopMenu = false; closedAny = true; }
     if (keep !== 'loop' && this.showLoopMenu) { this.showLoopMenu = false; closedAny = true; }
     return closedAny;
@@ -2302,12 +2303,27 @@ struct PlayerPage {
     this.closeOtherPopups('info');
     this.showInfoPanel = willOpen;
     if (willOpen) {
-      this.refreshPlaybackInfo();
-      this.scheduleTimer((): void => {
-        if (!this.disposed && this.showInfoPanel) { this.refreshPlaybackInfo(); }
-      }, 1000);
+      this.startInfoAutoRefresh();
+    } else {
+      this.stopInfoAutoRefresh();
     }
     this.showControlsAutoHide();
+  }
+
+  /** 播放信息面板打开期间每秒自动刷新，关闭/销毁时终止 */
+  private startInfoAutoRefresh(): void {
+    const seq: number = ++this.infoRefreshSeq;
+    const tick = (): void => {
+      if (this.disposed || !this.showInfoPanel || seq !== this.infoRefreshSeq) { return; }
+      this.refreshPlaybackInfo();
+      this.scheduleTimer(tick, 1000);
+    };
+    this.refreshPlaybackInfo();
+    this.scheduleTimer(tick, 1000);
+  }
+
+  private stopInfoAutoRefresh(): void {
+    this.infoRefreshSeq++;
   }
 
   /** 汇总 AVPlayer 播放信息：轨道编码/码率、网络缓冲、首帧与卡顿统计 */
@@ -3683,6 +3699,7 @@ struct PlayerPage {
                   durationMs: this.duration,
                   onSliderChange: (value: number, mode: SliderChangeMode): void => this.onSliderChange(value, mode)
                 })
+                  .enabled(!this.hasAnyPopup())
 
                 // 按钮行：播放/上一集/下一集已移到屏幕中央悬浮按钮，这里只保留次要控制并水平居中
                 Row() {
@@ -3968,7 +3985,7 @@ struct PlayerPage {
             .width('100%')
             .height('100%')
             .justifyContent(FlexAlign.End)
-            .hitTestBehavior(HitTestMode.Transparent)
+            .hitTestBehavior(this.showEpisodes ? HitTestMode.Default : HitTestMode.None)
             .transition(TransitionEffect.translate({ x: 480 }).animation({ duration: 220, curve: Curve.EaseInOut }))
             .zIndex(60)
           }
@@ -4509,7 +4526,7 @@ struct PlayerPage {
               title: '播放信息',
               sheetHeight: 0,
               mediaStyle: true,
-              onClose: () => { this.showInfoPanel = false; }
+              onClose: () => { this.showInfoPanel = false; this.stopInfoAutoRefresh(); }
             }) {
               Column({ space: 10 }) {
                 Text(this.playbackInfoText.length > 0 ? this.playbackInfoText : '正在读取播放信息…')

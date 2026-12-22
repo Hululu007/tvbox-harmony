@@ -178,6 +178,7 @@ export struct BottomSheet {
           angle: 90,
           colors: [[$r('app.color.transparent'), 0.0], [$r('app.color.media_gradient_start'), 0.45], [$r('app.color.media_side_scrim_2'), 0.85], [$r('app.color.media_side_scrim_3'), 1.0]]
         })
+        .focusable(this.show)
         .hitTestBehavior(HitTestMode.Default)
       }
       .width('100%')
@@ -186,7 +187,8 @@ export struct BottomSheet {
       .translate({ x: this.show ? 0 : this.panelWidth + 40 })
       .opacity(this.show ? 1 : 0)
       .animation({ duration: 220, curve: Curve.EaseInOut })
-      .hitTestBehavior(this.show ? HitTestMode.Transparent : HitTestMode.None)
+      // Default：弹窗打开时自身与遮罩层接管命中测试（子组件仍可点击），阻断底层进度条/手势穿透
+      .hitTestBehavior(this.show ? HitTestMode.Default : HitTestMode.None)
       .zIndex(60)
     } else {
       Column() {

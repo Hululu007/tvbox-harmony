@@ -94,5 +94,6 @@ export struct EpisodeSidePanel {
       colors: [[$r('app.color.transparent'), 0.0], [$r('app.color.media_gradient_start'), 0.45], [$r('app.color.media_side_scrim_2'), 0.85], [$r('app.color.media_side_scrim_3'), 1.0]]
     })
     .hitTestBehavior(HitTestMode.Default)
+    .focusable(true)
   }
 }

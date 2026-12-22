@@ -194,6 +194,7 @@ struct MpvPlayerPage {
   @Local loopMode: string = '不循环';
   @Local shuffleEnabled: boolean = false;
   private screenshotPaths: string[] = [];
+  private infoRefreshSeq: number = 0;
   @Local subtitleLabel: string = '字幕';
   @Local subtitleBusy: boolean = false;
   @Local subtitleCandidates: SubtitleCandidate[] = [];
@@ -1619,9 +1620,16 @@ struct MpvPlayerPage {
     this.showAudioEffectMenu = false;
     this.showDelayMenu = false;
     this.showInfoPanel = false;
+    this.stopInfoAutoRefresh();
     this.showAbLoopMenu = false;
     this.showLoopMenu = false;
     this.showSkipSettings = false;
+  }
+
+  private hasAnyPopup(): boolean {
+    return this.showEpisodes || this.showSpeedMenu || this.showSubtitleMenu || this.showAudioMenu
+      || this.showAudioEffectMenu || this.showDelayMenu || this.showInfoPanel
+      || this.showAbLoopMenu || this.showLoopMenu || this.showSkipSettings;
   }
 
   private openAudioEffectMenu(): void {
@@ -1664,11 +1672,24 @@ struct MpvPlayerPage {
     this.closeAllToolSheets();
     this.showInfoPanel = willOpen;
     if (willOpen) {
-      this.refreshPlaybackInfo();
-      this.scheduleTimer((): void => {
-        if (!this.disposed && this.showInfoPanel) { this.refreshPlaybackInfo(); }
-      }, 1000);
+      this.startInfoAutoRefresh();
     }
+  }
+
+  /** 播放信息面板打开期间每秒自动刷新，关闭/销毁时终止 */
+  private startInfoAutoRefresh(): void {
+    const seq: number = ++this.infoRefreshSeq;
+    const tick = (): void => {
+      if (this.disposed || !this.showInfoPanel || seq !== this.infoRefreshSeq) { return; }
+      this.refreshPlaybackInfo();
+      this.scheduleTimer(tick, 1000);
+    };
+    this.refreshPlaybackInfo();
+    this.scheduleTimer(tick, 1000);
+  }
+
+  private stopInfoAutoRefresh(): void {
+    this.infoRefreshSeq++;
   }
 
   private mpvPropString(name: string): string {
@@ -2822,6 +2843,7 @@ struct MpvPlayerPage {
                     this.handleSeek(value, mode);
                   }
                 })
+                  .enabled(!this.hasAnyPopup())
 
                 Row() {
                   Scroll() {
@@ -3574,7 +3596,7 @@ struct MpvPlayerPage {
               title: '播放信息',
               sheetHeight: 0,
               mediaStyle: true,
-              onClose: () => { this.showInfoPanel = false; }
+              onClose: () => { this.showInfoPanel = false; this.stopInfoAutoRefresh(); }
             }) {
               Column({ space: 10 }) {
                 Text(this.playbackInfoText)
@@ -3747,7 +3769,7 @@ struct MpvPlayerPage {
             .width('100%')
             .height('100%')
             .justifyContent(FlexAlign.End)
-            .hitTestBehavior(HitTestMode.Transparent)
+            .hitTestBehavior(this.showEpisodes ? HitTestMode.Default : HitTestMode.None)
             .transition(TransitionEffect.translate({ x: 480 }).animation({ duration: 220, curve: Curve.EaseInOut }))
             .zIndex(60)
           }
