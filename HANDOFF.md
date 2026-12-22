@@ -1,7 +1,7 @@
 # 鸿视（tvbox-harmony）交接手册（权威版）
 
-> **接手第一件事**：先读本文件全文，再按需要查 `README.md`（产品说明）与 `docs/`（历史审查存档）。
-> 本文件是当前唯一权威交接入口，快照时间 **2026-12-22 00:05 CST**。
+> **接手第一件事**：先读本文件全文，再读 `docs/DEV-EXPERIENCE.md`（踩坑与经验），按需要查 `README.md`（产品说明）与 `docs/`（历史审查存档）。
+> 本文件是当前唯一权威交接入口，快照时间 **2026-12-22 20:40 CST**。
 >
 > ⚠️ `HANDOFF-STATE.md` / `HANDOFF-VERIFY.md` 是 **v0.8.0 时代的旧文档**（Linux 路径 `/vol3/...`、旧 SHA、旧版本号），
 > 已归档，**不要照它执行**。以本文件为准。
@@ -16,7 +16,7 @@
 | 版本 | **0.9.0**（`versionCode=9000000`，`versionName=0.9.0`） |
 | 工程根 | `D:\HarmonyOS\Workspace\tvbox-harmony` |
 | 本地分支 | `main`，已追踪 `origin/main` |
-| 本地 HEAD | `71e1665`（docs: README 正文补充猫源/本地包/网盘/播放器等能力说明） |
+| 本地 HEAD | 以 `git log -1` 为准（本文档整理前为 `42c494f`，后续提交见 `git log --oneline`） |
 | 远端 | `https://github.com/Wyf841015/tvbox-harmony.git`（直连 + `http.sslBackend=schannel`） |
 | tag | `v0.9.0` → `71e1665`（已重建并强推，与 main 一致） |
 | GitHub Release | `v0.9.0`，附件 `com.wyf.tvbox-0.9.0-20261222-0001-unsigned.hap`（313,997,366 字节） |
@@ -128,6 +128,12 @@ HDC="/d/HarmonyOS/DevEcoStudio/sdk/default/openharmony/toolchains/hdc.exe"
 7. **tag 与分支**：`v0.9.0` 已移到 `71e1665`，与 main 一致；若移动 tag 需 `git push --force origin v0.9.0`。
 8. **测试基线**：`scripts/parse-tests` 有 1 个既有失败 `diagnostic.test.js`（期望 200 实际 210，实现 `MAX_RECORDS=2000`），属历史漂移，不要改松断言。
 9. **协作节奏**：用户常用单字「继续/已操作」推进；同一 bug 类连续 3 次修补无效就换方案；改动后立即 commit、编译、安装验证。
+10. **ArkUI 高频坑**（详见 `docs/DEV-EXPERIENCE.md`）：
+    - `ForEach` key 必须包含影响子组件渲染的状态（如选中态），否则 UI 不刷新；
+    - `Image` 默认 `draggable=true` 会拦截父级长按/滑动手势，需 `.draggable(false)`；
+    - 滑动识别优先用 `PanGesture`（`SwipeGesture` 受 `speed` 阈值影响，慢速拖动不触发）；
+    - `SheetType` 是 SDK 全局枚举，不能从 `@kit.ArkUI` import；
+    - 切源串源需三层防护（请求校验 + Swiper 状态机 + UI key 重建），详见经验文档 §6。
 
 ---
 
@@ -255,6 +261,8 @@ TOKEN=$(printf "protocol=https\nhost=github.com\n" | git credential fill 2>/dev/
 | 文档 | 状态 |
 |---|---|
 | `HANDOFF.md`（本文） | ✅ 当前权威交接入口，2026-12-22 |
+| `AGENTS.md` | ✅ Agent 接手入口，指向本文件与经验文档 |
+| `docs/DEV-EXPERIENCE.md` | ✅ 开发经验与踩坑记录（编译/真机/运行时/缓存/ArkUI/播放器） |
 | `HANDOFF-STATE.md` / `HANDOFF-VERIFY.md` | ⚠️ v0.8.0 旧文档，已归档，勿照做 |
 | `README.md` | 产品说明 + 版本历史 + 编译步骤（权威） |
 | `entry/src/main/ets/utils/ReleaseNotes.ets` | 应用内版本说明（升级弹窗/关于页读取） |
