@@ -355,6 +355,11 @@ export class DataCache {
     return g_configVersion + '|' + sourceKey + '|' + op + '|' + arg;
   }
 
+  /** 生成源级/操作级前缀，供「清除当前页缓存」精准失效使用 */
+  static keyPrefix(sourceKey: string, op: string): string {
+    return g_configVersion + '|' + sourceKey + '|' + op;
+  }
+
   /** 分级：0=首页(P0保留)，1=分类首屏，2=深页/筛选页(优先淘汰) */
   static tierFor(op: string, page: number, hasFilter: boolean): number {
     if (op === 'home' || op === 'homeVideo') return 0;
@@ -475,6 +480,38 @@ export class DataCache {
       return await task;
     } finally {
       if (state.inflight.get(key) === task) state.inflight.delete(key);
+    }
+  }
+
+  /** 按 key 前缀清除内存与磁盘缓存，返回清除条数；用于强制刷新当前页 */
+  static async clearPrefix(prefix: string): Promise<number> {
+    if (prefix.length === 0) return 0;
+    const unlock: () => void = await KeyedMutex.acquire('datacache:index');
+    try {
+      let removed: number = 0;
+      for (const k of Array.from(state.mem.keys())) {
+        if (k.startsWith(prefix)) {
+          state.mem.delete(k);
+          removed++;
+        }
+      }
+      // 内存字节数重算，避免增量误差
+      state.memBytes = 0;
+      state.mem.forEach((e: MemEntry): void => { state.memBytes += e.bytes; });
+
+      const dir: string = dirPath();
+      state.disk.forEach((e: DiskEntry, k: string): void => {
+        if (k.startsWith(prefix)) {
+          if (dir.length > 0) safeUnlink(dir + '/' + e.f);
+          state.disk.delete(k);
+          state.diskBytes = Math.max(0, state.diskBytes - e.b);
+          removed++;
+        }
+      });
+      if (removed > 0) persistIndex();
+      return removed;
+    } finally {
+      unlock();
     }
   }
 

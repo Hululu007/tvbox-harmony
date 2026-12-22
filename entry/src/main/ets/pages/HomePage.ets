@@ -36,6 +36,7 @@ import { ArrayDataSource } from '../components/ListDataSource';
 import { getIconById, initAppIcon, DEFAULT_ICON_ID } from '../utils/AppIconManager';
 import { SplashOverlay } from '../components/SplashOverlay';
 import { getSourceScanCosts, formatScanCost, sortSourcesByScanCost } from '../utils/SourceScanCost';
+import { DataCache } from '../utils/DataCache';
 const WEEK_DAYS: string[] = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
 
 interface RowData {
@@ -1171,6 +1172,23 @@ struct HomePage {
     router.pushUrl({ url: 'pages/SearchPage' });
   }
 
+  /** 强制刷新当前页：清掉当前源当前页的缓存，再重新拉取数据 */
+  async forceRefreshCurrentPage(): Promise<void> {
+    this.animateFilter(false);
+    const prefix: string = this.isRecommendTab
+      ? DataCache.keyPrefix(this.sourceKey, 'home')
+      : DataCache.buildKey(this.sourceKey, 'category', this.currentTid + '|');
+    const removed: number = await DataCache.clearPrefix(prefix);
+    hilog.info(0x0001, 'YSC', 'forceRefresh: cleared %{public}d cache entries source=%{public}s page=%{public}s',
+      removed, this.sourceKey, this.isRecommendTab ? 'recommend' : this.currentTid);
+    if (this.isRecommendTab) {
+      await this.loadHomeContent();
+    } else {
+      await this.loadCategoryContent(this.currentTid, 1, true);
+    }
+    promptAction.showToast({ message: removed > 0 ? '已清除本页缓存并重新加载' : '已重新加载' });
+  }
+
   goSettings(tab: number = 0) {
     this.animateFilter(false);
     router.pushUrl({ url: 'pages/SettingsPage', params: { tab: tab } });
@@ -1287,6 +1305,25 @@ struct HomePage {
       .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
       .margin({ left: 12 })
       .onClick(() => this.goSearch())
+
+      // 强制刷新：清除当前页缓存并重取数据
+      Stack() {
+        SymbolGlyph($r('sys.symbol.arrow_clockwise'))
+          .fontSize(19)
+          .fontColor([Palette.textPrimary(this.isDark)])
+          .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+      }
+      .width(DS.iconButtonSize)
+      .height(DS.iconButtonSize)
+      .borderRadius(DS.iconButtonSize / 2)
+      .alignContent(Alignment.Center)
+      .backgroundColor($r('app.color.comp_background_chip'))
+      .responseRegion({ x: 0, y: -4, width: '100%', height: 44 })
+      .accessibilityDescription('强制刷新当前页')
+      .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
+      .enabled(!this.loading)
+      .margin({ left: 8 })
+      .onClick(() => this.forceRefreshCurrentPage().catch((_e: Error): void => {}))
     }
     .width('100%')
     .height((isWide(this.bp) ? 44 : DS.topBarHeight(this.bp)) + this.topInset)
