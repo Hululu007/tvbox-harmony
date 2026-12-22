@@ -3721,39 +3721,27 @@ struct PlayerPage {
               sidePanel: this.useSidePanel(),
               panelWidth: this.rightDockWidth(),
               title: '音轨',
-              subtitle: '影片内嵌音轨',
               sheetHeight: 0,
               mediaStyle: true,
               onClose: () => { this.showAudioMenu = false; }
             }) {
-              Column({ space: 10 }) {
-                Text('内嵌音轨').fontSize(13).fontColor($r('app.color.media_text_secondary')).width('100%')
+              Column({ space: 8 }) {
                 if (this.audioTracks.length > 0) {
-                  Scroll() {
-                    Column({ space: 6 }) {
-                      ForEach(this.audioTracks, (item: PlayerTrackOption): void => {
-                        Row() {
-                          Text(item.label + (item.lang.length > 0 ? ' · ' + item.lang : ''))
-                            .fontSize(13)
-                            .fontColor(item.selected ? Palette.accent() : $r('app.color.media_text'))
-                            .layoutWeight(1)
-                            .maxLines(1)
-                            .textOverflow({ overflow: TextOverflow.Ellipsis })
-                          if (item.selected) {
-                            Text('✓').fontSize(14).fontColor(Palette.accent())
-                          }
-                        }
-                        .width('100%')
-                        .padding(10)
-                        .backgroundColor($r('app.color.media_overlay'))
-                        .borderRadius(14)
-                        .stateStyles({ pressed: { opacity: 0.6 } })
-                        .onClick(() => this.selectAudioTrack(item))
-                      }, (item: PlayerTrackOption): string => 'audio-' + item.id + '-' + (item.selected ? '1' : '0'))
-                    }
-                    .width('100%')
-                  }
-                  .height(140).width('100%').scrollBar(BarState.Off)
+                  ForEach(this.audioTracks, (item: PlayerTrackOption): void => {
+                    Text(item.label + (item.lang.length > 0 ? ' · ' + item.lang : ''))
+                      .fontSize(16)
+                      .fontColor(item.selected ? Palette.accent() : $r('app.color.media_text'))
+                      .width('100%')
+                      .height(44)
+                      .textAlign(TextAlign.Center)
+                      .borderRadius(16)
+                      .backgroundColor($r('app.color.media_overlay'))
+                      .border({ width: 1, color: item.selected ? Palette.accent() : $r('app.color.media_border') })
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
+                      .onClick(() => this.selectAudioTrack(item))
+                  }, (item: PlayerTrackOption): string => 'audio-' + item.id + '-' + (item.selected ? '1' : '0'))
                 } else {
                   Text('未检测到影片内嵌音轨').fontSize(12).fontColor($r('app.color.media_text_secondary'))
                 }
@@ -3765,87 +3753,90 @@ struct PlayerPage {
               sidePanel: this.useSidePanel(),
               panelWidth: this.rightDockWidth(),
               title: '字幕',
-              subtitle: '内嵌字幕与外挂字幕',
               sheetHeight: 0,
               mediaStyle: true,
               onClose: () => { this.showSubtitleMenu = false; }
             }) {
-              Column({ space: 10 }) {
-                Row() {
-                  Text('字幕显示').fontSize(13).fontColor($r('app.color.media_text_secondary'))
-                  Blank()
-                  Toggle({ type: ToggleType.Switch, isOn: !this.subtitleUserDisabled })
-                    .onChange((isOn: boolean): void => { void this.setSubtitleEnabled(isOn); })
-                }
-                .width('100%')
-                .padding({ left: 10, right: 10, top: 6, bottom: 6 })
-                .backgroundColor($r('app.color.media_overlay'))
-                .borderRadius(14)
+              Column({ space: 8 }) {
+                Text(this.subtitleUserDisabled ? '字幕：已关闭' : '字幕：开启')
+                  .fontSize(16)
+                  .fontColor(this.subtitleUserDisabled ? $r('app.color.media_text') : Palette.accent())
+                  .width('100%')
+                  .height(44)
+                  .textAlign(TextAlign.Center)
+                  .borderRadius(16)
+                  .backgroundColor($r('app.color.media_overlay'))
+                  .border({ width: 1, color: this.subtitleUserDisabled ? $r('app.color.media_border') : Palette.accent() })
+                  .maxLines(1)
+                  .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
+                  .onClick(() => { void this.setSubtitleEnabled(this.subtitleUserDisabled); })
 
-                Text('内嵌字幕').fontSize(13).fontColor($r('app.color.media_text_secondary')).width('100%')
                 if (this.embeddedSubtitleTracks.length > 0) {
-                  Scroll() {
-                    Column({ space: 6 }) {
-                      ForEach(this.embeddedSubtitleTracks, (item: PlayerTrackOption): void => {
-                        Row({ space: 8 }) {
-                          Text(item.label + (item.lang.length > 0 ? ' · ' + item.lang : ''))
-                            .fontSize(13)
-                            .fontColor(item.selected ? Palette.accent() : $r('app.color.media_text'))
-                            .layoutWeight(1)
-                            .maxLines(1)
-                            .textOverflow({ overflow: TextOverflow.Ellipsis })
-                          if (item.selected) {
-                            Text('✓').fontSize(14).fontColor(Palette.accent())
-                          }
-                        }
-                        .width('100%')
-                        .padding(10)
-                        .backgroundColor($r('app.color.media_overlay'))
-                        .borderRadius(14)
-                        .stateStyles({ pressed: { opacity: 0.6 } })
-                        .onClick(() => this.selectEmbeddedSubtitleTrack(item))
-                      }, (item: PlayerTrackOption): string => 'sub-' + item.id + '-' + (item.selected ? '1' : '0'))
-                    }
-                    .width('100%')
-                  }
-                  .height(140).width('100%').scrollBar(BarState.Off)
+                  ForEach(this.embeddedSubtitleTracks, (item: PlayerTrackOption): void => {
+                    Text(item.label + (item.lang.length > 0 ? ' · ' + item.lang : ''))
+                      .fontSize(16)
+                      .fontColor(item.selected ? Palette.accent() : $r('app.color.media_text'))
+                      .width('100%')
+                      .height(44)
+                      .textAlign(TextAlign.Center)
+                      .borderRadius(16)
+                      .backgroundColor($r('app.color.media_overlay'))
+                      .border({ width: 1, color: item.selected ? Palette.accent() : $r('app.color.media_border') })
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
+                      .onClick(() => this.selectEmbeddedSubtitleTrack(item))
+                  }, (item: PlayerTrackOption): string => 'sub-' + item.id + '-' + (item.selected ? '1' : '0'))
                 } else {
-                  Column() {
+                  Column({ space: 2 }) {
                     Text('系统播放器未识别到影片内嵌字幕').fontSize(12).fontColor($r('app.color.media_text_secondary'))
                     Text('PGS/ASS 等内封字幕请在设置中切换 mpv 内核播放').fontSize(11).fontColor($r('app.color.media_text_secondary'))
                   }
                 }
 
-                Text('外挂字幕').fontSize(13).fontColor($r('app.color.media_text_secondary')).width('100%')
-                Row({ space: 8 }) {
-                  Text('在线自动匹配').fontSize(14).fontColor(Palette.accent())
-                    .padding({ left: 12, right: 12, top: 8, bottom: 8 })
-                    .backgroundColor($r('app.color.media_overlay')).borderRadius(16)
-                    .onClick(() => this.searchOnlineSubtitle())
-                  Text('本地文件').fontSize(14).fontColor(Palette.accent())
-                    .padding({ left: 12, right: 12, top: 8, bottom: 8 })
-                    .backgroundColor($r('app.color.media_overlay')).borderRadius(16)
-                    .onClick(() => this.pickLocalSubtitle())
-                }
+                Text('在线自动匹配')
+                  .fontSize(16)
+                  .fontColor($r('app.color.media_text'))
+                  .width('100%')
+                  .height(44)
+                  .textAlign(TextAlign.Center)
+                  .borderRadius(16)
+                  .backgroundColor($r('app.color.media_overlay'))
+                  .border({ width: 1, color: $r('app.color.media_border') })
+                  .maxLines(1)
+                  .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
+                  .onClick(() => this.searchOnlineSubtitle())
+                Text('本地文件')
+                  .fontSize(16)
+                  .fontColor($r('app.color.media_text'))
+                  .width('100%')
+                  .height(44)
+                  .textAlign(TextAlign.Center)
+                  .borderRadius(16)
+                  .backgroundColor($r('app.color.media_overlay'))
+                  .border({ width: 1, color: $r('app.color.media_border') })
+                  .maxLines(1)
+                  .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
+                  .onClick(() => this.pickLocalSubtitle())
                 if (this.subtitleBusy) {
                   LoadingProgress().width(28).height(28)
                 }
                 if (this.subtitleCandidates.length > 0) {
-                  Scroll() {
-                    Column({ space: 6 }) {
-                      ForEach(this.subtitleCandidates, (item: SubtitleCandidate): void => {
-                        Text(item.label)
-                          .fontSize(12)
-                          .fontColor($r('app.color.media_text'))
-                          .maxLines(2)
-                          .textOverflow({ overflow: TextOverflow.Ellipsis })
-                          .padding(10)
-                          .backgroundColor($r('app.color.media_overlay'))
-                          .borderRadius(16)
-                          .onClick(() => this.downloadSubtitle(item))
-                      }, (item: SubtitleCandidate): string => 'sub' + item.id)
-                    }
-                  }.height(200).width('100%')
+                  ForEach(this.subtitleCandidates, (item: SubtitleCandidate): void => {
+                    Text(item.label)
+                      .fontSize(14)
+                      .fontColor($r('app.color.media_text'))
+                      .width('100%')
+                      .height(44)
+                      .textAlign(TextAlign.Center)
+                      .borderRadius(16)
+                      .backgroundColor($r('app.color.media_overlay'))
+                      .border({ width: 1, color: $r('app.color.media_border') })
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      .stateStyles({ pressed: { opacity: 0.6 } })
+                      .onClick(() => this.downloadSubtitle(item))
+                  }, (item: SubtitleCandidate): string => 'sub' + item.id)
                 }
                 Text('在线源：TheSubtitleDB（无需登录）')
                   .fontSize(12).fontColor($r('app.color.media_text_secondary'))
