@@ -21,7 +21,7 @@ import { http } from '@kit.NetworkKit';
 import { PlayInfo } from '../model/Movie';
 import { SourceBean } from '../model/SourceBean';
 import { Spider } from './Spider';
-import { formatError, isPublicHttpUrl, isHostPendingContent } from '../utils/HttpUtil';
+import { formatError, isPublicHttpUrl, isHostPendingContent, isGithubUrl, getMirrorSites } from '../utils/HttpUtil';
 import { SourceStage } from './SourceStage';
 import { toLocalProxyUrl } from '../util/ProxyUtil';
 import { registerProxyJar, unregisterProxyJar } from '../util/LocalProxyServer';
@@ -387,34 +387,44 @@ export class JvmSpider extends Spider {
   }
 
   private async downloadFile(url: string, dest: string): Promise<boolean> {
-    let req: http.HttpRequest | null = null;
-    try {
-      req = http.createHttp();
-      const resp: http.HttpResponse = await req.request(url, {
-        method: http.RequestMethod.GET,
-        expectDataType: http.HttpDataType.ARRAY_BUFFER,
-        connectTimeout: 15000,
-        readTimeout: 60000
-      });
-      if (resp.responseCode !== 200 || typeof resp.result === 'string') {
-        console.error('[JvmSpider] 下载 jar 失败 code=' + resp.responseCode);
-        return false;
-      }
-      let file: fileIo.File | null = null;
-      try {
-        file = fileIo.openSync(dest,
-          fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC | fileIo.OpenMode.READ_WRITE);
-        fileIo.writeSync(file.fd, resp.result as ArrayBuffer);
-      } finally {
-        if (file) { try { fileIo.closeSync(file); } catch (_e) {} }
-      }
-      return true;
-    } catch (e) {
-      console.error('[JvmSpider] 下载 jar 异常: ' + formatError(e as Object));
-      return false;
-    } finally {
-      if (req) { try { req.destroy(); } catch (_e) {} }
+    // GitHub 系 jar 直连失败后走用户配置的镜像重试（与 HttpUtil 同一套配置）
+    const targets: string[] = [url];
+    if (isGithubUrl(url)) {
+      for (const base of getMirrorSites()) targets.push(base + url);
     }
+    for (let ci = 0; ci < targets.length; ci++) {
+      const target: string = targets[ci];
+      if (ci > 0) hilog.info(0x0001, 'JvmSpider', 'jar mirror fallback try#%{public}d %{public}s', ci, target.substring(0, 120));
+      let req: http.HttpRequest | null = null;
+      try {
+        req = http.createHttp();
+        const resp: http.HttpResponse = await req.request(target, {
+          method: http.RequestMethod.GET,
+          expectDataType: http.HttpDataType.ARRAY_BUFFER,
+          connectTimeout: 15000,
+          readTimeout: 60000
+        });
+        if (resp.responseCode !== 200 || typeof resp.result === 'string') {
+          console.error('[JvmSpider] 下载 jar 失败 code=' + resp.responseCode + ' url=' + target);
+          continue;
+        }
+        let file: fileIo.File | null = null;
+        try {
+          file = fileIo.openSync(dest,
+            fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC | fileIo.OpenMode.READ_WRITE);
+          fileIo.writeSync(file.fd, resp.result as ArrayBuffer);
+        } finally {
+          if (file) { try { fileIo.closeSync(file); } catch (_e) {} }
+        }
+        if (ci > 0) hilog.info(0x0001, 'JvmSpider', 'jar mirror fallback OK try#%{public}d', ci);
+        return true;
+      } catch (e) {
+        console.error('[JvmSpider] 下载 jar 异常: ' + formatError(e as Object));
+      } finally {
+        if (req) { try { req.destroy(); } catch (_e) {} }
+      }
+    }
+    return false;
   }
 
   /** JVM 调用硬超时：卡死的第三方 jar 不能无限占住 ArkTS worker。

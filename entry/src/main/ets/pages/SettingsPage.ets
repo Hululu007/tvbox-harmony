@@ -238,6 +238,11 @@ struct SettingsPage {
   @State playerEngine: string = '系统内核';
   @State defaultSpeed: number = 1.0;
   @State floatPlayEnabled: boolean = false;
+  // GitHub 镜像加速：直连失败后经用户配置的镜像重试（仅 GitHub 域名生效）
+  @State mirrorEnabled: boolean = true;
+  @State mirrorSites: string = 'https://gh-proxy.com/\nhttps://gitproxy.click/';
+  @State mirrorSitesInput: string = 'https://gh-proxy.com/\nhttps://gitproxy.click/';
+  @State showMirrorDialog: boolean = false;
   @State audioEffectEnabled: boolean = true;
   @State danmakuEnabled: boolean = false;
   @State danmakuAuto: boolean = false;
@@ -384,6 +389,15 @@ struct SettingsPage {
     this.orientMode = OrientationManager.getSavedMode();
     PreferencesUtil.getBool('player_mpv_fallback', false).then((v: boolean): void => { this.mpvFallback = v; }).catch((): void => {});
     PreferencesUtil.getBool('pan_local_proxy', false).then((v: boolean): void => { this.panLocalProxy = v; }).catch((): void => {});
+    PreferencesUtil.getBool('mirror_enabled', true).then((v: boolean): void => { this.mirrorEnabled = v; }).catch((): void => {});
+    PreferencesUtil.get('mirror_sites', 'https://gh-proxy.com/\nhttps://gitproxy.click/').then((v: string): void => {
+      const val: string = v.trim().length > 0 ? v : 'https://gh-proxy.com/\nhttps://gitproxy.click/';
+      this.mirrorSites = val;
+      this.mirrorSitesInput = val;
+      if (v.trim().length === 0) {
+        PreferencesUtil.put('mirror_sites', val).catch((): void => {});
+      }
+    }).catch((): void => {});
     PreferencesUtil.get('player_engine', '系统内核').then((v: string): void => { this.playerEngine = v; }).catch((): void => {});
     PreferencesUtil.get('default_play_speed', '1').then((v: string): void => { this.defaultSpeed = Number(v) || 1; }).catch((): void => {});
     PreferencesUtil.getBool('float_play_enabled', true).then((v: boolean): void => { this.floatPlayEnabled = v; }).catch((): void => {});
@@ -1843,6 +1857,22 @@ struct SettingsPage {
       this.materialEnabled, this.materialShift, this.materialDarkGlass, this.materialLowPower);
     await MaterialPrefs.save(ctx, cfg);
     this.materialDiag = ImmersiveMaterialConfig.diagnoseSummary();
+  }
+
+  /** 保存 GitHub 镜像站点列表（一行一个，过滤空行与重复） */
+  private saveMirrorSites(): void {
+    const kept: string[] = [];
+    for (const line of this.mirrorSitesInput.split(/[\r\n]+/)) {
+      const s: string = line.trim();
+      if (s.length === 0) continue;
+      if (kept.indexOf(s) < 0) kept.push(s);
+    }
+    const value: string = kept.join('\n');
+    this.mirrorSites = value;
+    this.mirrorSitesInput = value;
+    PreferencesUtil.put('mirror_sites', value).catch((): void => {});
+    this.showMirrorDialog = false;
+    promptAction.showToast({ message: '已保存 ' + kept.length + ' 个镜像站点' } as ToastOptions);
   }
 
   // ---------------------------------------------------------------- 备份还原
@@ -3710,6 +3740,12 @@ struct SettingsPage {
                   this.RowDivider()
                   this.SettingSelectRow({ label: 'Node.js 模式', subtitle: '猫源运行环境：JIT 更快；无 JIT 兼容性更好，下次启动猫源生效', value: this.nodeModeLabel(), options: ['JIT 模式', '无 JIT 模式'], onSelect: (index: number): void => { this.onSelectNodeMode(index); } })
                   this.RowDivider()
+                  this.SettingToggleRow({ label: 'GitHub 镜像加速', subtitle: 'GitHub 直连失败时自动经镜像重试（仅配置/脚本/jar 等下载）', isOn: this.mirrorEnabled,
+                    onChange: (v: boolean): void => { this.mirrorEnabled = v; PreferencesUtil.putBool('mirror_enabled', v).catch((): void => {}); } })
+                  this.RowDivider()
+                  this.SettingRow({ label: '镜像站点', subtitle: '一行一个代理/镜像地址，直连失败后依次尝试', value: this.mirrorSites.split('\n').filter((s: string): boolean => s.trim().length > 0).length + ' 个', isPill: false,
+                    action: (): void => { this.mirrorSitesInput = this.mirrorSites; this.showMirrorDialog = true; } })
+                  this.RowDivider()
                   this.SettingRow({ label: '应用图标', subtitle: isAlternateIconSupported() ? '选择桌面与应用内显示图标' : '当前系统版本仅支持应用内图标切换', value: getIconById(this.appIconId).label, isPill: false, action: (): void => { this.showIconPicker = true; } })
                 }
                 .backgroundColor(Palette.surface(this.isDark))
@@ -4254,6 +4290,50 @@ struct SettingsPage {
                     }
                     .width('100%')
                     .margin({ top: 20 })
+              }
+              .width('100%')
+            }
+          }
+
+          // ========== GitHub 镜像站点对话框 ==========
+          if (this.showMirrorDialog) {
+            BottomSheet({
+              show: true,
+              title: 'GitHub 镜像站点',
+              sheetHeight: 0,
+              onClose: () => { this.showMirrorDialog = false; }
+            }) {
+              Column() {
+                Text('直连 GitHub 下载失败时，按下列顺序依次尝试镜像。仅对 GitHub 域名生效，一行一个地址。')
+                  .fontSize(DS.smallFont(this.bp))
+                  .fontColor(Palette.textSecondary(this.isDark))
+                  .width('100%')
+                  .margin({ bottom: 10 })
+
+                TextArea({ text: this.mirrorSitesInput, placeholder: 'https://gh-proxy.com/\nhttps://gitproxy.click/' })
+                  .width('100%')
+                  .height(150)
+                  .fontSize(14)
+                  .fontColor(Palette.textPrimary(this.isDark))
+                  .backgroundColor($r('app.color.comp_background_chip'))
+                  .borderRadius(8)
+                  .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+                  .copyOption(CopyOptions.LocalDevice)
+                  .onChange((val: string): void => { this.mirrorSitesInput = val; })
+
+                Row() {
+                  Button('取消')
+                    .btnSecondarySettings(this.bp, this.isDark)
+                    .layoutWeight(1)
+                    .onClick(() => { this.showMirrorDialog = false; })
+                  Button('保存')
+                    .btnSecondarySettings(this.bp, this.isDark)
+                    .layoutWeight(1)
+                    .margin({ left: 12 })
+                    .onClick(() => { this.saveMirrorSites(); })
+                }
+                .width('100%')
+                .margin({ top: 16 })
               }
               .width('100%')
             }

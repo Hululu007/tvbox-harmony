@@ -9,6 +9,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { SourceBean } from '../model/SourceBean';
 import { PlayInfo } from '../model/Movie';
 import { PythonSpider } from '../api/PythonSpider';
+import { httpGet, isGithubUrl, getMirrorSites } from '../utils/HttpUtil';
 import python from 'libpython_napi.so';
 
 const DOMAIN: number = 0x0001;
@@ -25,7 +26,24 @@ struct PythonTestPage {
   aboutToAppear(): void {
     // 由 --ps poc python 进入时自动跑一次验证，便于无人值守真机验证
     hilog.info(DOMAIN, 'PythonNapi', 'PythonTestPage aboutToAppear, auto PoC');
+    // 顺带验证 GitHub 镜像回退链路（直连失败/404 后经配置的镜像重试），结果写入 hilog
+    this.testMirrorFallback();
     setTimeout(() => { this.runPoC(); }, 200);
+  }
+
+  /** 网络诊断：确认 isGithubUrl 识别与镜像列表读取，并触发一次 GitHub 下载验证回退链路 */
+  private async testMirrorFallback(): Promise<void> {
+    // 用一个确定不存在的 GitHub raw 文件：直连返回 404 -> 触发回退到镜像候选，
+    // 从日志的 "mirror fallback try#N" 可证实回退链路确实被走到（镜像同样 404 属预期）。
+    const testUrl: string = 'https://raw.githubusercontent.com/Wyf841015/tvbox-harmony/main/__mirror_fallback_probe_404__.py';
+    hilog.info(DOMAIN, 'PythonNapi', 'MirrorDiag isGithub=%{public}d sites=%{public}d url=%{public}s',
+      isGithubUrl(testUrl) ? 1 : 0, getMirrorSites().length, testUrl);
+    try {
+      const text: string = await httpGet(testUrl, undefined, 12000, 0);
+      hilog.info(DOMAIN, 'PythonNapi', 'MirrorDiag httpGet OK len=%{public}d', text.length);
+    } catch (e) {
+      hilog.warn(DOMAIN, 'PythonNapi', 'MirrorDiag httpGet failed: %{public}s', String(e));
+    }
   }
 
   /** 用内置离线 test_spider.py 端到端验证 PythonSpider 全方法链路 */

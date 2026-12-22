@@ -4,10 +4,71 @@
  */
 import { http } from '@kit.NetworkKit';
 import { url } from '@kit.ArkTS';
+import { PreferencesUtil } from './PreferencesUtil';
+import { hilog } from '@kit.PerformanceAnalysisKit';
 
 const DEFAULT_TIMEOUT = 20000;
 const DEFAULT_RETRY = 2;
 const DEFAULT_UA = 'okhttp/3.15';
+
+const DOMAIN: number = 0x0001;
+const TAG: string = 'HttpUtil';
+
+// GitHub 镜像回退：配置/脚本/jar/海报等 ArkTS 层下载直连失败时，自动经用户配置的镜像重试。
+// 只对 GitHub 系域名生效（raw.githubusercontent.com / github.com / gist / codeload / release 等），
+// 避免普通源站经代理反而变慢、也让代理不经手非 GitHub 的 URL。
+const MIRROR_ENABLED_KEY: string = 'mirror_enabled';
+const MIRROR_SITES_KEY: string = 'mirror_sites';
+const DEFAULT_MIRROR_SITES: string = 'https://gh-proxy.com/\nhttps://gitproxy.click/';
+const GITHUB_HOSTS: string[] = [
+  'raw.githubusercontent.com', 'github.com', 'gist.githubusercontent.com',
+  'codeload.github.com', 'objects.githubusercontent.com',
+  'githubusercontent.com', 'github.io'
+];
+
+/** 是否为 GitHub 系域名（含子域） */
+export function isGithubUrl(raw: string): boolean {
+  try {
+    const u: url.URL = url.URL.parseURL(raw.trim());
+    const h: string = u.hostname.toLowerCase();
+    for (const host of GITHUB_HOSTS) {
+      if (h === host || h.endsWith('.' + host)) return true;
+    }
+    return false;
+  } catch (_e) {
+    return false;
+  }
+}
+
+/** 读取用户配置的镜像站点（一行一个），已开启时返回；未开启或空返回 [] */
+export function getMirrorSites(): string[] {
+  try {
+    if (!PreferencesUtil.getBoolSync(MIRROR_ENABLED_KEY, true)) return [];
+    const raw: string = PreferencesUtil.getSync(MIRROR_SITES_KEY, DEFAULT_MIRROR_SITES);
+    const out: string[] = [];
+    for (const line of raw.split(/[\r\n]+/)) {
+      let s: string = line.trim();
+      if (s.length === 0) continue;
+      if (!s.startsWith('http://') && !s.startsWith('https://')) s = 'https://' + s;
+      if (!s.endsWith('/')) s += '/';
+      if (out.indexOf(s) < 0) out.push(s);
+    }
+    return out;
+  } catch (_e) {
+    return [];
+  }
+}
+
+/** 把原始 URL 套上镜像前缀：https://gh-proxy.com/ + 原始完整 URL */
+function withMirror(raw: string, mirrorBase: string): string {
+  return mirrorBase + raw;
+}
+
+/** 为 GitHub URL 生成候选镜像地址（直连失败后依次尝试） */
+function mirrorCandidates(raw: string): string[] {
+  if (!isGithubUrl(raw)) return [];
+  return getMirrorSites().map((base: string): string => withMirror(raw, base));
+}
 
 /**
  * 把任意异常转为可读的错误信息。
@@ -300,6 +361,12 @@ export async function httpRacePost(urls: string[], body: string, headers?: Map<s
 async function httpRace(urls: string[], method: http.RequestMethod, body: string,
   headers?: Map<string, string>, timeoutMs: number = 6000, dnsOverHttps?: string): Promise<string> {
   if (urls.length === 0) throw new Error('httpRace: empty urls');
+  // GitHub URL 直连不可达时，把镜像候选也加入竞速（同一批并发，谁先返回谁生效）
+  const allUrls: string[] = [];
+  for (const u of urls) {
+    allUrls.push(u);
+    for (const m of mirrorCandidates(u)) allUrls.push(m);
+  }
   const headerObj: Record<string, string> = {
     'User-Agent': DEFAULT_UA,
     'Accept': '*/*',
@@ -334,12 +401,12 @@ async function httpRace(urls: string[], method: http.RequestMethod, body: string
       failed++;
       lastErr = err;
       try { req.destroy(); } catch (_e) {}
-      if (failed >= urls.length && !settled) {
+      if (failed >= allUrls.length && !settled) {
         settled = true;
         reject(new Error(lastErr));
       }
     };
-    for (const raw of urls) {
+    for (const raw of allUrls) {
       const req: http.HttpRequest = http.createHttp();
       requests.push(req);
       req.request(encodeUrl(raw), options).then((response: http.HttpResponse): void => {
@@ -398,33 +465,42 @@ async function httpRequest(
   };
   if (dnsOverHttps !== undefined && dnsOverHttps.length > 0) options.dnsOverHttps = dnsOverHttps;
 
+  // 直连失败后再依次尝试镜像；候选顺序：原 URL → 镜像1 → 镜像2…
+  const candidates: string[] = [url, ...mirrorCandidates(url)];
   let lastErr: string = '';
-  for (let attempt = 0; attempt <= retries; attempt++) {
-    const httpReq = http.createHttp();
-    let fatal: boolean = false;
-    try {
-      const response = await httpReq.request(url, options);
-      const code: number = response.responseCode;
-      httpReq.destroy();
-      if (code === 200 || code === 206) {
-        return response.result as string;
-      }
-      // 5xx/429 等服务端瞬时错误：重试；4xx(除429) 直接失败
-      lastErr = 'HTTP ' + code + ': ' + url;
-      if (!(code >= 500 || code === 429)) {
-        // 注意：这里不能直接 throw —— throw 会被下面同一个 try 的 catch 捕获，
-        // 于是 4xx 反而继续重试，注释说的"4xx 直接失败"从不生效，每个 404 打满 3 次。
-        fatal = true;
-      }
-    } catch (err) {
-      httpReq.destroy();
-      lastErr = formatError(err);
+  for (let ci = 0; ci < candidates.length; ci++) {
+    const target: string = candidates[ci];
+    if (ci > 0) {
+      hilog.info(DOMAIN, TAG, 'mirror fallback try#%{public}d %{public}s', ci, target.substring(0, 120));
     }
-    if (fatal || attempt === retries) {
-      throw new Error(lastErr);
+    for (let attempt = 0; attempt <= retries; attempt++) {
+      const httpReq = http.createHttp();
+      let fatal: boolean = false;
+      try {
+        const response = await httpReq.request(target, options);
+        const code: number = response.responseCode;
+        httpReq.destroy();
+        if (code === 200 || code === 206) {
+          if (ci > 0) hilog.info(DOMAIN, TAG, 'mirror fallback OK try#%{public}d', ci);
+          return response.result as string;
+        }
+        // 5xx/429 等服务端瞬时错误：重试；4xx(除429) 直接失败
+        lastErr = 'HTTP ' + code + ': ' + target;
+        if (!(code >= 500 || code === 429)) {
+          // 注意：这里不能直接 throw —— throw 会被下面同一个 try 的 catch 捕获，
+          // 于是 4xx 反而继续重试，注释说的"4xx 直接失败"从不生效，每个 404 打满 3 次。
+          fatal = true;
+        }
+      } catch (err) {
+        httpReq.destroy();
+        lastErr = formatError(err);
+      }
+      if (fatal || attempt === retries) {
+        break; // 该候选失败，切换到下一个候选（镜像）
+      }
+      // 退避后重试
+      await new Promise<void>((resolve: () => void) => { setTimeout(resolve, 300 + attempt * 400); });
     }
-    // 退避后重试
-    await new Promise<void>((resolve: () => void) => { setTimeout(resolve, 300 + attempt * 400); });
   }
   throw new Error(lastErr);
 }
@@ -453,18 +529,29 @@ export async function httpGetBytes(url: string, headers?: Map<string, string>,
     usingCache: false,
     priority: 0
   };
-  const req = http.createHttp();
-  try {
-    const resp = await req.request(encodeUrl(url), options);
-    if (resp.responseCode !== 200) {
-      throw new Error('HTTP ' + resp.responseCode + ' ' + url);
+  const targets: string[] = [url, ...mirrorCandidates(url)];
+  let lastErr: string = '';
+  for (let ci = 0; ci < targets.length; ci++) {
+    const target: string = targets[ci];
+    if (ci > 0) hilog.info(DOMAIN, TAG, 'bytes mirror fallback try#%{public}d %{public}s', ci, target.substring(0, 120));
+    const req = http.createHttp();
+    try {
+      const resp = await req.request(encodeUrl(target), options);
+      if (resp.responseCode !== 200) {
+        lastErr = 'HTTP ' + resp.responseCode + ' ' + target;
+        continue;
+      }
+      const data = resp.result;
+      if (data instanceof ArrayBuffer) {
+        if (ci > 0) hilog.info(DOMAIN, TAG, 'bytes mirror fallback OK try#%{public}d', ci);
+        return new Uint8Array(data);
+      }
+      lastErr = '响应不是二进制: ' + target;
+    } catch (err) {
+      lastErr = formatError(err);
+    } finally {
+      req.destroy();
     }
-    const data = resp.result;
-    if (data instanceof ArrayBuffer) {
-      return new Uint8Array(data);
-    }
-    throw new Error('响应不是二进制: ' + url);
-  } finally {
-    req.destroy();
   }
+  throw new Error(lastErr);
 }
