@@ -153,8 +153,6 @@ struct PythonTestPage {
       this.stage = '3/4 执行内联脚本';
       const scratch: string = this.context.filesDir + '/python/scratch';
       if (!fs.accessSync(scratch)) fs.mkdirSync(scratch, true);
-      const outPath: string = scratch + '/out.txt';
-      const errPath: string = scratch + '/err.txt';
       const progPath: string = scratch + '/progress.txt';
       progressTimer = setInterval(() => {
         try {
@@ -166,6 +164,8 @@ struct PythonTestPage {
       }, 1000);
       // 路径内联进源码（CPython 快照 os.environ，setenv 无效）
       const launcher: string =
+        '__py_result = ""\n' +
+        '__err_text = ""\n' +
         'import sys, json, re, traceback\n' +
         'prog = open(r\'' + progPath + '\', "w", encoding="utf-8", buffering=1)\n' +
         'def mark(s):\n' +
@@ -198,9 +198,9 @@ struct PythonTestPage {
         'except Exception as e:\n' +
         '    lines.append("net_err=" + type(e).__name__ + ":" + str(e)[:160])\n' +
         '    mark("request err")\n' +
-        'open(r\'' + outPath + '\', "w", encoding="utf-8").write("\\n".join(lines))\n' +
+        '__py_result = "\\n".join(lines)\n' +
         'mark("all done")\n';
-      const out: string = await python.pythonRun(launcher, outPath, errPath);
+      const out: string = await python.pythonRun(launcher);
       this.result += '[OK] pythonRun 返回长度=' + out.length + '\n';
       this.result += '---- 输出 ----\n' + out + '\n--------------\n';
       this.stage = '4/4 完成';

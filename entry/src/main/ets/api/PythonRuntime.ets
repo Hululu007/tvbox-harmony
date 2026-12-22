@@ -71,7 +71,7 @@ export function extractRawZip(rawName: string, dstPath: string): string {
 }
 
 /**
- * native pythonRun 用 g_busy 拒绝并发调用（不排队），多个 py 源同时初始化时会互相失败。
+ * native pythonRun 为单飞（g_busy 占位 + FIFO 队列，忙时排队不拒绝），
  * 这里用模块级 Promise 链把所有 Python 调用串行化，保证同一时刻只有一个 in-flight 请求。
  */
 let g_callChain: Promise<string> = Promise.resolve('');
@@ -162,19 +162,18 @@ class PythonRuntimeImpl {
   }
 
   /** 生成 launcher；CA/超时/通用 import 已在 native pythonInit 一次性 boot 中完成。
-   *  body 需设置 RESULT；每次调用先清空 RESULT 防止多次调用串数据。 */
-  private buildLauncher(body: string, outPath: string, errPath: string): string {
+   *  body 需设置 RESULT；结果/异常写入 __main__ 全局变量供 native 直读，无文件中转。 */
+  private buildLauncher(body: string): string {
     const indentBody: string = body.split('\n').map((line: string): string => '    ' + line).join('\n');
     return 'RESULT = ""\n' +
-      '__out_path = r\'' + outPath + '\'\n' +
-      '__err_path = r\'' + errPath + '\'\n' +
+      '__py_result = ""\n' +
+      '__err_text = ""\n' +
       'try:\n' +
       indentBody + '\n' +
       '    __val = RESULT if "RESULT" in globals() else ""\n' +
-      '    __text = __val if isinstance(__val, str) else json.dumps(__val, ensure_ascii=False)\n' +
-      '    open(__out_path, "w", encoding="utf-8").write(__text)\n' +
+      '    __py_result = __val if isinstance(__val, str) else json.dumps(__val, ensure_ascii=False)\n' +
       'except BaseException:\n' +
-      '    open(__err_path, "w", encoding="utf-8").write(traceback.format_exc()[-4000:])\n';
+      '    __err_text = traceback.format_exc()[-4000:]\n';
   }
 
   /** 执行一段 Python body，返回 RESULT 字符串；异常以 ERR: 开头 */
@@ -193,14 +192,10 @@ class PythonRuntimeImpl {
 
   private async doExecRaw(body: string, tag: string): Promise<string> {
     const seq: number = ++this.seq;
-    const scratch: string = this.getHome() + '/scratch/' + tag + '_' + seq;
-    if (!fs.accessSync(scratch)) fs.mkdirSync(scratch, true);
-    const outPath: string = scratch + '/out.txt';
-    const errPath: string = scratch + '/err.txt';
-    const launcher: string = this.buildLauncher(body, outPath, errPath);
+    const launcher: string = this.buildLauncher(body);
     const t0: number = Date.now();
     try {
-      const res: string = await python.pythonRun(launcher, outPath, errPath);
+      const res: string = await python.pythonRun(launcher);
       if (res.startsWith('ERR:')) {
         hilog.warn(DOMAIN, TAG, '%{public}s #%{public}d failed: %{public}s',
           tag, seq, res.substring(0, 300));
@@ -211,11 +206,6 @@ class PythonRuntimeImpl {
       return res;
     } catch (e) {
       return 'ERR:pythonRun exception: ' + String(e);
-    } finally {
-      // 清理本次 scratch 目录，避免长跑积累临时文件
-      try { fs.unlinkSync(outPath); } catch (_e) {}
-      try { fs.unlinkSync(errPath); } catch (_e) {}
-      try { fs.rmdirSync(scratch); } catch (_e) {}
     }
   }
 }
