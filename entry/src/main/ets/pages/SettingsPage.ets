@@ -238,7 +238,7 @@ struct SettingsPage {
   @State playerEngine: string = '系统内核';
   @State defaultSpeed: number = 1.0;
   @State floatPlayEnabled: boolean = false;
-  // GitHub 镜像加速：直连失败后经用户配置的镜像重试（仅 GitHub 域名生效）
+  // GitHub 镜像加速：代理开关打开时优先经镜像下载，失败回落直连（仅 GitHub 域名生效）
   @State mirrorEnabled: boolean = true;
   @State mirrorSites: string = 'https://gh-proxy.com/\nhttps://gitproxy.click/';
   @State mirrorSitesInput: string = 'https://gh-proxy.com/\nhttps://gitproxy.click/';
@@ -3757,10 +3757,10 @@ struct SettingsPage {
                   this.RowDivider()
                   this.SettingSelectRow({ label: 'Node.js 模式', subtitle: '猫源运行环境：JIT 更快；无 JIT 兼容性更好，下次启动猫源生效', value: this.nodeModeLabel(), options: ['JIT 模式', '无 JIT 模式'], onSelect: (index: number): void => { this.onSelectNodeMode(index); } })
                   this.RowDivider()
-                  this.SettingToggleRow({ label: 'GitHub 镜像加速', subtitle: 'GitHub 直连失败时自动经镜像重试（仅配置/脚本/jar 等下载）', isOn: this.mirrorEnabled,
+                  this.SettingToggleRow({ label: 'GitHub 镜像加速', subtitle: '开启后 GitHub 下载优先走代理，失败自动回落直连（仅配置/脚本/jar 等下载）', isOn: this.mirrorEnabled,
                     onChange: (v: boolean): void => { this.mirrorEnabled = v; PreferencesUtil.putBool('mirror_enabled', v).catch((): void => {}); } })
                   this.RowDivider()
-                  this.SettingRow({ label: '镜像站点', subtitle: '一行一个代理/镜像地址，直连失败后依次尝试', value: this.mirrorSites.split('\n').filter((s: string): boolean => s.trim().length > 0).length + ' 个', isPill: false,
+                  this.SettingRow({ label: '镜像站点', subtitle: '一行一个代理/镜像地址，下载时依次优先尝试', value: this.mirrorSites.split('\n').filter((s: string): boolean => s.trim().length > 0).length + ' 个', isPill: false,
                     action: (): void => { this.mirrorSitesInput = this.mirrorSites; this.showMirrorDialog = true; } })
                   this.RowDivider()
                   this.SettingRow({ label: '应用图标', subtitle: isAlternateIconSupported() ? '选择桌面与应用内显示图标' : '当前系统版本仅支持应用内图标切换', value: getIconById(this.appIconId).label, isPill: false, action: (): void => { this.showIconPicker = true; } })
@@ -4321,7 +4321,7 @@ struct SettingsPage {
               onClose: () => { this.showMirrorDialog = false; }
             }) {
               Column() {
-                Text('直连 GitHub 下载失败时，按下列顺序依次尝试镜像。仅对 GitHub 域名生效，一行一个地址。')
+                Text('开启镜像加速后，GitHub 下载优先按下列顺序尝试代理，全部失败再回落直连。仅对 GitHub 域名生效，一行一个地址。')
                   .fontSize(DS.smallFont(this.bp))
                   .fontColor(Palette.textSecondary(this.isDark))
                   .width('100%')

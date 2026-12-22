@@ -21,7 +21,7 @@ import { http } from '@kit.NetworkKit';
 import { PlayInfo } from '../model/Movie';
 import { SourceBean } from '../model/SourceBean';
 import { Spider } from './Spider';
-import { formatError, isPublicHttpUrl, isHostPendingContent, isGithubUrl, getMirrorSites } from '../utils/HttpUtil';
+import { formatError, isPublicHttpUrl, isHostPendingContent, downloadCandidates } from '../utils/HttpUtil';
 import { SourceStage } from './SourceStage';
 import { toLocalProxyUrl } from '../util/ProxyUtil';
 import { registerProxyJar, unregisterProxyJar } from '../util/LocalProxyServer';
@@ -387,14 +387,12 @@ export class JvmSpider extends Spider {
   }
 
   private async downloadFile(url: string, dest: string): Promise<boolean> {
-    // GitHub 系 jar 直连失败后走用户配置的镜像重试（与 HttpUtil 同一套配置）
-    const targets: string[] = [url];
-    if (isGithubUrl(url)) {
-      for (const base of getMirrorSites()) targets.push(base + url);
-    }
+    // GitHub 系 jar：代理开关打开时镜像优先、失败回落直连（与 HttpUtil 同一套配置）
+    const targets: string[] = downloadCandidates(url);
     for (let ci = 0; ci < targets.length; ci++) {
       const target: string = targets[ci];
-      if (ci > 0) hilog.info(0x0001, 'JvmSpider', 'jar mirror fallback try#%{public}d %{public}s', ci, target.substring(0, 120));
+      const isDirect: boolean = target === url;
+      if (!isDirect) hilog.info(0x0001, 'JvmSpider', 'jar proxy try#%{public}d %{public}s', ci, target.substring(0, 120));
       let req: http.HttpRequest | null = null;
       try {
         req = http.createHttp();
@@ -416,7 +414,7 @@ export class JvmSpider extends Spider {
         } finally {
           if (file) { try { fileIo.closeSync(file); } catch (_e) {} }
         }
-        if (ci > 0) hilog.info(0x0001, 'JvmSpider', 'jar mirror fallback OK try#%{public}d', ci);
+        if (!isDirect) hilog.info(0x0001, 'JvmSpider', 'jar proxy OK try#%{public}d', ci);
         return true;
       } catch (e) {
         console.error('[JvmSpider] 下载 jar 异常: ' + formatError(e as Object));

@@ -14,9 +14,9 @@ const DEFAULT_UA = 'okhttp/3.15';
 const DOMAIN: number = 0x0001;
 const TAG: string = 'HttpUtil';
 
-// GitHub 镜像回退：配置/脚本/jar/海报等 ArkTS 层下载直连失败时，自动经用户配置的镜像重试。
-// 只对 GitHub 系域名生效（raw.githubusercontent.com / github.com / gist / codeload / release 等），
-// 避免普通源站经代理反而变慢、也让代理不经手非 GitHub 的 URL。
+// GitHub 镜像加速：代理开关打开时，GitHub 系下载优先经用户配置的代理/镜像，
+// 镜像全部失败后再回落直连。只对 GitHub 系域名生效（raw.githubusercontent.com /
+// github.com / gist / codeload / release 等），避免普通源站经代理反而变慢。
 const MIRROR_ENABLED_KEY: string = 'mirror_enabled';
 const MIRROR_SITES_KEY: string = 'mirror_sites';
 const DEFAULT_MIRROR_SITES: string = 'https://gh-proxy.com/\nhttps://gitproxy.click/';
@@ -64,10 +64,21 @@ function withMirror(raw: string, mirrorBase: string): string {
   return mirrorBase + raw;
 }
 
-/** 为 GitHub URL 生成候选镜像地址（直连失败后依次尝试） */
+/** 为 GitHub URL 生成镜像地址（开关关闭时为空数组） */
 function mirrorCandidates(raw: string): string[] {
   if (!isGithubUrl(raw)) return [];
   return getMirrorSites().map((base: string): string => withMirror(raw, base));
+}
+
+/**
+ * 生成下载候选地址列表（唯一入口，供 HttpUtil 与 JvmSpider 共用）。
+ * 开关打开且是 GitHub URL：镜像在前、直连兜底（先代理，失败回落直连）；
+ * 开关关闭或非 GitHub URL：仅直连。
+ */
+export function downloadCandidates(raw: string): string[] {
+  const mirrors: string[] = mirrorCandidates(raw);
+  if (mirrors.length === 0) return [raw];
+  return [...mirrors, raw];
 }
 
 /**
@@ -361,11 +372,11 @@ export async function httpRacePost(urls: string[], body: string, headers?: Map<s
 async function httpRace(urls: string[], method: http.RequestMethod, body: string,
   headers?: Map<string, string>, timeoutMs: number = 6000, dnsOverHttps?: string): Promise<string> {
   if (urls.length === 0) throw new Error('httpRace: empty urls');
-  // GitHub URL 直连不可达时，把镜像候选也加入竞速（同一批并发，谁先返回谁生效）
+  // GitHub URL 代理开关打开时，把镜像候选也加入竞速（并发谁先返回谁生效，与"代理优先"一致）
   const allUrls: string[] = [];
   for (const u of urls) {
-    allUrls.push(u);
     for (const m of mirrorCandidates(u)) allUrls.push(m);
+    allUrls.push(u);
   }
   const headerObj: Record<string, string> = {
     'User-Agent': DEFAULT_UA,
@@ -465,13 +476,15 @@ async function httpRequest(
   };
   if (dnsOverHttps !== undefined && dnsOverHttps.length > 0) options.dnsOverHttps = dnsOverHttps;
 
-  // 直连失败后再依次尝试镜像；候选顺序：原 URL → 镜像1 → 镜像2…
-  const candidates: string[] = [url, ...mirrorCandidates(url)];
+  // 代理开关打开且 GitHub URL：镜像在前、直连兜底；否则仅直连。
+  // 候选顺序：镜像1 → 镜像2… → 原 URL（直连）
+  const candidates: string[] = downloadCandidates(url);
   let lastErr: string = '';
   for (let ci = 0; ci < candidates.length; ci++) {
     const target: string = candidates[ci];
-    if (ci > 0) {
-      hilog.info(DOMAIN, TAG, 'mirror fallback try#%{public}d %{public}s', ci, target.substring(0, 120));
+    const isDirect: boolean = target === url;
+    if (!isDirect) {
+      hilog.info(DOMAIN, TAG, 'proxy try#%{public}d %{public}s', ci, target.substring(0, 120));
     }
     for (let attempt = 0; attempt <= retries; attempt++) {
       const httpReq = http.createHttp();
@@ -481,7 +494,7 @@ async function httpRequest(
         const code: number = response.responseCode;
         httpReq.destroy();
         if (code === 200 || code === 206) {
-          if (ci > 0) hilog.info(DOMAIN, TAG, 'mirror fallback OK try#%{public}d', ci);
+          if (!isDirect) hilog.info(DOMAIN, TAG, 'proxy OK try#%{public}d', ci);
           return response.result as string;
         }
         // 5xx/429 等服务端瞬时错误：重试；4xx(除429) 直接失败
@@ -529,11 +542,12 @@ export async function httpGetBytes(url: string, headers?: Map<string, string>,
     usingCache: false,
     priority: 0
   };
-  const targets: string[] = [url, ...mirrorCandidates(url)];
+  const targets: string[] = downloadCandidates(url);
   let lastErr: string = '';
   for (let ci = 0; ci < targets.length; ci++) {
     const target: string = targets[ci];
-    if (ci > 0) hilog.info(DOMAIN, TAG, 'bytes mirror fallback try#%{public}d %{public}s', ci, target.substring(0, 120));
+    const isDirect: boolean = target === url;
+    if (!isDirect) hilog.info(DOMAIN, TAG, 'bytes proxy try#%{public}d %{public}s', ci, target.substring(0, 120));
     const req = http.createHttp();
     try {
       const resp = await req.request(encodeUrl(target), options);
@@ -543,7 +557,7 @@ export async function httpGetBytes(url: string, headers?: Map<string, string>,
       }
       const data = resp.result;
       if (data instanceof ArrayBuffer) {
-        if (ci > 0) hilog.info(DOMAIN, TAG, 'bytes mirror fallback OK try#%{public}d', ci);
+        if (!isDirect) hilog.info(DOMAIN, TAG, 'bytes proxy OK try#%{public}d', ci);
         return new Uint8Array(data);
       }
       lastErr = '响应不是二进制: ' + target;
