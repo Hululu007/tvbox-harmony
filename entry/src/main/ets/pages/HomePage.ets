@@ -37,6 +37,7 @@ import { getIconById, initAppIcon, DEFAULT_ICON_ID } from '../utils/AppIconManag
 import { SplashOverlay } from '../components/SplashOverlay';
 import { getSourceScanCosts, formatScanCost, sortSourcesByScanCost } from '../utils/SourceScanCost';
 import { DataCache } from '../utils/DataCache';
+import { BottomSheet } from '../components/BottomSheet';
 const WEEK_DAYS: string[] = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
 
 interface RowData {
@@ -78,8 +79,11 @@ struct HomePage {
   /** 当前加载提示文案（运行环境启动 / 切换源 / 分类加载） */
   @State loadingHint: string = '';
   @State sourceName: string = '';
-  /** 订阅源下拉菜单缓存：避免每次 build 都重新过滤 getSources() */
+  /** 订阅源菜单缓存：避免每次 build 都重新过滤 getSources() */
   @State private sourceMenuList: SourceBean[] = [];
+  /** 切源面板：源数量多时改用可滚动半模态 + 搜索，Menu 对长列表会截断 */
+  @State private showSourceSheet: boolean = false;
+  @State private sourceSearchText: string = '';
   /** 全源检测耗时（源 key -> ms），用于菜单显示与按快到慢排序 */
   private sourceCostMap: Map<string, number> = new Map<string, number>();
   @State bootGateVisible: boolean = false;
@@ -1326,7 +1330,12 @@ struct HomePage {
         .padding({ left: 12, right: 10, top: 6, bottom: 6 })
         .borderRadius(999)
         .backgroundColor($r('app.color.brand_container'))
-        .bindMenu(this.SourceSwitchMenu(), { systemMaterial: materialFor(GlassScene.POPUP_MENU, this.materialRevision) })
+        .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
+        .accessibilityDescription('切换数据源')
+        .onClick(() => {
+          this.refreshSourceMenuList();
+          this.showSourceSheet = true;
+        })
       }
 
       // 搜索入口：视觉 36vp / 热区 44vp
@@ -1401,33 +1410,13 @@ struct HomePage {
     return cost > 0 && cost < 1000 ? $r('app.color.success') : $r('app.color.danger');
   }
 
-  @Builder
-  SourceSwitchMenu() {
-    Menu() {
-      ForEach(this.sourceMenuList, (bean: SourceBean, index: number) => {
-        MenuItem() {
-          Row() {
-            Text(this.sourceMenuItemName(bean))
-              .fontSize(DS.bodyFont(this.bp))
-              .fontColor(Palette.textPrimary(this.isDark))
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-            if (this.sourceMenuItemCost(bean).length > 0) {
-              Text(this.sourceMenuItemCost(bean))
-                .fontSize(DS.smallFont(this.bp))
-                .fontColor(this.sourceCostColor(bean))
-                .margin({ left: 8 })
-            }
-          }
-          .alignItems(VerticalAlign.Center)
-        }
-        .selected(bean.key === this.sourceKey)
-        .onClick((): void => { this.switchHomeSource(bean.key); })
-      }, (bean: SourceBean, index: number): string => bean.key)
-    }
-    .backgroundColor(tintFor(GlassScene.PANEL, this.materialRevision))
-    .backgroundBlurStyle(blurStyleFor(GlassScene.PANEL, this.materialRevision), blurOptions(this.isDark))
-    .radius(12)
+  /** 按搜索词过滤源列表：名称或 key 命中即可 */
+  private sourceMenuItems(): SourceBean[] {
+    const kw: string = this.sourceSearchText.trim().toLowerCase();
+    if (kw.length === 0) return this.sourceMenuList;
+    return this.sourceMenuList.filter((bean: SourceBean): boolean => {
+      return bean.name.toLowerCase().includes(kw) || bean.key.toLowerCase().includes(kw);
+    });
   }
 
   async switchHomeSource(key: string): Promise<void> {
@@ -2331,6 +2320,79 @@ struct HomePage {
         .height('100%')
 
   
+      }
+
+      // 切源面板：遵循 HarmonyOS 7 响应式弹窗规范，窄屏底部弹出、宽屏居中；
+      // 用可滚动列表 + 搜索替代 Menu，避免源数量多（如 122 个）时菜单显示不全。
+      if (this.showSourceSheet) {
+        BottomSheet({
+          show: true,
+          title: '切换数据源',
+          subtitle: '共 ' + this.sourceMenuList.length + ' 个源 · 按解析耗时从快到慢',
+          sheetHeight: 520,
+          preferType: isWide(this.bp) ? SheetType.CENTER : SheetType.BOTTOM,
+          onClose: (): void => {
+            this.showSourceSheet = false;
+            this.sourceSearchText = '';
+          }
+        }) {
+          Column() {
+            TextInput({ text: this.sourceSearchText, placeholder: '搜索源名称或标识' })
+              .fontSize(DS.bodyFont(this.bp))
+              .fontColor(Palette.textPrimary(this.isDark))
+              .placeholderColor(Palette.textSecondary(this.isDark))
+              .backgroundColor($r('app.color.comp_background_chip'))
+              .borderRadius(12)
+              .height(40)
+              .width('100%')
+              .padding({ left: 12, right: 12 })
+              .onChange((value: string): void => { this.sourceSearchText = value; })
+
+            Column({ space: 6 }) {
+              ForEach(this.sourceMenuItems(), (bean: SourceBean): void => {
+                Row() {
+                  Column() {
+                    Text(this.sourceMenuItemName(bean))
+                      .fontSize(DS.bodyFont(this.bp))
+                      .fontColor(Palette.textPrimary(this.isDark))
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    if (this.sourceMenuItemCost(bean).length > 0) {
+                      Text(this.sourceMenuItemCost(bean))
+                        .fontSize(DS.smallFont(this.bp))
+                        .fontColor(this.sourceCostColor(bean))
+                        .margin({ top: 2 })
+                    }
+                  }
+                  .layoutWeight(1)
+                  .alignItems(HorizontalAlign.Start)
+
+                  if (bean.key === this.sourceKey) {
+                    SymbolGlyph($r('sys.symbol.checkmark'))
+                      .fontSize(16)
+                      .fontColor([Palette.accent()])
+                      .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+                      .margin({ left: 8 })
+                  }
+                }
+                .width('100%')
+                .padding({ left: 14, right: 14, top: 10, bottom: 10 })
+                .borderRadius(12)
+                .backgroundColor(bean.key === this.sourceKey
+                  ? tintFor(GlassScene.FLOATING_PILL, this.materialRevision)
+                  : $r('app.color.comp_background_chip'))
+                .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
+                .onClick((): void => {
+                  this.showSourceSheet = false;
+                  this.switchHomeSource(bean.key);
+                })
+              }, (bean: SourceBean): string => bean.key)
+            }
+            .width('100%')
+            .margin({ top: 12 })
+          }
+          .width('100%')
+        }
       }
 
       // 启动门：冷启动先显示运行模式检测结果，再进入首页

@@ -15,6 +15,8 @@ export struct BottomSheet {
   @Prop sidePanel: boolean = false;
   @Prop panelWidth: number = 320;
   @Prop showClose: boolean = true;
+  /** 半模态形态：手机用底部弹窗，宽屏用居中弹窗，跟随 HarmonyOS 响应式弹窗规范 */
+  @Prop preferType: SheetType = SheetType.BOTTOM;
   /** 为 false 时隐藏关闭按钮、禁用拖拽手势，并拦截系统 dismiss（用于检测中不可中断的场景） */
   @Prop cancelable: boolean = true;
   @StorageProp('isDarkMode') isDark: boolean = false;
@@ -196,7 +198,7 @@ export struct BottomSheet {
         dragBar: this.cancelable,
         title: this.title.length > 0 && !this.mediaStyle ? { title: this.title, subtitle: this.subtitle } : undefined,
         showClose: this.cancelable ? (this.mediaStyle ? false : this.showClose) : false,
-        preferType: SheetType.BOTTOM,
+        preferType: this.preferType,
         backgroundColor: this.mediaStyle ? $r('app.color.media_panel') : Palette.surface(this.isDark),
         // 检测进行中（cancelable=false）拦截下拉、返回键、点击遮罩等所有系统关闭路径；
         // 只有 cancelable=true 时才真正执行 dismiss，避免 onDisappear 反向触发 onClose。
