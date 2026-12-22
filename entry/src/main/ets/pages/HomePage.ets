@@ -5,7 +5,8 @@
 import { NetworkImage } from '../components/NetworkImage';
 import { router, promptAction } from '@kit.ArkUI';
 import { curves } from '@kit.ArkUI';
-import { getApiConfig } from '../api/ApiConfig';
+import { getApiConfig, isPyApi } from '../api/ApiConfig';
+import { getPythonRuntime, isPythonNativeStarted } from '../api/PythonRuntime';
 import { waitJvmBoot, waitJvmBootWithTimeout, bootJvmAsync, isJvmBootDone, isJvmStarted, getRecordedJvmMode, startJvmWithChoice, getLastJvmError, isLastJitPending } from '../api/JvmBoot';
 import { isCatVodMd5Url, getCatVodNodeRuntime, saveNodeRunMode } from '../api/CatVodNodeRuntime';
 import { DoubanRecommend, DoubanCategory, DOUBAN_SOURCE_KEY } from '../utils/DoubanRecommend';
@@ -206,14 +207,31 @@ struct HomePage {
     this.refreshRuntimeLabel();
   }
 
-  /** 品牌名后小字：按当前配置地址判断实际使用的运行方式 */
+  /** 当前主页源是否为 py 脚本源 */
+  private isCurrentSourcePy(): boolean {
+    try {
+      const bean = getApiConfig().getHomeSource();
+      return bean !== null && isPyApi(bean.api);
+    } catch (_e) {
+      return false;
+    }
+  }
+
+  /** 品牌名后小字：按当前源的实际运行方式判断（py 源 / 猫源 / JVM 模式） */
   private async refreshRuntimeLabel(): Promise<void> {
+    // 1) 当前源为 py 脚本源 → Python
+    if (this.isCurrentSourcePy()) {
+      this.runtimeLabel = 'Python';
+      return;
+    }
+    // 2) 配置地址为猫源（.js.md5）→ Node.js
     let cfgUrl: string = '';
     try { cfgUrl = PreferencesUtil.getSync('config_url', ''); } catch (_eCfg) { cfgUrl = ''; }
     if (/\.js\.md5(\?.*)?$/i.test(cfgUrl.trim())) {
       this.runtimeLabel = 'Node.js';
       return;
     }
+    // 3) 其余 TVBox 源 → JVM 运行模式
     let mode: string = '';
     try { mode = await getRecordedJvmMode(); } catch (_e) { mode = ''; }
     this.runtimeLabel = mode === 'jit' ? 'JVM · JIT' : (mode === 'interp' ? 'JVM · 解释' : 'JVM');
@@ -575,14 +593,24 @@ struct HomePage {
   /**
    * 等待当前配置所需的运行环境就绪：
    * - 猫源：拉起 Node 并等 /health；
+   * - py 源：预热内嵌 CPython（懒加载，首次需释放 10MB 标准库并初始化解释器）；
    * - TVBox 源：触发/等待 JVM 启动（single-flight，不会重复创建 JVM）。
    */
-  private async waitRuntimeReady(isNodeCfg: boolean): Promise<boolean> {
+  private async waitRuntimeReady(isNodeCfg: boolean, isPyCfg: boolean = false): Promise<boolean> {
     const config = getApiConfig();
     let ctx: common.UIAbilityContext | undefined = undefined;
     try { ctx = this.getUIContext().getHostContext() as common.UIAbilityContext; } catch (_e) { ctx = undefined; }
     if (isNodeCfg) {
       return await this.raceBool(config.ensureRuntimeForCurrentConfig(ctx), 30000);
+    }
+    if (isPyCfg) {
+      // py 源懒加载 CPython：预热解释器，首次会释放标准库 zip 并初始化，后续为 0ms
+      try {
+        const err: string = await getPythonRuntime().ensureStarted();
+        return err.length === 0;
+      } catch (_e) {
+        return false;
+      }
     }
     try {
       bootJvmAsync(this.getUIContext().getHostContext() as common.UIAbilityContext, 0);
@@ -607,21 +635,26 @@ struct HomePage {
       } else {
         isNodeCfg = await this.isCurrentConfigCatVod();
       }
-      const already: boolean = isNodeCfg ? getCatVodNodeRuntime().isStarted() : isJvmStarted();
+      const isPyCfg: boolean = !isNodeCfg && this.isCurrentSourcePy();
+      const already: boolean = isNodeCfg
+        ? getCatVodNodeRuntime().isStarted()
+        : (isPyCfg ? isPythonNativeStarted() : isJvmStarted());
       this.loading = true;
       this.hasError = false;
       this.errorMsg = '';
+      const envName: string = isNodeCfg ? 'Node.js' : (isPyCfg ? 'Python（CPython）' : '');
       this.loadingHint = already
         ? '正在加载数据，请稍候…'
-        : (isNodeCfg ? '正在启动 Node.js 运行环境，请稍候…' : '正在启动运行环境，请稍候…');
+        : (envName.length > 0 ? '正在启动 ' + envName + ' 运行环境，请稍候…' : '正在启动运行环境，请稍候…');
       this.runtimeStarting = !already;
       let ready: boolean = already;
       if (!ready) {
-        try { ready = await this.waitRuntimeReady(isNodeCfg); } catch (_e) { ready = false; }
+        try { ready = await this.waitRuntimeReady(isNodeCfg, isPyCfg); } catch (_e) { ready = false; }
         this.runtimeStarting = false;
       }
       if (!ready) {
-        hilog.warn(0x0001, 'YSC', 'runtime not ready before home load (node=%{public}s)', String(isNodeCfg));
+        hilog.warn(0x0001, 'YSC', 'runtime not ready before home load (node=%{public}s py=%{public}s)',
+          String(isNodeCfg), String(isPyCfg));
       }
       this.loadingHint = '';
       await this.loadHomeContent();
@@ -632,9 +665,10 @@ struct HomePage {
         const savedErr: string = this.errorMsg;
         this.runtimeStarting = true;
         this.loading = true;
-        this.loadingHint = isNodeCfg ? 'Node.js 运行环境启动较慢，正在重试…' : '运行环境启动较慢，正在重试…';
+        const envName2: string = isNodeCfg ? 'Node.js' : (isPyCfg ? 'Python（CPython）' : '运行环境');
+        this.loadingHint = envName2 + ' 启动较慢，正在重试…';
         let ready2: boolean = false;
-        try { ready2 = await this.waitRuntimeReady(isNodeCfg); } catch (_e) { ready2 = false; }
+        try { ready2 = await this.waitRuntimeReady(isNodeCfg, isPyCfg); } catch (_e) { ready2 = false; }
         this.runtimeStarting = false;
         this.loadingHint = '';
         if (seqAfterFirst !== this.homeLoadSeq) { return; }
@@ -1276,6 +1310,8 @@ struct HomePage {
     this.sourceKey = key;
     const bean = config.getHomeSource();
     this.sourceName = bean ? bean.name : '';
+    // 切换源后立即刷新标题后的运行环境标签（py / 猫源 / JVM）
+    this.refreshRuntimeLabel();
     // 立即进入加载态并给出明确文案，避免清空列表后短暂空白/看不清加载图标
     this.loading = true;
     this.hasError = false;

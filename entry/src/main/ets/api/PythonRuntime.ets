@@ -14,10 +14,67 @@
 import { fileIo as fs } from '@kit.CoreFileKit';
 import common from '@ohos.app.ability.common';
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import { cryptoFramework } from '@kit.CryptoArchitectureKit';
+import { buffer } from '@kit.ArkTS';
+import { bytesToHex } from '../util/AESUtil';
 import python from 'libpython_napi.so';
 
 const DOMAIN: number = 0x0001;
 const TAG: string = 'PythonRuntime';
+
+/** 计算字节数组的 SHA256 十六进制串 */
+function sha256Hex(data: Uint8Array): string {
+  try {
+    const gen = cryptoFramework.createMd('SHA256');
+    gen.updateSync({ data: data });
+    return bytesToHex(gen.digestSync().data);
+  } catch (_e) {
+    return '';
+  }
+}
+
+/**
+ * 按内容 SHA256 校验释放 rawfile zip 到沙箱。
+ * 标记文件 <dst>.sha256 记录 rawfile 内容 hash：App 升级后 zip 内容变化（哪怕大小相同、
+ * 版本号不变）也会自动重新解压，解决旧缓存导致 py 源加载失败的问题。
+ * 供正式运行时与 PoC 测试页共用同一套校验逻辑。
+ */
+export function extractRawZip(rawName: string, dstPath: string): string {
+  try {
+    const dstDir: string = dstPath.substring(0, dstPath.lastIndexOf('/'));
+    if (!fs.accessSync(dstDir)) fs.mkdirSync(dstDir, true);
+    const ctx = getContext() as common.UIAbilityContext;
+    const data: Uint8Array = ctx.resourceManager.getRawFileContentSync(rawName);
+    const wantHash: string = sha256Hex(data);
+    if (wantHash.length === 0) return '计算 ' + rawName + ' hash 失败';
+    const stampPath: string = dstPath + '.sha256';
+    let curHash: string = '';
+    try { curHash = fs.readTextSync(stampPath).trim(); } catch (_e) { curHash = ''; }
+    let fileOk: boolean = false;
+    try { fileOk = fs.statSync(dstPath).size > 0; } catch (_e) { fileOk = false; }
+    if (fileOk && curHash === wantHash) {
+      hilog.info(DOMAIN, TAG, 'zip cached %{public}s sha=%{public}s', rawName, wantHash.substring(0, 12));
+      return '';
+    }
+    const f = fs.openSync(dstPath, fs.OpenMode.CREATE | fs.OpenMode.TRUNC | fs.OpenMode.READ_WRITE);
+    fs.writeSync(f.fd, data.buffer);
+    fs.closeSync(f);
+    const sf = fs.openSync(stampPath, fs.OpenMode.CREATE | fs.OpenMode.TRUNC | fs.OpenMode.READ_WRITE);
+    fs.writeSync(sf.fd, buffer.from(wantHash, 'utf8').buffer);
+    fs.closeSync(sf);
+    hilog.info(DOMAIN, TAG, 'zip refreshed %{public}s sha=%{public}s (was %{public}s)',
+      rawName, wantHash.substring(0, 12), curHash.length > 0 ? curHash.substring(0, 12) : 'none');
+    return '';
+  } catch (e) {
+    return '释放 ' + rawName + ' 失败: ' + String(e);
+  }
+}
+
+/**
+ * native pythonRun 用 g_busy 拒绝并发调用（不排队），多个 py 源同时初始化时会互相失败。
+ * 这里用模块级 Promise 链把所有 Python 调用串行化，保证同一时刻只有一个 in-flight 请求。
+ */
+let g_callChain: Promise<string> = Promise.resolve('');
 
 class PythonRuntimeImpl {
   private home: string = '';
@@ -38,28 +95,9 @@ class PythonRuntimeImpl {
     return ctx.filesDir + '/ca-bundle.pem';
   }
 
-  /** 按文件大小判断是否已释放，避免每次冷启动重复拷贝 10MB zip */
+  /** 按内容 hash 校验是否已释放，避免升级后旧缓存生效 */
   private extractZip(rawName: string, dstPath: string): string {
-    try {
-      const dstDir: string = dstPath.substring(0, dstPath.lastIndexOf('/'));
-      if (!fs.accessSync(dstDir)) fs.mkdirSync(dstDir, true);
-      let ok: boolean = false;
-      try {
-        ok = fs.statSync(dstPath).size > 0;
-      } catch (_e) {
-        ok = false;
-      }
-      if (!ok) {
-        const ctx = getContext() as common.UIAbilityContext;
-        const data: Uint8Array = ctx.resourceManager.getRawFileContentSync(rawName);
-        const f = fs.openSync(dstPath, fs.OpenMode.CREATE | fs.OpenMode.TRUNC | fs.OpenMode.READ_WRITE);
-        fs.writeSync(f.fd, data.buffer);
-        fs.closeSync(f);
-      }
-      return '';
-    } catch (e) {
-      return '释放 ' + rawName + ' 失败: ' + String(e);
-    }
+    return extractRawZip(rawName, dstPath);
   }
 
   /** 确保标准库与依赖包就绪，返回 PYTHONHOME */
@@ -154,7 +192,14 @@ class PythonRuntimeImpl {
     return await this.execRaw(body, tag);
   }
 
+  /** 串行化包装：native pythonRun 为单飞（g_busy），并发调用会被拒绝，必须在 TS 层排队 */
   private async execRaw(body: string, tag: string): Promise<string> {
+    const task: Promise<string> = g_callChain.then((): Promise<string> => this.doExecRaw(body, tag));
+    g_callChain = task.then((): string => '').catch((): string => '');
+    return await task;
+  }
+
+  private async doExecRaw(body: string, tag: string): Promise<string> {
     const seq: number = ++this.seq;
     const scratch: string = this.getHome() + '/scratch/' + tag + '_' + seq;
     if (!fs.accessSync(scratch)) fs.mkdirSync(scratch, true);
@@ -183,4 +228,27 @@ class PythonRuntimeImpl {
   }
 }
 
-export const getPythonRuntime = (): PythonRuntimeImpl => new PythonRuntimeImpl();
+let g_instance: PythonRuntimeImpl | null = null;
+
+/** 模块级单例：所有 py 源共享同一个运行时实例（started 状态、seq 一致） */
+export const getPythonRuntime = (): PythonRuntimeImpl => {
+  if (g_instance === null) g_instance = new PythonRuntimeImpl();
+  return g_instance;
+};
+
+/**
+ * 关于-诊断用：读取 native 层解释器真实状态（g_started）。
+ * 直接访问 native 而非 TS 层状态，避免 init 中/失败时的状态误判。
+ */
+export function isPythonNativeStarted(): boolean {
+  try {
+    return python.pythonIsStarted();
+  } catch (_e) {
+    return false;
+  }
+}
+
+/** CPython 运行模式：内嵌解释器、懒加载常驻、异步串行执行。 */
+export function pythonModeLabel(): string {
+  return '内嵌 CPython 3.12（懒加载常驻）';
+}

@@ -9,8 +9,8 @@
  *     CPython 初始化时快照 os.environ，之后再 setenv Python 侧不可见。
  *   - 解释器常驻单实例；GIL 通过 PyGILState_Ensure/Release 获取。
  *   - pythonRun 采用 napi_create_async_work 异步执行，严禁在 UI 线程同步跑 Python，
- *     避免 Import/网络等待触发 THREAD_BLOCK_6S。原生侧串行执行（原子占位），
- *     避免 GIL 竞争与重入。
+ *     避免 Import/网络等待触发 THREAD_BLOCK_6S。原生侧串行执行（原子占位 + FIFO 排队），
+ *     避免 GIL 竞争与重入；忙时排队而不拒绝调用。
  *
  * 接口：
  *   pythonInit(home: string, extraPath: string, certFile: string): string
@@ -29,6 +29,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <deque>
+#include <mutex>
 #include <unistd.h>
 #include <fcntl.h>
 
@@ -191,6 +193,11 @@ struct AsyncPyRun {
   int rc = -1;
 };
 
+// 忙时 FIFO 队列：并发调用排队等待，前一个完成后由 CompletePyRun 依次触发，
+// 而不是直接 reject（多个 py 源同时初始化会互相失败）。
+static std::deque<AsyncPyRun*> g_pending;
+static std::mutex g_pendingMutex;
+
 static std::string resolve_promise_error(napi_env env, napi_deferred deferred, const char* msg) {
   napi_value err;
   napi_create_string_utf8(env, msg, NAPI_AUTO_LENGTH, &err);
@@ -229,8 +236,30 @@ static void CompletePyRun(napi_env env, napi_status status, void* data) {
     napi_resolve_deferred(env, run->deferred, result);
   }
   if (run->work != nullptr) napi_delete_async_work(env, run->work);
-  g_busy.store(false);
   delete run;
+
+  // 触发下一个排队任务：g_busy 保持占位，取出队首直接入队；
+  // 该任务的 CompletePyRun 会继续 drain。队列空时才释放 g_busy。
+  AsyncPyRun* next = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(g_pendingMutex);
+    if (!g_pending.empty()) {
+      next = g_pending.front();
+      g_pending.pop_front();
+    }
+  }
+  if (next != nullptr) {
+    napi_status st = napi_queue_async_work(env, next->work);
+    if (st != napi_ok) {
+      resolve_promise_error(env, next->deferred, "napi_queue_async_work failed (queued)");
+      if (next->work != nullptr) napi_delete_async_work(env, next->work);
+      delete next;
+      g_busy.store(false);
+    }
+    // 成功时 g_busy 保持 true，由该任务的 CompletePyRun 继续 drain
+  } else {
+    g_busy.store(false);
+  }
 }
 
 /**
@@ -254,15 +283,10 @@ static napi_value js_run(napi_env env, napi_callback_info info) {
     resolve_promise_error(env, deferred, "Python not initialized");
     return promise;
   }
-  bool expected = false;
-  if (!g_busy.compare_exchange_strong(expected, true)) {
-    resolve_promise_error(env, deferred, "Another Python call is already running");
-    return promise;
-  }
 
+  // 忙时入队等待，而不是拒绝（此前并发 py 源初始化会互相失败）
   AsyncPyRun* run = new (std::nothrow) AsyncPyRun();
   if (run == nullptr) {
-    g_busy.store(false);
     resolve_promise_error(env, deferred, "Out of memory");
     return promise;
   }
@@ -276,10 +300,19 @@ static napi_value js_run(napi_env env, napi_callback_info info) {
   napi_status st = napi_create_async_work(env, nullptr, resourceName, ExecutePyRun, CompletePyRun, run, &run->work);
   if (st != napi_ok) {
     delete run;
-    g_busy.store(false);
     resolve_promise_error(env, deferred, "napi_create_async_work failed");
     return promise;
   }
+
+  bool expected = false;
+  if (!g_busy.compare_exchange_strong(expected, true)) {
+    // 已有任务在跑：入队，等前一个 CompletePyRun 来触发
+    PY_LOGI("pythonRun queued, pending=%{public}zu", g_pending.size() + 1);
+    std::lock_guard<std::mutex> lock(g_pendingMutex);
+    g_pending.push_back(run);
+    return promise;
+  }
+
   st = napi_queue_async_work(env, run->work);
   if (st != napi_ok) {
     napi_delete_async_work(env, run->work);

@@ -45,6 +45,7 @@ import { showTextDialog } from '../utils/LaunchNotice';
 import { QuietStartUpdate } from '../utils/QuietStartUpdate';
 import { getRecordedJvmMode, setRecordedJvmMode, markJvmRestartExpected, isJvmStarted } from '../api/JvmBoot';
 import { getNodeRunMode, saveNodeRunMode, getCatVodNodeRuntime } from '../api/CatVodNodeRuntime';
+import { isPythonNativeStarted, pythonModeLabel } from '../api/PythonRuntime';
 import { APP_ICONS, applyAppIcon, getIconById, isAlternateIconSupported, DEFAULT_ICON_ID, IconItem } from '../utils/AppIconManager';
 import { resetAppDataSelective } from '../utils/AppReset';
 import { PageNav } from '../components/PageNav';
@@ -2318,6 +2319,8 @@ struct SettingsPage {
         '\nJVM RWX 探测: ' + (AppStorage.get<string>('jvmProbe') ?? '未探测') +
         '\nNode.js 模式: ' + this.nodeModeLabel() +
         '\nNode.js 状态: ' + (getCatVodNodeRuntime().isStarted() ? '已启动' : '未启动（懒加载）') +
+        '\nCPython 模式: ' + pythonModeLabel() +
+        '\nCPython 状态: ' + (isPythonNativeStarted() ? '已启动' : '未启动（懒加载）') +
         '\njar 转换: Go 原生 (javajive)' +
         '\n数据目录: ' + ctx.filesDir;
     } catch (e) {
@@ -2343,6 +2346,8 @@ struct SettingsPage {
       lines.push('JVM RWX 探测: ' + (AppStorage.get<string>('jvmProbe') ?? '未探测'));
       lines.push('Node.js 模式: ' + this.nodeModeLabel());
       lines.push('Node.js 状态: ' + (getCatVodNodeRuntime().isStarted() ? '已启动' : '未启动（懒加载）'));
+      lines.push('CPython 模式: ' + pythonModeLabel());
+      lines.push('CPython 状态: ' + (isPythonNativeStarted() ? '已启动' : '未启动（懒加载）'));
       lines.push('jar 转换: Go 原生 (javajive, MIT)');
       lines.push('数据目录: ' + ctx.filesDir);
       lines.push('配置地址: ' + this.configUrl);

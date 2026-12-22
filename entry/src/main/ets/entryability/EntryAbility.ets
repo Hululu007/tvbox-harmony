@@ -3,7 +3,7 @@ import { AbilityConstant, UIAbility, Want, ConfigurationConstant, Configuration 
 import { ThemeManager } from '../utils/ThemeManager';
 import { PreferencesUtil, setPreferencesContext } from '../utils/PreferencesUtil';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { window, KeyboardAvoidMode } from '@kit.ArkUI';
+import { window, KeyboardAvoidMode, router } from '@kit.ArkUI';
 import { backgroundTaskManager } from '@kit.BackgroundTasksKit';
 import { wantAgent } from '@kit.AbilityKit';
 import { bootJvmAsync, isJvmBootDone } from '../api/JvmBoot';
@@ -149,6 +149,15 @@ export default class EntryAbility extends UIAbility {
         return;
       }
       hilog.info(DOMAIN, 'EntryAbility', 'Succeeded in loading content.');
+      // 自动化测试入口：--ps poc settings 直达设置页「关于」标签（真机无 input 命令，无法模拟点击）
+      if (pocTarget === 'settings') {
+        try {
+          router.pushUrl({ url: 'pages/SettingsPage', params: { tab: 5 } });
+        } catch (e) {
+          hilog.error(DOMAIN, 'EntryAbility', 'poc settings nav failed: %{public}s', String(e));
+        }
+        return;
+      }
       // 应用可能恢复到非首页（如设置页），提示必须在 Ability 层触发，不能依赖 HomePage.aboutToAppear
       try {
         if (!isJvmBootDone()) {
