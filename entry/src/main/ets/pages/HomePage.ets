@@ -54,6 +54,15 @@ struct HomePage {
   @State isRecommendTab: boolean = true;
   @State doubanCategories: DoubanCategory[] = [];
   private swiperController: SwiperController = new SwiperController();
+  /** 切源序号：快速连续切源时只接受最后一次 */
+  private switchSourceSeq: number = 0;
+  /** 切源期间屏蔽 Swiper.onChange：sortList 从 N→0→M 收缩会触发旧索引回弹回调 */
+  private switchingSource: boolean = false;
+  /** 程序化 changeIndex 期间的守卫，避免回退动画的中间页码触发 onCategoryClick */
+  private swiperSyncing: boolean = false;
+  private swiperSyncSeq: number = 0;
+  /** 当前 sortList 归属的源，用于识别源切换后强制回到推荐/首个分类 */
+  private loadedSortSourceKey: string = '';
   private bannerController: SwiperController = new SwiperController();
   @State bannerIndex: number = 0;
   @State videoList: VodItem[] = [];
@@ -949,7 +958,14 @@ struct HomePage {
         const rest: SortData[] = applyCustomOrder(loadedSort.slice(1), orderIds);
         loadedSort = head.concat(rest);
       }
+      const sourceChanged: boolean = this.loadedSortSourceKey !== sourceKey;
+      this.loadedSortSourceKey = sourceKey;
       this.sortList = loadedSort;
+      if (sourceChanged) {
+        this.isRecommendTab = true;
+        this.showFilter = false;
+        this.syncSwiperTo(0, false);
+      }
       if (this.sortList.length > 0) {
         this.hasHomeSource = true;
         this.currentTid = this.sortList[0].id;
@@ -1110,17 +1126,29 @@ struct HomePage {
     }, 50);
   }
 
+  /** 程序化切换 Swiper 页码，期间屏蔽 onChange 回弹（动画中间页码会触发 onCategoryClick） */
+  private syncSwiperTo(index: number, animated: boolean): void {
+    const seq: number = ++this.swiperSyncSeq;
+    this.swiperSyncing = true;
+    try { this.swiperController.changeIndex(index, animated); } catch (_e) {}
+    setTimeout((): void => {
+      if (seq === this.swiperSyncSeq) { this.swiperSyncing = false; }
+    }, animated ? 420 : 150);
+  }
+
   onRecommendTab(): void {
     if (this.isRecommendTab) return;
     this.categoryReqSeq++; // 丢弃在途分类结果，别覆盖推荐页
     this.isRecommendTab = true;
     this.animateFilter(false);
+    this.syncSwiperTo(0, false);
     if (this.homeVideoList.length > 0) { this.videoList = this.homeVideoList; }
     try { this.scroller.scrollTo({ xOffset: 0, yOffset: 0 }); } catch (e) {}
     this.scrollCategoryTo(0);
   }
 
-    onCategoryClick(index: number) {
+  onCategoryClick(index: number, fromSwiper: boolean = false) {
+    if (index < 0 || index >= this.sortList.length) return;
     const wasRecommend: boolean = this.isRecommendTab;
     this.isRecommendTab = false;
     // 已经在当前分类页时（不是从推荐页进来），点击当前分类且带筛选项时切换筛选面板
@@ -1134,6 +1162,7 @@ struct HomePage {
     this.animateFilter(false);
     this.currentTidIndex = index;
     this.currentTid = this.sortList[index].id;
+    if (!fromSwiper) { this.syncSwiperTo(index + 1, false); }
     this.scrollCategoryTo(index + 1);
     this.scroller.scrollTo({ xOffset: 0, yOffset: 0 });
     this.loadCategoryContent(this.currentTid, 1, true);
@@ -1403,9 +1432,13 @@ struct HomePage {
 
   async switchHomeSource(key: string): Promise<void> {
     if (key === this.sourceKey) return;
+    const seq: number = ++this.switchSourceSeq;
     const config = getApiConfig();
     await config.setHomeSource(key);
+    if (seq !== this.switchSourceSeq) return;
     config.clearSpider(key);
+    this.switchingSource = true;
+    this.loadedSortSourceKey = '';
     this.sourceKey = key;
     const bean = config.getHomeSource();
     this.sourceName = bean ? bean.name : '';
@@ -1432,7 +1465,25 @@ struct HomePage {
     this.currentTid = '';
     this.currentTidIndex = 0;
     this.homeTid = '';
-    await this.loadHomeWithRuntimeGate();
+    this.scrollPos = 0;
+    this.syncSwiperTo(0, false);
+    try { this.scroller.scrollTo({ xOffset: 0, yOffset: 0 }); } catch (_e) {}
+    try { this.categoryScroller.scrollToIndex(0, false, ScrollAlign.START); } catch (_e) {}
+    try {
+      await this.loadHomeWithRuntimeGate();
+    } finally {
+      if (seq === this.switchSourceSeq) {
+        this.switchingSource = false;
+        hilog.info(0x0001, 'YSC', 'switchHomeSource done key=%{public}s isRecommendTab=%{public}d currentTidIndex=%{public}d sortList=%{public}d',
+          this.sourceKey, this.isRecommendTab ? 1 : 0, this.currentTidIndex, this.sortList.length);
+        // 数据回填后 Swiper 页数变化仍可能延迟触发一次 clamp 回调，延后一帧再解除守卫
+        const syncSeq: number = ++this.swiperSyncSeq;
+        this.swiperSyncing = true;
+        setTimeout((): void => {
+          if (syncSeq === this.swiperSyncSeq) { this.swiperSyncing = false; }
+        }, 220);
+      }
+    }
   }
 
   @Builder
@@ -1509,6 +1560,7 @@ struct HomePage {
       .edgeEffect(EdgeEffect.Spring)
       .width('100%')
       .height(isWide(this.bp) ? 44 : DS.categoryBarHeight(this.bp))
+      .key('homeCategoryList_' + this.sourceKey)
       .padding({ left: DS.hPadding(this.bp) + this.leftInset, right: DS.hPadding(this.bp) })
     }
     .width('100%')
@@ -2134,6 +2186,7 @@ struct HomePage {
                 }, (sd: SortData, idx: number): string => 'tab_' + idx + '_' + sd.id + '_' + this.isLand)
               }
               .index(this.isRecommendTab ? 0 : this.currentTidIndex + 1)
+              .key('homeSwiper_' + this.sourceKey)
               .loop(false)
               .indicator(false)
               .autoPlay(false)
@@ -2142,12 +2195,16 @@ struct HomePage {
               .layoutWeight(1)
               .width('100%')
               .onChange((index: number): void => {
+                // 切源 / 程序化归零期间 Swiper 收缩页数会回调旧索引，
+                // 若不屏蔽会把刚切好的推荐页重新拉回某个分类。
+                if (this.switchingSource || this.swiperSyncing) return;
                 if (index === 0) { this.onRecommendTab(); return; }
                 const ci: number = index - 1;
+                if (ci < 0 || ci >= this.sortList.length) return;
                 // 手势从推荐页滑到第一个分类时，currentTidIndex 仍是 0，不能因 ci===currentTidIndex 就跳过加载；
                 // 仍在推荐页时必须走 onCategoryClick（它内部才把 wasRecommend 判对并加载分类）。
                 if (this.isRecommendTab || ci !== this.currentTidIndex) {
-                  this.onCategoryClick(ci);
+                  this.onCategoryClick(ci, true);
                 } else {
                   this.isRecommendTab = false;
                   this.scrollCategoryTo(ci + 1);
