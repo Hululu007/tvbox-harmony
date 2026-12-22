@@ -8,8 +8,8 @@
  *   3. 提供 exec(body) 异步执行接口：body 为 Python 源码，需给 RESULT 赋值；
  *      运行时自动注入 CA 证书路径、超时、异常捕获与结果回传。
  *
- * 注意：解释器常驻单实例；native 层 pythonRun 为异步 NAPI + 串行占位，
- * 不会阻塞 UI 线程，也不会触发 GIL 竞争。
+ * 注意：解释器常驻单实例；native 层 pythonRun 为有界并发池（默认 3 路），
+ * 每次调用使用独立 globals，网络等待期可重叠，不会阻塞 UI 线程。
  */
 import { fileIo as fs } from '@kit.CoreFileKit';
 import common from '@ohos.app.ability.common';
@@ -69,12 +69,6 @@ export function extractRawZip(rawName: string, dstPath: string): string {
     return '释放 ' + rawName + ' 失败: ' + String(e);
   }
 }
-
-/**
- * native pythonRun 为单飞（g_busy 占位 + FIFO 队列，忙时排队不拒绝），
- * 这里用模块级 Promise 链把所有 Python 调用串行化，保证同一时刻只有一个 in-flight 请求。
- */
-let g_callChain: Promise<string> = Promise.resolve('');
 
 class PythonRuntimeImpl {
   private home: string = '';
@@ -175,14 +169,7 @@ class PythonRuntimeImpl {
   async exec(body: string, tag: string = 'call'): Promise<string> {
     const err: string = await this.ensureStarted();
     if (err.length > 0) return 'ERR:Python init failed: ' + err;
-    return await this.execRaw(body, tag);
-  }
-
-  /** 串行化包装：native pythonRun 为单飞（g_busy），并发调用会被拒绝，必须在 TS 层排队 */
-  private async execRaw(body: string, tag: string): Promise<string> {
-    const task: Promise<string> = g_callChain.then((): Promise<string> => this.doExecRaw(body, tag));
-    g_callChain = task.then((): string => '').catch((): string => '');
-    return await task;
+    return await this.doExecRaw(body, tag);
   }
 
   private async doExecRaw(body: string, tag: string): Promise<string> {
@@ -225,7 +212,7 @@ export function isPythonNativeStarted(): boolean {
   }
 }
 
-/** CPython 运行模式：内嵌解释器、懒加载常驻、异步串行执行。 */
+/** CPython 运行模式：内嵌解释器、懒加载常驻、有界并发执行。 */
 export function pythonModeLabel(): string {
   return '内嵌 CPython 3.12（懒加载常驻）';
 }

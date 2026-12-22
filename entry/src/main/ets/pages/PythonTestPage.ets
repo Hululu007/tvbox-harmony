@@ -214,11 +214,12 @@ struct PythonTestPage {
     hilog.info(DOMAIN, 'PythonNapi', 'PoC result:\n%{public}s', this.result);
     await this.runPySpiderTest();
     await this.runIsolationTest();
+    await this.runOverlapTest();
   }
 
   /** 验证每次 pythonRun 的独立 globals 隔离：并发 4 路不同结果 + 1 路异常混合 */
   private async runIsolationTest(): Promise<void> {
-    this.stage = '5/5 验证并发隔离';
+    this.stage = '5/6 验证并发隔离';
     const bodies: string[] = [];
     const want: string[] = [];
     for (let i: number = 0; i < 4; i++) {
@@ -252,7 +253,66 @@ struct PythonTestPage {
       : '[FAIL] 异常隔离: ' + JSON.stringify(errResults) + '\n';
     hilog.info(DOMAIN, 'PythonNapi', 'isolation ok=%{public}d errOk=%{public}d results=%{public}s',
       ok ? 1 : 0, errOk ? 1 : 0, JSON.stringify(results));
-    this.stage = '5/5 完成';
+    this.stage = '5/6 完成';
+  }
+
+  /**
+   * 验证有界并发池（3 路）：
+   *  - 3 路 time.sleep(0.5) 应重叠，总耗时接近单路而非 3 倍；
+   *  - 5 路应被 3 路上限约束，总耗时约 2 个批次，验证 FIFO 排队生效。
+   */
+  private async runOverlapTest(): Promise<void> {
+    this.stage = '6/6 验证并发重叠耗时';
+    const body: string = 'import time\ntime.sleep(0.5)\nRESULT = "sleep_ok"\n';
+
+    const t0: number = Date.now();
+    const one: string[] = await Promise.all([
+      getPythonRuntime().exec(body, 'ovl1')
+    ]);
+    const singleMs: number = Date.now() - t0;
+
+    const t1: number = Date.now();
+    const three: string[] = await Promise.all([
+      getPythonRuntime().exec(body, 'ovl3a'),
+      getPythonRuntime().exec(body, 'ovl3b'),
+      getPythonRuntime().exec(body, 'ovl3c')
+    ]);
+    const threeMs: number = Date.now() - t1;
+
+    const t2: number = Date.now();
+    const five: string[] = await Promise.all([
+      getPythonRuntime().exec(body, 'ovl5a'),
+      getPythonRuntime().exec(body, 'ovl5b'),
+      getPythonRuntime().exec(body, 'ovl5c'),
+      getPythonRuntime().exec(body, 'ovl5d'),
+      getPythonRuntime().exec(body, 'ovl5e')
+    ]);
+    const fiveMs: number = Date.now() - t2;
+
+    let allOk: boolean = one.length === 1 && one[0] === 'sleep_ok';
+    for (const s of three) {
+      if (s !== 'sleep_ok') allOk = false;
+    }
+    for (const s of five) {
+      if (s !== 'sleep_ok') allOk = false;
+    }
+    // 3 路重叠：应明显小于单路的 2 倍；5 路受 3 并发限制：约两批，故 >1.4 倍且 <2.7 倍
+    const overlapOk: boolean = threeMs < singleMs * 1.8;
+    const boundedOk: boolean = fiveMs > singleMs * 1.4 && fiveMs < singleMs * 2.7;
+
+    this.result += '[INFO] 重叠耗时: 1路=' + singleMs + 'ms 3路=' + threeMs + 'ms 5路=' + fiveMs + 'ms\n';
+    this.result += overlapOk
+      ? '[OK] 3 路执行重叠（网络等待期并发）\n'
+      : '[FAIL] 3 路未重叠，仍被串行化\n';
+    this.result += boundedOk
+      ? '[OK] 5 路受 3 并发上限约束（FIFO 排队生效）\n'
+      : '[FAIL] 5 路耗时异常，并发池上限未生效\n';
+    this.result += allOk ? '[OK] 重叠测试全部返回正确结果\n' : '[FAIL] 重叠测试串数据\n';
+    hilog.info(DOMAIN, 'PythonNapi', 'overlap single=%{public}dms three=%{public}dms five=%{public}dms',
+      singleMs, threeMs, fiveMs);
+    hilog.info(DOMAIN, 'PythonNapi', 'overlapOk=%{public}d boundedOk=%{public}d allOk=%{public}d',
+      overlapOk ? 1 : 0, boundedOk ? 1 : 0, allOk ? 1 : 0);
+    this.stage = '6/6 完成';
   }
 
   build() {

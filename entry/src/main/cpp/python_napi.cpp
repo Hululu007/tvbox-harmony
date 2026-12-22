@@ -9,8 +9,9 @@
  *     CPython 初始化时快照 os.environ，之后再 setenv Python 侧不可见。
  *   - 解释器常驻单实例；GIL 通过 PyGILState_Ensure/Release 获取。
  *   - pythonRun 采用 napi_create_async_work 异步执行，严禁在 UI 线程同步跑 Python，
- *     避免 Import/网络等待触发 THREAD_BLOCK_6S。原生侧串行执行（原子占位 + FIFO 排队），
- *     避免 GIL 竞争与重入；忙时排队而不拒绝调用。
+ *     避免 Import/网络等待触发 THREAD_BLOCK_6S。原生侧有界并发池（默认 3 路），
+ *     每次调用独立 globals 隔离命名空间；_socket/_ssl 阻塞时会释放 GIL，
+ *     使多源网络等待期可重叠；超过上限的任务 FIFO 排队而不拒绝调用。
  *
  * 接口：
  *   pythonInit(home: string, extraPath: string, certFile: string): string
@@ -84,7 +85,9 @@ static FnPyErr_Clear g_errClear = nullptr;
 static std::string g_libDir;
 static std::string g_lastError;
 static int g_started = 0;
-static std::atomic<bool> g_busy(false);
+// 有界并发池：CPython 单 GIL，3 路足以让网络等待重叠，同时控制 GIL 争用与 FFRT 线程压力
+static const int MAX_PY_CONCURRENCY = 3;
+static std::atomic<int> g_active(0);
 
 static void set_err(const char* fmt, ...) {
   char buf[1024];
@@ -250,8 +253,8 @@ struct AsyncPyRun {
   std::string result;
 };
 
-// 忙时 FIFO 队列：并发调用排队等待，前一个完成后由 CompletePyRun 依次触发，
-// 而不是直接 reject（多个 py 源同时初始化会互相失败）。
+// 忙时 FIFO 队列：并发超过 MAX_PY_CONCURRENCY 的任务排队等待，
+// 由 CompletePyRun 中的 DrainPending 依次触发，而不是直接 reject。
 static std::deque<AsyncPyRun*> g_pending;
 static std::mutex g_pendingMutex;
 
@@ -260,6 +263,34 @@ static std::string resolve_promise_error(napi_env env, napi_deferred deferred, c
   napi_create_string_utf8(env, msg, NAPI_AUTO_LENGTH, &err);
   napi_reject_deferred(env, deferred, err);
   return std::string();
+}
+
+/** 在 g_active 腾出名额后，按 FIFO 尽量填满并发池；需在 event loop 线程调用 */
+static void DrainPending(napi_env env) {
+  while (true) {
+    AsyncPyRun* next = nullptr;
+    {
+      std::lock_guard<std::mutex> lock(g_pendingMutex);
+      if (g_pending.empty()) return;
+      int cur = g_active.fetch_add(1);
+      if (cur < MAX_PY_CONCURRENCY) {
+        next = g_pending.front();
+        g_pending.pop_front();
+      } else {
+        g_active.fetch_sub(1);
+        return;
+      }
+    }
+    napi_status st = napi_queue_async_work(env, next->work);
+    if (st != napi_ok) {
+      g_active.fetch_sub(1);
+      resolve_promise_error(env, next->deferred, "napi_queue_async_work failed (queued)");
+      if (next->work != nullptr) napi_delete_async_work(env, next->work);
+      delete next;
+      continue;
+    }
+    return;
+  }
 }
 
 static void ExecutePyRun(napi_env /*env*/, void* data) {
@@ -310,28 +341,9 @@ static void CompletePyRun(napi_env env, napi_status status, void* data) {
   if (run->work != nullptr) napi_delete_async_work(env, run->work);
   delete run;
 
-  // 触发下一个排队任务：g_busy 保持占位，取出队首直接入队；
-  // 该任务的 CompletePyRun 会继续 drain。队列空时才释放 g_busy。
-  AsyncPyRun* next = nullptr;
-  {
-    std::lock_guard<std::mutex> lock(g_pendingMutex);
-    if (!g_pending.empty()) {
-      next = g_pending.front();
-      g_pending.pop_front();
-    }
-  }
-  if (next != nullptr) {
-    napi_status st = napi_queue_async_work(env, next->work);
-    if (st != napi_ok) {
-      resolve_promise_error(env, next->deferred, "napi_queue_async_work failed (queued)");
-      if (next->work != nullptr) napi_delete_async_work(env, next->work);
-      delete next;
-      g_busy.store(false);
-    }
-    // 成功时 g_busy 保持 true，由该任务的 CompletePyRun 继续 drain
-  } else {
-    g_busy.store(false);
-  }
+  // 释放一个名额并尽量填满并发池；成功入队的任务由它自己的 CompletePyRun 继续 drain
+  g_active.fetch_sub(1);
+  DrainPending(env);
 }
 
 /**
@@ -375,23 +387,29 @@ static napi_value js_run(napi_env env, napi_callback_info info) {
     return promise;
   }
 
-  bool expected = false;
-  if (!g_busy.compare_exchange_strong(expected, true)) {
-    // 已有任务在跑：入队，等前一个 CompletePyRun 来触发
-    PY_LOGI("pythonRun queued, pending=%{public}zu", g_pending.size() + 1);
+  // 有界并发池：超过 MAX_PY_CONCURRENCY 的任务进入 FIFO 队列，
+  // 由 CompletePyRun 中的 DrainPending 在名额释放后按序触发。
+  int cur = 0;
+  {
     std::lock_guard<std::mutex> lock(g_pendingMutex);
-    g_pending.push_back(run);
-    return promise;
+    cur = g_active.fetch_add(1);
+    if (cur >= MAX_PY_CONCURRENCY) {
+      g_active.fetch_sub(1);
+      PY_LOGI("pythonRun queued, active=%{public}d pending=%{public}zu", cur, g_pending.size() + 1);
+      g_pending.push_back(run);
+      return promise;
+    }
   }
 
   st = napi_queue_async_work(env, run->work);
   if (st != napi_ok) {
-    napi_delete_async_work(env, run->work);
+    g_active.fetch_sub(1);
+    if (run->work != nullptr) napi_delete_async_work(env, run->work);
     delete run;
-    g_busy.store(false);
     resolve_promise_error(env, deferred, "napi_queue_async_work failed");
     return promise;
   }
+  PY_LOGI("pythonRun scheduled, active=%{public}d", cur + 1);
   return promise;
 }
 
