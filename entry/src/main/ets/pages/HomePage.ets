@@ -1306,21 +1306,45 @@ struct HomePage {
     } catch (_e) {}
   }
 
-  /** 源菜单显示文案：名称 + 全源检测耗时（无记录时不显示） */
-  private sourceMenuItemLabel(bean: SourceBean): string {
+  /** 菜单里的源名称（保持原有主文字颜色） */
+  private sourceMenuItemName(bean: SourceBean): string {
+    return bean.name.length > 0 ? bean.name : bean.key;
+  }
+
+  /** 菜单里的耗时文本：无记录时不显示 */
+  private sourceMenuItemCost(bean: SourceBean): string {
     const cost: number = this.sourceCostMap.get(bean.key) ?? 0;
-    const label: string = bean.name.length > 0 ? bean.name : bean.key;
-    return label + (cost > 0 ? '  ' + formatScanCost(cost) : '');
+    return cost > 0 ? formatScanCost(cost) : '';
+  }
+
+  /** 耗时颜色：1 秒内绿（success），超过 1 秒红（danger），均随明暗主题自动切换 */
+  private sourceCostColor(bean: SourceBean): Resource {
+    const cost: number = this.sourceCostMap.get(bean.key) ?? 0;
+    return cost > 0 && cost < 1000 ? $r('app.color.success') : $r('app.color.danger');
   }
 
   @Builder
   SourceSwitchMenu() {
     Menu() {
       ForEach(this.sourceMenuList, (bean: SourceBean, index: number) => {
-        MenuItem({ content: this.sourceMenuItemLabel(bean) })
-          .selected(bean.key === this.sourceKey)
-          .contentFontColor(bean.key === this.sourceKey ? Palette.textPrimary(this.isDark) : Palette.textPrimary(this.isDark))
-          .onClick((): void => { this.switchHomeSource(bean.key); })
+        MenuItem() {
+          Row() {
+            Text(this.sourceMenuItemName(bean))
+              .fontSize(DS.bodyFont(this.bp))
+              .fontColor(Palette.textPrimary(this.isDark))
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+            if (this.sourceMenuItemCost(bean).length > 0) {
+              Text(this.sourceMenuItemCost(bean))
+                .fontSize(DS.smallFont(this.bp))
+                .fontColor(this.sourceCostColor(bean))
+                .margin({ left: 8 })
+            }
+          }
+          .alignItems(VerticalAlign.Center)
+        }
+        .selected(bean.key === this.sourceKey)
+        .onClick((): void => { this.switchHomeSource(bean.key); })
       }, (bean: SourceBean, index: number): string => bean.key)
     }
     .backgroundColor(tintFor(GlassScene.PANEL, this.materialRevision))
