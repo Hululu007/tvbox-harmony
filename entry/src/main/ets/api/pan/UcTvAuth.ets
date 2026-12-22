@@ -10,7 +10,7 @@ import { panRequest, PanHttpResponse } from './PanHttp';
 import { md5, sha256Hex } from '../../util/AESUtil';
 
 const API_BASE: string = 'https://open-api-drive.uc.cn';
-const CODE_API_BASE: string = 'http://api.extscreen.com/ucdrive';
+const CODE_API_BASE: string = 'https://api.extscreen.com/ucdrive';
 const CLIENT_ID: string = '5acf882d27b74502b7040b0c65519aa7';
 const SIGN_KEY: string = 'l3srvtd7p42l0d0x1u8d7yc8ye9kki4d';
 const APP_VER: string = '1.6.8';

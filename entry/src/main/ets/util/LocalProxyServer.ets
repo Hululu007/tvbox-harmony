@@ -15,6 +15,7 @@ import { socket } from '@kit.NetworkKit';
 import { http } from '@kit.NetworkKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { util } from '@kit.ArkTS';
+import { cryptoFramework } from '@kit.CryptoArchitectureKit';
 import jvm from 'libjvm_napi.so';
 import { BiliConfig } from '../utils/BiliConfig';
 
@@ -49,12 +50,48 @@ const panProxyEntries: Map<string, PanProxyEntry> = new Map<string, PanProxyEntr
 let panProxySeq: number = 0;
 const PAN_PROXY_TTL_MS: number = 30 * 60 * 1000;
 
-/** 注册一个网盘直链代理任务，返回只含 id 的本地 URL（不把 Cookie 放进 URL） */
+/** 生成不可预测的 128-bit 随机凭据索引，避免 /pan?id= 被枚举 */
+function randomPanProxyId(): string {
+  try {
+    const rand = cryptoFramework.createRandom();
+    const bytes: Uint8Array = rand.generateRandomSync(16).data;
+    let hex: string = '';
+    for (const b of bytes) {
+      const h: string = b.toString(16);
+      hex += h.length === 1 ? '0' + h : h;
+    }
+    return 'p' + hex;
+  } catch (e) {
+    hilog.warn(DOMAIN, TAG, 'randomPanProxyId fallback: %{public}s', String(e));
+    panProxySeq++;
+    return 'p' + String(Date.now()) + '_' + String(panProxySeq) + '_' + String(Math.floor(Math.random() * 1e9));
+  }
+}
+
+/** 注册一个网盘直链代理任务，返回只含随机 id 的本地 URL（不把 Cookie 放进 URL） */
 export function registerPanProxy(url: string, headers: Map<string, string>): string {
-  panProxySeq++;
-  const id: string = 'p' + String(Date.now()) + '_' + String(panProxySeq);
+  const id: string = randomPanProxyId();
   panProxyEntries.set(id, { url: url, headers: headers, expiresAt: Date.now() + PAN_PROXY_TTL_MS });
   return 'http://' + HOST + ':' + PORT + '/pan?id=' + id;
+}
+
+/** 拒绝浏览器跨域页面借助 /pan?id= 注入网盘 Cookie；原生播放器请求不带 Origin/Sec-Fetch-Site */
+function isPanProxyOriginAllowed(raw: string): boolean {
+  let origin: string = '';
+  let fetchSite: string = '';
+  for (const line of raw.split('\r\n')) {
+    const ci: number = line.indexOf(':');
+    if (ci <= 0) continue;
+    const key: string = line.substring(0, ci).toLowerCase();
+    const val: string = line.substring(ci + 1).trim().toLowerCase();
+    if (key === 'origin') origin = val;
+    if (key === 'sec-fetch-site') fetchSite = val;
+  }
+  if (fetchSite === 'cross-site' || fetchSite === 'same-site') return false;
+  if (origin.length > 0 && origin !== 'http://' + HOST + ':' + PORT && origin !== 'http://localhost:' + PORT) {
+    return false;
+  }
+  return true;
 }
 
 /** 清理过期代理任务 */
@@ -93,7 +130,7 @@ function queryParam(url: string, key: string): string {
   return '';
 }
 
-function httpHeader(status: number, contentType: string, len: number, location: string, contentRange: string): string {
+function httpHeader(status: number, contentType: string, len: number, location: string, contentRange: string, allowCors: boolean = true): string {
   const reason: string = status === 200 ? 'OK'
     : (status === 206 ? 'Partial Content'
       : (status === 302 ? 'Found'
@@ -105,7 +142,7 @@ function httpHeader(status: number, contentType: string, len: number, location: 
   if (location.length > 0) h += 'Location: ' + location + '\r\n';
   if (contentRange.length > 0) h += 'Content-Range: ' + contentRange + '\r\n';
   h += 'Accept-Ranges: bytes\r\n';
-  h += 'Access-Control-Allow-Origin: *\r\n';
+  if (allowCors) h += 'Access-Control-Allow-Origin: *\r\n';
   h += 'Cache-Control: no-cache\r\n';
   h += 'Connection: close\r\n\r\n';
   return h;
@@ -318,6 +355,12 @@ export class LocalProxyServer {
       }
       // 网盘 header 注入代理：/pan?id=xxx，支持 Range 透传
       if (isPanProxy) {
+        if (!isPanProxyOriginAllowed(raw)) {
+          hilog.warn(DOMAIN, TAG, 'reject /pan request from untrusted origin');
+          await this.sendText(conn, httpHeader(403, 'text/plain', 9, '', '', false) + 'FORBIDDEN');
+          try { conn.close(); } catch (_) {}
+          return;
+        }
         await this.handlePan(conn, params['id'] ?? '', reqRange);
         return;
       }
@@ -398,7 +441,7 @@ export class LocalProxyServer {
     cleanupPanProxy();
     const entry: PanProxyEntry | undefined = panProxyEntries.get(id);
     if (entry === undefined) {
-      await this.sendText(conn, httpHeader(404, 'text/plain', 2, '', '') + 'NO');
+      await this.sendText(conn, httpHeader(404, 'text/plain', 2, '', '', false) + 'NO');
       try { conn.close(); } catch (_e) {}
       return;
     }
@@ -419,17 +462,17 @@ export class LocalProxyServer {
       if (resp.responseCode < 200 || resp.responseCode >= 300) {
         const msg: string = 'PAN HTTP ' + String(resp.responseCode);
         hilog.error(DOMAIN, TAG, 'pan proxy status=%{public}d', resp.responseCode);
-        await this.sendText(conn, httpHeader(resp.responseCode, 'text/plain', msg.length, '', '') + msg);
+        await this.sendText(conn, httpHeader(resp.responseCode, 'text/plain', msg.length, '', '', false) + msg);
         return;
       }
       const ct: string = String(resp.header['content-type'] ?? resp.header['Content-Type'] ?? 'application/octet-stream');
       const cr: string = String(resp.header['content-range'] ?? resp.header['Content-Range'] ?? '');
       const body: Uint8Array = new Uint8Array(resp.result as ArrayBuffer);
-      const head: string = httpHeader(resp.responseCode === 206 ? 206 : 200, ct, body.length, '', cr);
+      const head: string = httpHeader(resp.responseCode === 206 ? 206 : 200, ct, body.length, '', cr, false);
       await this.sendBinary(conn, head, body);
     } catch (e) {
       hilog.error(DOMAIN, TAG, 'pan proxy failed: %{public}s', String(e));
-      await this.sendText(conn, httpHeader(502, 'text/plain', 3, '', '') + 'ERR');
+      await this.sendText(conn, httpHeader(502, 'text/plain', 3, '', '', false) + 'ERR');
     } finally {
       if (client !== null) { try { client.destroy(); } catch (_e) {} }
     }

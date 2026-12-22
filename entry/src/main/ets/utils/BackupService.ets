@@ -136,8 +136,44 @@ function parseStamp(name: string): number {
   return new Date(y, mo - 1, d, h, mi, s).getTime();
 }
 
+/** 写入完整 UTF-8 内容，处理短写 */
+function writeAllSync(fd: number, text: string): void {
+  const encoded: Uint8Array = new util.TextEncoder().encodeInto(text);
+  const buf: ArrayBuffer = new ArrayBuffer(encoded.length);
+  new Uint8Array(buf).set(encoded);
+  let written: number = 0;
+  while (written < encoded.length) {
+    const n: number = fileIo.writeSync(fd, buf, { offset: written, length: encoded.length - written });
+    if (n <= 0) {
+      throw new Error('本地备份写入未完整完成，磁盘空间可能不足');
+    }
+    written += n;
+  }
+}
+
+/** 读取完整内容，处理短读 */
+function readAllSync(fd: number, size: number): string {
+  const buf: ArrayBuffer = new ArrayBuffer(size);
+  let read: number = 0;
+  while (read < size) {
+    const n: number = fileIo.readSync(fd, buf, { offset: read, length: size - read });
+    if (n <= 0) {
+      throw new Error('本地备份读取未完整完成，文件可能已被截断');
+    }
+    read += n;
+  }
+  return new util.TextDecoder('utf-8').decodeToString(new Uint8Array(buf));
+}
+
 function fileNameFromPath(raw: string): string {
-  const decoded: string = raw.indexOf('%') >= 0 ? decodeURIComponent(raw) : raw;
+  let decoded: string = raw;
+  if (raw.indexOf('%') >= 0) {
+    try {
+      decoded = decodeURIComponent(raw);
+    } catch (_e) {
+      hilog.warn(0x0001, 'BackupService', 'fileNameFromPath decode failed: %{public}s', raw);
+    }
+  }
   const idx: number = decoded.lastIndexOf('/');
   return idx >= 0 ? decoded.substring(idx + 1) : decoded;
 }
@@ -321,7 +357,7 @@ export class BackupService {
     try {
       file = fileIo.openSync(path,
         fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC | fileIo.OpenMode.READ_WRITE);
-      fileIo.writeSync(file.fd, json);
+      writeAllSync(file.fd, json);
     } catch (e) {
       const msg: string = e instanceof Error ? e.message : String(e);
       throw new Error('本地备份写入失败：' + msg);
@@ -356,7 +392,6 @@ export class BackupService {
     return out;
   }
 
-  /** 还原指定本地备份 */
   /** 读取本地备份原文，供导出/下载使用 */
   static async readLocalBackup(name: string): Promise<string> {
     const safeName: string = fileNameFromPath(name);
@@ -365,32 +400,20 @@ export class BackupService {
     if (!fileIo.accessSync(path)) throw new Error('本地备份文件不存在');
     const st = fileIo.statSync(path);
     if (st.size <= 0) throw new Error('本地备份文件为空');
-    const buf = new ArrayBuffer(st.size);
     const file = fileIo.openSync(path, fileIo.OpenMode.READ_ONLY);
     try {
-      fileIo.readSync(file.fd, buf);
+      return readAllSync(file.fd, st.size);
     } finally {
       fileIo.closeSync(file);
     }
-    return new util.TextDecoder('utf-8').decodeToString(new Uint8Array(buf));
   }
 
   static async restoreFromLocalFile(name: string): Promise<void> {
     const safeName: string = fileNameFromPath(name);
     if (!isBackupName(safeName)) throw new Error('备份文件名无效');
-    const path: string = BackupService.localBackupDir() + '/' + safeName;
     let text: string = '';
     try {
-      if (!fileIo.accessSync(path)) throw new Error('本地备份文件不存在');
-      const st = fileIo.statSync(path);
-      const buf = new ArrayBuffer(st.size);
-      const file = fileIo.openSync(path, fileIo.OpenMode.READ_ONLY);
-      try {
-        fileIo.readSync(file.fd, buf);
-      } finally {
-        fileIo.closeSync(file);
-      }
-      text = new util.TextDecoder('utf-8').decodeToString(new Uint8Array(buf));
+      text = await BackupService.readLocalBackup(safeName);
     } catch (e) {
       const msg: string = e instanceof Error ? e.message : String(e);
       if (msg.indexOf('本地备份文件') >= 0) throw new Error(msg);

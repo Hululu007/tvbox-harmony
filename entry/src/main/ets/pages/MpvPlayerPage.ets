@@ -25,6 +25,7 @@ import { DanmakuService, DanmakuItem, DEFAULT_DANMAKU_API } from '../utils/Danma
 import { DanmakuView } from '../components/DanmakuView';
 import { VerticalBreakpoint, Breakpoint, BP_SM, getBreakpoint, isLandscape, isWide } from '../utils/ScreenAdapter';
 import { EpisodeSidePanel } from '../components/EpisodeSidePanel';
+import { OrientationToggle } from '../components/OrientationToggle';
 import { ArrayDataSource } from '../components/ListDataSource';
 import { ResponsiveWindowObserver } from '../utils/ResponsiveWindowObserver';
 import { SafeAreaBinding } from '../utils/SafeAreaHelper';
@@ -2788,24 +2789,11 @@ struct MpvPlayerPage {
                   .border({ width: 1, color: this.danmakuEnabled ? $r('app.color.media_focus') : $r('app.color.media_border_light') })
                   .margin({ left: 8 })
                   .onClick(() => this.toggleDanmaku())
-                Stack() {
-                  SymbolGlyph(this.orientationMode === 'system'
-                    ? $r('sys.symbol.screen_rotation_1')
-                    : $r('sys.symbol.rectangle_portrait'))
-                    .fontSize(20)
-                    .fontColor([$r('app.color.media_text')])
-                    .renderingStrategy(SymbolRenderingStrategy.SINGLE)
-                    .rotate({ angle: this.orientationMode === 'landscape' ? 90 : 0 })
-                }
-                .width(32)
-                .height(32)
-                .borderRadius(16)
-                .alignContent(Alignment.Center)
-                .accessibilityDescription(this.orientationMode === 'portrait' ? '当前强制竖屏，点击切换强制横屏'
-                  : this.orientationMode === 'landscape' ? '当前强制横屏，点击切换自适应' : '当前自适应横竖屏，点击切换强制竖屏')
-                .hitTestBehavior(HitTestMode.Block)
-                .onClick(() => this.toggleOrientation())
-                .margin({ left: 8 })
+                OrientationToggle({
+                  mode: this.orientationMode,
+                  marginLeft: true,
+                  onToggle: (): void => { this.toggleOrientation(); }
+                })
               // 投屏按钮（AVCastPicker）：与 AVPlayer 同款，支持 DLNA / Cast+
               AVCastPicker({
                 normalColor: ColorHex.white,

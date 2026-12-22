@@ -1786,13 +1786,16 @@ export class ApiConfig {
         this.configSwitchWaiters.push(resolve);
       });
     }
-    const unlock: () => void = await KeyedMutex.acquire('spider:' + key);
+    // 同步递增在途计数：紧随 configSwitching 检查且中间无 await，
+    // 避免「取锁完成 → 计数递增」之间的微任务窗口让 drain 误判为空闲。
     this.inFlightSpiderOps++;
+    let unlock: (() => void) | null = null;
     try {
+      unlock = await KeyedMutex.acquire('spider:' + key);
       return await op();
     } finally {
       this.inFlightSpiderOps--;
-      unlock();
+      if (unlock !== null) { unlock(); }
       this.notifySpiderDrainedIfIdle();
     }
   }

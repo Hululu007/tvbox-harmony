@@ -5,6 +5,7 @@
  */
 import { relationalStore } from '@kit.ArkData';
 import { common } from '@kit.AbilityKit';
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import { getInjectedContext } from '../utils/PreferencesUtil';
 
 const DB_NAME = 'weiyingshi.db';
@@ -46,10 +47,22 @@ const SQL_CREATE_COLLECT = `CREATE TABLE IF NOT EXISTS collect (
   UNIQUE(vodId, sourceKey)
 )`;
 
-let rdbStore: relationalStore.RdbStore | null = null;
+let rdbStorePromise: Promise<relationalStore.RdbStore> | null = null;
 
+/** single-flight：并发调用共享同一次 getRdbStore 与建表/迁移，失败时重置以便重试 */
 async function getStore(): Promise<relationalStore.RdbStore> {
-  if (rdbStore) return rdbStore;
+  if (rdbStorePromise === null) {
+    rdbStorePromise = openAndMigrateStore();
+  }
+  try {
+    return await rdbStorePromise;
+  } catch (e) {
+    rdbStorePromise = null;
+    throw e instanceof Error ? e : new Error(String(e));
+  }
+}
+
+async function openAndMigrateStore(): Promise<relationalStore.RdbStore> {
   let context: common.UIAbilityContext | null = getInjectedContext();
   if (context === null) {
     context = getContext() as common.UIAbilityContext;
@@ -58,15 +71,25 @@ async function getStore(): Promise<relationalStore.RdbStore> {
     name: DB_NAME,
     securityLevel: relationalStore.SecurityLevel.S1
   };
-  rdbStore = await relationalStore.getRdbStore(context, config);
-  await rdbStore.execute(SQL_CREATE_HISTORY);
-  await rdbStore.execute(SQL_CREATE_COLLECT);
-  try { await rdbStore.execute(SQL_MIGRATE_HISTORY_WATCHED); } catch (_e) {}
-  try { await rdbStore.execute(SQL_MIGRATE_HISTORY_EPPROG); } catch (_e) {}
-  try { await rdbStore.execute(SQL_MIGRATE_HISTORY_EPURL); } catch (_e) {}
-  try { await rdbStore.execute(SQL_MIGRATE_HISTORY_EPISODES); } catch (_e) {}
-  try { await rdbStore.execute(SQL_MIGRATE_HISTORY_ENGINE); } catch (_e) {}
-  return rdbStore;
+  const store: relationalStore.RdbStore = await relationalStore.getRdbStore(context, config);
+  await store.execute(SQL_CREATE_HISTORY);
+  await store.execute(SQL_CREATE_COLLECT);
+  const migrations: Array<Array<string>> = [
+    [SQL_MIGRATE_HISTORY_WATCHED, 'watchedEps'],
+    [SQL_MIGRATE_HISTORY_EPPROG, 'epProgress'],
+    [SQL_MIGRATE_HISTORY_EPURL, 'epUrl'],
+    [SQL_MIGRATE_HISTORY_EPISODES, 'episodes'],
+    [SQL_MIGRATE_HISTORY_ENGINE, 'playerEngine']
+  ];
+  for (const item of migrations) {
+    try {
+      await store.execute(item[0]);
+    } catch (e) {
+      // 字段已存在时 SQLite 会报 duplicate column，属正常迁移幂等场景；其他异常留痕便于排查
+      hilog.warn(0x0001, 'Database', 'migrate %{public}s ignored: %{public}s', item[1], String(e));
+    }
+  }
+  return store;
 }
 
 export interface HistoryRecord {

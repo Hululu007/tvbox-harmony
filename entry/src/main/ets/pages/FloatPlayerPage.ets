@@ -92,6 +92,10 @@ struct FloatPlayerPage {
       clearTimeout(this.rootDragTimer);
       this.rootDragTimer = 0;
     }
+    if (this.pipWatchTimer >= 0) {
+      clearInterval(this.pipWatchTimer);
+      this.pipWatchTimer = -1;
+    }
     this.releasePlayer();
   }
 
