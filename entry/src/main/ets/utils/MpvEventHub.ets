@@ -1,4 +1,4 @@
-import { Player } from '@mpv-ohos/mpv-arkts';
+import { Player, Track, Tracks } from '@mpv-ohos/mpv-arkts';
 
 /** mpv 视频参数（与 MpvPlayerPage 内部 MpvVideoParams 结构一致） */
 export interface MpvVideoParams {
@@ -18,6 +18,8 @@ export class MpvEventSink {
   onSpeed: (value: number) => void = (_value: number): void => {};
   onError: (value: string) => void = (_value: string): void => {};
   onVideoParams: (value: MpvVideoParams) => void = (_value: MpvVideoParams): void => {};
+  onTracks: (value: Tracks) => void = (_value: Tracks): void => {};
+  onTrack: (value: Track) => void = (_value: Track): void => {};
 }
 
 /**
@@ -66,6 +68,14 @@ export class MpvPlayerEventHub {
     player.stream.videoParams.listen((value: MpvVideoParams): void => {
       const sink: MpvEventSink | null = MpvPlayerEventHub.sink;
       if (sink !== null) { sink.onVideoParams(value); }
+    });
+    player.stream.tracks.listen((value: Tracks): void => {
+      const sink: MpvEventSink | null = MpvPlayerEventHub.sink;
+      if (sink !== null) { sink.onTracks(value); }
+    });
+    player.stream.track.listen((value: Track): void => {
+      const sink: MpvEventSink | null = MpvPlayerEventHub.sink;
+      if (sink !== null) { sink.onTrack(value); }
     });
   }
 }

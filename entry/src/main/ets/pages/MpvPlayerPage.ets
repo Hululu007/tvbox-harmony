@@ -8,7 +8,7 @@ import { AVCastPickerState } from '@ohos.multimedia.avCastPickerParam';
 import { audio } from '@kit.AudioKit';
 import { statistics } from '@kit.NetworkKit';
 import { common, bundleManager } from '@kit.AbilityKit';
-import { Media, Player, PlayerSurface } from '@mpv-ohos/mpv-arkts';
+import { Media, Player, PlayerSurface, AudioTrack, SubtitleTrack, Track, Tracks } from '@mpv-ohos/mpv-arkts';
 import { MpvPlayerHolder } from '../utils/MpvPlayerHolder';
 import { MpvPlayerEventHub, MpvEventSink, MpvVideoParams } from '../utils/MpvEventHub';
 import { OrientationManager } from '../utils/OrientationManager';
@@ -33,6 +33,7 @@ import { PlaybackTimerBag } from '../utils/PlaybackTimerBag';
 import fs from '@ohos.file.fs';
 import { PageNav } from '../components/PageNav';
 import { BottomSheet } from '../components/BottomSheet';
+import { PlayerTrackOption } from '../model/PlayerTrack';
 import { describeMpvError, isTransientMpvError } from '../utils/PlayerErrorUtil';
 import { MpvProgressControl, PlaybackProgressV2 } from '../components/PlayerProgressV2';
 import { PlaybackClock } from '../utils/PlaybackClock';
@@ -159,6 +160,11 @@ struct MpvPlayerPage {
   private subtitlePath: string = '';
   private subtitleUserDisabled: boolean = false;
   private subtitleService: SubtitleService = new SubtitleService();
+  @Local audioLabel: string = '音轨';
+  @Local audioTracks: PlayerTrackOption[] = [];
+  @Local embeddedSubtitleTracks: PlayerTrackOption[] = [];
+  private mpvAudioTracks: AudioTrack[] = [];
+  private mpvSubtitleTracks: SubtitleTrack[] = [];
   @Local videoSkipEnabled: boolean = false;
   @Local videoSkipIntroSec: number = 0;
   @Local videoSkipOutroSec: number = 0;
@@ -412,6 +418,14 @@ struct MpvPlayerPage {
       if (c !== null) {
         try { c.updateContentSize(vp.w, vp.h); } catch (_e) {}
       }
+    };
+    sink.onTracks = (_value: Tracks): void => {
+      if (this.disposed) { return; }
+      this.refreshTracks();
+    };
+    sink.onTrack = (_value: Track): void => {
+      if (this.disposed) { return; }
+      this.refreshTracks();
     };
     this.eventSink = sink;
     MpvPlayerEventHub.bind(this.player);
@@ -695,6 +709,11 @@ struct MpvPlayerPage {
     this.currentPositionSec = 0;
     this.currentDurationSec = 0;
     this.playing = true;
+    this.audioLabel = '音轨';
+    this.audioTracks = [];
+    this.embeddedSubtitleTracks = [];
+    this.mpvAudioTracks = [];
+    this.mpvSubtitleTracks = [];
     try {
       this.player.open(new Media(url, { httpHeaders: headers }));
     } catch (e) {
@@ -1205,6 +1224,111 @@ struct MpvPlayerPage {
     return new SubtitleSession(this.subtitleService, filesDir, this.subtitleTitle(), this.subtitleEpName());
   }
 
+  /** 从 mpv 单例状态读取内嵌音轨/字幕，并同步选中态。 */
+  private refreshTracks(): void {
+    try {
+      const all: Tracks = this.player.state.tracks;
+      const current: Track = this.player.state.track;
+      let currentAudioId: string = '';
+      let currentSubId: string = '';
+      try { currentAudioId = String(current.audio.id ?? ''); } catch (_e) {}
+      try { currentSubId = String(current.subs.id ?? ''); } catch (_e) {}
+      const audioList: PlayerTrackOption[] = [];
+      const subtitleList: PlayerTrackOption[] = [];
+      const audioRaw: AudioTrack[] = [];
+      const subtitleRaw: SubtitleTrack[] = [];
+      try {
+        for (const t of all.audio) {
+          const id: string = String(t.id ?? '');
+          const title: string = String(t.title ?? '');
+          const lang: string = String(t.lang ?? '');
+          const codec: string = String(t.codec ?? '');
+          audioRaw.push(t);
+          audioList.push({
+            id: id,
+            type: 'audio',
+            label: title.length > 0 ? title : (lang.length > 0 ? lang : (codec.length > 0 ? codec : '音轨 ' + id)),
+            lang: lang,
+            selected: id === currentAudioId,
+            external: false
+          });
+        }
+      } catch (_e) {}
+      try {
+        for (const t of all.subs) {
+          const id: string = String(t.id ?? '');
+          const title: string = String(t.title ?? '');
+          const lang: string = String(t.lang ?? '');
+          const codec: string = String(t.codec ?? '');
+          subtitleRaw.push(t);
+          subtitleList.push({
+            id: id,
+            type: 'subtitle',
+            label: title.length > 0 ? title : (lang.length > 0 ? lang : (codec.length > 0 ? codec : '字幕 ' + id)),
+            lang: lang,
+            selected: id === currentSubId,
+            external: false
+          });
+        }
+      } catch (_e) {}
+      this.mpvAudioTracks = audioRaw;
+      this.mpvSubtitleTracks = subtitleRaw;
+      this.audioTracks = audioList;
+      this.embeddedSubtitleTracks = subtitleList;
+      const selectedAudio: PlayerTrackOption | undefined = audioList.find((t: PlayerTrackOption): boolean => t.selected);
+      this.audioLabel = selectedAudio === undefined ? '音轨' : '音轨✓';
+      hilog.info(0x0001, 'MpvPlayerPage', 'tracks refreshed audio=%{public}d subtitle=%{public}d audioSel=%{public}s subSel=%{public}s',
+        audioList.length, subtitleList.length, currentAudioId, currentSubId);
+    } catch (e) {
+      hilog.warn(0x0001, 'MpvPlayerPage', 'refreshTracks failed %{public}s', String(e));
+    }
+  }
+
+  private selectMpvAudioTrack(item: PlayerTrackOption): void {
+    const idx: number = this.mpvAudioTracks.findIndex((t: AudioTrack): boolean => String(t.id ?? '') === item.id);
+    if (idx < 0) { return; }
+    try {
+      this.player.setAudioTrack(this.mpvAudioTracks[idx]);
+      this.audioLabel = '音轨✓';
+      promptAction.showToast({ message: '音轨：' + item.label });
+      this.refreshTracks();
+    } catch (e) {
+      hilog.error(0x0001, 'MpvPlayerPage', 'setAudioTrack failed %{public}s', String(e));
+      promptAction.showToast({ message: '音轨切换失败' });
+    }
+  }
+
+  private selectMpvSubtitleTrack(item: PlayerTrackOption): void {
+    const idx: number = this.mpvSubtitleTracks.findIndex((t: SubtitleTrack): boolean => String(t.id ?? '') === item.id);
+    if (idx < 0) { return; }
+    try {
+      this.player.setSubtitleTrack(this.mpvSubtitleTracks[idx]);
+      promptAction.showToast({ message: '字幕：' + item.label });
+      this.refreshTracks();
+    } catch (e) {
+      hilog.error(0x0001, 'MpvPlayerPage', 'setSubtitleTrack failed %{public}s', String(e));
+      promptAction.showToast({ message: '字幕切换失败' });
+    }
+  }
+
+  private deselectEmbeddedSubtitleTrack(): void {
+    try {
+      this.player.disableSubtitleTrack();
+      this.refreshTracks();
+    } catch (e) {
+      hilog.warn(0x0001, 'MpvPlayerPage', 'disableSubtitleTrack failed %{public}s', String(e));
+    }
+  }
+
+  private openTrackMenu(): void {
+    const willOpen: boolean = !this.showSubtitleMenu;
+    this.showSubtitleMenu = willOpen;
+    if (willOpen) {
+      this.refreshTracks();
+      this.scheduleTimer((): void => { this.refreshTracks(); }, 400);
+    }
+  }
+
   private autoLoadLocalSubtitle(): void {
     if (this.subtitleUserDisabled || this.subtitlePath.length > 0) return;
     try {
@@ -1285,12 +1409,14 @@ struct MpvPlayerPage {
   }
 
   private closeSubtitle(): void {
+    try { this.player.disableSubtitleTrack(); } catch (_e) {}
     try { this.player.native.command(['sub-remove']); } catch (_e) {}
     this.subtitlePath = '';
     this.subtitleLabel = '字幕';
     this.subtitleCandidates = [];
     this.subtitleUserDisabled = true;
     this.showSubtitleMenu = false;
+    this.refreshTracks();
     promptAction.showToast({ message: '字幕已关闭' });
   }
 
@@ -2132,17 +2258,29 @@ struct MpvPlayerPage {
                         .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
                         .onClick(() => this.cycleScale())
 
-                      Text(this.subtitleLabel)
+                      Text(this.audioLabel)
                         .fontSize(14)
-                        .fontColor(this.showSubtitleMenu || this.subtitlePath.length > 0 ? Palette.accent() : $r('app.color.media_text'))
+                        .fontColor(this.audioTracks.length > 0 ? Palette.accent() : $r('app.color.media_text'))
                         .height(36)
                         .padding({ left: 12, right: 12 })
                         .borderRadius(999)
                         .backgroundColor($r('app.color.media_overlay'))
-                        .border({ width: 1, color: this.showSubtitleMenu || this.subtitlePath.length > 0 ? Palette.accent() : $r('app.color.media_text_tertiary') })
+                        .border({ width: 1, color: this.audioTracks.length > 0 ? Palette.accent() : $r('app.color.media_text_tertiary') })
                         .margin({ left: 8 })
                         .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
-                        .onClick(() => { this.showSubtitleMenu = !this.showSubtitleMenu; })
+                        .onClick(() => this.openTrackMenu())
+
+                      Text(this.subtitleLabel)
+                        .fontSize(14)
+                        .fontColor(this.showSubtitleMenu || this.subtitlePath.length > 0 || this.embeddedSubtitleTracks.length > 0 ? Palette.accent() : $r('app.color.media_text'))
+                        .height(36)
+                        .padding({ left: 12, right: 12 })
+                        .borderRadius(999)
+                        .backgroundColor($r('app.color.media_overlay'))
+                        .border({ width: 1, color: this.showSubtitleMenu || this.subtitlePath.length > 0 || this.embeddedSubtitleTracks.length > 0 ? Palette.accent() : $r('app.color.media_text_tertiary') })
+                        .margin({ left: 8 })
+                        .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
+                        .onClick(() => this.openTrackMenu())
 
                       Text('片头片尾')
                         .fontSize(14)
@@ -2313,50 +2451,119 @@ struct MpvPlayerPage {
               show: this.showSubtitleMenu,
               sidePanel: this.useSidePanel(),
               panelWidth: this.rightDockWidth(),
-              title: '字幕',
+              title: '音轨与字幕',
+              subtitle: '内嵌轨道与外挂字幕',
               sheetHeight: 0,
               mediaStyle: true,
               onClose: () => { this.showSubtitleMenu = false; }
             }) {
-              Column() {
-                    Row({ space: 8 }) {
-                      Text('在线自动匹配').fontSize(14).fontColor(Palette.accent())
-                        .padding({ left: 12, right: 12, top: 8, bottom: 8 })
-                        .backgroundColor($r('app.color.media_overlay')).borderRadius(16)
-                        .onClick(() => this.searchOnlineSubtitle())
-                      Text('本地文件').fontSize(14).fontColor(Palette.accent())
-                        .padding({ left: 12, right: 12, top: 8, bottom: 8 })
-                        .backgroundColor($r('app.color.media_overlay')).borderRadius(16)
-                        .onClick(() => this.pickLocalSubtitle())
-                      if (this.subtitlePath.length > 0) {
-                        Text('关闭字幕').fontSize(14).fontColor($r('app.color.media_text'))
-                          .padding({ left: 12, right: 12, top: 8, bottom: 8 })
-                          .backgroundColor($r('app.color.media_overlay')).borderRadius(16)
-                          .onClick(() => this.closeSubtitle())
-                      }
-                    }
-                    if (this.subtitleBusy) {
-                      LoadingProgress().width(28).height(28)
-                    }
-                    if (this.subtitleCandidates.length > 0) {
-                      Scroll() {
-                        Column({ space: 6 }) {
-                          ForEach(this.subtitleCandidates, (item: SubtitleCandidate): void => {
-                            Text(item.label)
-                              .fontSize(12)
-                              .fontColor($r('app.color.media_text'))
-                              .maxLines(2)
-                              .textOverflow({ overflow: TextOverflow.Ellipsis })
-                              .padding(10)
-                              .backgroundColor($r('app.color.media_overlay'))
-                              .borderRadius(16)
-                              .onClick(() => this.downloadSubtitle(item))
-                          }, (item: SubtitleCandidate): string => 'mpvsub' + item.id)
+              Column({ space: 10 }) {
+                Text('内嵌音轨').fontSize(13).fontColor($r('app.color.media_text_secondary')).width('100%')
+                if (this.audioTracks.length > 0) {
+                  Scroll() {
+                    Column({ space: 6 }) {
+                      ForEach(this.audioTracks, (item: PlayerTrackOption): void => {
+                        Row() {
+                          Text(item.label + (item.lang.length > 0 ? ' · ' + item.lang : ''))
+                            .fontSize(13)
+                            .fontColor(item.selected ? Palette.accent() : $r('app.color.media_text'))
+                            .layoutWeight(1)
+                            .maxLines(1)
+                            .textOverflow({ overflow: TextOverflow.Ellipsis })
+                          if (item.selected) {
+                            Text('✓').fontSize(14).fontColor(Palette.accent())
+                          }
                         }
-                      }.height(200).width('100%')
+                        .width('100%')
+                        .padding(10)
+                        .backgroundColor($r('app.color.media_overlay'))
+                        .borderRadius(14)
+                        .stateStyles({ pressed: { opacity: 0.6 } })
+                        .onClick(() => this.selectMpvAudioTrack(item))
+                      }, (item: PlayerTrackOption): string => 'mpvaudio-' + item.id)
                     }
-                    Text('在线源：TheSubtitleDB（无需登录）')
-                      .fontSize(12).fontColor($r('app.color.media_text_secondary'))
+                    .width('100%')
+                  }
+                  .height(140).width('100%').scrollBar(BarState.Off)
+                } else {
+                  Text('未检测到影片内嵌音轨').fontSize(12).fontColor($r('app.color.media_text_secondary'))
+                }
+
+                Text('内嵌字幕').fontSize(13).fontColor($r('app.color.media_text_secondary')).width('100%')
+                if (this.embeddedSubtitleTracks.length > 0) {
+                  Scroll() {
+                    Column({ space: 6 }) {
+                      ForEach(this.embeddedSubtitleTracks, (item: PlayerTrackOption): void => {
+                        Row({ space: 8 }) {
+                          Text(item.label + (item.lang.length > 0 ? ' · ' + item.lang : ''))
+                            .fontSize(13)
+                            .fontColor(item.selected ? Palette.accent() : $r('app.color.media_text'))
+                            .layoutWeight(1)
+                            .maxLines(1)
+                            .textOverflow({ overflow: TextOverflow.Ellipsis })
+                          if (item.selected) {
+                            Text('✓').fontSize(14).fontColor(Palette.accent())
+                          }
+                          Text('关闭').fontSize(12).fontColor($r('app.color.media_text_secondary'))
+                            .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+                            .backgroundColor($r('app.color.media_panel'))
+                            .borderRadius(10)
+                            .onClick(() => this.deselectEmbeddedSubtitleTrack())
+                        }
+                        .width('100%')
+                        .padding(10)
+                        .backgroundColor($r('app.color.media_overlay'))
+                        .borderRadius(14)
+                        .stateStyles({ pressed: { opacity: 0.6 } })
+                        .onClick(() => this.selectMpvSubtitleTrack(item))
+                      }, (item: PlayerTrackOption): string => 'mpvsub-' + item.id)
+                    }
+                    .width('100%')
+                  }
+                  .height(140).width('100%').scrollBar(BarState.Off)
+                } else {
+                  Text('未检测到影片内嵌字幕').fontSize(12).fontColor($r('app.color.media_text_secondary'))
+                }
+
+                Text('外挂字幕').fontSize(13).fontColor($r('app.color.media_text_secondary')).width('100%')
+                Row({ space: 8 }) {
+                  Text('在线自动匹配').fontSize(14).fontColor(Palette.accent())
+                    .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+                    .backgroundColor($r('app.color.media_overlay')).borderRadius(16)
+                    .onClick(() => this.searchOnlineSubtitle())
+                  Text('本地文件').fontSize(14).fontColor(Palette.accent())
+                    .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+                    .backgroundColor($r('app.color.media_overlay')).borderRadius(16)
+                    .onClick(() => this.pickLocalSubtitle())
+                  if (this.subtitlePath.length > 0 || this.embeddedSubtitleTracks.length > 0) {
+                    Text('关闭字幕').fontSize(14).fontColor($r('app.color.media_text'))
+                      .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+                      .backgroundColor($r('app.color.media_overlay')).borderRadius(16)
+                      .onClick(() => this.closeSubtitle())
+                  }
+                }
+                if (this.subtitleBusy) {
+                  LoadingProgress().width(28).height(28)
+                }
+                if (this.subtitleCandidates.length > 0) {
+                  Scroll() {
+                    Column({ space: 6 }) {
+                      ForEach(this.subtitleCandidates, (item: SubtitleCandidate): void => {
+                        Text(item.label)
+                          .fontSize(12)
+                          .fontColor($r('app.color.media_text'))
+                          .maxLines(2)
+                          .textOverflow({ overflow: TextOverflow.Ellipsis })
+                          .padding(10)
+                          .backgroundColor($r('app.color.media_overlay'))
+                          .borderRadius(16)
+                          .onClick(() => this.downloadSubtitle(item))
+                      }, (item: SubtitleCandidate): string => 'mpvsub' + item.id)
+                    }
+                  }.height(200).width('100%')
+                }
+                Text('在线源：TheSubtitleDB（无需登录）')
+                  .fontSize(12).fontColor($r('app.color.media_text_secondary'))
               }
               .width('100%')
             }
