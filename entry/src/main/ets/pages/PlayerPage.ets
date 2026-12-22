@@ -153,6 +153,7 @@ struct PlayerPage {
   @State showSpeedMenu: boolean = false;
   @State showSkipSettings: boolean = false;
   @State showSubtitleMenu: boolean = false;
+  @State showAudioMenu: boolean = false;
   @State subtitleLabel: string = '字幕';
   @State subtitleBusy: boolean = false;
   @State subtitleCandidates: SubtitleCandidate[] = [];
@@ -2202,10 +2203,22 @@ struct PlayerPage {
     if (keep !== 'resume' && this.showResumeDialog) { this.showResumeDialog = false; closedAny = true; }
     if (keep !== 'skip' && this.showSkipSettings) { this.showSkipSettings = false; closedAny = true; }
     if (keep !== 'subtitle' && this.showSubtitleMenu) { this.showSubtitleMenu = false; closedAny = true; }
+    if (keep !== 'audio' && this.showAudioMenu) { this.showAudioMenu = false; closedAny = true; }
     return closedAny;
   }
 
-  private openTrackMenu(): void {
+  private openAudioMenu(): void {
+    const willOpen: boolean = !this.showAudioMenu;
+    this.closeOtherPopups('audio');
+    this.showAudioMenu = willOpen;
+    if (willOpen) {
+      this.refreshTracks();
+      this.scheduleTimer((): void => { this.refreshTracks(); }, 400);
+    }
+    this.showControlsAutoHide();
+  }
+
+  private openSubtitleMenu(): void {
     const willOpen: boolean = !this.showSubtitleMenu;
     this.closeOtherPopups('subtitle');
     this.showSubtitleMenu = willOpen;
@@ -2359,6 +2372,7 @@ struct PlayerPage {
         this.showSpeedMenu = false;
         this.showSkipSettings = false;
         this.showSubtitleMenu = false;
+        this.showAudioMenu = false;
       });
       this.showControlsAutoHide();
       return;
@@ -2780,12 +2794,14 @@ struct PlayerPage {
 
   // 返回键：优先收起选集/倍速/续播弹框，否则退出页面（退出前尝试转入小窗）
   onBackPress(): boolean {
-    if (this.showEpisodes || this.showSpeedMenu || this.showResumeDialog || this.showSkipSettings || this.showSubtitleMenu) {
+    if (this.showEpisodes || this.showSpeedMenu || this.showResumeDialog || this.showSkipSettings || this.showSubtitleMenu || this.showAudioMenu) {
       this.getUIContext()?.animateTo({ duration: 200, curve: Curve.EaseOut }, () => {
         this.showEpisodes = false;
         this.showSpeedMenu = false;
         this.showResumeDialog = false;
         this.showSkipSettings = false;
+        this.showSubtitleMenu = false;
+        this.showAudioMenu = false;
       });
       this.showControlsAutoHide();
       return true;
@@ -3418,7 +3434,19 @@ struct PlayerPage {
                         })
                         .onClick(() => this.onScaleModeClick())
 
-                      Text('音轨/字幕')
+                      Text('音轨')
+                        .fontSize(14)
+                        .fontColor(this.showAudioMenu ? Palette.accent() : $r('app.color.media_text'))
+                        .height(36)
+                        .padding({ left: 12, right: 12 })
+                        .borderRadius(999)
+                        .backgroundColor($r('app.color.media_overlay'))
+                        .border({ width: 1, color: this.showAudioMenu ? Palette.accent() : $r('app.color.media_text_tertiary') })
+                        .margin({ left: 8 })
+                        .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
+                        .onClick(() => this.openAudioMenu())
+
+                      Text('字幕')
                         .fontSize(14)
                         .fontColor(this.showSubtitleMenu || this.subtitlePath.length > 0 ? Palette.accent() : $r('app.color.media_text'))
                         .height(36)
@@ -3428,7 +3456,7 @@ struct PlayerPage {
                         .border({ width: 1, color: this.showSubtitleMenu || this.subtitlePath.length > 0 ? Palette.accent() : $r('app.color.media_text_tertiary') })
                         .margin({ left: 8 })
                         .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
-                        .onClick(() => this.openTrackMenu())
+                        .onClick(() => this.openSubtitleMenu())
 
                       Text('片头/片尾')
                         .fontSize(14)
@@ -3475,7 +3503,7 @@ struct PlayerPage {
             .visibility(this.showControls ? Visibility.Visible : Visibility.None)
 
           // 屏幕中央悬浮播控：播放/暂停、上一集、下一集（仅图标，跟随控制栏显隐，锁屏时隐藏）
-          if (this.showControls && !this.screenLocked && !this.showEpisodes && !this.showSubtitleMenu && !this.showResumeDialog && !this.showSpeedMenu && !this.showSkipSettings && !this.mpvBridge && this.engineResolved) {
+          if (this.showControls && !this.screenLocked && !this.showEpisodes && !this.showSubtitleMenu && !this.showAudioMenu && !this.showResumeDialog && !this.showSpeedMenu && !this.showSkipSettings && !this.mpvBridge && this.engineResolved) {
             Row({ space: 24 }) {
               Button() {
                 SymbolGlyph($r('sys.symbol.backward_end_fill'))
@@ -3689,27 +3717,16 @@ struct PlayerPage {
               .width('100%')
             }
             BottomSheet({
-              show: this.showSubtitleMenu,
+              show: this.showAudioMenu,
               sidePanel: this.useSidePanel(),
               panelWidth: this.rightDockWidth(),
-              title: '音轨与字幕',
-              subtitle: '内嵌轨道与外挂字幕',
+              title: '音轨',
+              subtitle: '影片内嵌音轨',
               sheetHeight: 0,
               mediaStyle: true,
-              onClose: () => { this.showSubtitleMenu = false; }
+              onClose: () => { this.showAudioMenu = false; }
             }) {
               Column({ space: 10 }) {
-                Row() {
-                  Text('字幕显示').fontSize(13).fontColor($r('app.color.media_text_secondary'))
-                  Blank()
-                  Toggle({ type: ToggleType.Switch, isOn: !this.subtitleUserDisabled })
-                    .onChange((isOn: boolean): void => { void this.setSubtitleEnabled(isOn); })
-                }
-                .width('100%')
-                .padding({ left: 10, right: 10, top: 6, bottom: 6 })
-                .backgroundColor($r('app.color.media_overlay'))
-                .borderRadius(14)
-
                 Text('内嵌音轨').fontSize(13).fontColor($r('app.color.media_text_secondary')).width('100%')
                 if (this.audioTracks.length > 0) {
                   Scroll() {
@@ -3740,6 +3757,30 @@ struct PlayerPage {
                 } else {
                   Text('未检测到影片内嵌音轨').fontSize(12).fontColor($r('app.color.media_text_secondary'))
                 }
+              }
+              .width('100%')
+            }
+            BottomSheet({
+              show: this.showSubtitleMenu,
+              sidePanel: this.useSidePanel(),
+              panelWidth: this.rightDockWidth(),
+              title: '字幕',
+              subtitle: '内嵌字幕与外挂字幕',
+              sheetHeight: 0,
+              mediaStyle: true,
+              onClose: () => { this.showSubtitleMenu = false; }
+            }) {
+              Column({ space: 10 }) {
+                Row() {
+                  Text('字幕显示').fontSize(13).fontColor($r('app.color.media_text_secondary'))
+                  Blank()
+                  Toggle({ type: ToggleType.Switch, isOn: !this.subtitleUserDisabled })
+                    .onChange((isOn: boolean): void => { void this.setSubtitleEnabled(isOn); })
+                }
+                .width('100%')
+                .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+                .backgroundColor($r('app.color.media_overlay'))
+                .borderRadius(14)
 
                 Text('内嵌字幕').fontSize(13).fontColor($r('app.color.media_text_secondary')).width('100%')
                 if (this.embeddedSubtitleTracks.length > 0) {

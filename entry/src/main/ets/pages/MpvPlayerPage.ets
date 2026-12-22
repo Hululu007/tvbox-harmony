@@ -154,6 +154,7 @@ struct MpvPlayerPage {
   @Local showEpisodes: boolean = false;
   @Local showSkipSettings: boolean = false;
   @Local showSubtitleMenu: boolean = false;
+  @Local showAudioMenu: boolean = false;
   @Local subtitleLabel: string = '字幕';
   @Local subtitleBusy: boolean = false;
   @Local subtitleCandidates: SubtitleCandidate[] = [];
@@ -909,6 +910,7 @@ struct MpvPlayerPage {
     // 拖拽前收起浮层，避免误触
     this.showSpeedMenu = false;
     this.showSubtitleMenu = false;
+    this.showAudioMenu = false;
     this.showSkipSettings = false;
     this.panAxis = 'v';
     this.gestureIsLeft = this.containerW > 0 ? (fingerX < this.containerW / 2) : true;
@@ -1331,8 +1333,19 @@ struct MpvPlayerPage {
     }
   }
 
-  private openTrackMenu(): void {
+  private openAudioMenu(): void {
+    const willOpen: boolean = !this.showAudioMenu;
+    this.showSubtitleMenu = false;
+    this.showAudioMenu = willOpen;
+    if (willOpen) {
+      this.refreshTracks();
+      this.scheduleTimer((): void => { this.refreshTracks(); }, 400);
+    }
+  }
+
+  private openSubtitleMenu(): void {
     const willOpen: boolean = !this.showSubtitleMenu;
+    this.showAudioMenu = false;
     this.showSubtitleMenu = willOpen;
     if (willOpen) {
       this.refreshTracks();
@@ -1452,8 +1465,9 @@ struct MpvPlayerPage {
       this.showSkipSettings = false;
       return true;
     }
-    if (this.showSubtitleMenu) {
+    if (this.showSubtitleMenu || this.showAudioMenu) {
       this.showSubtitleMenu = false;
+      this.showAudioMenu = false;
       return true;
     }
     if (this.showEpisodes) {
@@ -2138,7 +2152,7 @@ struct MpvPlayerPage {
             .zIndex(5)
           }
 
-          if (this.showControls && !this.screenLocked && !this.showSpeedMenu && !this.showSubtitleMenu && !this.showSkipSettings && !(this.useSidePanel() && this.showEpisodes) && this.url.length > 0 && this.error.length === 0) {
+          if (this.showControls && !this.screenLocked && !this.showSpeedMenu && !this.showSubtitleMenu && !this.showAudioMenu && !this.showSkipSettings && !(this.useSidePanel() && this.showEpisodes) && this.url.length > 0 && this.error.length === 0) {
             Column() {
               Row() {
                 Text('‹')
@@ -2285,7 +2299,19 @@ struct MpvPlayerPage {
                         .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
                         .onClick(() => this.cycleScale())
 
-                      Text('音轨/字幕')
+                      Text('音轨')
+                        .fontSize(14)
+                        .fontColor(this.showAudioMenu ? Palette.accent() : $r('app.color.media_text'))
+                        .height(36)
+                        .padding({ left: 12, right: 12 })
+                        .borderRadius(999)
+                        .backgroundColor($r('app.color.media_overlay'))
+                        .border({ width: 1, color: this.showAudioMenu ? Palette.accent() : $r('app.color.media_text_tertiary') })
+                        .margin({ left: 8 })
+                        .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
+                        .onClick(() => this.openAudioMenu())
+
+                      Text('字幕')
                         .fontSize(14)
                         .fontColor(this.showSubtitleMenu || this.subtitlePath.length > 0 ? Palette.accent() : $r('app.color.media_text'))
                         .height(36)
@@ -2295,7 +2321,7 @@ struct MpvPlayerPage {
                         .border({ width: 1, color: this.showSubtitleMenu || this.subtitlePath.length > 0 ? Palette.accent() : $r('app.color.media_text_tertiary') })
                         .margin({ left: 8 })
                         .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
-                        .onClick(() => this.openTrackMenu())
+                        .onClick(() => this.openSubtitleMenu())
 
                       Text('片头/片尾')
                         .fontSize(14)
@@ -2335,7 +2361,7 @@ struct MpvPlayerPage {
           }
 
           // 屏幕中央悬浮播控：播放/暂停、上一集、下一集（仅图标，跟随控制栏显隐，锁屏时隐藏）
-          if (this.showControls && !this.screenLocked && !this.showEpisodes && !this.showSpeedMenu && !this.showSubtitleMenu && !this.showSkipSettings && this.url.length > 0 && this.error.length === 0) {
+          if (this.showControls && !this.screenLocked && !this.showEpisodes && !this.showSpeedMenu && !this.showSubtitleMenu && !this.showAudioMenu && !this.showSkipSettings && this.url.length > 0 && this.error.length === 0) {
             Row({ space: 24 }) {
               Button() {
                 SymbolGlyph($r('sys.symbol.backward_end_fill'))
@@ -2463,27 +2489,16 @@ struct MpvPlayerPage {
               .width('100%')
             }
             BottomSheet({
-              show: this.showSubtitleMenu,
+              show: this.showAudioMenu,
               sidePanel: this.useSidePanel(),
               panelWidth: this.rightDockWidth(),
-              title: '音轨与字幕',
-              subtitle: '内嵌轨道与外挂字幕',
+              title: '音轨',
+              subtitle: '影片内嵌音轨',
               sheetHeight: 0,
               mediaStyle: true,
-              onClose: () => { this.showSubtitleMenu = false; }
+              onClose: () => { this.showAudioMenu = false; }
             }) {
               Column({ space: 10 }) {
-                Row() {
-                  Text('字幕显示').fontSize(13).fontColor($r('app.color.media_text_secondary'))
-                  Blank()
-                  Toggle({ type: ToggleType.Switch, isOn: !this.subtitleUserDisabled })
-                    .onChange((isOn: boolean): void => { this.setSubtitleEnabled(isOn); })
-                }
-                .width('100%')
-                .padding({ left: 10, right: 10, top: 6, bottom: 6 })
-                .backgroundColor($r('app.color.media_overlay'))
-                .borderRadius(14)
-
                 Text('内嵌音轨').fontSize(13).fontColor($r('app.color.media_text_secondary')).width('100%')
                 if (this.audioTracks.length > 0) {
                   Scroll() {
@@ -2514,6 +2529,30 @@ struct MpvPlayerPage {
                 } else {
                   Text('未检测到影片内嵌音轨').fontSize(12).fontColor($r('app.color.media_text_secondary'))
                 }
+              }
+              .width('100%')
+            }
+            BottomSheet({
+              show: this.showSubtitleMenu,
+              sidePanel: this.useSidePanel(),
+              panelWidth: this.rightDockWidth(),
+              title: '字幕',
+              subtitle: '内嵌字幕与外挂字幕',
+              sheetHeight: 0,
+              mediaStyle: true,
+              onClose: () => { this.showSubtitleMenu = false; }
+            }) {
+              Column({ space: 10 }) {
+                Row() {
+                  Text('字幕显示').fontSize(13).fontColor($r('app.color.media_text_secondary'))
+                  Blank()
+                  Toggle({ type: ToggleType.Switch, isOn: !this.subtitleUserDisabled })
+                    .onChange((isOn: boolean): void => { this.setSubtitleEnabled(isOn); })
+                }
+                .width('100%')
+                .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+                .backgroundColor($r('app.color.media_overlay'))
+                .borderRadius(14)
 
                 Text('内嵌字幕').fontSize(13).fontColor($r('app.color.media_text_secondary')).width('100%')
                 if (this.embeddedSubtitleTracks.length > 0) {
@@ -2809,7 +2848,7 @@ struct MpvPlayerPage {
         .onClick(() => {
           if (this.castPickerOpen) { return; }
           if (this.showSpeedMenu) { this.showSpeedMenu = false; return; }
-          if (this.showSubtitleMenu) { this.showSubtitleMenu = false; return; }
+          if (this.showSubtitleMenu || this.showAudioMenu) { this.showSubtitleMenu = false; this.showAudioMenu = false; return; }
           if (this.showSkipSettings) { this.showSkipSettings = false; return; }
           if (this.screenLocked) { return; }
           this.showControls = !this.showControls;
