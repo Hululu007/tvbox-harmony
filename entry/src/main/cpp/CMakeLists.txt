@@ -73,3 +73,11 @@ add_library(catvod_node_napi SHARED catvod_node_napi.c)
 target_link_libraries(catvod_node_napi PUBLIC libace_napi.z.so libhilog_ndk.z.so ${CMAKE_DL_LIBS})
 target_compile_definitions(catvod_node_napi PRIVATE _GNU_SOURCE)
 set_target_properties(catvod_node_napi PROPERTIES PREFIX "lib" SUFFIX ".so")
+
+# ===== 内嵌 CPython 桥（libpython_napi.so）=====
+# dlopen("libpython3.12.so") + dlsym 稳定 ABI 符号，不依赖 Python.h。
+# libpython3.12.so 与 C 扩展放在 entry/libs/arm64-v8a/，标准库 zip 放 rawfile 释放到沙箱。
+add_library(python_napi SHARED python_napi.cpp)
+target_link_libraries(python_napi PUBLIC libace_napi.z.so libhilog_ndk.z.so ${CMAKE_DL_LIBS})
+target_compile_options(python_napi PRIVATE -fexceptions -frtti)
+set_target_properties(python_napi PROPERTIES PREFIX "lib" SUFFIX ".so")

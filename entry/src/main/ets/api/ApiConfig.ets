@@ -14,6 +14,7 @@ import { safeJsonString, safeJsonInt, safeJsonStringList, safeJsonObject, safeJs
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { Spider } from './Spider';
 import { JsSpider, clearEngineCache } from './JsSpider';
+import { PythonSpider } from './PythonSpider';
 import { T4Spider } from './T4Spider';
 import { T2Spider } from './T2Spider';
 import { CspSpider } from './CspSpider';
@@ -163,6 +164,12 @@ export function isXbpqApi(api: string): boolean {
   return api.trim().toUpperCase().startsWith('CSP_XBPQ');
 }
 
+/** TVBox py 类源：api 指向 .py 脚本（相对路径已由 fixContentPath 展开为 URL） */
+export function isPyApi(api: string): boolean {
+  const a: string = api.trim().toLowerCase();
+  return /\.py(\?|#|$)/i.test(a) || /^\.\.?\/py\//i.test(a);
+}
+
 function resolveJar(s: Record<string, Object>, configSpider: string): string {
   const own: string = safeJsonString(s, 'jar', '').trim();
   if (own.length > 0 && own !== 'null') return own;
@@ -170,6 +177,7 @@ function resolveJar(s: Record<string, Object>, configSpider: string): string {
   // isCspSource / isGuard 这些判断把它当 jar 容器源，抢掉 XbpqSpider 的分发，
   // 结果所有 XBPQ 源都退化成 Guard 模式解析不出来。
   if (isXbpqApi(safeJsonString(s, 'api', ''))) return '';
+  if (isPyApi(safeJsonString(s, 'api', ''))) return '';
   return configSpider;
 }
 
@@ -303,6 +311,9 @@ export class ApiConfig {
     if (api.endsWith('.js') || api.includes('.js?')) {
       return true;
     }
+    if (isPyApi(api)) {
+      return true;
+    }
     // Guard/内嵌 JVM 源（如 csp_AiNewHuaJuanGuard）：api 是类名而非 URL，
     // 但它们是可用源。不认的话用户选了这类源后，重启 parseConfig 会因
     // isUsableSource(savedBean)=false 把默认源重置掉，记不住用户选择。
@@ -317,7 +328,8 @@ export class ApiConfig {
    * 有些订阅（如 box.json）混入了大量本 App 没有执行器的源：
    *   - 空 api 的分组占位标题（"--- 1 ---" 等）
    *   - csp_XBPQ 明文规则源（有 XbpqSpider 执行器，保留）
-   *   - ./py/*.py 脚本源（本 App 没有 Python 执行器）
+   *   - csp_XBPQ 明文规则源（有 XbpqSpider 执行器，保留）
+   *   - ./py/*.py 脚本源（内嵌 CPython 3.12 + PythonSpider 执行器，支持）
    *   - csp_* + 无 jar（取不到 payload，无法解析）
    * 把这些源加进列表只会导致检测时空转、首页点开无内容，甚至是异常来源。
    * 直接不加入 sourceKeyList，用户看到的都是能真正工作的源。
@@ -325,7 +337,7 @@ export class ApiConfig {
   private isSupportedSource(bean: SourceBean): boolean {
     const api: string = bean.api.trim();
     if (api.length === 0) return false;                       // 分组占位标题
-    if (/^\.\/py\/|^\.\.\/py\/|\.py(\?|$)/i.test(api)) return false; // py 脚本无执行器
+    if (isPyApi(api)) return true;                            // py 脚本有内嵌 CPython 执行器
     if (api.startsWith('http://') || api.startsWith('https://')) return true;
     if (api.endsWith('.js') || api.includes('.js?')) return true;
     if (isXbpqApi(api)) return true;                          // XBPQ 有专用执行器
@@ -1871,6 +1883,16 @@ export class ApiConfig {
           this.spiders.set(catKey, cat);
         }
         return cat;
+      }
+      // Python(py) 源：内嵌 CPython 3.12 + PythonSpider 执行
+      if (isPyApi(bean.api)) {
+        let pysp: Spider | undefined = this.spiders.get('py_' + key);
+        if (!pysp) {
+          pysp = new PythonSpider();
+          pysp.init(bean);
+          this.spiders.set('py_' + key, pysp);
+        }
+        return pysp;
       }
       // JS spider 判定：JS (.js)
       const isJsSource: boolean = bean.api.endsWith('.js')

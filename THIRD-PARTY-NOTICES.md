@@ -142,6 +142,9 @@
 - mpv-arkts：其 ohpm 包内自带 LICENSE（MIT）；仓库分发时以本节 `licenses/MIT.txt` 覆盖同一正文
 - libffi 3.4.8：`licenses/libffi-LICENSE.txt`
 - ohos-zero 补丁（Apache-2.0）：仓库根 `LICENSE` 同正文
+- CPython 3.12（PSF-2.0）：`licenses/Python-PSF-2.0.txt`
+- OpenSSL 3.0.15 / zlib：`licenses/OpenSSL-zlib-LICENSE.txt`
+- requests：Apache-2.0（仓库根 `LICENSE`）；urllib3 / charset_normalizer：MIT（`licenses/MIT.txt`）；idna：BSD-3-Clause（`licenses/BSD-3-Clause.txt`）
 
 
 ## 10. 纯 Go dex2jar（原生转换，替代 Java dex2jar）
@@ -165,5 +168,23 @@
 | `@fellow99/node-bridge` 0.2.0（NAPI 引导 + 宿主桥） | MIT | © 2026 fellow99 | `libs/arm64-v8a/libnode_bridge.so`、`libnode_host_client.so` |
 
 - 用途：仅在用户订阅 `.js.md5` 猫源整包入口时按需启动，运行用户自行提供的 `index.js`，不影响现有 TVBox / JS / jar 源。
-- JIT 受 `ohos.permission.kernel.ALLOW_WRITABLE_CODE_MEMORY` 限制，当前按 `--jitless` 启动（WebAssembly 不可用）。
+- JIT 受 `ohos.permission.kernel.ALLOW_WRITABLE_CODE_MEMORY` 限制；用户可在首次启动与「设置-通用-Node.js 模式」选择 JIT 模式或「无 JIT 模式」（`--jitless`），默认 JIT 模式。
 - 猫源 bundle 本身由用户运行时下载到应用私有目录并校验 MD5，不随 HAP 分发，也不复制猫源生态代码。
+
+## 12. 内嵌 CPython 运行时（TVBox py 类源）
+
+| 组件 | 版本 | 许可 | 版权 / 来源 | 位置 |
+|---|---|---|---|---|
+| CPython（`libpython3.12.so`、标准库 `python312.zip` 及 `_json`/`_ssl`/`_socket`/`zlib` 等 C 扩展） | 3.12.15 | PSF-2.0 | © 2001 Python Software Foundation · https://www.python.org · 许可全文 `licenses/Python-PSF-2.0.txt` | `entry/libs/arm64-v8a/libpython3.12.so`、`*.cpython-312-aarch64-linux-gnu.so`、`entry/src/main/resources/rawfile/python/lib/python3.12/python312.zip` |
+| OpenSSL（`libssl.so.3` / `libcrypto.so.3` / `_ssl`） | 3.0.15 | OpenSSL License | © 1998-2024 The OpenSSL Project · 许可全文 `licenses/OpenSSL-zlib-LICENSE.txt` | `entry/libs/arm64-v8a/` |
+| zlib（`libz.so` / `zlib`） | — | zlib License | © Jean-loup Gailly & Mark Adler · 许可全文 `licenses/OpenSSL-zlib-LICENSE.txt` | `entry/libs/arm64-v8a/` |
+| requests | 2.34.2 | Apache-2.0 | © Kenneth Reitz & requests contributors | `entry/src/main/resources/rawfile/python/site-packages.zip` |
+| urllib3 | — | MIT | © Andrey Petrov & urllib3 contributors | 同上 |
+| certifi | — | MPL-2.0 | © Kenneth Reitz & certifi contributors | 同上（本应用以自带 CA bundle 覆盖 `certifi.where()`） |
+| charset_normalizer | — | MIT | © Jamieson O'Reilly & contributors | 同上 |
+| idna | — | BSD-3-Clause | © Kim Davies & contributors | 同上 |
+
+- OpenHarmony ARM64 预编译产物来源于公开项目 Guncat-Work-for-hmos 的 CPython 3.12 构建；本项目未修改 CPython 源码，仅以 `dlopen`/`dlsym` 调用其稳定 ABI。
+- 用途：仅在用户订阅包含 py 类源（`.py` 脚本，TVBox `type:3`）时按需懒加载解释器；不加载时不影响现有 TVBox / JS / JVM / 猫源。
+- `base.spider.Spider` 为本项目按 TVBox 公开协议自研的最小兼容基类（空 `init`），未复制任何第三方 py 源代码；用户提供的 py 源在运行时下载到应用私有目录执行。
+- PSF-2.0 与 Apache-2.0 兼容；分发时保留上述许可文本与本说明。

@@ -53,8 +53,9 @@ export class SourceViewModel {
       }
       let result: HomeResult;
 
-      // JS sources (type=3 or api ends with .js) always return JSON
-      const isJsSource: boolean = bean.api.endsWith('.js') || bean.api.includes('.js?');
+      // JS / Python 脚本源 always return JSON
+      const isJsSource: boolean = bean.api.endsWith('.js') || bean.api.includes('.js?')
+        || /\.py(\?|#|$)/i.test(bean.api);
       if (bean.type === 0 && !isJsSource) {
         result = parseXmlHome(content);
       } else {

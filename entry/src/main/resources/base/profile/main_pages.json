@@ -2,6 +2,7 @@
   "src": [
     "pages/HomePage",
     "pages/JvmTestPage",
+    "pages/PythonTestPage",
     "pages/SearchPage",
     "pages/DetailPage",
     "pages/PlayerPage",

@@ -45,7 +45,7 @@
 | `csp_*Guard` 加密源 | 外层 jar 伪装 `.jpg`，内含加密 payload | `WexDecrypt` + 规则引擎 + `JvmSpider` | ⚠️ 部分支持；规则驱动已覆盖一部分，JVM payload 路线本地 63/85 类出真实片单 |
 | 猫源 Node 整包 | `api: https://.../index.js.md5`，同目录 `index.js` 为 Node bundle | `CatVodNodeRuntime` + 内嵌 Node.js | ✅ 支持；映射首页/分类/详情/搜索/播放，网盘与 B 站 Cookie 自动同步 |
 | 本地配置文件 / ZIP 本地包 | 「设置 → 数据」导入本地配置或 ZIP 包 | `LocalPackageManager` + `ApiConfig` | ✅ 支持；按内容识别 JSON、兼容多种目录结构，相对路径与直播地址自动改写 |
-| Python spider | `api: ./py/xxx.py` 或 `.py` URL | — | ❌ 不支持：代码显式拒绝，`ApiConfig` 无 Python 执行器 |
+| Python spider | `api: ./py/xxx.py` 或 `.py` URL（`type:3`） | `PythonSpider` + 内嵌 CPython 3.12 | ✅ 支持；内置 `base.spider.Spider` 与 `requests`，按需懒加载，映射首页/分类/详情/搜索/播放 |
 
 > 判定口径是「代码层能实际分发并调用」，不等于站点一定存活。真实订阅里大量源本身会超时、403、返回畸形 JSON 或已停服；这类失败可以在「全源检测」里逐条看到原因。
 
@@ -135,11 +135,18 @@
 - 播放器：AVPlayer 与可选 mpv 双内核，投屏（DLNA / Cast+）、右侧滑调音量、左侧滑调亮度、画中画、倍速、字幕、片头片尾、续播、弹幕（自配 API / 本地 XML/JSON / dandanplay 兼容接口）；
 - 小窗播放支持拖动与缩放；封面磁盘缓存同步解码避免起播黑闪；历史/收藏缺封面自动补全；大图按设备断点选竖版海报或横版背景。
 
+### 10. 内嵌 CPython：运行 TVBox py 类源
+
+- 随 HAP 分发 OpenHarmony ARM64 版 CPython 3.12（约 23MB：标准库 zip + `libpython3.12.so` + `_ssl`/`_socket`/`zlib`/`_json` 等 C 扩展 + OpenSSL/zlib），`libpython_napi.so` 以 `dlopen`/`dlsym` 调用稳定 ABI，不修改 CPython 源码；
+- `PythonRuntime` 懒加载：仅在订阅包含 `.py` 源时才把标准库与依赖释放到沙箱并初始化解释器，不影响现有 TVBox / JS / JVM / 猫源；
+- 内置 `base.spider.Spider` 最小兼容基类及 `requests` 等纯 Python 依赖；自动把应用 CA bundle 注入 `SSL_CERT_FILE` / `REQUESTS_CA_BUNDLE` / `certifi.where()`，HTTPS 可直接访问；
+- `PythonSpider` 映射 `homeContent` / `homeVideoContent` / `categoryContent` / `detailContent` / `searchContent` / `playerContent` 到 Python Spider 同名方法，异步 NAPI（`napi_create_async_work`）+ GIL 释放，避免阻塞 UI；
+- 支持远程 `.py` URL、配置内 `./py/xxx.py` 相对路径以及 ZIP 本地包内的 py 脚本。
+
 ---
 
 ## 已知边界
 
-- Python 源不支持：`ApiConfig` 显式拒绝 `./py/*.py` 与 `.py` URL，鸿蒙侧没有 Python 运行时。
 - `csp_*Guard` 中规则驱动路线只覆盖部分源；JVM payload 路线对 dex 外部依赖和配置中心依赖仍敏感。
 - 部分源站本身已失效、反爬或返回畸形数据，属于订阅源问题，不是引擎分发失败。
 - 内嵌 JVM 已换为 OpenJDK 17 Zero VM（纯解释器），新机型无 RWX 权限也能启动；Zero VM 比 HotSpot JIT 慢，但不再因可执行内存被拦截而闪退/检测失败；
@@ -228,7 +235,8 @@ sha256sum entry/build/default/outputs/default/entry-default-signed.hap
 
 - **远程订阅**：标准 TVBox JSON 地址，支持多线路 `urls` 配置、相对路径脚本、注释行与尾部杂项；
 - **本地包**：不联网时可在「设置 → 数据」导入本地配置文件或 ZIP 本地包（详见「新增能力详解 §8」）；
-- **猫源整包**：以 `.js.md5` 结尾的地址走内嵌 Node.js 运行时（详见「新增能力详解 §7」）。
+- **猫源整包**：以 `.js.md5` 结尾的地址走内嵌 Node.js 运行时（详见「新增能力详解 §7」）；
+- **Python 源**：配置中 `api: ./py/xxx.py` 或 `.py` URL 由内嵌 CPython 3.12 执行（详见「新增能力详解 §10」）。
 
 首页展示当前源的推荐内容，可在设置里切换默认源或运行全源检测。
 
@@ -347,6 +355,9 @@ sha256sum entry/build/default/outputs/default/entry-default-signed.hap
 | mpv-arkts（`@mpv-ohos/mpv-arkts`，可选依赖） | MIT | © 2026 ErBW_s |
 | Node.js 运行时（`@fellow99/node-runtime`，`libnode.so`，仅猫源按需启动） | MIT | © Node.js contributors |
 | `@fellow99/node-bridge`（NAPI 引导/宿主桥） | MIT | © 2026 fellow99 |
+| CPython 3.12.15（`libpython3.12.so` / 标准库 / C 扩展，仅 py 源按需启动） | PSF-2.0 | © Python Software Foundation |
+| OpenSSL 3.0.15 / zlib（`libssl.so.3` / `libcrypto.so.3` / `libz.so`） | OpenSSL License / zlib License | © OpenSSL Project / Jean-loup Gailly & Mark Adler |
+| requests / urllib3 / certifi / charset_normalizer / idna（py 源依赖） | Apache-2.0 / MIT / MPL-2.0 / MIT / BSD-3-Clause | © 各库贡献者 |
 | libmpv / FFmpeg（mpv 播放内核，可选依赖） | LGPL-3.0-or-later | © mpv / FFmpeg 贡献者 |
 | dexlib2（dex-translator/reader/ir） | Apache-2.0 | © Google / smali |
 | ASM 9.5 | BSD-3-Clause | © OW2 |
@@ -361,5 +372,5 @@ sha256sum entry/build/default/outputs/default/entry-default-signed.hap
 | 光鸭 / 115 / UC TV 接口 | 依据公开接口协议自研 | 未复制 AGPL / CC 项目源码 |
 | 联通云盘接口协议 | MIT | © 2026 Lumjiel（参考 `Lumjiel/wocloud`） |
 
-新增部分的版权声明与修改说明见 `LICENSE` 末尾；MIT / BSD-3-Clause / JSON License 正文见 `licenses/`。
+新增部分的版权声明与修改说明见 `LICENSE` 末尾；MIT / BSD-3-Clause / JSON License / PSF-2.0 / OpenSSL / zlib 正文见 `licenses/`。
 完整第三方许可清单见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)，应用内也可在「设置 → 关于 → 版权与许可」查看。

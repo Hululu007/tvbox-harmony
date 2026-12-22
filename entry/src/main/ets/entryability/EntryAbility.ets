@@ -40,8 +40,12 @@ interface PipMpvParams {
 const DOMAIN: number = 0x0001;
 
 export default class EntryAbility extends UIAbility {
+  /** 启动参数（用于自动化测试入口，如 --ps poc python 直达 PythonTestPage） */
+  private mPocWant?: Want;
+
   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
     hilog.info(DOMAIN, 'EntryAbility', 'onCreate');
+    this.mPocWant = want;
     setPreferencesContext(this.context);
     BackupService.runScheduledIfDue().catch((_e: Object): void => {});
     AppStorage.setOrCreate('currentColorMode', this.context.config.colorMode);
@@ -137,7 +141,9 @@ export default class EntryAbility extends UIAbility {
     try { await MaterialPrefs.load(this.context); } catch (_eMat) {}
     // 断点/窗口尺寸必须在 loadContent 前写入 AppStorage，避免首帧按回退值渲染
     this.enableImmersive(windowStage);
-    windowStage.loadContent('pages/HomePage', (err) => {
+    const pocTarget: string = String(this.mPocWant?.parameters?.['poc'] ?? '');
+    const entryPage: string = pocTarget === 'python' ? 'pages/PythonTestPage' : 'pages/HomePage';
+    windowStage.loadContent(entryPage, (err) => {
       if (err.code) {
         hilog.error(DOMAIN, 'EntryAbility', 'Failed to load content. %{public}s', JSON.stringify(err) ?? '');
         return;

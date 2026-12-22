@@ -1,0 +1,227 @@
+/**
+ * PythonTestPage —— 内嵌 CPython 运行时的验证页。
+ * 验证：libpython3.12.so dlopen + Py_Initialize + 标准库/正则/JSON + SSL/TLS 网络。
+ */
+import { fileIo as fs } from '@kit.CoreFileKit';
+import common from '@ohos.app.ability.common';
+import { PageNav } from '../components/PageNav';
+import { hilog } from '@kit.PerformanceAnalysisKit';
+import { SourceBean } from '../model/SourceBean';
+import { PlayInfo } from '../model/Movie';
+import { PythonSpider } from '../api/PythonSpider';
+import python from 'libpython_napi.so';
+
+const DOMAIN: number = 0x0001;
+
+@Entry
+@Component
+struct PythonTestPage {
+  @State result: string = '未开始';
+  @State pyResult: string = '';
+  @State busy: boolean = false;
+  @State stage: string = '';
+  private context = getContext(this) as common.UIAbilityContext;
+
+  aboutToAppear(): void {
+    // 由 --ps poc python 进入时自动跑一次验证，便于无人值守真机验证
+    hilog.info(DOMAIN, 'PythonNapi', 'PythonTestPage aboutToAppear, auto PoC');
+    setTimeout(() => { this.runPoC(); }, 200);
+  }
+
+  /** 用内置离线 test_spider.py 端到端验证 PythonSpider 全方法链路 */
+  private async runPySpiderTest(): Promise<void> {
+    this.pyResult = '进行中…';
+    try {
+      const home: string = this.context.filesDir + '/python';
+      const spiderDir: string = home + '/spiders';
+      if (!fs.accessSync(spiderDir)) fs.mkdirSync(spiderDir, true);
+      const localPy: string = spiderDir + '/py_selftest.py';
+      if (!fs.accessSync(localPy)) {
+        const data: Uint8Array = this.context.resourceManager.getRawFileContentSync('python/test_spider.py');
+        const f = fs.openSync(localPy, fs.OpenMode.CREATE | fs.OpenMode.TRUNC | fs.OpenMode.READ_WRITE);
+        fs.writeSync(f.fd, data.buffer);
+        fs.closeSync(f);
+      }
+      const bean: SourceBean = {
+        key: 'py_selftest', name: 'Python 自测源', api: localPy, type: 3,
+        searchable: 1, quickSearch: 1, filterable: 1, playerUrl: '',
+        ext: '', jar: '', categories: [], playerType: -1, timeout: 0,
+        clickSelector: '', style: ''
+      };
+      const sp: PythonSpider = new PythonSpider();
+      sp.init(bean);
+      const rHome: string = await sp.homeContent(true);
+      const rCat: string = await sp.categoryContent('1', 2, new Map<string, string>());
+      const rDetail: string = await sp.detailContent(['vod_1']);
+      const rSearch: string = await sp.searchContent('测试', false, 1);
+      const rPlay: PlayInfo | null = await sp.playerContent('test', 'https://example.com/a.m3u8');
+      const lines: string[] = [
+        '[home] ' + rHome,
+        '[category] ' + rCat,
+        '[detail] ' + rDetail,
+        '[search] ' + rSearch,
+        '[play] ' + (rPlay ? rPlay.url : 'null')
+      ];
+      this.pyResult = lines.join('\n');
+      hilog.info(DOMAIN, 'PythonNapi', 'PySpider test:\n%{public}s', this.pyResult);
+      sp.destroy();
+    } catch (e) {
+      this.pyResult = '[EXCEPTION] ' + String(e);
+      hilog.error(DOMAIN, 'PythonNapi', 'PySpider test error: %{public}s', String(e));
+    }
+  }
+
+  /** 把 rawfile 里的 python312.zip 释放到沙箱 filesDir（rawfile 路径含子目录） */
+  private extractStdlib(): string {
+    const home: string = this.context.filesDir + '/python';
+    const zipDir: string = home + '/lib/python3.12';
+    const zipPath: string = zipDir + '/python312.zip';
+    try {
+      if (!fs.accessSync(home)) fs.mkdirSync(home, true);
+      if (!fs.accessSync(zipDir)) fs.mkdirSync(zipDir, true);
+      let needCopy: boolean = true;
+      try {
+        needCopy = fs.statSync(zipPath).size <= 0;
+      } catch (_e) {
+        needCopy = true;
+      }
+      if (needCopy) {
+        const data: Uint8Array = this.context.resourceManager.getRawFileContentSync('python/lib/python3.12/python312.zip');
+        const f = fs.openSync(zipPath, fs.OpenMode.CREATE | fs.OpenMode.TRUNC | fs.OpenMode.READ_WRITE);
+        fs.writeSync(f.fd, data.buffer);
+        fs.closeSync(f);
+      }
+      const spPath: string = zipDir + '/site-packages.zip';
+      let needSp: boolean = true;
+      try {
+        needSp = fs.statSync(spPath).size <= 0;
+      } catch (_e) {
+        needSp = true;
+      }
+      if (needSp) {
+        const sp: Uint8Array = this.context.resourceManager.getRawFileContentSync('python/site-packages.zip');
+        const f = fs.openSync(spPath, fs.OpenMode.CREATE | fs.OpenMode.TRUNC | fs.OpenMode.READ_WRITE);
+        fs.writeSync(f.fd, sp.buffer);
+        fs.closeSync(f);
+      }
+      return home;
+    } catch (e) {
+      return 'ERR extractStdlib: ' + String(e);
+    }
+  }
+
+  private async runPoC(): Promise<void> {
+    this.busy = true;
+    this.result = '';
+    let progressTimer: number = -1;
+    try {
+      this.stage = '1/4 释放标准库 zip';
+      const home: string = this.extractStdlib();
+      if (home.startsWith('ERR')) { this.result = home; this.busy = false; return; }
+      this.result += '[OK] 标准库 zip 就绪: ' + home + '\n';
+
+      const certFile: string = this.context.filesDir + '/ca-bundle.pem';
+      const extraPath: string = home + '/lib/python3.12/site-packages.zip';
+      this.stage = '2/4 初始化解释器';
+      const initErr: string = python.pythonInit(home, extraPath, certFile);
+      if (initErr.length > 0) {
+        this.result += '[FAIL] Py_Initialize: ' + initErr + '\n';
+        this.busy = false;
+        return;
+      }
+      this.result += '[OK] Py_Initialize 成功\n';
+      this.result += '    libDir: ' + python.pythonLibDir() + '\n';
+
+      this.stage = '3/4 执行内联脚本';
+      const scratch: string = this.context.filesDir + '/python/scratch';
+      if (!fs.accessSync(scratch)) fs.mkdirSync(scratch, true);
+      const outPath: string = scratch + '/out.txt';
+      const errPath: string = scratch + '/err.txt';
+      const progPath: string = scratch + '/progress.txt';
+      progressTimer = setInterval(() => {
+        try {
+          if (fs.accessSync(progPath)) {
+            const content: string = fs.readTextSync(progPath);
+            hilog.info(DOMAIN, 'PythonNapi', 'progress: %{public}s', content.trim());
+          }
+        } catch (_e) {}
+      }, 1000);
+      // 路径内联进源码（CPython 快照 os.environ，setenv 无效）
+      const launcher: string =
+        'import sys, json, re, traceback\n' +
+        'prog = open(r\'' + progPath + '\', "w", encoding="utf-8", buffering=1)\n' +
+        'def mark(s):\n' +
+        '    prog.write(s + "\\n"); prog.flush()\n' +
+        'lines = []\n' +
+        'lines.append("version=" + sys.version.split()[0])\n' +
+        'lines.append("json=" + json.dumps({"a": 1, "b": [1,2,3]}, ensure_ascii=False))\n' +
+        'lines.append("regex=" + str(re.findall(r"\\d+", "abc123def456")))\n' +
+        'mark("stdlib ok")\n' +
+        'try:\n' +
+        '    mark("import ssl...")\n' +
+        '    import ssl, socket, urllib.request\n' +
+        '    lines.append("ssl=" + ssl.OPENSSL_VERSION)\n' +
+        '    socket.setdefaulttimeout(6)\n' +
+        '    mark("request...")\n' +
+        '    req = urllib.request.Request("https://www.baidu.com", headers={"User-Agent": "Mozilla/5.0"})\n' +
+        '    with urllib.request.urlopen(req, timeout=6) as r:\n' +
+        '        body = r.read()\n' +
+        '        lines.append("https=" + str(r.status) + " bytes=" + str(len(body)))\n' +
+        '    mark("request done")\n' +
+        '    import os\n' +
+        '    os.environ["REQUESTS_CA_BUNDLE"] = r\'' + certFile + '\'\n' +
+        '    import certifi\n' +
+        '    certifi.where = lambda: r\'' + certFile + '\'\n' +
+        '    import requests\n' +
+        '    lines.append("requests=" + requests.__version__)\n' +
+        '    r2 = requests.get("https://www.baidu.com", timeout=6)\n' +
+        '    lines.append("requests_http=" + str(r2.status_code) + " bytes=" + str(len(r2.content)))\n' +
+        '    mark("requests done")\n' +
+        'except Exception as e:\n' +
+        '    lines.append("net_err=" + type(e).__name__ + ":" + str(e)[:160])\n' +
+        '    mark("request err")\n' +
+        'open(r\'' + outPath + '\', "w", encoding="utf-8").write("\\n".join(lines))\n' +
+        'mark("all done")\n';
+      const out: string = await python.pythonRun(launcher, outPath, errPath);
+      this.result += '[OK] pythonRun 返回长度=' + out.length + '\n';
+      this.result += '---- 输出 ----\n' + out + '\n--------------\n';
+      this.stage = '4/4 完成';
+      this.result += out.startsWith('ERR:') ? '[FAIL] 脚本执行出错\n' : '[OK] PoC 全流程通过\n';
+    } catch (e) {
+      this.result += '[EXCEPTION] ' + String(e) + '\n';
+    }
+    if (progressTimer !== -1) clearInterval(progressTimer);
+    this.busy = false;
+    hilog.info(DOMAIN, 'PythonNapi', 'PoC result:\n%{public}s', this.result);
+    await this.runPySpiderTest();
+  }
+
+  build() {
+    Column() {
+      PageNav({ title: 'Python 运行时 PoC', showBack: true }) {
+        Scroll() {
+          Column({ space: 12 }) {
+            Text('验证内嵌 CPython 3.12 能否在鸿蒙真机运行。')
+              .fontSize(14).fontColor('#666666')
+            Button(this.busy ? ('进行中: ' + this.stage) : '开始验证')
+              .fontSize(16).width('100%').height(44)
+              .enabled(!this.busy)
+              .onClick(() => { this.runPoC(); })
+            Text(this.result)
+              .fontSize(13).fontColor('#222222').width('100%')
+              .lineHeight(20)
+            Text('PySpider 全方法自测')
+              .fontSize(15).fontWeight(FontWeight.Medium).margin({ top: 12 })
+            Text(this.pyResult)
+              .fontSize(12).fontColor('#333333').width('100%')
+              .lineHeight(18)
+          }
+          .padding({ top: 68, left: 16, right: 16, bottom: 16 })
+          .alignItems(HorizontalAlign.Start)
+        }
+        .layoutWeight(1)
+      }
+    }
+    .width('100%').height('100%')
+  }
+}
