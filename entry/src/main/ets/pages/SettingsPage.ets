@@ -16,6 +16,7 @@ import { SourceBean } from '../model/SourceBean';
 import { HomeResult } from '../model/Movie';
 import { ParseBean } from '../model/ParseBean';
 import { formatError } from '../utils/HttpUtil';
+import { findFastestGhProxies, GhProxyResult } from '../utils/GhProxySpeedTest';
 import { probeMetaNetworks, MetaProbeResult, META_DOH } from '../utils/MetaNetworkProbe';
 import { clearEngineCaches, collectEngineDiagnostics } from '../utils/EngineCacheUtil';
 import { PreferencesUtil } from '../utils/PreferencesUtil';
@@ -243,6 +244,8 @@ struct SettingsPage {
   @State mirrorSites: string = 'https://gh-proxy.com/\nhttps://gitproxy.click/';
   @State mirrorSitesInput: string = 'https://gh-proxy.com/\nhttps://gitproxy.click/';
   @State showMirrorDialog: boolean = false;
+  @State ghProxyTesting: boolean = false;
+  @State ghProxyTestProgress: string = '';
   @State audioEffectEnabled: boolean = true;
   @State danmakuEnabled: boolean = false;
   @State danmakuAuto: boolean = false;
@@ -368,6 +371,11 @@ struct SettingsPage {
 
 
   aboutToAppear(): void {
+    // 真机自动化入口：--ps poc ghproxy 启动后自动跑一次最佳节点测速
+    if (AppStorage.get<boolean>('poc_auto_ghproxy') === true) {
+      AppStorage.setOrCreate('poc_auto_ghproxy', false);
+      setTimeout((): void => { this.autoDetectBestProxies().catch((): void => {}); }, 600);
+    }
     try { this.responsiveObserver.attach(this.getUIContext().getHostContext() as common.UIAbilityContext); } catch (_eResp) {}
     try {
       const info = bundleManager.getBundleInfoForSelfSync(bundleManager.BundleFlag.GET_BUNDLE_INFO_DEFAULT);
@@ -1873,6 +1881,39 @@ struct SettingsPage {
     PreferencesUtil.put('mirror_sites', value).catch((): void => {});
     this.showMirrorDialog = false;
     promptAction.showToast({ message: '已保存 ' + kept.length + ' 个镜像站点' } as ToastOptions);
+  }
+
+  /** 自动测速内置 GitHub 加速节点，取延迟最低的 5 个写入镜像站点配置 */
+  private async autoDetectBestProxies(): Promise<void> {
+    if (this.ghProxyTesting) return;
+    this.ghProxyTesting = true;
+    this.ghProxyTestProgress = '正在测速内置加速节点…';
+    try {
+      const fastest: GhProxyResult[] = await findFastestGhProxies(5,
+        (done: number, total: number, ok: number): void => {
+          this.ghProxyTestProgress = '测速 ' + done + '/' + total + '，可用 ' + ok + ' 个';
+        });
+      if (fastest.length === 0) {
+        this.ghProxyTestProgress = '';
+        promptAction.showToast({ message: '未测到可用节点，已保留原配置' } as ToastOptions);
+        return;
+      }
+      const sites: string[] = fastest.map((r: GhProxyResult): string => r.prefix);
+      const value: string = sites.join('\n');
+      this.mirrorSites = value;
+      this.mirrorSitesInput = value;
+      this.mirrorEnabled = true;
+      await PreferencesUtil.put('mirror_sites', value);
+      await PreferencesUtil.putBool('mirror_enabled', true);
+      const first: string = fastest[0].prefix.replace('https://', '').replace(/\/$/, '');
+      this.ghProxyTestProgress = '已写入 ' + fastest.length + ' 个最佳节点，最快 ' + first + ' ' + fastest[0].latencyMs + 'ms';
+      promptAction.showToast({ message: '已写入 ' + fastest.length + ' 个最佳节点' } as ToastOptions);
+    } catch (e) {
+      this.ghProxyTestProgress = '';
+      promptAction.showToast({ message: '测速失败：' + formatError(e) } as ToastOptions);
+    } finally {
+      this.ghProxyTesting = false;
+    }
   }
 
   // ---------------------------------------------------------------- 备份还原
@@ -3757,12 +3798,6 @@ struct SettingsPage {
                   this.RowDivider()
                   this.SettingSelectRow({ label: 'Node.js 模式', subtitle: '猫源运行环境：JIT 更快；无 JIT 兼容性更好，下次启动猫源生效', value: this.nodeModeLabel(), options: ['JIT 模式', '无 JIT 模式'], onSelect: (index: number): void => { this.onSelectNodeMode(index); } })
                   this.RowDivider()
-                  this.SettingToggleRow({ label: 'GitHub 镜像加速', subtitle: '开启后 GitHub 下载优先走代理，失败自动回落直连（仅配置/脚本/jar 等下载）', isOn: this.mirrorEnabled,
-                    onChange: (v: boolean): void => { this.mirrorEnabled = v; PreferencesUtil.putBool('mirror_enabled', v).catch((): void => {}); } })
-                  this.RowDivider()
-                  this.SettingRow({ label: '镜像站点', subtitle: '一行一个代理/镜像地址，下载时依次优先尝试', value: this.mirrorSites.split('\n').filter((s: string): boolean => s.trim().length > 0).length + ' 个', isPill: false,
-                    action: (): void => { this.mirrorSitesInput = this.mirrorSites; this.showMirrorDialog = true; } })
-                  this.RowDivider()
                   this.SettingRow({ label: '应用图标', subtitle: isAlternateIconSupported() ? '选择桌面与应用内显示图标' : '当前系统版本仅支持应用内图标切换', value: getIconById(this.appIconId).label, isPill: false, action: (): void => { this.showIconPicker = true; } })
                 }
                 .backgroundColor(Palette.surface(this.isDark))
@@ -3784,6 +3819,21 @@ struct SettingsPage {
                     .fontColor(Palette.textSecondary(this.isDark))
                     .width('100%')
                     .padding({ left: 16, right: 16, top: 10, bottom: 12 })
+                }
+                .backgroundColor(Palette.surface(this.isDark))
+                .borderRadius(16)
+                .margin({ left: 20, right: 20, bottom: 18 })
+
+                  this.GroupTitle('网络代理')
+                Column() {
+                  this.SettingToggleRow({ label: 'GitHub 镜像加速', subtitle: '开启后 GitHub 下载优先走代理，失败自动回落直连（仅配置/脚本/jar 等下载）', isOn: this.mirrorEnabled,
+                    onChange: (v: boolean): void => { this.mirrorEnabled = v; PreferencesUtil.putBool('mirror_enabled', v).catch((): void => {}); } })
+                  this.RowDivider()
+                  this.SettingRow({ label: '镜像站点', subtitle: '一行一个代理/镜像地址，下载时依次优先尝试', value: this.mirrorSites.split('\n').filter((s: string): boolean => s.trim().length > 0).length + ' 个', isPill: false,
+                    action: (): void => { this.mirrorSitesInput = this.mirrorSites; this.showMirrorDialog = true; } })
+                  this.RowDivider()
+                  this.SettingRow({ label: '自动获取最佳节点', subtitle: this.ghProxyTestProgress.length > 0 ? this.ghProxyTestProgress : '测速内置加速节点，取延迟最短的 5 个写入镜像站点', value: this.ghProxyTesting ? '测速中…' : '开始', isPill: false,
+                    action: (): void => { if (!this.ghProxyTesting) this.autoDetectBestProxies().catch((): void => {}); } })
                 }
                 .backgroundColor(Palette.surface(this.isDark))
                 .borderRadius(16)
