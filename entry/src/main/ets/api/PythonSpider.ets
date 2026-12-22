@@ -17,11 +17,19 @@ import { isVipUrl } from '../util/DefaultConfig';
 import { getApiConfig } from './ApiConfig';
 import { Spider } from './Spider';
 import { getPythonRuntime } from './PythonRuntime';
+import { httpGet } from '../utils/HttpUtil';
 import { fileIo as fs } from '@kit.CoreFileKit';
+import { buffer } from '@kit.ArkTS';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 
 const DOMAIN: number = 0x0001;
 const TAG: string = 'PythonSpider';
+/**
+ * py 脚本下载独立超时：不受检测期短 requestTimeoutMs 限制。
+ * GitHub 源的镜像回退是串行的「直连→镜像1→镜像2」，单次 20s 最多可覆盖 3 个候选；
+ * 检测期的 10s 短超时会在镜像切换完成前就判失败，故脚本下载单独用较长超时。
+ */
+const PY_SCRIPT_DOWNLOAD_TIMEOUT_MS: number = 20000;
 
 /** 校验下载内容是否是有效 Python 源码而非 HTML 错误页 */
 function validatePyContent(code: string, url: string): string {
@@ -70,6 +78,47 @@ export class PythonSpider extends Spider {
     return res;
   }
 
+  /** 缓存标记文件：记录脚本对应的源 URL，URL 变化即失效重下 */
+  private stampPath(): string {
+    return this.scriptPath() + '.url';
+  }
+
+  /** 读本地缓存脚本；内容无效（空/HTML 错误页）返回 '' */
+  private readCachedScript(): string {
+    try {
+      const p: string = this.scriptPath();
+      if (!fs.accessSync(p)) return '';
+      const st = fs.statSync(p);
+      if (st.size < 40) return '';
+      return validatePyContent(fs.readTextSync(p), this.siteApi);
+    } catch (_e) {
+      return '';
+    }
+  }
+
+  /** 读缓存标记，返回下载时的源 URL */
+  private readStamp(): string {
+    try {
+      const p: string = this.stampPath();
+      if (!fs.accessSync(p)) return '';
+      return fs.readTextSync(p).trim();
+    } catch (_e) {
+      return '';
+    }
+  }
+
+  /** 写缓存标记（源 URL），下载成功后调用 */
+  private writeStamp(): void {
+    const p: string = this.stampPath();
+    try {
+      const f = fs.openSync(p, fs.OpenMode.CREATE | fs.OpenMode.TRUNC | fs.OpenMode.READ_WRITE);
+      fs.writeSync(f.fd, buffer.from(this.siteApi, 'utf8').buffer);
+      fs.closeSync(f);
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, '写 py 缓存标记失败 %{public}s: %{public}s', p, String(e));
+    }
+  }
+
   private async loadScript(): Promise<string> {
     // 本地包内的 py 源：api 已被 LocalPackageManager 改写为沙箱绝对路径
     if (this.siteApi.startsWith('/data/storage/') || this.siteApi.startsWith('/data/app/')) {
@@ -80,12 +129,43 @@ export class PythonSpider extends Spider {
         return '';
       }
     }
-    try {
-      return await this.req(this.siteApi);
-    } catch (e) {
-      hilog.error(DOMAIN, TAG, '下载 py 源失败 %{public}s: %{public}s', this.siteApi, String(e));
-      return '';
+
+    // 先读沙箱缓存：冷启动时 spider 实例是新建的（loaded=false），但磁盘脚本仍在。
+    // URL 未变 + 内容有效 → 直接复用，不再走网络（含镜像回退），大幅缩短冷启动与检测耗时。
+    const cached: string = this.readCachedScript();
+    const cacheMatched: boolean = cached.length > 0 && this.readStamp() === this.siteApi;
+    if (cacheMatched) {
+      hilog.info(DOMAIN, TAG, 'py 脚本命中本地缓存 %{public}s', this.siteKey);
+      return cached;
     }
+
+    // 缓存未命中/URL 变化：走独立超时下载（含 GitHub 镜像回退），
+    // 不继承检测期的 10s 短超时，确保镜像切换有机会完成。
+    let raw: string = '';
+    try {
+      raw = await httpGet(this.siteApi, undefined, PY_SCRIPT_DOWNLOAD_TIMEOUT_MS, 0);
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, '下载 py 源失败 %{public}s: %{public}s', this.siteApi, String(e));
+    }
+    const code: string = validatePyContent(raw, this.siteApi);
+    if (code.length > 0) {
+      const path: string = this.writeScript(code);
+      if (path.length > 0) {
+        this.writeStamp();
+        hilog.info(DOMAIN, TAG, 'py 脚本已缓存 %{public}s (%{public}d bytes)', this.siteKey, code.length);
+        return code;
+      }
+    }
+
+    // stale-while-error：仅当本地缓存对应同一 URL（cacheMatched）时，下载失败才回退旧脚本，
+    // 避免网络抖动/镜像全挂时把本来可用的源误判为空源。
+    // URL 已变化说明是不同脚本，下载失败时不能拿旧脚本冒充新源（会返回错误数据），
+    // 下次新地址恢复可达后会重新下载并覆盖。
+    if (cacheMatched && cached.length > 0) {
+      hilog.warn(DOMAIN, TAG, 'py 脚本下载失败，回退本地缓存 %{public}s', this.siteKey);
+      return cached;
+    }
+    return '';
   }
 
   private writeScript(code: string): string {

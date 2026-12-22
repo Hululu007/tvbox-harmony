@@ -4,7 +4,7 @@ import qjs from 'libqjs_napi.so';
 import { launchMpvPlayer } from '../utils/MpvLaunchHelper';
 import { router, promptAction } from '@kit.ArkUI';
 import { ObjectDataSource } from '../components/ListDataSource';
-import { getApiConfig } from '../api/ApiConfig';
+import { getApiConfig, isPyApi } from '../api/ApiConfig';
 import { getLocalPackageManager } from '../utils/LocalPackageManager';
 import { regenerateAllGuardRules } from '../api/GuardAutoRule';
 import {
@@ -2693,15 +2693,24 @@ struct SettingsPage {
         let timedOut: boolean = false;
         let unverifiable: boolean = false;
         let homeP: Promise<HomeResult> | null = null;
+        // py 源首次检测要下载脚本+初始化 CPython，超时多因脚本加载慢而非站点失效，
+        // 提到 try 外供超时判定与失败判定共用。
+        let isPySource: boolean = false;
         try {
           // 单源硬超时：底层 HttpUtil 单次 20s×2 重试 + homeVideoContent 串行，
           // 12 个 worker 被卡死源占满时 Promise.all 永不返回、statusBusy 永真。
           // csp_ 源走内嵌 JVM，dex2jar 首选纯 Go 原生转换（毫秒级），
           // 90s 足够覆盖 Java 回退 + 下载；过长会导致切换配置时 drain 久等（P1-3）。
+          // py 源首次要下载脚本 + 初始化 CPython + 走 GitHub 镜像回退（直连→镜像1→镜像2，
+          // 串行最多 3×20s），15s 远不够镜像切换完成就被判失败，故单独放宽到 75s。
           let TIMEOUT_MS: number = 15000;
           try {
             const sb = getApiConfig().getSource(key);
-            if (sb !== null && sb.api.startsWith('csp_')) { TIMEOUT_MS = 90000; }
+            if (sb !== null) {
+              isPySource = isPyApi(sb.api);
+              if (sb.api.startsWith('csp_')) { TIMEOUT_MS = 90000; }
+              else if (isPySource) { TIMEOUT_MS = 75000; }
+            }
           } catch (_e) {}
           let timerId: number = -1;
           const timeoutP: Promise<HomeResult> = new Promise<HomeResult>(
@@ -2726,8 +2735,11 @@ struct SettingsPage {
           if (videoCount === 0 && home !== null && home.sort !== null &&
               home.sort.sortList.length > 0) {
             const cats: SortData[] = home.sort.sortList.slice(0, 3);
+            // py 源脚本首次加载已消耗时间，分类重试预算放宽到 30s，
+            // 避免刚下载完脚本就因 15s 上限被中断、误判为空源。
+            const catBudgetMs: number = isPySource ? 30000 : 15000;
             for (const sort of cats) {
-              if (videoCount > 0 || Date.now() - t0 > 15000) break;
+              if (videoCount > 0 || Date.now() - t0 > catBudgetMs) break;
               try {
                 const cat = await SourceViewModel.getCategoryContent(key, sort.id, 1, new Map<string, string>(), 10000, 0);
                 videoCount = cat.videoList.length;
@@ -2750,7 +2762,12 @@ struct SettingsPage {
         } catch (e) {
           // getSpider()/getSource() 在 try 外抛错时 SourceViewModel 不会记录，这里补上
           recordFail(key, 'home', formatError(e as Object), t0, 0);
-          if (timedOut) this.recordSiteTimeout(key);
+          // py 源超时多是首次脚本下载/CPython 初始化慢，不是站点失效；
+          // 计入熔断会让下次检测直接跳过，白名单里的可用源被误隐藏，故不计。
+          if (timedOut && !isPySource) this.recordSiteTimeout(key);
+          // py 源超时属于"待验证"：脚本本地缓存已逐步就绪，下轮通常能成功，
+          // 本轮不判空源隐藏，避免把可用 py 源打入冷宫。
+          if (timedOut && isPySource) unverifiable = true;
         }
         // 判定可用源：home 解析出实际视频（>0）才算成功；只有分类/空列表不算
         const hasOk: boolean = videoCount > 0;
