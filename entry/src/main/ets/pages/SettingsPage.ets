@@ -2,6 +2,7 @@
  * 设置页 * 单列可滚动设置项列表，每行：左侧标签 + 右侧 ">" 箭头，点击弹出对话框或切换设置 */
 import qjs from 'libqjs_napi.so';
 import { launchMpvPlayer } from '../utils/MpvLaunchHelper';
+import { MpvPlayerHolder } from '../utils/MpvPlayerHolder';
 import { router, promptAction } from '@kit.ArkUI';
 import { ObjectDataSource } from '../components/ListDataSource';
 import { getApiConfig, isPyApi } from '../api/ApiConfig';
@@ -237,6 +238,7 @@ struct SettingsPage {
   @State materialLowPower: boolean = false;
   @State materialDiag: string = '';
   @State mpvFallback: boolean = false;
+  @State mpvHwdec: boolean = true;
   @State panLocalProxy: boolean = false;
   @State playerEngine: string = 'mpv 内核';
   @State defaultSpeed: number = 1.0;
@@ -405,6 +407,7 @@ struct SettingsPage {
     this.themeMode = ThemeManager.getSavedMode();
     this.orientMode = OrientationManager.getSavedMode();
     PreferencesUtil.getBool('player_mpv_fallback', false).then((v: boolean): void => { this.mpvFallback = v; }).catch((): void => {});
+    PreferencesUtil.getBool('mpv_hwdec', true).then((v: boolean): void => { this.mpvHwdec = v; }).catch((): void => {});
     PreferencesUtil.getBool('pan_local_proxy', false).then((v: boolean): void => { this.panLocalProxy = v; }).catch((): void => {});
     this.cacheTier = DataCache.getTier();
     DataCache.loadTier();
@@ -3923,6 +3926,8 @@ struct SettingsPage {
                   this.SettingToggleRow({ label: '音效', subtitle: this.playerEngine === 'mpv 内核' ? '仅系统内核播放器生效；mpv 内核暂不支持系统音效模式' : '开启系统音效；HiFi / 影院 / 重低音等具体效果由系统音效设置决定', isOn: this.audioEffectEnabled, onChange: (v: boolean): void => { this.audioEffectEnabled = v; PreferencesUtil.putBool('audio_effect_enabled', v).catch((): void => {}); } })
                   this.RowDivider()
                   this.SettingToggleRow({ label: 'mpv 兜底播放', subtitle: '系统内核播放失败时自动用 mpv 重试', isOn: this.mpvFallback, onChange: (v: boolean): void => { this.mpvFallback = v; PreferencesUtil.putBool('player_mpv_fallback', v).catch((): void => {}); } })
+                  this.RowDivider()
+                  this.SettingToggleRow({ label: 'mpv 硬件解码', subtitle: '开启硬件加速（auto-safe），个别编码异常可关闭改用软解', isOn: this.mpvHwdec, onChange: (v: boolean): void => { this.mpvHwdec = v; PreferencesUtil.putBool('mpv_hwdec', v).catch((): void => {}); MpvPlayerHolder.setHwdec(v); } })
                   this.RowDivider()
                   this.SettingRow({ label: 'mpv 播放器', subtitle: '手动输入地址或使用 mpv 内核播放', value: '打开', isPill: false, action: (): void => { const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext; launchMpvPlayer(ctx, { bundleName: 'com.wyf.tvbox', abilityName: 'MpvPlayerAbility', parameters: { url: '', title: 'mpv 播放器', returnToApp: true, speed: Number(PreferencesUtil.getSync('default_play_speed', '1')) || 1 } }); } })
                 }

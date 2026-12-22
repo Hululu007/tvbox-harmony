@@ -59,7 +59,8 @@
         "exported": true,
         "process": ":mpv",
         "removeMissionAfterTerminate": true,
-        "orientation": "auto_rotation_restricted"
+        "orientation": "auto_rotation_restricted",
+        "backgroundModes": ["audioPlayback"]
       }
     ],
     "requestPermissions": [
@@ -67,7 +68,7 @@
         "name": "ohos.permission.INTERNET",
         "reason": "$string:reason_internet",
         "usedScene": {
-          "abilities": ["EntryAbility"],
+          "abilities": ["EntryAbility", "MpvPlayerAbility"],
           "when": "always"
         }
       },
@@ -75,7 +76,7 @@
         "name": "ohos.permission.GET_NETWORK_INFO",
         "reason": "$string:reason_network",
         "usedScene": {
-          "abilities": ["EntryAbility"],
+          "abilities": ["EntryAbility", "MpvPlayerAbility"],
           "when": "always"
         }
       },
@@ -83,7 +84,7 @@
         "name": "ohos.permission.MODIFY_AUDIO_SETTINGS",
         "reason": "$string:reason_audio",
         "usedScene": {
-          "abilities": ["EntryAbility"],
+          "abilities": ["EntryAbility", "MpvPlayerAbility"],
           "when": "always"
         }
       },
@@ -91,7 +92,7 @@
         "name": "ohos.permission.KEEP_BACKGROUND_RUNNING",
         "reason": "$string:reason_background",
         "usedScene": {
-          "abilities": ["EntryAbility"],
+          "abilities": ["EntryAbility", "MpvPlayerAbility"],
           "when": "always"
         }
       },

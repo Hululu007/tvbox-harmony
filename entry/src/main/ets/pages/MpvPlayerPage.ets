@@ -270,6 +270,8 @@ struct MpvPlayerPage {
   private netReadInFlight: boolean = false;
   private seekBufferingShownAt: number = 0;
   private seekBufferTargetSec: number = -1;
+  private tracksRefreshPending: boolean = false;
+  private lastTracksSignature: string = '';
 
   private applyDanmakuPrefs(p: DanmakuPrefs): void {
     this.danmakuEnabled = p.enabled;
@@ -322,7 +324,7 @@ struct MpvPlayerPage {
     if (params === undefined) {
       params = AppStorage.get<MpvPlayerParams>('mpvPlayerParams');
     }
-    this.applyParams(params).catch((e: Error): void => { this.error = e.message; });
+    this.applyParams(params).catch((e: Error): void => { this.showError(e.message); });
 
     // Ability 复用时不会重新 aboutToAppear，监听新播放参数
     try {
@@ -337,6 +339,14 @@ struct MpvPlayerPage {
       clearTimeout(this.errorTimerId);
       this.errorTimerId = -1;
     }
+  }
+
+  /** 统一进入错误态：同时归零播放标志，避免控制栏/弹幕仍按播放中渲染 */
+  private showError(message: string): void {
+    this.error = message;
+    this.playing = false;
+    this.actualPlaying = false;
+    this.danmakuPlaying = false;
   }
 
   private setupEventSink(): void {
@@ -411,10 +421,10 @@ struct MpvPlayerPage {
     };
     sink.onError = (value: string): void => {
       if (this.disposed) { return; }
-      hilog.warn(0x0001, 'MpvPlayerPage', 'mpv stream error: %{public}s actualPlaying=%{public}s', value, String(this.actualPlaying));
       const lowerErr: string = value.toLowerCase();
-      // PiP 裁剪截图失败与播放无关，不能覆盖真实播放错误
+      // PiP 裁剪截图失败与播放无关，不记录也不覆盖真实播放错误
       if (lowerErr.indexOf('taking screenshot failed') >= 0) { return; }
+      hilog.warn(0x0001, 'MpvPlayerPage', 'mpv stream error: %{public}s actualPlaying=%{public}s', value, String(this.actualPlaying));
       // mpv 打开失败常连续上报：先是具体原因（DNS/拒绝连接），再是一条笼统的 Failed to open，
       // 保留具体原因，避免失败页只剩英文 URL
       const genericOpenFail: boolean = lowerErr.indexOf('failed to open ') >= 0 && this.pendingError.length > 0;
@@ -436,7 +446,22 @@ struct MpvPlayerPage {
           this.retryMpvPlayback().catch((): void => {});
           return;
         }
-        this.error = describeMpvError(this.pendingError);
+        // 硬解相关错误自动落软解并重试一次，避免用户直接看到失败页
+        const lowerPending: string = this.pendingError.toLowerCase();
+        const hwdecFail: boolean = lowerPending.indexOf('hwdec') >= 0
+          || lowerPending.indexOf('hardware decoding') >= 0
+          || lowerPending.indexOf('mediacodec') >= 0
+          || lowerPending.indexOf('vaapi') >= 0;
+        if (hwdecFail && MpvPlayerHolder.hwdecEnabled() && this.autoRetryKey !== 'hwdec|' + retryKey) {
+          this.autoRetryKey = 'hwdec|' + retryKey;
+          MpvPlayerHolder.setHwdec(false);
+          PreferencesUtil.putBool('mpv_hwdec', false).catch((): void => {});
+          hilog.warn(0x0001, 'MpvPlayerPage', 'hwdec error, fall back to software decode: %{public}s', this.pendingError);
+          promptAction.showToast({ message: '硬解异常，已切换软解重试' });
+          this.retryMpvPlayback().catch((): void => {});
+          return;
+        }
+        this.showError(describeMpvError(this.pendingError));
         this.castHelper.setPlaying(false).catch((): void => {});
       }, delay);
     };
@@ -460,11 +485,11 @@ struct MpvPlayerPage {
     };
     sink.onTracks = (_value: Tracks): void => {
       if (this.disposed) { return; }
-      this.refreshTracks();
+      this.scheduleTracksRefresh();
     };
     sink.onTrack = (_value: Track): void => {
       if (this.disposed) { return; }
-      this.refreshTracks();
+      this.scheduleTracksRefresh();
     };
     this.eventSink = sink;
     MpvPlayerEventHub.bind(this.player);
@@ -512,6 +537,14 @@ struct MpvPlayerPage {
     }
   }
 
+  /** 延迟释放旧封面 PixelMap，避免切集/换源时 native 图像内存累积，同时等 ArkUI 解绑旧 Image */
+  private releaseCoverPixel(pm: image.PixelMap | null): void {
+    if (pm === null) { return; }
+    setTimeout((): void => {
+      try { pm.release(); } catch (_e) {}
+    }, 200);
+  }
+
   private async applyParams(params: MpvPlayerParams | undefined): Promise<void> {
     if (params !== undefined) {
       this.lastParams = params;
@@ -534,12 +567,14 @@ struct MpvPlayerPage {
       this.vodId = p.vodId !== undefined ? p.vodId : '';
       this.videoName = p.name !== undefined ? p.name : this.baseTitle;
       this.pic = p.pic !== undefined ? p.pic : '';
+      this.releaseCoverPixel(this.coverPixel);
       this.coverPixel = null;
       const coverRaw: string = this.pic;
       if (coverRaw.length > 0) {
         // 异步解码封面，避免同步读盘 + PixelMap 解码阻塞首帧
         this.loadCachedCover(coverRaw).then((pm: image.PixelMap | null): void => {
           if (!this.disposed && this.pic === coverRaw) { this.coverPixel = pm; }
+          else { this.releaseCoverPixel(pm); }
         }).catch((): void => {});
       }
       this.startCoverTransition();
@@ -587,7 +622,7 @@ struct MpvPlayerPage {
           }
         } catch (e) {
           if (seq !== this.playRequestSeq || this.disposed) { return; }
-          this.error = '解析播放地址失败：' + (e as Error).message;
+          this.showError('解析播放地址失败：' + (e as Error).message);
           return;
         } finally {
           this.buffering = false;
@@ -692,8 +727,10 @@ struct MpvPlayerPage {
     this.error = '';
     this.pendingError = '';
     this.clearErrorTimer();
+    let ownedSeq: number = -1;
     try {
       const seq: number = ++this.playRequestSeq;
+      ownedSeq = seq;
       let originalUrl: string = this.url;
       if (this.episodes.length > 0 && this.epIndex >= 0 && this.epIndex < this.episodes.length) {
         originalUrl = this.episodes[this.epIndex].url;
@@ -714,7 +751,7 @@ struct MpvPlayerPage {
           }
         } catch (e) {
           if (seq !== this.playRequestSeq || this.disposed) { return; }
-          this.error = '解析播放地址失败：' + (e as Error).message;
+          this.showError('解析播放地址失败：' + (e as Error).message);
           return;
         }
       }
@@ -723,15 +760,17 @@ struct MpvPlayerPage {
       this.headers = targetHeaders;
       this.openMedia(this.url, this.headers);
     } catch (e) {
-      this.error = '重试失败：' + (e as Error).message;
+      this.showError('重试失败：' + (e as Error).message);
     } finally {
-      this.retrying = false;
+      // 仅当本次重试仍是最新请求时才释放锁，避免过期重试提前放行新的并发重试
+      if (ownedSeq === this.playRequestSeq || this.disposed) { this.retrying = false; }
     }
   }
 
   private openMedia(url: string, headers: Map<string, string>): void {
     this.clearSeekDebounce();
     this.clearSeekBuffering();
+    this.lastTracksSignature = '';
     this.isSeeking = false;
     this.resumePlayAfterSeek = false;
     try { this.player.stop(); } catch (_e) {}
@@ -758,7 +797,7 @@ struct MpvPlayerPage {
     try {
       this.player.open(new Media(url, { httpHeaders: headers }));
     } catch (e) {
-      this.error = '打开播放地址失败：' + describeMpvError(String(e));
+      this.showError('打开播放地址失败：' + describeMpvError(String(e)));
       this.castHelper.setPlaying(false).catch((): void => {});
       return;
     }
@@ -811,13 +850,15 @@ struct MpvPlayerPage {
 
   private captureAndDetectCrop(): void {
     if (this.disposed || !this.actualPlaying) { return; }
+    // 超过 1080p 的截图 RGBA buffer 可达 30MB+，同步逐行扫描易造成卡顿与内存峰值，直接跳过裁剪探测
+    if (this.pipVideoWidth > 1920 || this.pipVideoHeight > 1080) { return; }
     try {
       const ctx: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
       const path: string = `${ctx.filesDir}/pip_frame.png`;
       this.player.native.command(['screenshot-to-file', path, 'video']);
       this.scheduleTimer((): void => { this.detectCropFromFile(path); }, 500);
     } catch (e) {
-      hilog.error(0x0001, 'MpvPlayerPage', 'capture crop failed: %{public}s', String(e));
+      hilog.warn(0x0001, 'MpvPlayerPage', 'capture crop failed: %{public}s', String(e));
     }
   }
 
@@ -842,6 +883,10 @@ struct MpvPlayerPage {
           const info: image.ImageInfo = pm.getImageInfoSync();
           const w: number = info.size.width;
           const h: number = info.size.height;
+          if (w <= 0 || h <= 0 || w * h > 1920 * 1080) {
+            this.cleanupCropFile(path, pm, src);
+            return;
+          }
           const buf: ArrayBuffer = new ArrayBuffer(w * h * 4);
           pm.readPixelsToBuffer(buf).then((): void => {
             if (this.disposed) { this.cleanupCropFile(path, pmRef, src); return; }
@@ -849,7 +894,7 @@ struct MpvPlayerPage {
             const darkRow = (y: number): boolean => {
               let n: number = 0;
               let dark: number = 0;
-              for (let x: number = 0; x < w; x += 8) {
+              for (let x: number = 0; x < w; x += 16) {
                 const i: number = (y * w + x) * 4;
                 const mx: number = Math.max(px[i], px[i + 1], px[i + 2]);
                 if (mx < 24) dark++;
@@ -860,7 +905,7 @@ struct MpvPlayerPage {
             const darkCol = (x: number): boolean => {
               let n: number = 0;
               let dark: number = 0;
-              for (let y: number = 0; y < h; y += 8) {
+              for (let y: number = 0; y < h; y += 16) {
                 const i: number = (y * w + x) * 4;
                 const mx: number = Math.max(px[i], px[i + 1], px[i + 2]);
                 if (mx < 24) dark++;
@@ -914,6 +959,11 @@ struct MpvPlayerPage {
   /** 监听系统媒体音量，保证手势起点取到当前真实音量 */
   private initSystemVolume(): void {
     try {
+      // onPageShow 每次回前台都会调用，先注销旧监听，避免回调累积与读到过期音量
+      if (this.volumeCb !== null) {
+        try { audio.getAudioManager().getVolumeManager().off('volumeChange', this.volumeCb); } catch (_e) {}
+        this.volumeCb = null;
+      }
       const am: audio.AudioManager = audio.getAudioManager();
       const vgm: audio.AudioVolumeGroupManager = am.getVolumeManager().getVolumeGroupManagerSync(audio.DEFAULT_VOLUME_GROUP_ID);
       this.sysMaxVolume = vgm.getMaxVolumeSync(audio.AudioVolumeType.MEDIA);
@@ -1018,6 +1068,7 @@ struct MpvPlayerPage {
 
   aboutToDisappear(): void {
     this.disposed = true;
+    if (this.transTimer !== -1) { clearTimeout(this.transTimer); this.transTimer = -1; }
     if (this.surfaceTimerId !== -1) { clearTimeout(this.surfaceTimerId); this.surfaceTimerId = -1; }
     if (!this.castHelper.isCasting) { this.castHelper.release(); }
     if (this.brightTouched && this.brightWin) {
@@ -1297,12 +1348,16 @@ struct MpvPlayerPage {
     this.transCoverVisible = this.pic.length > 0;
     this.transCoverOpacity = 1;
     if (!this.transCoverVisible) return;
-    this.transTimer = setTimeout((): void => {
+    this.transTimer = this.scheduleTimer((): void => {
       this.transTimer = -1;
+      if (this.disposed) { return; }
       this.getUIContext()?.animateTo({ duration: 280, curve: Curve.EaseOut }, (): void => {
         this.transCoverOpacity = 0;
       });
-      setTimeout((): void => { this.transCoverVisible = false; }, 300);
+      this.scheduleTimer((): void => {
+        if (this.disposed) { return; }
+        this.transCoverVisible = false;
+      }, 300);
     }, 120);
   }
 
@@ -1316,7 +1371,10 @@ struct MpvPlayerPage {
     this.getUIContext()?.animateTo({ duration: 220, curve: Curve.EaseIn }, (): void => {
       this.transCoverOpacity = 1;
     });
-    setTimeout(action, 240);
+    this.scheduleTimer((): void => {
+      if (this.disposed) { return; }
+      action();
+    }, 240);
   }
 
   /** 退出播放页：PiP 由系统播放器负责，mpv 直接关闭 */
@@ -1340,6 +1398,16 @@ struct MpvPlayerPage {
 
   private makeSubtitleSession(filesDir: string): SubtitleSession {
     return new SubtitleSession(this.subtitleService, filesDir, this.subtitleTitle(), this.subtitleEpName());
+  }
+
+  /** onTracks/onTrack 会连续触发，合并到 120ms 内一次刷新，减少重复 setState 与日志噪声 */
+  private scheduleTracksRefresh(): void {
+    if (this.tracksRefreshPending) { return; }
+    this.tracksRefreshPending = true;
+    this.scheduleTimer((): void => {
+      this.tracksRefreshPending = false;
+      if (!this.disposed) { this.refreshTracks(); }
+    }, 120);
   }
 
   /** 从 mpv 单例状态读取内嵌音轨/字幕，并同步选中态。 */
@@ -1400,6 +1468,11 @@ struct MpvPlayerPage {
           });
         }
       } catch (_e) {}
+      // 轨道集合与选中态无变化时跳过状态赋值与日志，避免重复刷新引起 UI 抖动
+      const sig: string = `${audioList.map((t: PlayerTrackOption): string => t.id).join(',')}|`
+        + `${subtitleList.map((t: PlayerTrackOption): string => t.id).join(',')}|${audioSelId}|${subSelId}`;
+      if (sig === this.lastTracksSignature) { return; }
+      this.lastTracksSignature = sig;
       this.mpvAudioTracks = audioRaw;
       this.mpvSubtitleTracks = subtitleRaw;
       this.audioTracks = audioList;
@@ -1926,7 +1999,7 @@ struct MpvPlayerPage {
     try {
       if (this.playing) { this.player.pause(); } else { this.player.play(); }
     } catch (e) {
-      this.error = (e as Error).message;
+      this.showError((e as Error).message);
     }
   }
 
@@ -1949,6 +2022,8 @@ struct MpvPlayerPage {
     if (target.length === 0) { return; }
     this.playRequestSeq++;
     this.url = target;
+    // 手输 URL 与上一个源无关，必须清空 Referer/Cookie 等请求头，避免泄漏鉴权信息或被目标站拒绝
+    this.headers = new Map<string, string>();
     this.error = '';
     this.hasResume = false;
     this.openMedia(this.url, this.headers);
@@ -1976,7 +2051,7 @@ struct MpvPlayerPage {
         this.epIndex = index;
         this.title = this.baseTitle + ' · ' + ep.name;
         this.url = ep.url;
-        this.error = '解析播放地址失败：' + (e as Error).message;
+        this.showError('解析播放地址失败：' + (e as Error).message);
         this.pendingError = '';
         this.clearErrorTimer();
         this.hasResume = false;

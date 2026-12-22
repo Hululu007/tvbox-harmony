@@ -1,20 +1,26 @@
 import { AbilityConstant, UIAbility, Want } from '@kit.AbilityKit';
 import { window, KeyboardAvoidMode } from '@kit.ArkUI';
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import { setPreferencesContext } from '../utils/PreferencesUtil';
 import { ColorHex } from '../utils/ColorHex';
 import { MpvPlayerHolder } from '../utils/MpvPlayerHolder';
 
+const DOMAIN: number = 0x0001;
+const TAG: string = 'MpvPlayerAbility';
+
 /**
- * mpv 独立进程 Ability：避免与 EntryAbility 中的 JVM/QuickJS native 库混用，
- * 导致 mpv_create() 返回空。
+ * mpv 播放 Ability：在 PC/2in1 与 Tablet 上通过 process=":mpv" 独立进程隔离 JVM/QuickJS native；
+ * 手机端系统不支持三方应用静态多进程，回落同进程，此时由 JvmBoot 保证 mpv 先于 JVM 初始化。
  */
 export default class MpvPlayerAbility extends UIAbility {
   onCreate(want: Want, _launchParam: AbilityConstant.LaunchParam): void {
+    hilog.info(DOMAIN, TAG, 'onCreate');
     setPreferencesContext(this.context);
     AppStorage.setOrCreate('mpvPlayerParams', want.parameters ?? {});
   }
 
   onNewWant(want: Want): void {
+    hilog.info(DOMAIN, TAG, 'onNewWant');
     // Ability 复用时不会重新 onCreate/loadContent：更新参数并通知页面重新加载
     AppStorage.setOrCreate('mpvPlayerParams', want.parameters ?? {});
     try {
@@ -23,6 +29,7 @@ export default class MpvPlayerAbility extends UIAbility {
   }
 
   onWindowStageCreate(windowStage: window.WindowStage): void {
+    hilog.info(DOMAIN, TAG, 'onWindowStageCreate');
     const win: window.Window = windowStage.getMainWindowSync();
     // 必须在 loadContent 之前设全屏与系统栏颜色，否则手势区会保留系统白底
     try {
@@ -53,6 +60,7 @@ export default class MpvPlayerAbility extends UIAbility {
   }
 
   onDestroy(): void {
+    hilog.info(DOMAIN, TAG, 'onDestroy');
     MpvPlayerHolder.stopPlaying();
   }
 }

@@ -5,6 +5,11 @@
 export function describeMpvError(raw: string): string {
   const text: string = raw.trim();
   const lower: string = text.toLowerCase();
+  // 本地文件路径错误须先于通用 404 匹配，避免路径里含 "not found" 被误报成资源失效
+  if (lower.indexOf('cannot open file') >= 0 || lower.indexOf('no such file or directory') >= 0
+    || lower.indexOf('permission denied') >= 0) {
+    return '本地文件不存在或应用无权限访问';
+  }
   if (lower.indexOf('could not resolve host') >= 0
     || lower.indexOf('failed to resolve hostname') >= 0
     || lower.indexOf('network is unreachable') >= 0

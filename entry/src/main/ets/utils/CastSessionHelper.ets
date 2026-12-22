@@ -31,6 +31,7 @@ export class CastSessionHelper {
   /** AVSession 创建前先记住目标播放态/元数据，避免首帧起播早于 ensure 完成时投屏状态不同步 */
   private desiredPlaying: boolean = false;
   private pendingMetadata: PendingCastMetadata | null = null;
+  private lastMetadataKey: string = '';
 
   /** 投播是否活跃（设备已连接且正在投屏） */
   isCasting: boolean = false;
@@ -106,6 +107,7 @@ export class CastSessionHelper {
     const pendingMeta = this.pendingMetadata;
     if (pendingMeta !== null) {
       this.pendingMetadata = null;
+      this.lastMetadataKey = '';
       this.updateMetadata(pendingMeta.title, pendingMeta.mediaImage, pendingMeta.subtitle, pendingMeta.mediaUri)
         .catch((): void => {});
     }
@@ -132,6 +134,10 @@ export class CastSessionHelper {
 
   /** 更新媒体元数据（标题 + 封面 + 播放地址），投屏时使用 */
   async updateMetadata(title: string, mediaImage: string, subtitle: string, mediaUri: string): Promise<void> {
+    const key: string = `${title}|${mediaImage}|${subtitle}|${mediaUri}`;
+    // ensure() 补发与 onPageShow 可能并发进入，先占位去重键，避免 await 前双放
+    if (key === this.lastMetadataKey) { return; }
+    this.lastMetadataKey = key;
     this.pendingMetadata = new PendingCastMetadata(title, mediaImage, subtitle, mediaUri);
     if (!this.session) return;
     try {
@@ -155,11 +161,13 @@ export class CastSessionHelper {
       };
       this.queueItem = { itemId: 0, description: description };
       await this.session.setAVQueueItems([this.queueItem]);
+      this.pendingMetadata = null;
       hilog.info(DOMAIN, TAG, 'updateMetadata ok uri=%{public}s', mediaUri);
       if (this.castController) {
         await this.startCast();
       }
     } catch (e) {
+      this.lastMetadataKey = '';
       hilog.error(DOMAIN, TAG, 'updateMetadata failed: %{public}s', (e as Error).message);
     }
   }
@@ -211,6 +219,7 @@ export class CastSessionHelper {
       this.castController = null;
     }
     this.isCasting = false;
+    this.lastMetadataKey = '';
     AppStorage.setOrCreate('isCasting', false);
   }
 }
