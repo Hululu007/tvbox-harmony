@@ -13,6 +13,7 @@ import { Palette } from '../utils/ThemeManager';
 import { GlassScene, blurStyleFor, blurOptions, tintFor, glowOpacityFor } from '../utils/MaterialSpec';
 import { TabBarItem } from './TabBarItem';
 import { Motion } from '../utils/DesignSystem';
+import { hilog } from '@kit.PerformanceAnalysisKit';
 
 @Component
 export struct FloatingTabBar {
@@ -49,12 +50,30 @@ export struct FloatingTabBar {
     else if (tab === 'settings') { url = 'pages/SettingsPage'; }
     if (url.length === 0) return;
     if (tab === 'home') {
-      // 返回栈中已存在的 HomePage：不重建、不触发 aboutToAppear，避免列表重新加载
-      try {
-        this.getUIContext().getRouter().back({ url: 'pages/HomePage' });
-      } catch (_e) {
-        router.pushUrl({ url: url }).catch((): void => {});
+      // 返回栈中已存在的 HomePage：优先 back，不重建、不触发 aboutToAppear，避免列表重新加载。
+      // 注意：router.back({url}) 在栈中找不到目标页时是「静默失败」——不抛异常也不跳转，
+      // 故先用 getStateByUrl 预检；不在栈中（如设置页作为入口页）时直接 replaceUrl 兜底。
+      const r = this.getUIContext().getRouter();
+      const homeStates: Array<router.RouterState> = r.getStateByUrl('pages/HomePage');
+      if (homeStates.length > 0) {
+        try {
+          r.back({ url: 'pages/HomePage' });
+          // 兜底：个别返回栈状态下 back({url}) 仍可能静默失败，延迟用 name（页面文件名）复核
+          setTimeout((): void => {
+            try {
+              const cur: string = String(r.getState().name ?? '');
+              if (cur.length > 0 && cur !== 'HomePage') {
+                hilog.info(0x0001, 'FloatingTabBar', 'home back no-op, fallback replaceUrl from %{public}s', cur);
+                r.replaceUrl({ url: 'pages/HomePage' }).catch((): void => {});
+              }
+            } catch (_e) {}
+          }, 250);
+          return;
+        } catch (_e) {}
       }
+      hilog.info(0x0001, 'FloatingTabBar', 'home not in stack, fallback replaceUrl from %{public}s',
+        String(r.getState().name ?? ''));
+      r.replaceUrl({ url: 'pages/HomePage' }).catch((): void => {});
       return;
     }
     router.pushUrl({ url: url }).catch((): void => {});
