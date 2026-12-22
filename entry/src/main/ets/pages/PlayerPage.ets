@@ -89,6 +89,9 @@ interface SizeResult {
 
 const SPEED_OPTIONS: number[] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0];
 const SCALE_MODES: string[] = ['默认', '拉伸', '平铺'];
+const AV_GAIN_PRESETS: string[] = ['原声', '轻柔', '增强', '响亮'];
+const AV_AB_LOOP_COUNTS: number[] = [0, 1, 3, 5];
+const AV_LOOP_MODES: string[] = ['不循环', '单集循环', '列表循环'];
 const AUTO_HIDE_MS: number = 5000;
 
 @Entry
@@ -163,6 +166,18 @@ struct PlayerPage {
   @State showSkipSettings: boolean = false;
   @State showSubtitleMenu: boolean = false;
   @State showAudioMenu: boolean = false;
+  @State showAudioGainMenu: boolean = false;
+  @State showInfoPanel: boolean = false;
+  @State showAbLoopMenu: boolean = false;
+  @State showLoopMenu: boolean = false;
+  @State loudnessDb: number = 0;
+  @State abLoopA: number = -1;
+  @State abLoopB: number = -1;
+  @State abLoopCount: number = 0;
+  private abLoopPlayed: number = 0;
+  @State loopMode: string = '不循环';
+  @State shuffleEnabled: boolean = false;
+  @State playbackInfoText: string = '';
   @State subtitleLabel: string = '字幕';
   @State subtitleBusy: boolean = false;
   @State subtitleCandidates: SubtitleCandidate[] = [];
@@ -332,6 +347,7 @@ struct PlayerPage {
     PlaybackClock.reset();
     this.timerBag.reset();
     this.pageVisible = true;
+    this.loadPlaybackModePrefs();
     try { this.responsiveObserver.attach(this.getUIContext().getHostContext() as common.UIAbilityContext); } catch (_eResp) {}
     AppStorage.setOrCreate<boolean>('pipSuppressed', false);
     this.startPipStopWatcher();
@@ -454,10 +470,7 @@ struct PlayerPage {
     this.screenLocked = !this.screenLocked;
     if (this.screenLocked) {
       this.showControls = false;
-      this.showEpisodes = false;
-      this.showSpeedMenu = false;
-      this.showResumeDialog = false;
-      this.showSkipSettings = false;
+      this.closeOtherPopups('');
       if (this.hideTimerId !== -1) {
         clearTimeout(this.hideTimerId);
         this.hideTimerId = -1;
@@ -897,6 +910,7 @@ struct PlayerPage {
     }
     // AVPlayer 始终满增益，实际音量由系统媒体音量控�?
     try { player.setVolume(1.0); this.playerVolume = 1.0; } catch (_e) {}
+    this.applyLoudness();
     if (this.playbackSpeed !== 1.0) {
       this.setPlayerSpeed(this.playbackSpeed);
     }
@@ -1034,6 +1048,9 @@ struct PlayerPage {
             this.markCurrentWatched();
             if (this.duration > 0) { this.updateCurrentEpProgress(this.duration, this.duration); }
             this.saveHistory(0, this.duration);
+          }
+          if (this.handleAvLoopCompletion()) { break; }
+          if (this.hasActuallyPlayed && this.duration > 5000) {
             this.nextEpisode();
           } else if (this.hasActuallyPlayed) {
             this.isPlaying = false;
@@ -1853,6 +1870,7 @@ struct PlayerPage {
     this.savedResumeEpIndex = -1;
     this.restartFromZero = false;
     this.mpvFallbackTried = false;
+    this.clearAbLoopSilent();
     this.setProgressDisplay(0);
     this.historySaver.reset();
     this.resetSkipFlags();
@@ -2218,6 +2236,12 @@ struct PlayerPage {
   }
 
   // 一次只能打开一个弹框：关闭所有悬浮弹框（
+  hasAnyPopup(): boolean {
+    return this.showEpisodes || this.showSpeedMenu || this.showResumeDialog || this.showSkipSettings
+      || this.showSubtitleMenu || this.showAudioMenu || this.showAudioGainMenu
+      || this.showInfoPanel || this.showAbLoopMenu || this.showLoopMenu;
+  }
+
   closeOtherPopups(keep: string = ''): boolean {
     let closedAny = false;
     if (keep !== 'episodes' && this.showEpisodes) { this.showEpisodes = false; closedAny = true; }
@@ -2226,7 +2250,260 @@ struct PlayerPage {
     if (keep !== 'skip' && this.showSkipSettings) { this.showSkipSettings = false; closedAny = true; }
     if (keep !== 'subtitle' && this.showSubtitleMenu) { this.showSubtitleMenu = false; closedAny = true; }
     if (keep !== 'audio' && this.showAudioMenu) { this.showAudioMenu = false; closedAny = true; }
+    if (keep !== 'audioGain' && this.showAudioGainMenu) { this.showAudioGainMenu = false; closedAny = true; }
+    if (keep !== 'info' && this.showInfoPanel) { this.showInfoPanel = false; closedAny = true; }
+    if (keep !== 'abloop' && this.showAbLoopMenu) { this.showAbLoopMenu = false; closedAny = true; }
+    if (keep !== 'loop' && this.showLoopMenu) { this.showLoopMenu = false; closedAny = true; }
     return closedAny;
+  }
+
+  /** 读取 AVPlayer 的响度/循环偏好 */
+  private loadPlaybackModePrefs(): void {
+    this.loopMode = PreferencesUtil.getSync('av_loop_mode', '不循环');
+    if (['不循环', '单集循环', '列表循环'].indexOf(this.loopMode) < 0) { this.loopMode = '不循环'; }
+    this.shuffleEnabled = PreferencesUtil.getBoolSync('av_shuffle', false);
+    const cnt: number = Number(PreferencesUtil.getSync('av_ab_loop_count', '0'));
+    this.abLoopCount = Number.isFinite(cnt) && cnt >= 0 ? Math.floor(cnt) : 0;
+    const db: number = Number(PreferencesUtil.getSync('av_loudness_db', '0'));
+    this.loudnessDb = Number.isFinite(db) ? Math.max(-90, Math.min(24, db)) : 0;
+  }
+
+  /** AVPlayer 无音频滤镜链，用系统响度增益提供简化音效 */
+  private applyLoudness(): void {
+    const p: media.AVPlayer | null = this.avPlayer;
+    if (p === null) { return; }
+    p.setLoudnessGain(this.loudnessDb).catch((e: Object): void => {
+      hilog.warn(0x0001, 'PlayerPage', 'setLoudnessGain failed: %{public}s', String(e));
+    });
+  }
+
+  private avGainPresetDb(preset: string): number {
+    if (preset === '轻柔') { return -6; }
+    if (preset === '增强') { return 3; }
+    if (preset === '响亮') { return 6; }
+    return 0;
+  }
+
+  private changeLoudness(db: number): void {
+    this.loudnessDb = Math.max(-90, Math.min(24, Math.round(db * 2) / 2));
+    PreferencesUtil.put('av_loudness_db', String(this.loudnessDb)).catch((): void => {});
+    this.applyLoudness();
+  }
+
+  private openAudioGainMenu(): void {
+    const willOpen: boolean = !this.showAudioGainMenu;
+    this.closeOtherPopups('audioGain');
+    this.showAudioGainMenu = willOpen;
+    this.showControlsAutoHide();
+  }
+
+  private openInfoPanel(): void {
+    const willOpen: boolean = !this.showInfoPanel;
+    this.closeOtherPopups('info');
+    this.showInfoPanel = willOpen;
+    if (willOpen) {
+      this.refreshPlaybackInfo();
+      this.scheduleTimer((): void => {
+        if (!this.disposed && this.showInfoPanel) { this.refreshPlaybackInfo(); }
+      }, 1000);
+    }
+    this.showControlsAutoHide();
+  }
+
+  /** 汇总 AVPlayer 播放信息：轨道编码/码率、网络缓冲、首帧与卡顿统计 */
+  private async refreshPlaybackInfo(): Promise<void> {
+    const p: media.AVPlayer | null = this.avPlayer;
+    if (p === null) { return; }
+    const lines: string[] = [];
+    lines.push(`时长：${this.formatTime(this.duration)} · 倍速：x${this.playbackSpeed.toFixed(2)}`);
+    try {
+      const tracks: media.MediaDescription[] = await p.getTrackDescription();
+      for (let i: number = 0; i < tracks.length; i++) {
+        const t: media.MediaDescription = tracks[i];
+        const type: string = String(t[media.MediaDescriptionKey.MD_KEY_TRACK_TYPE] ?? '');
+        const codec: string = String(t[media.MediaDescriptionKey.MD_KEY_CODEC_MIME] ?? '');
+        const bitrate: number = Number(t[media.MediaDescriptionKey.MD_KEY_BITRATE] ?? 0);
+        const w: number = Number(t[media.MediaDescriptionKey.MD_KEY_WIDTH] ?? 0);
+        const h: number = Number(t[media.MediaDescriptionKey.MD_KEY_HEIGHT] ?? 0);
+        const fps: number = Number(t[media.MediaDescriptionKey.MD_KEY_FRAME_RATE] ?? 0) / 100;
+        const ch: number = Number(t[media.MediaDescriptionKey.MD_KEY_AUD_CHANNEL_COUNT] ?? 0);
+        const sr: number = Number(t[media.MediaDescriptionKey.MD_KEY_AUD_SAMPLE_RATE] ?? 0);
+        if (w > 0 && h > 0) {
+          lines.push(`视频：${codec} · ${w}×${h}${fps > 0 ? ' · ' + fps.toFixed(2) + 'fps' : ''}${bitrate > 0 ? ' · ' + (bitrate / 1000).toFixed(0) + 'kbps' : ''}`);
+        } else if (type.indexOf('aud') >= 0 || ch > 0 || sr > 0) {
+          const audioParts: string[] = [];
+          if (codec.length > 0) { audioParts.push(codec); }
+          if (sr > 0) { audioParts.push((sr / 1000).toFixed(1) + 'kHz'); }
+          if (ch > 0) { audioParts.push(ch + '声道'); }
+          if (bitrate > 0) { audioParts.push((bitrate / 1000).toFixed(0) + 'kbps'); }
+          if (audioParts.length > 0) { lines.push('音频：' + audioParts.join(' · ')); }
+        }
+      }
+    } catch (_e) {}
+    try {
+      const info: media.PlaybackInfo = await p.getPlaybackInfo();
+      const rate: number = Number(info[media.PlaybackInfoKey.DOWNLOAD_RATE] ?? 0);
+      const buf: number = Number(info[media.PlaybackInfoKey.BUFFER_DURATION] ?? 0);
+      if (rate > 0) { lines.push(`下载速率：${(rate / 1000).toFixed(0)} kbps`); }
+      if (buf > 0) { lines.push(`可播缓冲：${buf.toFixed(1)} 秒`); }
+    } catch (_e) {}
+    try {
+      const metrics: media.PlaybackMetrics = await p.getPlaybackStatisticMetrics();
+      const first: number = Number(metrics[media.PlaybackMetricsKey.FIRST_FRAME_DECAPSULATION_DURATION] ?? 0);
+      const stall: number = Number(metrics[media.PlaybackMetricsKey.STALLING_COUNT] ?? 0);
+      const stallMs: number = Number(metrics[media.PlaybackMetricsKey.TOTAL_STALLING_TIME] ?? 0);
+      const lip: number = Number(metrics[media.PlaybackMetricsKey.LIP_ASYNC_COUNT] ?? 0);
+      if (first > 0) { lines.push(`首帧解封装：${first.toFixed(0)} ms`); }
+      lines.push(`卡顿：${stall} 次 · ${(stallMs / 1000).toFixed(1)} 秒`);
+      lines.push(`音画不同步：${lip} 次`);
+    } catch (_e) {}
+    if (this.disposed || !this.showInfoPanel) { return; }
+    this.playbackInfoText = lines.join('\n');
+  }
+
+  private openAbLoopMenu(): void {
+    const willOpen: boolean = !this.showAbLoopMenu;
+    this.closeOtherPopups('abloop');
+    this.showAbLoopMenu = willOpen;
+    this.showControlsAutoHide();
+  }
+
+  /** AVPlayer setPlaybackRange 限定播放区间，播完区间后在 completed 里回跳 A 点 */
+  private setAbLoopPoint(which: 'A' | 'B'): void {
+    const p: media.AVPlayer | null = this.avPlayer;
+    if (p === null) { promptAction.showToast({ message: '播放器尚未就绪' }); return; }
+    const t: number = this.progress.currentMs;
+    if (which === 'A') {
+      this.abLoopA = t;
+      this.abLoopB = -1;
+      this.abLoopPlayed = 0;
+      promptAction.showToast({ message: '已设置 A 点 ' + this.formatTime(t) });
+      return;
+    }
+    if (this.abLoopA < 0) { promptAction.showToast({ message: '请先设置 A 点' }); return; }
+    if (t <= this.abLoopA + 500) { promptAction.showToast({ message: 'B 点需晚于 A 点' }); return; }
+    this.abLoopB = t;
+    this.abLoopPlayed = 0;
+    const wasPlaying: boolean = this.isPlaying;
+    const applyRange = (): Promise<void> => p.setPlaybackRange(this.abLoopA, this.abLoopB);
+    const afterRange = (): void => {
+      try {
+        p.seek(this.abLoopA);
+        if (wasPlaying) { p.play().catch((): void => {}); }
+      } catch (_e) {}
+    };
+    const onError = (e: Object): void => {
+      hilog.warn(0x0001, 'PlayerPage', 'setPlaybackRange failed: %{public}s', String(e));
+      promptAction.showToast({ message: '当前片源不支持 A-B 循环' });
+      this.abLoopB = -1;
+      if (wasPlaying) { try { p.play(); } catch (_e) {} }
+    };
+    if (wasPlaying) {
+      p.pause().then(applyRange).then(afterRange).catch(onError);
+    } else {
+      applyRange().then(afterRange).catch(onError);
+    }
+    promptAction.showToast({ message: 'A-B 循环已开启' });
+  }
+
+  private clearAbLoopSilent(preservePosition: boolean = false): void {
+    const pos: number = this.progress.currentMs;
+    this.abLoopA = -1;
+    this.abLoopB = -1;
+    this.abLoopPlayed = 0;
+    const p: media.AVPlayer | null = this.avPlayer;
+    // 切集后 startPlayback 会 reset() 自动清除区间；仅手动清除时需要撤销系统区间
+    if (p === null || !preservePosition) { return; }
+    const wasPlaying: boolean = this.isPlaying;
+    const clearRange = (): Promise<void> => p.setPlaybackRange(0, -1);
+    const afterClear = (): void => {
+      try {
+        if (pos > 0 && this.hasActuallyPlayed) { p.seek(pos); }
+        if (wasPlaying) { p.play().catch((): void => {}); }
+      } catch (_e) {}
+    };
+    if (wasPlaying) {
+      p.pause().then(clearRange).then(afterClear).catch((e: Object): void => {
+        hilog.warn(0x0001, 'PlayerPage', 'clear playback range failed: %{public}s', String(e));
+        try { p.play(); } catch (_e) {}
+      });
+    } else {
+      clearRange().then(afterClear).catch((e: Object): void => {
+        hilog.warn(0x0001, 'PlayerPage', 'clear playback range failed: %{public}s', String(e));
+      });
+    }
+  }
+
+  private clearAbLoop(): void {
+    this.clearAbLoopSilent(true);
+    promptAction.showToast({ message: '已清除 A-B 循环' });
+  }
+
+  private setAbLoopCount(count: number): void {
+    this.abLoopCount = count;
+    this.abLoopPlayed = 0;
+    PreferencesUtil.put('av_ab_loop_count', String(count)).catch((): void => {});
+  }
+
+  private openLoopMenu(): void {
+    const willOpen: boolean = !this.showLoopMenu;
+    this.closeOtherPopups('loop');
+    this.showLoopMenu = willOpen;
+    this.showControlsAutoHide();
+  }
+
+  private setLoopMode(mode: string): void {
+    this.loopMode = mode;
+    PreferencesUtil.put('av_loop_mode', mode).catch((): void => {});
+    promptAction.showToast({ message: '循环模式：' + mode });
+  }
+
+  private setShuffleEnabled(enabled: boolean): void {
+    this.shuffleEnabled = enabled;
+    PreferencesUtil.putBool('av_shuffle', enabled).catch((): void => {});
+  }
+
+  /** 播完事件统一调度：A-B 循环 > 单集循环 > 随机/列表循环，返回 true 表示已消费 */
+  private handleAvLoopCompletion(): boolean {
+    if (!this.hasActuallyPlayed) { return false; }
+    const p: media.AVPlayer | null = this.avPlayer;
+    if (p === null) { return false; }
+    hilog.info(0x0001, 'PlayerPage',
+      'av completion: abA=%{public}d abB=%{public}d played=%{public}d abCount=%{public}d loopMode=%{public}s shuffle=%{public}d',
+      this.abLoopA, this.abLoopB, this.abLoopPlayed, this.abLoopCount, this.loopMode, this.shuffleEnabled ? 1 : 0);
+    if (this.abLoopA >= 0 && this.abLoopB > this.abLoopA) {
+      this.abLoopPlayed++;
+      if (this.abLoopCount === 0 || this.abLoopPlayed < this.abLoopCount) {
+        // completed 状态允许调用 setPlaybackRange，重新下发区间避免内核在到达终点后自动解除
+        p.setPlaybackRange(this.abLoopA, this.abLoopB).then((): void => {
+          try { p.seek(this.abLoopA); p.play(); this.isPlaying = true; } catch (_e) {}
+        }).catch((): void => {
+          try { p.seek(this.abLoopA); p.play(); this.isPlaying = true; } catch (_e) {}
+        });
+        return true;
+      }
+      this.clearAbLoopSilent();
+    }
+    if (this.loopMode === '单集循环') {
+      try { p.seek(0); p.play(); this.isPlaying = true; } catch (_e) {}
+      return true;
+    }
+    const series = this.getCurrentSeries();
+    if (series.length <= 1) { return false; }
+    if (this.shuffleEnabled) {
+      let target: number = this.epIndex;
+      for (let i: number = 0; i < 8 && (target < 0 || target === this.epIndex); i++) {
+        target = Math.floor(Math.random() * series.length);
+      }
+      if (target === this.epIndex) { target = (this.epIndex + 1) % series.length; }
+      this.playEpisode(target);
+      return true;
+    }
+    if (this.loopMode === '列表循环' && this.epIndex >= series.length - 1) {
+      this.playEpisode(0);
+      return true;
+    }
+    return false;
   }
 
   private openAudioMenu(): void {
@@ -2357,8 +2634,10 @@ struct PlayerPage {
       clearTimeout(this.hideTimerId);
     }
     this.hideTimerId = setTimeout((): void => {
-      // 选集/速率弹框打开时，延后隐藏
-      if (this.showEpisodes || this.showSpeedMenu || this.showResumeDialog || this.showSkipSettings || this.castPickerOpen) {
+      // 弹出菜单打开时，延后隐藏
+      if (this.showEpisodes || this.showSpeedMenu || this.showResumeDialog || this.showSkipSettings
+        || this.showSubtitleMenu || this.showAudioMenu || this.showAudioGainMenu
+        || this.showInfoPanel || this.showAbLoopMenu || this.showLoopMenu || this.castPickerOpen) {
         this.startHideTimer();
         return;
       }
@@ -2388,13 +2667,9 @@ struct PlayerPage {
   }
 
   private handleSingleTap(): void {
-    if (this.showEpisodes || this.showSpeedMenu || this.showSkipSettings) {
+    if (this.hasAnyPopup()) {
       this.getUIContext()?.animateTo({ duration: 200, curve: Curve.EaseOut }, () => {
-        this.showEpisodes = false;
-        this.showSpeedMenu = false;
-        this.showSkipSettings = false;
-        this.showSubtitleMenu = false;
-        this.showAudioMenu = false;
+        this.closeOtherPopups('');
       });
       this.showControlsAutoHide();
       return;
@@ -2816,14 +3091,9 @@ struct PlayerPage {
 
   // 返回键：优先收起选集/倍速/续播弹框，否则退出页面（退出前尝试转入小窗）
   onBackPress(): boolean {
-    if (this.showEpisodes || this.showSpeedMenu || this.showResumeDialog || this.showSkipSettings || this.showSubtitleMenu || this.showAudioMenu) {
+    if (this.hasAnyPopup()) {
       this.getUIContext()?.animateTo({ duration: 200, curve: Curve.EaseOut }, () => {
-        this.showEpisodes = false;
-        this.showSpeedMenu = false;
-        this.showResumeDialog = false;
-        this.showSkipSettings = false;
-        this.showSubtitleMenu = false;
-        this.showAudioMenu = false;
+        this.closeOtherPopups('');
       });
       this.showControlsAutoHide();
       return true;
@@ -3519,6 +3789,56 @@ struct PlayerPage {
                           disabled: { opacity: 0.4 }
                         })
                         .onClick(() => this.toggleSkipSettings())
+
+                      Text('音效')
+                        .fontSize(14)
+                        .fontColor($r('app.color.media_text'))
+                        .height(36)
+                        .padding({ left: 12, right: 12 })
+                        .borderRadius(999)
+                        .backgroundColor($r('app.color.media_overlay'))
+                        .border({ width: 1, color: $r('app.color.media_text_tertiary') })
+                        .margin({ left: 8 })
+                        .stateStyles({ pressed: { opacity: 0.6 } })
+                        .onClick(() => this.openAudioGainMenu())
+
+                      Text('信息')
+                        .fontSize(14)
+                        .fontColor($r('app.color.media_text'))
+                        .height(36)
+                        .padding({ left: 12, right: 12 })
+                        .borderRadius(999)
+                        .backgroundColor($r('app.color.media_overlay'))
+                        .border({ width: 1, color: $r('app.color.media_text_tertiary') })
+                        .margin({ left: 8 })
+                        .stateStyles({ pressed: { opacity: 0.6 } })
+                        .onClick(() => this.openInfoPanel())
+
+                      Text(this.abLoopB > 0 ? 'A-B·循环中' : (this.abLoopA > 0 ? 'A-B·待设B' : 'A-B'))
+                        .fontSize(14)
+                        .fontColor(this.abLoopA > 0 ? Palette.accent() : $r('app.color.media_text'))
+                        .height(36)
+                        .padding({ left: 12, right: 12 })
+                        .borderRadius(999)
+                        .backgroundColor($r('app.color.media_overlay'))
+                        .border({ width: 1, color: this.abLoopA > 0 ? Palette.accent() : $r('app.color.media_text_tertiary') })
+                        .margin({ left: 8 })
+                        .stateStyles({ pressed: { opacity: 0.6 } })
+                        .onClick(() => this.openAbLoopMenu())
+
+                      Text((this.loopMode !== '不循环' || this.shuffleEnabled)
+                        ? ('循环·' + (this.shuffleEnabled ? '随机' : this.loopMode))
+                        : '循环')
+                        .fontSize(14)
+                        .fontColor((this.loopMode !== '不循环' || this.shuffleEnabled) ? Palette.accent() : $r('app.color.media_text'))
+                        .height(36)
+                        .padding({ left: 12, right: 12 })
+                        .borderRadius(999)
+                        .backgroundColor($r('app.color.media_overlay'))
+                        .border({ width: 1, color: (this.loopMode !== '不循环' || this.shuffleEnabled) ? Palette.accent() : $r('app.color.media_text_tertiary') })
+                        .margin({ left: 8 })
+                        .stateStyles({ pressed: { opacity: 0.6 } })
+                        .onClick(() => this.openLoopMenu())
                       }
                     }
                   }
@@ -3550,7 +3870,7 @@ struct PlayerPage {
             .visibility(this.showControls ? Visibility.Visible : Visibility.None)
 
           // 屏幕中央悬浮播控：播放/暂停、上一集、下一集（仅图标，跟随控制栏显隐，锁屏时隐藏）
-          if (this.showControls && !this.screenLocked && !this.showEpisodes && !this.showSubtitleMenu && !this.showAudioMenu && !this.showResumeDialog && !this.showSpeedMenu && !this.showSkipSettings && !this.mpvBridge && this.engineResolved) {
+          if (this.showControls && !this.screenLocked && !this.hasAnyPopup() && !this.mpvBridge && this.engineResolved) {
             Row({ space: 24 }) {
               Button() {
                 SymbolGlyph($r('sys.symbol.backward_end_fill'))
@@ -4099,6 +4419,242 @@ struct PlayerPage {
                         .onClick(() => this.resumeFromPosition())
                     }
                     .width('100%')
+              }
+              .width('100%')
+            }
+            BottomSheet({
+              show: this.showAudioGainMenu,
+              sidePanel: this.useSidePanel(),
+              panelWidth: this.rightDockWidth(),
+              title: '音效（响度增益）',
+              sheetHeight: 0,
+              mediaStyle: true,
+              onClose: () => { this.showAudioGainMenu = false; }
+            }) {
+              Column({ space: 10 }) {
+                Scroll() {
+                  Row({ space: 6 }) {
+                    ForEach(AV_GAIN_PRESETS, (preset: string): void => {
+                      Text(preset)
+                        .fontSize(13)
+                        .fontColor(Math.abs(this.loudnessDb - this.avGainPresetDb(preset)) < 0.1
+                          ? Palette.accent() : $r('app.color.media_text'))
+                        .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+                        .borderRadius(999)
+                        .backgroundColor($r('app.color.media_overlay'))
+                        .border({
+                          width: 1,
+                          color: Math.abs(this.loudnessDb - this.avGainPresetDb(preset)) < 0.1
+                            ? Palette.accent() : $r('app.color.media_border')
+                        })
+                        .stateStyles({ pressed: { opacity: 0.6 } })
+                        .onClick(() => this.changeLoudness(this.avGainPresetDb(preset)))
+                    }, (preset: string): string => 'av-gain-preset-' + preset)
+                  }
+                }
+                .scrollable(ScrollDirection.Horizontal)
+                .scrollBar(BarState.Off)
+                .width('100%')
+
+                Row() {
+                  Text('响度增益').fontSize(14).fontColor($r('app.color.media_text'))
+                  Text((this.loudnessDb >= 0 ? '+' : '') + this.loudnessDb.toFixed(1) + ' dB')
+                    .fontSize(14).fontColor(Palette.accent())
+                }
+                .width('100%').justifyContent(FlexAlign.SpaceBetween)
+
+                Slider({
+                  value: this.loudnessDb,
+                  min: -24,
+                  max: 12,
+                  step: 0.5,
+                  style: SliderStyle.OutSet
+                })
+                  .width('100%')
+                  .selectedColor(Palette.accent())
+                  .trackColor($r('app.color.media_border'))
+                  .onChange((value: number, mode: SliderChangeMode): void => {
+                    if (mode === SliderChangeMode.Moving || mode === SliderChangeMode.End) {
+                      this.changeLoudness(value);
+                    }
+                  })
+
+                Row({ space: 8 }) {
+                  Text('−1 dB').fontSize(12).fontColor($r('app.color.media_text'))
+                    .padding({ left: 10, right: 10, top: 4, bottom: 4 }).borderRadius(999)
+                    .backgroundColor($r('app.color.media_overlay'))
+                    .onClick(() => this.changeLoudness(this.loudnessDb - 1))
+                  Text('+1 dB').fontSize(12).fontColor($r('app.color.media_text'))
+                    .padding({ left: 10, right: 10, top: 4, bottom: 4 }).borderRadius(999)
+                    .backgroundColor($r('app.color.media_overlay'))
+                    .onClick(() => this.changeLoudness(this.loudnessDb + 1))
+                  Text('重置 0 dB').fontSize(12).fontColor($r('app.color.media_text'))
+                    .padding({ left: 10, right: 10, top: 4, bottom: 4 }).borderRadius(999)
+                    .backgroundColor($r('app.color.media_overlay'))
+                    .onClick(() => this.changeLoudness(0))
+                }
+                .width('100%')
+
+                Text('系统 AVPlayer 仅支持响度增益；均衡器/夜听等独立音效请切换 mpv 内核')
+                  .fontSize(12)
+                  .fontColor($r('app.color.media_text_secondary'))
+                  .width('100%')
+              }
+              .width('100%')
+            }
+            BottomSheet({
+              show: this.showInfoPanel,
+              sidePanel: this.useSidePanel(),
+              panelWidth: this.rightDockWidth(),
+              title: '播放信息',
+              sheetHeight: 0,
+              mediaStyle: true,
+              onClose: () => { this.showInfoPanel = false; }
+            }) {
+              Column({ space: 10 }) {
+                Text(this.playbackInfoText.length > 0 ? this.playbackInfoText : '正在读取播放信息…')
+                  .fontSize(13)
+                  .fontColor($r('app.color.media_text'))
+                  .lineHeight(22)
+                  .width('100%')
+                Text('刷新')
+                  .fontSize(14)
+                  .fontColor(Palette.accent())
+                  .width('100%')
+                  .height(44)
+                  .textAlign(TextAlign.Center)
+                  .borderRadius(16)
+                  .backgroundColor($r('app.color.media_overlay'))
+                  .stateStyles({ pressed: { opacity: 0.6 } })
+                  .onClick(() => this.refreshPlaybackInfo())
+              }
+              .width('100%')
+            }
+            BottomSheet({
+              show: this.showAbLoopMenu,
+              sidePanel: this.useSidePanel(),
+              panelWidth: this.rightDockWidth(),
+              title: 'A-B 循环',
+              sheetHeight: 0,
+              mediaStyle: true,
+              onClose: () => { this.showAbLoopMenu = false; }
+            }) {
+              Column({ space: 10 }) {
+                Text(`当前 ${this.formatTime(this.progress.currentMs)} · A ${this.abLoopA >= 0 ? this.formatTime(this.abLoopA) : '未设'} · B ${this.abLoopB >= 0 ? this.formatTime(this.abLoopB) : '未设'}`)
+                  .fontSize(13)
+                  .fontColor($r('app.color.media_text_secondary'))
+                  .width('100%')
+                Row({ space: 8 }) {
+                  Text('设为 A 点')
+                    .fontSize(15)
+                    .fontColor($r('app.color.media_text'))
+                    .height(44)
+                    .layoutWeight(1)
+                    .textAlign(TextAlign.Center)
+                    .borderRadius(16)
+                    .backgroundColor($r('app.color.media_overlay'))
+                    .border({ width: 1, color: $r('app.color.media_border') })
+                    .stateStyles({ pressed: { opacity: 0.6 } })
+                    .onClick(() => this.setAbLoopPoint('A'))
+                  Text('设为 B 点')
+                    .fontSize(15)
+                    .fontColor($r('app.color.media_text'))
+                    .height(44)
+                    .layoutWeight(1)
+                    .textAlign(TextAlign.Center)
+                    .borderRadius(16)
+                    .backgroundColor($r('app.color.media_overlay'))
+                    .border({ width: 1, color: $r('app.color.media_border') })
+                    .stateStyles({ pressed: { opacity: 0.6 } })
+                    .onClick(() => this.setAbLoopPoint('B'))
+                }
+                .width('100%')
+                Text('清除 A-B 循环')
+                  .fontSize(14)
+                  .fontColor($r('app.color.media_text'))
+                  .width('100%')
+                  .height(44)
+                  .textAlign(TextAlign.Center)
+                  .borderRadius(16)
+                  .backgroundColor($r('app.color.media_overlay'))
+                  .border({ width: 1, color: $r('app.color.media_border') })
+                  .stateStyles({ pressed: { opacity: 0.6 } })
+                  .onClick(() => this.clearAbLoop())
+                Text('循环次数（0 = 无限）')
+                  .fontSize(13)
+                  .fontColor($r('app.color.media_text_secondary'))
+                  .width('100%')
+                Row({ space: 8 }) {
+                  ForEach(AV_AB_LOOP_COUNTS, (cnt: number): void => {
+                    Text(cnt === 0 ? '无限' : String(cnt) + ' 次')
+                      .fontSize(14)
+                      .fontColor(cnt === this.abLoopCount ? Palette.accent() : $r('app.color.media_text'))
+                      .height(40)
+                      .layoutWeight(1)
+                      .textAlign(TextAlign.Center)
+                      .borderRadius(14)
+                      .backgroundColor($r('app.color.media_overlay'))
+                      .border({ width: 1, color: cnt === this.abLoopCount ? Palette.accent() : $r('app.color.media_border') })
+                      .stateStyles({ pressed: { opacity: 0.6 } })
+                      .onClick(() => this.setAbLoopCount(cnt))
+                  }, (cnt: number): string => 'av-abcount-' + cnt)
+                }
+                .width('100%')
+                Text('切换剧集后自动清除 A-B 点位')
+                  .fontSize(12)
+                  .fontColor($r('app.color.media_text_muted'))
+                  .width('100%')
+              }
+              .width('100%')
+            }
+            BottomSheet({
+              show: this.showLoopMenu,
+              sidePanel: this.useSidePanel(),
+              panelWidth: this.rightDockWidth(),
+              title: '循环与随机',
+              sheetHeight: 0,
+              mediaStyle: true,
+              onClose: () => { this.showLoopMenu = false; }
+            }) {
+              Column({ space: 8 }) {
+                ForEach(AV_LOOP_MODES, (mode: string): void => {
+                  Text(mode)
+                    .fontSize(16)
+                    .fontColor(mode === this.loopMode ? Palette.accent() : $r('app.color.media_text'))
+                    .width('100%')
+                    .height(44)
+                    .textAlign(TextAlign.Center)
+                    .borderRadius(16)
+                    .backgroundColor($r('app.color.media_overlay'))
+                    .border({ width: 1, color: mode === this.loopMode ? Palette.accent() : $r('app.color.media_border') })
+                    .stateStyles({ pressed: { opacity: 0.6 } })
+                    .onClick(() => this.setLoopMode(mode))
+                }, (mode: string): string => 'av-loop-' + mode)
+                Row({ space: 8 }) {
+                  Text('随机播放：关')
+                    .fontSize(15)
+                    .fontColor(!this.shuffleEnabled ? Palette.accent() : $r('app.color.media_text'))
+                    .height(44)
+                    .layoutWeight(1)
+                    .textAlign(TextAlign.Center)
+                    .borderRadius(16)
+                    .backgroundColor($r('app.color.media_overlay'))
+                    .border({ width: 1, color: !this.shuffleEnabled ? Palette.accent() : $r('app.color.media_border') })
+                    .stateStyles({ pressed: { opacity: 0.6 } })
+                    .onClick(() => this.setShuffleEnabled(false))
+                  Text('随机播放：开')
+                    .fontSize(15)
+                    .fontColor(this.shuffleEnabled ? Palette.accent() : $r('app.color.media_text'))
+                    .height(44)
+                    .layoutWeight(1)
+                    .textAlign(TextAlign.Center)
+                    .borderRadius(16)
+                    .backgroundColor($r('app.color.media_overlay'))
+                    .border({ width: 1, color: this.shuffleEnabled ? Palette.accent() : $r('app.color.media_border') })
+                    .stateStyles({ pressed: { opacity: 0.6 } })
+                    .onClick(() => this.setShuffleEnabled(true))
+                }
+                .width('100%')
               }
               .width('100%')
             }
