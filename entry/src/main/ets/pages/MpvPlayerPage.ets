@@ -273,6 +273,7 @@ struct MpvPlayerPage {
   private pipController: PiPWindow.PiPController | null = null;
   private pipInited: boolean = false;
   private pipActive: boolean = false;
+  private pipStopRequestedByApp: boolean = false;
   private pipCropDetected: boolean = false;
   @Local pipVideoWidth: number = 0;
   @Local pipVideoHeight: number = 0;
@@ -1329,6 +1330,7 @@ struct MpvPlayerPage {
     this.pipStopWatcher.stop();
     const pip: PiPWindow.PiPController | null = this.pipController;
     if (pip !== null) {
+      this.pipStopRequestedByApp = true;
       try { pip.stopPiP().catch((): void => {}); } catch (_e) {}
       try { pip.off('stateChange'); pip.off('controlEvent'); } catch (_e) {}
       this.pipController = null;
@@ -1491,17 +1493,40 @@ struct MpvPlayerPage {
         }
       });
       c.on('stateChange', (state: PiPWindow.PiPState, reason: string): void => {
+        hilog.info(0x0001, 'MpvPlayerPage', 'pip state=%{public}d reason=%{public}s', state, reason);
         if (state === PiPWindow.PiPState.STOPPED) {
           this.pipActive = false;
           const oldController: PiPWindow.PiPController | null = this.pipController;
           this.pipController = null;
           this.pipInited = false;
           if (oldController !== null) {
+            try { oldController.setAutoStartEnabled(false); } catch (_e) {}
             try { oldController.off('stateChange'); oldController.off('controlEvent'); } catch (_e) {}
           }
-          if (this.playing) {
+          AppStorage.setOrCreate<boolean>('pipActiveGlobal', false);
+          AppStorage.setOrCreate<boolean>('floatPipActive', false);
+          // 用户点击小窗关闭按钮或拖入垃圾桶：长时任务不会随 PiP 自动结束，
+          // 必须主动停止播放并结束 :mpv Ability，避免后台残留音频和后台活动页。
+          // OpenHarmony 6.1 之前 reason 恒为 "0"，此时用主动停止标记兜底判断。
+          const userClosed: boolean = reason === 'panelActionDelete' || reason === 'dragDelete'
+            || ((reason === '0' || reason.length === 0) && !this.pipStopRequestedByApp);
+          this.pipStopRequestedByApp = false;
+          if (userClosed) {
+            this.playing = false;
+            this.actualPlaying = false;
+            this.hasStarted = false;
+            this.saveHistory(true);
+            try { this.player.stop(); } catch (_e) {}
+            if (!this.disposed) {
+              this.scheduleTimer((): void => { this.closePage(); }, 0);
+            }
+            return;
+          }
+          if (this.playing && !this.disposed && reason !== 'requestDelete') {
             this.scheduleTimer((): void => { this.ensureMpvPiP(); }, 300);
           }
+        } else if (state === PiPWindow.PiPState.ABOUT_TO_RESTORE) {
+          AppStorage.setOrCreate<boolean>('floatPipActive', false);
         } else if (state === PiPWindow.PiPState.STARTED) {
           this.pipActive = true;
           AppStorage.setOrCreate<boolean>('pipActiveGlobal', true);
@@ -1566,6 +1591,7 @@ struct MpvPlayerPage {
       if (!this.pipActive) { return; }
       const c: PiPWindow.PiPController | null = this.pipController;
       if (c !== null) {
+        this.pipStopRequestedByApp = true;
         try { c.stopPiP().catch((_e: Object): void => {}); } catch (_e) {}
       }
     });
@@ -2575,7 +2601,8 @@ struct MpvPlayerPage {
     }
   }
 
-  /** 缓冲遮罩去抖：起播 5s warmup 与 seek 后短暂 paused-for-cache 不弹全屏「缓存中」 */
+  /** 缓冲遮罩去抖：已出画面后 5s warmup 与 seek 后短暂 paused-for-cache 不弹全屏「缓存中」；
+   *  首帧之前的起播阶段不受 warmup 抑制，保证点击播放后加载图标始终可见。 */
   private refreshBufferOverlay(): void {
     const now: number = Date.now();
     if (!this.buffering) {
@@ -2585,8 +2612,8 @@ struct MpvPlayerPage {
       return;
     }
     // 起播 5 秒内 mpv 需要完成容器探测并攒 cache-pause-wait（4K 原画更久），
-    // 此时闪遮罩会让人误以为「每次都重新缓存」
-    if (this.openStartedAt > 0 && now - this.openStartedAt < 5000) {
+    // 此时闪遮罩会让人误以为「每次都重新缓存」；仅限已出画面后的二次缓冲。
+    if (this.hasStarted && this.openStartedAt > 0 && now - this.openStartedAt < 5000) {
       this.bufferingSince = -1;
       this.showBufferOverlay = false;
       this.clearBufferOverlayTimer();
@@ -3077,7 +3104,9 @@ struct MpvPlayerPage {
             }
           }
 
-          if ((this.showBufferOverlay || this.seekBuffering) && this.url.length > 0 && this.error.length === 0) {
+          // 起播首帧之前（含解析与 open 阶段）持续显示加载图标，避免 5s warmup 抑制导致短暂无反馈
+          if ((this.showBufferOverlay || this.seekBuffering || (this.playing && !this.hasStarted))
+            && this.url.length > 0 && this.error.length === 0) {
             Column({ space: 10 }) {
               LoadingProgress()
                 .width(44)

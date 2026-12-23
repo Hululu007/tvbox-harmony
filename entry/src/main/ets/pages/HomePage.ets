@@ -1684,9 +1684,10 @@ struct HomePage {
                 .fontSize(DS.titleFont(this.bp) - 4)
                 .fontColor($r('app.color.media_text'))
                 .fontWeight(FontWeight.Bold)
-                .maxLines(2)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-                .textAlign(TextAlign.Start)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.MARQUEE })
+                .textAlign(TextAlign.Center)
+                .width('100%')
               if (item.note.length > 0) {
                 Text(item.note)
                   .fontSize(DS.smallFont(this.bp))

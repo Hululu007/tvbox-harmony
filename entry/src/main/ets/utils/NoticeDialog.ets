@@ -4,20 +4,33 @@ import { UIContext, promptAction, ComponentContent } from '@kit.ArkUI';
  * 自定义说明弹窗参数。
  * 用 ComponentContent + wrapBuilder 从 Ability / 工具函数创建，不依赖页面内 CustomDialogController。
  */
+/** 弹窗条目：分类抬头（【新增】/【优化】/【修复】）不编号且加粗，具体内容按顺序编号 */
+export class NoticeItem {
+  text: string = '';
+  category: boolean = false;
+  order: number = 0;
+
+  constructor(text: string, category: boolean, order: number) {
+    this.text = text;
+    this.category = category;
+    this.order = order;
+  }
+}
+
 export class NoticeDialogParams {
   title: string = '';
   subtitle: string = '';
-  lines: string[] = [];
+  items: NoticeItem[] = [];
   raw: boolean = false;
   rawText: string = '';
   controller: promptAction.DialogController;
   onDone: () => void;
 
-  constructor(title: string, subtitle: string, lines: string[],
+  constructor(title: string, subtitle: string, items: NoticeItem[],
     controller: promptAction.DialogController, onDone?: () => void, raw: boolean = false, rawText: string = '') {
     this.title = title;
     this.subtitle = subtitle;
-    this.lines = lines;
+    this.items = items;
     this.raw = raw;
     this.rawText = rawText;
     this.controller = controller;
@@ -25,7 +38,7 @@ export class NoticeDialogParams {
   }
 }
 
-/** 通用说明弹窗内容：正文左对齐 + 自动编号 */
+/** 通用说明弹窗内容：分类抬头加粗不编号，具体内容左对齐 + 自动编号 */
 @Builder
 export function NoticeDialogContent(params: NoticeDialogParams): void {
   Column({ space: 12 }) {
@@ -54,23 +67,33 @@ export function NoticeDialogContent(params: NoticeDialogParams): void {
           .width('100%')
       } else {
         Column({ space: 10 }) {
-          ForEach(params.lines, (line: string, index: number) => {
-            Row({ space: 8 }) {
-              Text((index + 1) + '.')
-                .fontSize(14)
-                .fontWeight(FontWeight.Medium)
+          ForEach(params.items, (item: NoticeItem, index: number) => {
+            if (item.category) {
+              Text(item.text)
+                .fontSize(15)
+                .fontWeight(FontWeight.Bold)
                 .fontColor($r('app.color.brand'))
-                .width(22)
                 .textAlign(TextAlign.Start)
-              Text(line)
-                .fontSize(14)
-                .fontColor($r('app.color.font_primary'))
-                .textAlign(TextAlign.Start)
-                .layoutWeight(1)
+                .width('100%')
+                .margin({ top: index > 0 ? 6 : 0 })
+            } else {
+              Row({ space: 8 }) {
+                Text(item.order + '.')
+                  .fontSize(14)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor($r('app.color.brand'))
+                  .width(26)
+                  .textAlign(TextAlign.Start)
+                Text(item.text)
+                  .fontSize(14)
+                  .fontColor($r('app.color.font_primary'))
+                  .textAlign(TextAlign.Start)
+                  .layoutWeight(1)
+              }
+              .width('100%')
+              .alignItems(VerticalAlign.Top)
             }
-            .width('100%')
-            .alignItems(VerticalAlign.Top)
-          }, (line: string, index: number): string => index + '_' + line)
+          }, (item: NoticeItem, index: number): string => index + '_' + item.text)
         }
         .width('100%')
         .alignItems(HorizontalAlign.Start)
@@ -111,6 +134,24 @@ export interface NoticeLineResult {
   lines: string[];
 }
 
+/** 分类抬头：【新增】/【优化】/【修复】等，不参与编号且加粗显示 */
+function isNoticeCategory(line: string): boolean {
+  return /^【[^】]+】$/.test(line.trim());
+}
+
+/** 把正文行转成弹窗条目：分类抬头不编号，具体内容连续编号 */
+export function buildNoticeItems(lines: string[]): NoticeItem[] {
+  const items: NoticeItem[] = [];
+  let order: number = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const text: string = lines[i];
+    const category: boolean = isNoticeCategory(text);
+    if (!category) { order++; }
+    items.push(new NoticeItem(text, category, category ? 0 : order));
+  }
+  return items;
+}
+
 /** 把正文按行拆开并去掉项目符号，便于统一编号；标题行和版本抬头不编号 */
 export function noticeLines(body: string, title: string): NoticeLineResult {
   const lines: string[] = [];
@@ -139,7 +180,7 @@ export function openNoticeDialog(uiContext: UIContext, title: string, body: stri
     const parsed = noticeLines(body, title);
     const controller: promptAction.DialogController = new promptAction.DialogController();
     const params: NoticeDialogParams =
-      new NoticeDialogParams(title, subtitle, parsed.lines, controller, onDone, raw, body);
+      new NoticeDialogParams(title, subtitle, buildNoticeItems(parsed.lines), controller, onDone, raw, body);
     const content: ComponentContent<NoticeDialogParams> =
       new ComponentContent<NoticeDialogParams>(uiContext, wrapBuilder(NoticeDialogContent), params);
     const options: promptAction.BaseDialogOptions = { autoCancel: false };

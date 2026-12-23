@@ -3223,7 +3223,10 @@ struct PlayerPage {
   }
 
   private openMpvPage(force: boolean = false): void {
-    if (this.playUrl.length === 0 || (this.mpvFallbackTried && !force)) { return; }
+    // 自动回退时已解析出直链；解析阶段失败时仍把原始 epUrl 交给 mpv 再试一次（由 mpv 侧解析）
+    const hasDirect: boolean = this.playUrl.length > 0;
+    const targetUrl: string = hasDirect ? this.playUrl : this.epUrl;
+    if (targetUrl.length === 0 || (this.mpvFallbackTried && !force)) { return; }
     this.mpvFallbackTried = true;
     const series = this.getCurrentSeries();
     const episodes: MpvEpisodeParam[] = series.map((s: VodSeries): MpvEpisodeParam => ({ name: s.name, url: s.url }));
@@ -3234,10 +3237,10 @@ struct PlayerPage {
         abilityName: 'MpvPlayerAbility',
         parameters: {
           returnToApp: true,
-          url: this.playUrl,
+          url: targetUrl,
           title: this.name + (this.epName.length > 0 ? ' · ' + this.epName : ''),
           headers: this.headersToRecord(),
-          resolved: true,
+          resolved: hasDirect,
           resumeMs: this.savedResumeMs,
           episodes: episodes,
           epIndex: this.epIndex,
@@ -3593,7 +3596,8 @@ struct PlayerPage {
                 .borderRadius(8)
                 .padding({ left: 20, right: 20, top: 8, bottom: 8 })
                 .margin({ top: 10 })
-                .onClick(() => this.openMpvPage())
+                // 手动点击必须绕过自动回退去重标记，否则已尝试过 mpv 时按钮会失效
+                .onClick(() => this.openMpvPage(true))
             }
           }
 

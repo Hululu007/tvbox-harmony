@@ -271,6 +271,35 @@ sha256sum entry/build/default/outputs/default/entry-default-signed.hap
 
 ## 版本历史
 
+### 0.10.1
+
+基线：`v0.10.0` → HEAD，共 14 个提交及本版界面/交互调整。
+
+**新增**
+
+- **网盘并发加速**：新增 `PanBoostProxy`（127.0.0.1:9981，`BOOST_CONCURRENCY=4`、2MiB 分块 Range 并发预取 + 顺序输出缓存 + 首块前失败回退单连接），可在 `:mpv` 独立进程加载；`MpvPlayerPage` 对支持 Range 的网盘 CDN 直链启用并发代理，`LocalProxyServer /pan?id=` 同步接入 `streamPanRange()`；设置页新增「网盘并发加速」默认开启。真机夸克原画实测单连接约 1.06–1.11 MB/s，4 路约 2.62–3.64 MB/s（2.5–3.3x，6/8 路反而下降）；
+- **配置线路管理**：新增 `ConfigLineStore`（`config_lines_v1` / `config_line_scan_records_v1`，兼容旧 `config_history` 与 `config_history_names`），线路仅保存 `url/name` 并自动去重；配置地址时弹窗为单仓/多仓逐条命名，每条线路独立保存检测结果，切换时无记录直接检测、有记录提示上次检测时间并让用户选择「不检测」回放历史或「重新检测」清记录重检（超过 3 天追加建议）；设置页支持编辑线路名称，首页源列表按耗时排序显示；
+- **双播放器屏幕左右滑动快进快退**：`MpvPlayerPage` 补齐水平滑动 seek（`panAxis: 'h'` 锁定、整屏宽度映射全片时长、实时目标时间 HUD 与进度预览，手势组改 `GestureMode.Parallel`）；`PlayerPage` 加固长按 2x 与滑动互斥；两页滑动结束 300ms 内忽略单击，避免误触控制栏；
+- **双播放器竖屏入口与截图体验**：竖屏底部均增加「音效」「信息」按钮；mpv 播放信息面板增加画面截图、含字幕截图与最近截图预览；截图改为通过系统授权弹窗写入用户可见相册，成功后删除私有沙箱副本，取消则保留应用内查看；
+- **统一播放地址规范化**：新增 `PlaybackUrlResolver`，统一识别网盘 base64 JSON 播放令牌并按 `providerId` 换取真实 HTTP(S) 直链（夸克/UC 优先 `rich_text/preview`，回退 `video/preview` 与已登录 Cookie `/file/download`）；原始令牌上限 32768、兼容无顶层 `providerId` 与嵌套令牌，扩展阿里/百度/115/光鸭/我盘 CDN 与 provider 别名，接入 `SourceViewModel`、`MpvPlayerPage`、`PlayerPage`、`PanResolver`、`VideoParseRuler`、详情下载与投屏元数据；
+- **统一源站请求策略阶段 1**：新增 `SourceNetPolicy.ets` 作为镜像配置与主机级熔断的唯一控制面（镜像主机连续失败 3 次熔断 120s、源站主机仅观测不阻断、检测期状态与诊断摘要）；`HttpUtil.ets` 委托策略层并保留同名导出；新增可选 `mirror_race_for_all` 开关（默认关闭）。
+
+**优化**
+
+- **mpv 硬解与起播调优**：硬解后端由 `auto-safe` 改为鸿蒙原生 `ohcodec`（与系统 AVPlayer 共用解码器），新增 `mpv_hwdec_manual` 避免旧版误判自动关闭硬解；引入 `configDir + mpv.conf` 起播调优与 `verifyTuning` 自愈（13 项回读）、字幕样式预设与缓冲遮罩去抖；缓存预读 v2 将 `demuxer-max-bytes` 64MiB→256MiB、`demuxer-readahead-secs` 6→20、新增 `demuxer-hysteresis-secs=20` 与 `cache-pause-wait=2`，4K 原画首帧从约 8 秒降至约 3.3 秒；
+- **源解析 P0**：首页豆瓣推荐缓存新鲜时跳过无效的源 `homeVideoContent` 二次请求；全源检测分类兜底预算收紧，慢源超时熔断持久化到 `source_scan_cooldown_v1`；HTTP 增加 ASCII URL 编码快路径、GitHub 镜像竞速与脚本/引擎下载短超时不重试，详情页与嗅探改用 5s 短超时；自动解析前 3 个解析接口改为并发竞速；
+- **源解析 P1**：`DataCache` 磁盘索引延迟合并落盘（1.5s debounce / 16 次强制写）、单条上限 512KB、90s detail 短 TTL 与 stale-while-revalidate 后台刷新；`JsSpider` 按完整 URL 指纹缓存引擎/站点/ESM 脚本；`CspSpider` 按 jarHash 共享解压目录并串行解压，`JvmSpider` 换配置保留 `guardWarmed`；`qjs_napi` DNS single-flight（跟随者 2.5s 上限）、TLS 握手超时收紧与会话复用；搜索与全源检测按引擎权重和历史耗时排序，重引擎源占 2 槽；
+- **详情页与首页布局**：播放/搜索/下载按钮移至评分之下、团队之上，隐藏家长指导；播放线路调整到相似作品上方；首页卡片与轮播剧名改为单行居中滚动显示，与历史记录保持一致。
+
+**修复**
+
+- **Release 构建与运行态**：保留全部自编译 NAPI 导出名（`obfuscation-rules.txt` 同时 `-keep-global-name` / `-keep-property-name`），`CatVodNodeRuntime` 改默认导入，补齐 `libdexvm_bridge.so` 到 `entry/libs/arm64-v8a/` 并在 CMake 配置期自动同步，修复 Release 包 Node/Python/JVM 全运行态失效与 `csp_*Guard` 源检测失败；
+- **mpv 播放链路**：改用 `change-list http-header-fields set` 绕开 `Media.httpHeaders` 的 `%n%` 编码缺陷，修复带 `Authorization`/`Cookie` 请求头播放失败；`PlayerErrorUtil` 将 `GL_OUT_OF_MEMORY` / OpenGL error 纳入瞬时错误自动重试一次；扩展硬解错误识别与解码器/容器诊断日志；
+- **mpv 小窗关闭后台残留音频**：`PiPState.STOPPED` 区分 `panelActionDelete` / `dragDelete`（旧系统 `reason='0'` 用主动停止标记兜底）与 `panelActionRestore`，用户关闭小窗时主动停止播放、关闭 `autoStart` 并结束 `:mpv` Ability，不再 300ms 后重建 PiP，避免长时任务残留后台活动页与音频；
+- **mpv 起播加载图标**：5 秒 warmup 抑制仅限已出画面后的二次缓冲，首帧出现前（含解析与 `open` 阶段）持续显示加载图标；
+- **AVPlayer 失败页「用 mpv 播放」**：手动点击强制绕过 `mpvFallbackTried` 去重标记，解析失败时仍可将原始 `epUrl` 交给 mpv 侧再解析，修复按钮点击无效；
+- **播放截图与网盘令牌**：`screenshot-to-file` 改 200ms 轮询等待 4K PNG 编码完成并加首帧前裁切截图守卫；统一解析网盘 base64 播放令牌并拦截超长伪直链，避免 mpv `Filename too long`。
+
 ### 0.10.0
 
 基线：`v0.9.0` → HEAD，共 44 个提交。

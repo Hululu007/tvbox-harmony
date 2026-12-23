@@ -1,7 +1,7 @@
 # 鸿视（tvbox-harmony）交接手册（权威版）
 
 > **接手第一件事**：先读本文件全文，再读 `docs/DEV-EXPERIENCE.md`（踩坑与经验），按需要查 `README.md`（产品说明）与 `docs/`（历史审查存档）。
-> 本文件是当前唯一权威交接入口，快照时间 **2026-12-23 17:20 CST**（0.10.0 + 后续未发布改动）。
+> 本文件是当前唯一权威交接入口，快照时间 **2026-12-23 21:10 CST**（0.10.1 发布快照）。
 >
 > ⚠️ `HANDOFF-STATE.md` / `HANDOFF-VERIFY.md` 是 **v0.8.0 时代的旧文档**（Linux 路径 `/vol3/...`、旧 SHA、旧版本号），
 > 已归档，**不要照它执行**。以本文件为准。
@@ -10,23 +10,23 @@
 
 ## 1. 项目速览
 
-| 项 | 当前值（2026-12-22 实测） |
+| 项 | 当前值（2026-12-23 实测） |
 |---|---|
 | 产品 | 鸿视，`com.wyf.tvbox`，ArkTS / HarmonyOS NEXT（API 26） |
-| 版本 | **0.10.0**（`versionCode=10000000`，`versionName=0.10.0`） |
+| 版本 | **0.10.1**（`versionCode=10010000`，`versionName=0.10.1`） |
 | 工程根 | `D:\HarmonyOS\Workspace\tvbox-harmony` |
 | 本地分支 | `main`，已追踪 `origin/main` |
 | 本地 HEAD | 以 `git log -1` 为准（本次发布提交含版本号与文档升级） |
 | 远端 | `https://github.com/Wyf841015/tvbox-harmony.git`（直连 + `http.sslBackend=schannel`） |
-| tag | `v0.10.0`（指向本次发布提交，与 `origin/main` 一致） |
-| GitHub Release | `v0.10.0`，标题「鸿视 0.10.0（未签名 HAP）」，仅上传未签名 HAP `com.wyf.tvbox-0.10.0-YYYYMMDD-HHMM-unsigned.hap`（以 Release 页面实际资产为准） |
+| tag | `v0.10.1`（指向本次发布提交，推送后与 `origin/main` 一致） |
+| GitHub Release | `v0.10.1`，标题「鸿视 0.10.1（未签名 HAP）」，仅上传未签名 HAP `com.wyf.tvbox-0.10.1-YYYYMMDD-HHMM-unsigned.hap`（以 Release 页面实际资产为准） |
 | 编译状态 | 后台 `--no-daemon` 编译 `BUILD SUCCESSFUL`，0 ERROR；signed / unsigned HAP 均产出 |
 | 真机 | 有线连接，device id `4DT0224C18033421` |
-| 工作区 | 干净（`git status` 无输出）；本地有 0.10.0 之后的提交尚未 `git push`（准确数量以 `git rev-list --count origin/main..HEAD` 为准） |
+| 工作区 | 干净（`git status` 无输出）；`origin/main` 与本地 HEAD 一致 |
 
-**一句话**：0.10.0 已发布，代码/分支/tag/Release 同步一致；默认播放器为 mpv，新增 CPython 3.12、两级缓存与 GitHub 镜像加速，审查修复已全部落地。
+**一句话**：0.10.1 发布，汇总 0.10.0 后全部改动；默认播放器为 mpv，新增网盘并发加速、配置线路管理、双播放器手势与统一源站策略控制面，修复 Release 运行态、mpv 小窗后台残留与加载图标等问题。
 
-### 1.1 0.10.0 之后的本地未发布改动（待下次版本发布）
+### 1.1 0.10.1 包含的改动（自 0.10.0 起，本版已发布）
 
 - `cc5e506` / `e43883a` / `c837d7b`：mpv 硬解改 `ohcodec` + `mpv_hwdec_manual`；`change-list http-header-fields set` 绕开 `Media.httpHeaders` 编码缺陷；渲染瞬时错误容错；Release 混淆保留 NAPI 导出名与 `libdexvm_bridge.so` 打包修复，恢复 Node/Python/JVM 全源检测。
 - 配置线路管理：新增 `ConfigLineStore.ets`（`config_lines_v1` / `config_line_scan_records_v1`，兼容旧 `config_history` 与 `config_history_names`）；线路仅保存 `url/name`（去掉无法准确判定的类型）；配置地址时弹窗为单仓/多仓逐条命名并与已存线路自动去重；每条线路独立保存检测结果，切换时无记录直接检测、有记录提示上次检测时间并让用户选择「不检测」回放历史或「重新检测」清记录重检（超过 3 天追加建议）；设置页支持编辑线路名称；`AppReset` 同步纳入新键。
@@ -152,7 +152,7 @@ HDC="/d/HarmonyOS/DevEcoStudio/sdk/default/openharmony/toolchains/hdc.exe"
 4. **构建删除失败**：偶发 `ProcessLibs` / `SignHap` 删除中间产物失败，手动删 `entry/build` 后重编。
 5. **TLS 推送失败**：已设本地 `http.sslBackend=schannel`；若仍失败可临时用 gh-proxy 克隆/推送。
 6. **git 历史**：早已不是无父提交，本地 `main` 已追踪 `origin/main`，**直接 `git push` 即可，无需隔离目录**。
-7. **tag 与分支**：`v0.10.0` 与 `origin/main` 指向同一发布提交；若移动 tag 需 `git tag -d vX.Y.Z && git tag -a vX.Y.Z -m "..." && git push --force origin vX.Y.Z`。
+7. **tag 与分支**：发布 tag（`v0.10.1`）与 `origin/main` 指向同一发布提交；若移动 tag 需 `git tag -d vX.Y.Z && git tag -a vX.Y.Z -m "..." && git push --force origin vX.Y.Z`。
 8. **测试基线**：`node --test scripts/parse-tests/*.test.js` 当前 26/26 通过（`diagnostic.test.js` 的历史漂移已随实现修正，不要改松断言）。
 9. **协作节奏**：用户常用单字「继续/已操作」推进；同一 bug 类连续 3 次修补无效就换方案；改动后立即 commit、编译、安装验证。
 10. **ArkUI 高频坑**（详见 `docs/DEV-EXPERIENCE.md`）：
@@ -228,10 +228,10 @@ fix: 修复猫源切 TVBox 时配置销毁竞态闪退
 
 `AppScope/app.json5`：
 ```json5
-"versionCode": 10000000,   // 0.10.0 示例：主版本*1000000 + 次版本*10000 + 补丁*100
-"versionName": "0.10.0",
+"versionCode": 10010000,  // 0.10.1 示例：主版本*10000000 + 次版本*1000000 + 补丁*10000
+"versionName": "0.10.1",
 ```
-命名规则：`X.Y.Z` → `versionCode = X*1000000 + Y*10000 + Z*100`（0.9.0 = 9000000）。
+命名规则：`X.Y.Z` → `versionCode = X*10000000 + Y*1000000 + Z*10000`（0.9.0 = 9000000，0.10.0 = 10000000，0.10.1 = 10010000）。
 
 ### 6.3 写三处更新说明（保持一致）
 
@@ -288,7 +288,7 @@ TOKEN=$(printf "protocol=https\nhost=github.com\n" | git credential fill 2>/dev/
 
 | 文档 | 状态 |
 |---|---|
-| `HANDOFF.md`（本文） | ✅ 当前权威交接入口，2026-12-22 23:55（0.10.0） |
+| `HANDOFF.md`（本文） | ✅ 当前权威交接入口，2026-12-23 21:10（0.10.1） |
 | `AGENTS.md` | ✅ Agent 接手入口，指向本文件与经验文档 |
 | `docs/DEV-EXPERIENCE.md` | ✅ 开发经验与踩坑记录（编译/真机/运行时/缓存/ArkUI/播放器） |
 | `HANDOFF-STATE.md` / `HANDOFF-VERIFY.md` | ⚠️ v0.8.0 旧文档，已归档，勿照做 |

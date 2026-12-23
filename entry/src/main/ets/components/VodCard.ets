@@ -1,6 +1,6 @@
 /**
  * 视频卡片 —— 影音娱乐类主流海报卡
- * 2:3 竖版封面 + 右上集数角标 + 底部渐变 + 标题两行左对齐
+ * 2:3 竖版封面 + 右上集数角标 + 底部渐变 + 标题单行跑马灯（与历史记录一致）
  */
 import { VodItem } from '../model/Movie';
 import { NetworkImage } from './NetworkImage';
@@ -58,14 +58,14 @@ export struct VodCard {
       .border({ width: this.focused ? 2 : 0, color: Palette.accent(), radius: DS.cardRadius(this.bp) })
       .clip(true)
 
-      // 标题：左对齐两行（主流影视卡片不做跑马灯，不做居中小字）
+      // 标题：单行不换行，过长时按历史记录的方式滚动显示
       Text(this.title)
         .fontSize(DS.cardTitleFont(this.bp))
         .fontColor(Palette.textPrimary(this.isDark))
         .fontWeight(FontWeight.Medium)
-        .maxLines(2)
-        .textAlign(TextAlign.Start)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .maxLines(1)
+        .textAlign(TextAlign.Center)
+        .textOverflow({ overflow: TextOverflow.MARQUEE })
         .width('100%')
         .margin({ top: 8 })
     }
