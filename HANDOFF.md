@@ -1,7 +1,7 @@
 # 鸿视（tvbox-harmony）交接手册（权威版）
 
 > **接手第一件事**：先读本文件全文，再读 `docs/DEV-EXPERIENCE.md`（踩坑与经验），按需要查 `README.md`（产品说明）与 `docs/`（历史审查存档）。
-> 本文件是当前唯一权威交接入口，快照时间 **2026-12-23 12:20 CST**（0.10.0 + 后续未发布改动）。
+> 本文件是当前唯一权威交接入口，快照时间 **2026-12-23 17:20 CST**（0.10.0 + 后续未发布改动）。
 >
 > ⚠️ `HANDOFF-STATE.md` / `HANDOFF-VERIFY.md` 是 **v0.8.0 时代的旧文档**（Linux 路径 `/vol3/...`、旧 SHA、旧版本号），
 > 已归档，**不要照它执行**。以本文件为准。
@@ -37,6 +37,11 @@
 - 网盘并发加速（4 路 Range 预取）：新增 `PanBoostProxy.ets`（端口 `9981`，仅绑定 `127.0.0.1`，可在 `:mpv` 进程加载、不触碰 JVM），`BOOST_CONCURRENCY=4`、`BLOCK_SIZE=2MiB`、`MAX_PENDING_BLOCKS=8`，顺序输出缓存 + 流式发送 + 首块成功后才发响应头，首块前失败回退单连接。`MpvPlayerPage.openMedia()` 对支持 Range 的网盘 CDN 直链启用 `http://127.0.0.1:9981/boost?id=...`；`LocalProxyServer`（9979）`/pan?id=` 同步接入 `streamPanRange()`（与主进程 `/proxy?`、JVM 桥互不干扰）；设置页新增 `pan_boost_enabled`「网盘并发加速」默认开启。CDN 实测单连接约 1.06–1.11 MB/s，4 路 2.62–3.64 MB/s（2.5–3.3x），6 路 2.96 MB/s、8 路 2.14 MB/s，4 路为最佳点。真机日志确认 `boost proxy listening on 127.0.0.1:9981`、`pan boost enabled`、夸克原画 `stream range=3597479677-11499999792/11499999793 blocks=3769 sent=130023647 fallback=false`（约 3.02 MB/s），无回退；seek/关闭产生的 `send failed at block N` 属客户端中止连接的正常告警。
 - 双播放器竖屏底部按钮：`MpvPlayerPage.ets` 与 `PlayerPage.ets` 均将「音效」「信息」从 `if (isWide(this.bp))` 移到通用区域，竖屏底部显示「重播 / 选集 / 倍速 / 音效 / 信息」且横向 Scroll 不溢出；真机已分别验证 mpv 与 AVPlayer 竖屏。
 - mpv 播放截图修复与用户可见目录保存：`takeScreenshot()` 改为 `command(['screenshot-to-file', ...])` + 200ms 轮询至多 3500ms（修复 4K PNG 编码超过 250ms 被误判失败）；`captureAndDetectCrop()` 增加 `!this.hasStarted` 守卫，消除首帧前 PiP 裁切截图 `Taking screenshot failed` 噪声；播放信息面板增加「画面截图」「含字幕截图」「最近截图」与预览（预览层 `zIndex(1200)`、不透明背景、打开时关闭信息面板并释放 PixelMap）。按用户要求截图不再留在应用私有目录：先落沙箱临时 PNG，随后通过 `photoAccessHelper.showAssetsCreationDialog()` 弹窗授权写入用户可见相册（不申请受限权限 `WRITE_IMAGEVIDEO`），成功后删除沙箱副本，取消则保留沙箱副本供应用内查看。真机端到端验证通过：系统弹窗「允许"鸿视"保存 1 张图片？」→ 允许 → 日志 `screenshot saved to gallery file://media/Photo/.../鸿视截图_20261223_120825.png`，用户可见。注意：公开 API 不能强制写入系统「截图」相册目录，由系统弹窗决定保存位置。AVPlayer 页面目前仍未实现截图能力。
+- 双播放器屏幕左右滑动快进快退（`4416b12`）：`MpvPlayerPage.ets` 补齐水平滑动 seek（`panAxis: 'h'` 锁定、整屏宽度映射全片时长、实时 HUD 与进度预览），`GestureGroup` 改 `GestureMode.Parallel`；`PlayerPage.ets` 加固长按 2x 与滑动互斥（滑动/长按时先结束对方），两页滑动结束 300ms 内忽略单击。真机验证 mpv 右滑/左滑 `commitSeek` 与 HUD、纵向亮度、AVPlayer `SeekTo` 与单击控制栏全部正确，用户确认「都是正确的」。
+- 源解析 P0 优化（`b7ee268`）：统一 `ApiConfig.withSpider(sourceKey, ...)` 与 `KeyedMutex('spider:' + key)` 串行屏障，降低首屏与全源检测并发争抢。
+- 源解析 P1 优化（`4a0f0f2`）：`DataCache.ets` 磁盘索引延迟合并落盘（1.5s debounce / 16 次强制写）、512KB 单条上限、90s detail 短 TTL + stale-while-revalidate，`EntryAbility.onBackground()` 调 `DataCache.flush()`；`SourceViewModel.ets` 抽出 `fetchDetailOnce()` 统一前台与后台 SWR 详情超时；`SearchCapacity.ets` 新增 `engineWeightForApi()/weightedSortKeys()/WeightedSlotPool`，重引擎源占 2 槽；`JsSpider.ets` 新增引擎/站点/ESM 脚本 URL 指纹磁盘缓存（`engine_cache_v1`，4MiB 上限，修复 `let code` 编译错误）；`CspSpider.ets` 按 jar 哈希共享解压目录 + `.done` + `KeyedMutex`；`JvmSpider.clearJvmCaches(true)` 在配置切换时保留仍存在 jar 的 `guardWarmed`；`qjs_napi.cpp` DNS single-flight 跟随者 2.5s 等待上限、TLS 握手收紧与客户端会话复用。后台 `--no-daemon` 编译 0 ERROR。
+- 统一源站请求策略阶段 1（`4f3d0e8`，仅控制面）：新增 `SourceNetPolicy.ets` 集中 GitHub 镜像配置/候选生成、镜像主机连续失败 3 次熔断 120s、源站主机仅观测不阻断、检测期状态与 `policySummary()`；`HttpUtil.ets` 委托策略层并保留 `isGithubUrl/getMirrorSites/downloadCandidates` 同名导出，竞速与串行回退均记录结果并跳过熔断镜像节点；新增 `mirror_race_for_all` 可选开关（默认关闭，保持原串行回退行为）；`SettingsPage.ets` 在主动全源检测、镜像配置/开关变更时清空熔断，检测期同步 `setDetectMode` 并打印策略摘要。仅控制面，不改传输层与 JVM/Python/Node 内部网络栈。后台 `--no-daemon` 编译 0 ERROR；真机安装后 98 源全源检测完成（59 成功 / 39 失败），日志 `source net policy: mirrorCooling=0 originFails=0`，无策略异常与崩溃。
+- 后续阶段（仅评估路线，未授权实施）：阶段 2 native C++ 代理模块先接 ArkTS `HttpUtil` + QuickJS；阶段 3 条件接 CPython/Node；JVM/Guard（含外部 `libdexvm_bridge.so`）默认排除，仅实验开关。播放链路 `PanBoostProxy`(9981) 与 `LocalProxyServer`(9979) 必须排除在通用源代理之外。
 
 
 ---
