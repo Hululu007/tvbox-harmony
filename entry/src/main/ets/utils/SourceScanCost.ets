@@ -45,6 +45,18 @@ export async function saveSourceScanCosts(costs: Map<string, number>): Promise<v
 }
 
 /**
+ * 整表覆盖写入：切换线路并回放该线路历史检测结果时，用保存的耗时表替换当前线路数据。
+ */
+export async function replaceSourceScanCosts(costs: Record<string, number>): Promise<void> {
+  const obj: Record<string, number> = {};
+  for (const k of Object.keys(costs)) {
+    const v: number = Number(costs[k]);
+    if (Number.isFinite(v) && v > 0) { obj[k] = v; }
+  }
+  try { await PreferencesUtil.put(KEY_SCAN_COST, JSON.stringify(obj)); } catch (_e) {}
+}
+
+/**
  * 按耗时从快到慢排序源列表；无耗时记录的源排在末尾并保持原顺序。
  * 使用传入的 costMap，避免每次刷新菜单都重新解析 JSON。
  */

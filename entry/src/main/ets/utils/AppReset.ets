@@ -24,7 +24,7 @@ export interface ClearDataOptions {
 /** 订阅配置类 key：订阅地址/内容/历史、失败地址、CSP 入口 */
 const SUBSCRIPTION_KEYS: string[] = [
   'config_json', 'config_url', 'config_history', 'config_history_names',
-  'failed_config_urls'
+  'config_lines_v1', 'config_line_scan_records_v1', 'failed_config_urls'
 ];
 const SUBSCRIPTION_PREFIXES: string[] = ['csp_entry_'];
 

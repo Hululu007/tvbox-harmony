@@ -18,7 +18,7 @@ import { HomeResult } from '../model/Movie';
 import { ParseBean } from '../model/ParseBean';
 import { formatError } from '../utils/HttpUtil';
 import { findFastestGhProxies, GhProxyResult } from '../utils/GhProxySpeedTest';
-import { saveSourceScanCosts } from '../utils/SourceScanCost';
+import { saveSourceScanCosts, replaceSourceScanCosts } from '../utils/SourceScanCost';
 import { probeMetaNetworks, MetaProbeResult, META_DOH } from '../utils/MetaNetworkProbe';
 import { clearEngineCaches, collectEngineDiagnostics } from '../utils/EngineCacheUtil';
 import { DataCache, CACHE_TIER_OFF, CACHE_TIER_LIGHT, CACHE_TIER_STANDARD, CACHE_TIER_WIDE, DataCacheStats } from '../utils/DataCache';
@@ -40,7 +40,8 @@ import { display } from '@kit.ArkUI';
 import { common, bundleManager, Want } from '@kit.AbilityKit';
 import { window } from '@kit.ArkUI';
 import { pasteboard } from '@kit.BasicServicesKit';
-import { ParseRecord, getSourceRecords, summarize, kindLabel, clearRecords, recordFail, decideHiddenKeys } from '../api/ParseDiagnostic';
+import { ParseRecord, getSourceRecords, summarize, kindLabel, clearRecords, recordFail, decideHiddenKeys, restoreRecords } from '../api/ParseDiagnostic';
+import { ConfigLine, LineScanRecord, loadConfigLines, saveConfigLines, defaultLineName, loadLineScanRecords, getLineScanRecord, putLineScanRecord, deleteLineScanRecord, formatScanTime, formatScanAge } from '../utils/ConfigLineStore';
 import { SourceStage } from '../api/SourceStage';
 import { LanConfigServer, getLanIp } from '../utils/LanConfigServer';
 import { appendCrashLog } from '../utils/CrashLog';
@@ -343,7 +344,29 @@ struct SettingsPage {
   @State inputLiveUrl: string = '';
   @State liveHistoryList: string[] = [];
   @State historyList: string[] = [];
+  @State configLines: ConfigLine[] = [];
+  @State lineRecordMap: Record<string, LineScanRecord> = {};
   @State lineNameMap: Record<string, string> = {};
+  @State showEditLineDialog: boolean = false;
+  @State editingLineIndex: number = -1;
+  @State editLineName: string = '';
+  @State showNameLinesDialog: boolean = false;
+  @State namingLines: ConfigLine[] = [];
+  @State namingExisting: Record<string, boolean> = {};
+  @State namingTitle: string = '线路命名';
+  @State historyScanTimeText: string = '';
+  /** 切换线路时决定加载配置后是否自动全源检测；其余入口保持 true */
+  private pendingAutoScan: boolean = true;
+  /** 当前正在切换的目标线路地址（用于加载后回放历史检测记录） */
+  private pendingLineUrl: string = '';
+  /** 用户通过「配置地址」发起加载时，先弹命名对话框确认各线路名称 */
+  private pendingNaming: boolean = false;
+  /** 命名确认后恢复加载时跳过重复弹窗 */
+  private namingDone: boolean = false;
+  /** 命名确认后后续动作：load / warehouse */
+  private pendingNamingMode: string = '';
+  /** 命名确认后要恢复加载的配置地址（多行以 \n 分隔） */
+  private pendingNamingUrls: string[] = [];
   @State historyEditList: string[] = [];
   @State editingHistoryIndex: number = -1;
   @State editingLiveIndex: number = -1;
@@ -576,29 +599,33 @@ struct SettingsPage {
   }
 
   async loadHistory(): Promise<void> {
-    const raw: string = await PreferencesUtil.get('config_history', '');
-    if (raw.length > 0) {
-      try {
-        const arr: string[] = JSON.parse(raw) as string[];
-        this.historyList = arr;
-      } catch (_e) {
-        this.historyList = [];
-      }
-    } else {
-      this.historyList = [];
-    }
+    // 结构化线路（名称/类型）为主数据源，首次读取自动迁移旧版 config_history
+    const lines: ConfigLine[] = loadConfigLines();
+    this.configLines = lines;
+    this.lineRecordMap = loadLineScanRecords();
+    this.historyList = lines.map((l: ConfigLine): string => l.url);
+    const names: Record<string, string> = {};
+    for (const l of lines) { names[l.url] = l.name; }
+    this.lineNameMap = names;
     this.historyEditList = this.historyList.slice();
-    const namesRaw: string = await PreferencesUtil.get('config_history_names', '');
-    if (namesRaw.length > 0) {
-      try {
-        this.lineNameMap = JSON.parse(namesRaw) as Record<string, string>;
-      } catch (_e) {
-        this.lineNameMap = {};
-      }
-    } else {
-      this.lineNameMap = {};
-    }
     this.historyAutoSwitch = await PreferencesUtil.getBool('history_auto_switch', false);
+  }
+
+  private syncLinesFromUrls(urls: string[]): void {
+    const out: ConfigLine[] = [];
+    for (const u of urls) {
+      if (out.some((l: ConfigLine): boolean => l.url === u)) continue;
+      const existing: ConfigLine | undefined = this.configLines.find((l: ConfigLine): boolean => l.url === u);
+      out.push(existing !== undefined ? existing : {
+        url: u,
+        name: defaultLineName(u)
+      });
+    }
+    this.configLines = out;
+    this.historyList = out.map((l: ConfigLine): string => l.url);
+    const names: Record<string, string> = {};
+    for (const l of out) { names[l.url] = l.name; }
+    this.lineNameMap = names;
   }
 
   async toggleHistoryAutoSwitch(v: boolean): Promise<void> {
@@ -606,10 +633,14 @@ struct SettingsPage {
     await PreferencesUtil.putBool('history_auto_switch', v);
   }
 
+  private refreshLineRecordMap(): void {
+    this.lineRecordMap = loadLineScanRecords();
+  }
+
   async persistHistoryList(list: string[]): Promise<void> {
-    this.historyList = list;
+    this.syncLinesFromUrls(list);
     this.historyEditList = list.slice();
-    await PreferencesUtil.put('config_history', JSON.stringify(list));
+    await saveConfigLines(this.configLines);
   }
 
   moveHistoryItem(index: number, delta: number): void {
@@ -728,64 +759,153 @@ struct SettingsPage {
     await this.persistHistoryList(arr);
   }
 
-  /** 多仓源：把全部线路一次性写入「线路切换」并记录线路名称；检测只针对用户选中的那条 */
-  async persistWarehouseLines(lines: Object[]): Promise<void> {
-    const arr: string[] = this.historyList.slice();
-    const names: Record<string, string> = {};
-    for (const k of Object.keys(this.lineNameMap)) names[k] = this.lineNameMap[k];
+  /** 按地址构造待命名线路：自动与已存线路核对，去掉重复，已存在则沿用原名称 */
+  private buildNamingLines(urls: string[]): ConfigLine[] {
+    const out: ConfigLine[] = [];
+    for (const raw of urls) {
+      const u: string = raw.trim();
+      if (u.length === 0 || out.some((l: ConfigLine): boolean => l.url === u)) continue;
+      const found: ConfigLine | undefined = this.configLines.find((l: ConfigLine): boolean => l.url === u);
+      out.push(found !== undefined ? { url: u, name: found.name } : { url: u, name: defaultLineName(u) });
+    }
+    return out;
+  }
+
+  /** 打开线路命名对话框：单仓一条、多仓多条；与已存线路去重 */
+  private openNamingDialog(urls: string[], title: string, mode: string, resumeUrls: string[] = []): void {
+    const items: ConfigLine[] = this.buildNamingLines(urls);
+    if (items.length === 0) return;
+    this.namingLines = items;
+    const existing: Record<string, boolean> = {};
+    for (const l of this.configLines) { existing[l.url] = true; }
+    this.namingExisting = existing;
+    this.namingTitle = title;
+    this.pendingNamingMode = mode;
+    this.pendingNamingUrls = resumeUrls.slice();
+    this.showRuntimeDialog = false;
+    this.showConfigUrlDialog = false;
+    this.loading = false;
+    this.stopLoadTicker();
+    this.showNameLinesDialog = true;
+    hilog.info(0x0001, 'YSC', 'openNamingDialog title=%{public}s mode=%{public}s count=%{public}d',
+      title, mode, items.length);
+  }
+
+  /** 取消命名：回到配置地址对话框，不写入任何线路 */
+  cancelNamingLines(): void {
+    this.showNameLinesDialog = false;
+    this.pendingNaming = false;
+    this.namingDone = false;
+    this.pendingNamingMode = '';
+    this.pendingNamingUrls = [];
+    this.showConfigUrlDialog = true;
+  }
+
+  /** 提取多仓容器中的全部子线路地址（去重） */
+  private warehouseLineUrls(lines: Object[]): string[] {
+    const out: string[] = [];
     for (const item of lines) {
       const rec: Record<string, Object> = item as Record<string, Object>;
       const u: string = String(rec['url'] || '').trim();
-      const nm: string = String(rec['name'] || '').trim();
-      if (u.length > 0 && arr.indexOf(u) < 0) arr.push(u);
-      if (u.length > 0 && nm.length > 0) names[u] = nm;
+      if (u.length > 0 && out.indexOf(u) < 0) out.push(u);
     }
-    this.lineNameMap = names;
-    await PreferencesUtil.put('config_history_names', JSON.stringify(names));
-    await this.persistHistoryList(arr);
+    return out;
   }
 
-  /** 从「线路切换」删除一条线路（只删历史，不影响已加载的配置和本地包文件） */
-  async removeHistoryLine(line: string): Promise<void> {
-    const arr: string[] = this.historyList.filter((x: string): boolean => x !== line);
-    const names: Record<string, string> = {};
-    for (const k of Object.keys(this.lineNameMap)) {
-      if (k !== line) names[k] = this.lineNameMap[k];
+  /** 提交通道命名：与已存线路核对，重复地址只更新名称、不重复添加 */
+  async commitNamingLines(): Promise<void> {
+    const out: ConfigLine[] = this.configLines.slice();
+    for (const item of this.namingLines) {
+      const u: string = item.url.trim();
+      if (u.length === 0) continue;
+      const name: string = item.name.trim().length > 0 ? item.name.trim() : defaultLineName(u);
+      const idx: number = out.findIndex((l: ConfigLine): boolean => l.url === u);
+      if (idx >= 0) {
+        out[idx] = { url: u, name: name };
+      } else {
+        out.push({ url: u, name: name });
+      }
     }
-    this.lineNameMap = names;
-    await PreferencesUtil.put('config_history_names', JSON.stringify(names));
-    await this.persistHistoryList(arr);
+    this.configLines = out;
+    await saveConfigLines(out);
+    this.syncLinesFromUrls(out.map((l: ConfigLine): string => l.url));
+    this.historyEditList = this.historyList.slice();
+    const mode: string = this.pendingNamingMode;
+    const resumeUrls: string[] = this.pendingNamingUrls.slice();
+    this.pendingNamingMode = '';
+    this.pendingNamingUrls = [];
+    this.pendingNaming = false;
+    this.namingDone = false;
+    this.showNameLinesDialog = false;
+    hilog.info(0x0001, 'YSC', 'commitNamingLines mode=%{public}s count=%{public}d', mode, this.configLines.length);
+    if (mode === 'warehouse') {
+      this.openWarehouseDialog();
+    } else if (mode === 'load') {
+      const url: string = resumeUrls.join('\n');
+      this.inputConfigUrl = url;
+      await this.loadConfig(url);
+    }
+  }
+
+  /** 从「线路切换」删除一条线路（同时清除该线路的检测记录，不影响已加载的配置） */
+  async removeHistoryLine(line: string): Promise<void> {
+    this.configLines = this.configLines.filter((l: ConfigLine): boolean => l.url !== line);
+    await deleteLineScanRecord(line);
+    this.refreshLineRecordMap();
+    await saveConfigLines(this.configLines);
+    this.syncLinesFromUrls(this.configLines.map((l: ConfigLine): string => l.url));
+    this.historyEditList = this.historyList.slice();
     promptAction.showToast({ message: '已删除线路' } as ToastOptions);
   }
 
   private lineDisplayName(line: string): string {
-    const nm: string | undefined = this.lineNameMap[line];
-    if (nm !== undefined && nm.length > 0) return nm;
-    let s: string = line;
-    const q: number = s.indexOf('?');
-    if (q >= 0) s = s.substring(0, q);
-    const parts: string[] = s.split('/');
-    let last: string = parts.length > 0 ? parts[parts.length - 1] : s;
-    try { last = decodeURIComponent(last); } catch (_e) { /* keep raw */ }
-    if (last === 'api.json' && parts.length >= 2) {
-      let parent: string = parts[parts.length - 2];
-      try { parent = decodeURIComponent(parent); } catch (_e) { /* keep raw */ }
-      return parent + '/api.json';
+    const found: ConfigLine | undefined = this.configLines.find((l: ConfigLine): boolean => l.url === line);
+    return found !== undefined && found.name.length > 0 ? found.name : defaultLineName(line);
+  }
+
+  /** 打开线路名称编辑弹窗 */
+  openEditLineDialog(index: number): void {
+    if (index < 0 || index >= this.configLines.length) return;
+    const line: ConfigLine = this.configLines[index];
+    this.editingLineIndex = index;
+    this.editLineName = line.name;
+    this.showHistoryDialog = false;
+    this.showEditLineDialog = true;
+  }
+
+  async commitEditLine(): Promise<void> {
+    const idx: number = this.editingLineIndex;
+    if (idx < 0 || idx >= this.configLines.length) {
+      this.showEditLineDialog = false;
+      return;
     }
-    return last.length > 0 ? last : line;
+    const out: ConfigLine[] = this.configLines.slice();
+    const old: ConfigLine = out[idx];
+    out[idx] = {
+      url: old.url,
+      name: this.editLineName.trim().length > 0 ? this.editLineName.trim() : defaultLineName(old.url)
+    };
+    this.configLines = out;
+    await saveConfigLines(out);
+    this.syncLinesFromUrls(out.map((l: ConfigLine): string => l.url));
+    this.showEditLineDialog = false;
+    this.openHistoryDialog();
+    promptAction.showToast({ message: '线路名称已保存' } as ToastOptions);
   }
 
   async saveHistory(url: string): Promise<void> {
     const trimmed: string = url.trim();
     if (trimmed.length === 0) return;
-    let list: string[] = this.historyList.slice();
-    const idx: number = list.indexOf(trimmed);
-    if (idx >= 0) {
-      list.splice(idx, 1);
-    }
-    list.unshift(trimmed);
-    this.historyList = list;
-    await PreferencesUtil.put('config_history', JSON.stringify(list));
+    const out: ConfigLine[] = this.configLines.filter((l: ConfigLine): boolean => l.url !== trimmed);
+    const found: ConfigLine | undefined = this.configLines.find((l: ConfigLine): boolean => l.url === trimmed);
+    out.unshift(found !== undefined ? found : {
+      url: trimmed,
+      name: defaultLineName(trimmed)
+    });
+    this.configLines = out;
+    await saveConfigLines(out);
+    this.syncLinesFromUrls(out.map((l: ConfigLine): string => l.url));
+    this.historyEditList = this.historyList.slice();
   }
 
   async loadLiveHistory(): Promise<void> {
@@ -950,6 +1070,8 @@ struct SettingsPage {
     if (keep !== 'parse' && this.showParseDialog) this.showParseDialog = false;
     if (keep !== 'sort' && this.showSortDialog) this.showSortDialog = false;
     if (keep !== 'metaKey' && this.showMetaKeyDialog) this.showMetaKeyDialog = false;
+    if (keep !== 'editLine' && this.showEditLineDialog) this.showEditLineDialog = false;
+    if (keep !== 'nameLines' && this.showNameLinesDialog) this.showNameLinesDialog = false;
   }
 
   /** 启动局域网配置服务，返回二维码地址（失败返回空串） */
@@ -1221,13 +1343,82 @@ struct SettingsPage {
     this.showWarehouseDialog = false;
     this.inputConfigUrl = lineUrl;
     this.configUrl = lineUrl;
+    // 子线路已在命名对话框中确认过，不再重复弹命名
+    this.pendingNaming = false;
+    this.namingDone = true;
     await this.loadConfig(lineUrl);
   }
 
+  /** 切换线路：无检测结果直接检测；有结果提示上次检测时间并让用户决定是否重新检测 */
   async selectHistoryUrl(url: string): Promise<void> {
+    const record: LineScanRecord | null = getLineScanRecord(url);
+    if (record === null) {
+      await deleteLineScanRecord(url);
+      this.refreshLineRecordMap();
+      await this.loadLineWithScanDecision(url, true, null);
+      return;
+    }
+    const ageText: string = formatScanAge(record.scannedAt);
+    const stale: boolean = Date.now() - record.scannedAt > 3 * 86400000;
+    let msg: string = '上次检测：' + formatScanTime(record.scannedAt) + '（' + ageText + '）\n' +
+      '结果：共 ' + record.total + ' 个源，成功 ' + record.ok + ' 个，失败 ' + record.fail + ' 个。';
+    if (stale) {
+      msg += '\n\n已超过 3 天，建议重新检测以便优选线路。';
+    }
+    msg += '\n\n选择「不检测」将显示上次检测结果；选择「重新检测」将清除历史记录并重新检测。';
+    const choice = await this.getUIContext().getPromptAction().showDialog({
+      title: '是否重新检测该线路',
+      message: msg,
+      alignment: DialogAlignment.Center,
+      buttons: [
+        { text: '不检测', color: $r('app.color.font_secondary') },
+        { text: '重新检测', color: $r('app.color.brand') }
+      ]
+    }).catch((): undefined => undefined);
+    if (choice !== undefined && choice.index === 0) {
+      await this.loadLineWithScanDecision(url, false, record);
+    } else if (choice !== undefined && choice.index === 1) {
+      await deleteLineScanRecord(url);
+      this.refreshLineRecordMap();
+      await this.loadLineWithScanDecision(url, true, null);
+    }
+  }
+
+  private async loadLineWithScanDecision(url: string, doScan: boolean, record: LineScanRecord | null): Promise<void> {
     this.configUrl = url;
     this.inputConfigUrl = url;
+    this.pendingAutoScan = doScan;
+    this.pendingLineUrl = url;
+    this.historyScanTimeText = record !== null ? ('历史检测结果 · ' + formatScanTime(record.scannedAt)) : '';
+    this.pendingNaming = false;
+    this.namingDone = true;
     await this.loadConfig(url);
+  }
+
+  /** 回放某线路上次检测结果：恢复逐源诊断、耗时表与白名单，并打开展示 */
+  private async replayLineScanRecord(record: LineScanRecord): Promise<void> {
+    restoreRecords(record.records);
+    await replaceSourceScanCosts(record.costMap);
+    const cfg = getApiConfig();
+    // 无条件恢复白名单：上次全失败时 whitelist 为空，也必须清掉上一条线路残留的白名单
+    await cfg.setSourceWhitelist(record.whitelist);
+    if (record.homeSourceKey.length > 0 && !cfg.isHomeSourceUserPicked()) {
+      await cfg.setHomeSource(record.homeSourceKey, false);
+      this.currentSourceKey = record.homeSourceKey;
+    } else {
+      this.currentSourceKey = cfg.getHomeSourceKey();
+    }
+    this.sourceList = cfg.getSources();
+    this.filterNonVideo = cfg.isFilterNonVideo();
+    this.statusTotal = record.total;
+    this.statusDone = record.total;
+    this.statusOk = record.ok;
+    this.statusFail = record.fail;
+    this.statusStage = '历史检测结果';
+    this.historyScanTimeText = '历史检测结果 · ' + formatScanTime(record.scannedAt) + '（' + formatScanAge(record.scannedAt) + '）';
+    this.openStatus();
+    hilog.info(0x0001, 'YSC', 'replayLineScanRecord at=%{public}d total=%{public}d ok=%{public}d',
+      record.scannedAt, record.total, record.ok);
   }
 
     async toggleFilterNonVideo(): Promise<void> {
@@ -1544,31 +1735,27 @@ struct SettingsPage {
       }
       hilog.info(0x0001, 'YSC', 'loadConfigPage: warehouse check in %{public}dms lines=%{public}d', Date.now() - tWh, lines.length);
       if (lines.length > 0) {
-        // 多仓/单线路容器：所有线路一次性存入「线路切换」；多线路让用户选一条
-        try {
-          await this.persistWarehouseLines(lines);
-        } catch (ePersist) {
-          hilog.warn(0x0001, 'YSC', 'persistWarehouseLines failed: %{public}s', formatError(ePersist as Object));
-        }
-        if (lines.length > 1) {
+        const subUrls: string[] = this.warehouseLineUrls(lines);
+        if (subUrls.length > 1) {
+          // 多仓容器：先为全部子线路命名（与已存线路核对、去重），确认后再选一条加载
           this.warehouseLines = lines;
-          this.loadHint = '检测到多仓配置，请选择一条线路';
-          this.showRuntimeDialog = false;
-          this.loading = false;
-          this.stopLoadTicker();
-          this.openWarehouseDialog();
+          this.openNamingDialog(subUrls, '多仓线路命名（' + subUrls.length + ' 条）', 'warehouse');
           return;
         }
-        const oneRec: Record<string, Object> = lines[0] as Record<string, Object>;
-        const oneUrl: string = String(oneRec['url'] || '').trim();
-        if (oneUrl.length > 0 && oneUrl !== urls[0]) {
-          this.inputConfigUrl = oneUrl;
-          this.configUrl = oneUrl;
+        if (subUrls.length === 1 && subUrls[0] !== urls[0]) {
           // 单线路容器：直接替换为实际线路地址继续走下面的加载流程（不递归，避免重复校验与计时重置）
+          this.inputConfigUrl = subUrls[0];
+          this.configUrl = subUrls[0];
           urls.length = 0;
-          urls.push(oneUrl);
+          urls.push(subUrls[0]);
         }
       }
+    }
+    // 用户通过「配置地址」发起加载：先弹命名对话框并核对已存线路，确认后再加载
+    if (this.pendingNaming && !this.namingDone) {
+      const title: string = urls.length > 1 ? '配置线路命名（' + urls.length + ' 条）' : '线路命名';
+      this.openNamingDialog(urls, title, 'load', urls);
+      return;
     }
     this.loadHint = urls.length > 1
       ? '正在加载第 1/' + urls.length + ' 个配置地址…'
@@ -1648,19 +1835,31 @@ struct SettingsPage {
         this.showConfigUrlDialog = false;
         this.showHistoryDialog = false;
         AppStorage.setOrCreate<number>('runtime_version', Date.now());
-        this.loadHint = '配置加载成功，正在检测可用源…';
+        const doScan: boolean = this.pendingAutoScan;
+        const replayKey: string = this.pendingLineUrl.length > 0 ? this.pendingLineUrl : successUrl;
+        const replay: LineScanRecord | null = doScan ? null : getLineScanRecord(replayKey);
+        this.pendingAutoScan = true;
+        this.pendingLineUrl = '';
         holdDialog = true;
-        hilog.info(0x0001, 'YSC', 'loadConfigPage: loaded in %{public}dms, total %{public}dms', Date.now() - tLoad, Date.now() - tPageStart);
-        // 保持遮罩文案与等待期一致，不在成功瞬间再变一次（避免"弹两次"观感）
-        this.waitingText = '正在载入配置源并检测环境，请稍候…';
-        promptAction.showToast({ message: '配置加载成功，正在检测可用源' } as ToastOptions);
-        // 加载配置后立刻切到全源检测界面：遮罩关闭与状态对话框打开放在同一帧，
-        // 避免遮罩先关、检测界面后起造成"空档"和"遮罩没及时同步"的观感。
+        hilog.info(0x0001, 'YSC', 'loadConfigPage: loaded in %{public}dms, total %{public}dms autoScan=%{public}s',
+          Date.now() - tLoad, Date.now() - tPageStart, String(doScan));
         this.scanTimerId = setTimeout((): void => {
           this.scanTimerId = -1;
           this.showRuntimeDialog = false;
-          this.openStatus();
-          this.scanAllSources();
+          if (doScan) {
+            this.loadHint = '配置加载成功，正在检测可用源…';
+            this.waitingText = '正在载入配置源并检测环境，请稍候…';
+            promptAction.showToast({ message: '配置加载成功，正在检测可用源' } as ToastOptions);
+            this.openStatus();
+            this.scanAllSources();
+          } else if (replay !== null) {
+            this.loadHint = '配置加载成功，正在恢复上次检测结果…';
+            this.waitingText = '正在载入配置源并恢复上次检测结果，请稍候…';
+            promptAction.showToast({ message: '已加载配置，显示上次检测结果' } as ToastOptions);
+            this.replayLineScanRecord(replay).catch((_e: Object): void => { this.openStatus(); });
+          } else {
+            this.openStatus();
+          }
         }, 16);
       } else {
         // 失败时保留对话框、保留用户输入，给出可操作的具体原因
@@ -2708,11 +2907,17 @@ struct SettingsPage {
   private async scanAllSourcesInner(): Promise<void> {
     if (this.statusBusy) { return; }
     this.statusBusy = true;
+    this.historyScanTimeText = '';
     this.statusDone = 0;
     this.statusTotal = 0;
     this.statusOk = 0;
     this.statusFail = 0;
     this.siteBreakerState.clear();
+    // 重新检测即清除当前线路的历史检测结果，避免下次切换时误用旧数据
+    if (this.configUrl.length > 0) {
+      await deleteLineScanRecord(this.configUrl).catch((_e: Object): void => {});
+      this.refreshLineRecordMap();
+    }
     this.scanGeneration++;
     const keys: string[] = getApiConfig().getSourceKeys();
     if (keys.length === 0) {
@@ -2966,6 +3171,33 @@ struct SettingsPage {
       this.statusStage = '检测完成';
       // 持久化本轮检测耗时：首页源选择列表据此显示耗时并按从快到慢排序
       await saveSourceScanCosts(sourceCostMs);
+      // 按线路持久化本次检测结果，供下次切换线路时提示上次检测时间与回放
+      try {
+        const recs: ParseRecord[] = [];
+        for (const k of keys) {
+          const one: ParseRecord[] = getSourceRecords(k, 1);
+          if (one.length > 0) { recs.push(one[0]); }
+        }
+        const costObj: Record<string, number> = {};
+        sourceCostMs.forEach((v: number, k: string): void => { costObj[k] = v; });
+        const lineRec: LineScanRecord = {
+          scannedAt: Date.now(),
+          total: keys.length,
+          ok: okKeys.length,
+          fail: keys.length - okKeys.length,
+          homeSourceKey: cfg.getHomeSourceKey(),
+          whitelist: cfg.getSourceWhitelist(),
+          costMap: costObj,
+          records: recs
+        };
+        const recKey: string = this.pendingLineUrl.length > 0 ? this.pendingLineUrl : this.configUrl;
+        if (recKey.length > 0) {
+          await putLineScanRecord(recKey, lineRec);
+          this.refreshLineRecordMap();
+        }
+      } catch (eRec) {
+        hilog.warn(0x0001, 'YSC', 'putLineScanRecord failed: %{public}s', String(eRec));
+      }
       const hiddenN: number = hiddenKeys.length;
       hilog.info(0x0001, 'YSC', 'scanKeys: done in %{public}dms total=%{public}d ok=%{public}d fail=%{public}d',
         Date.now() - scanStartTs, keys.length, okKeys.length, keys.length - okKeys.length);
@@ -3021,6 +3253,32 @@ struct SettingsPage {
     getApiConfig().clearSpider(key);
   }
 
+  /** 线路列表中的检测结果摘要：显示上次检测时间与成功/失败数 */
+  @Builder
+  LineScanSummary(rec: LineScanRecord | undefined) {
+    if (rec !== undefined && rec.scannedAt > 0) {
+      Column() {
+        Text('上次检测：' + formatScanTime(rec.scannedAt) + '（' + formatScanAge(rec.scannedAt) + '）')
+          .fontSize(11)
+          .fontColor(Palette.textSecondary(this.isDark))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .width('100%')
+          .margin({ top: 4 })
+        Text('共 ' + rec.total + ' 源 · 成功 ' + rec.ok + ' · 失败 ' + rec.fail)
+          .fontSize(11)
+          .fontColor(rec.ok > 0 ? $r('app.color.success') : Palette.textTertiary(this.isDark))
+          .width('100%')
+      }
+      .alignItems(HorizontalAlign.Start)
+    } else {
+      Text('未检测 · 切换后自动检测')
+        .fontSize(11)
+        .fontColor(Palette.textTertiary(this.isDark))
+        .margin({ top: 4 })
+    }
+  }
+
   @Builder
   SourceStatusDialog() {
     BottomSheet({
@@ -3036,9 +3294,15 @@ struct SettingsPage {
         if (this.statusStage.length > 0) {
           Text(this.stageText())
             .fontSize(DS.smallFont(this.bp))
-            .fontColor(this.statusStage === '检测完成'
+            .fontColor(this.statusStage === '检测完成' || this.statusStage === '历史检测结果'
               ? Palette.accent() : Palette.textSecondary(this.isDark))
             .fontWeight(FontWeight.Medium)
+            .width('100%')
+        }
+        if (this.historyScanTimeText.length > 0) {
+          Text(this.historyScanTimeText)
+            .fontSize(12)
+            .fontColor(Palette.textTertiary(this.isDark))
             .width('100%')
         }
         Text(this.statusSummaryText())
@@ -4049,7 +4313,7 @@ struct SettingsPage {
                   this.RowDivider()
                   this.SettingRow({ label: '直播地址', subtitle: '直播源URL', value: this.getLiveUrlDisplay(), isPill: false, action: (): void => { this.openLiveDialog(); } })
                   this.RowDivider()
-                  this.SettingRow({ label: '线路切换', subtitle: '已保存的配置线路，点击即加载并检测', value: this.historyList.length > 0 ? this.historyList.length + '条' : '', isPill: false, action: (): void => { this.openHistoryDialog(); } })
+                  this.SettingRow({ label: '线路切换', subtitle: '线路名称与检测结果，切换时确认是否重检', value: this.configLines.length > 0 ? this.configLines.length + '条' : '', isPill: false, action: (): void => { this.openHistoryDialog(); } })
                   this.RowDivider()
                   this.SettingRow({ label: '源过滤', subtitle: this.getSourceFilterSubtitle(), value: this.filterNonVideo ? '已开启' : '未开启', isPill: false, action: (): void => { this.openSourceFilterDialog(); } })
                   this.RowDivider()
@@ -4424,7 +4688,11 @@ struct SettingsPage {
                         .layoutWeight(1)
                         .margin({ left: 12 })
                         .enabled(!this.loading)
-                        .onClick(() => { this.loadConfig(); })
+                        .onClick(() => {
+                          this.pendingNaming = true;
+                          this.namingDone = false;
+                          this.loadConfig();
+                        })
                     }
                     .width('100%')
                     .margin({ top: 20 })
@@ -4534,50 +4802,57 @@ struct SettingsPage {
             BottomSheet({
               show: true,
               title: '线路切换',
-              sheetHeight: 480,
+              sheetHeight: 560,
               onClose: () => { this.showHistoryDialog = false; }
             }) {
               Column() {
-                    Text('共 ' + this.historyList.length + ' 条线路，点击加载并检测，点删除可移除')
+                    Text('共 ' + this.configLines.length + ' 条线路，点击切换；可编辑名称')
                       .fontSize(12)
                       .fontColor(Palette.textSecondary(this.isDark))
                       .margin({ bottom: 12 })
 
-                    if (this.historyList.length > 0) {
+                    if (this.configLines.length > 0) {
                       Scroll() {
                         Column() {
-                          ForEach(this.historyList, (line: string, index: number) => {
+                          ForEach(this.configLines, (item: ConfigLine, index: number) => {
                             Row() {
-                              Row() {
-                                Column() {
-                                  Text((line === this.configUrl ? '● ' : '○ ') + this.lineDisplayName(line))
-                                    .fontSize(14)
-                                    .fontColor(line === this.configUrl ? Palette.accent() : Palette.textPrimary(this.isDark))
-                                    .maxLines(1)
-                                    .textOverflow({ overflow: TextOverflow.Ellipsis })
-                                    .width('100%')
-                                  Text(line.length > 64 ? line.substring(0, 64) + '…' : line)
-                                    .fontSize(12)
-                                    .fontColor(Palette.textTertiary(this.isDark))
-                                    .maxLines(1)
-                                    .textOverflow({ overflow: TextOverflow.Ellipsis })
-                                    .width('100%')
-                                    .margin({ top: 2 })
-                                }
-                                .alignItems(HorizontalAlign.Start)
-                                .layoutWeight(1)
+                              Column() {
+                                Text((item.url === this.configUrl ? '● ' : '○ ') + item.name)
+                                  .fontSize(14)
+                                  .fontColor(item.url === this.configUrl ? Palette.accent() : Palette.textPrimary(this.isDark))
+                                  .fontWeight(FontWeight.Medium)
+                                  .maxLines(1)
+                                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                                  .width('100%')
+                                Text(item.url.length > 64 ? item.url.substring(0, 64) + '…' : item.url)
+                                  .fontSize(12)
+                                  .fontColor(Palette.textTertiary(this.isDark))
+                                  .maxLines(1)
+                                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                                  .width('100%')
+                                  .margin({ top: 2 })
+                                this.LineScanSummary(this.lineRecordMap[item.url])
                               }
+                              .alignItems(HorizontalAlign.Start)
                               .layoutWeight(1)
                               .padding({ left: 4, right: 8, top: 2, bottom: 2 })
                               .onClick(() => {
                                 this.showHistoryDialog = false;
-                                this.selectHistoryUrl(line);
+                                this.selectHistoryUrl(item.url);
                               })
-                              Button('删除')
-                                .btnDangerSettings(this.bp)
-                                .onClick(() => {
-                                  this.removeHistoryLine(line);
-                                })
+
+                              Column({ space: 8 }) {
+                                Text('编辑')
+                                  .fontSize(12)
+                                  .fontColor(Palette.accent())
+                                  .padding({ left: 6, right: 6, top: 4, bottom: 4 })
+                                  .onClick(() => { this.openEditLineDialog(index); })
+                                Text('删除')
+                                  .fontSize(12)
+                                  .fontColor($r('app.color.warning'))
+                                  .padding({ left: 6, right: 6, top: 4, bottom: 4 })
+                                  .onClick(() => { this.removeHistoryLine(item.url); })
+                              }
                             }
                             .width('100%')
                             .alignItems(VerticalAlign.Center)
@@ -4585,10 +4860,10 @@ struct SettingsPage {
                             .margin({ bottom: 6 })
                             .borderRadius(8)
                             .backgroundColor($r('app.color.comp_background_chip'))
-                          }, (line: string, index: number): string => 'line_switch_' + index + '_' + line)
+                          }, (item: ConfigLine, index: number): string => 'line_switch_' + index + '_' + item.url)
                         }
                       }
-                      .height(280)
+                      .height(360)
                       .margin({ bottom: 12 })
                     }
 
@@ -4597,6 +4872,135 @@ struct SettingsPage {
                       .width('100%')
                       .margin({ top: 14 })
                       .onClick(() => { this.showHistoryDialog = false; })
+              }
+              .width('100%')
+            }
+          }
+
+          if (this.showEditLineDialog) {
+            BottomSheet({
+              show: true,
+              title: '编辑线路名称',
+              sheetHeight: 220,
+              onClose: () => {
+                this.showEditLineDialog = false;
+                this.openHistoryDialog();
+              }
+            }) {
+              Column({ space: 10 }) {
+                Text('名称（默认取地址最后的文件名，不含后缀）')
+                  .fontSize(12)
+                  .fontColor(Palette.textSecondary(this.isDark))
+                  .width('100%')
+                TextInput({ text: this.editLineName, placeholder: '请输入线路名称' })
+                  .type(InputType.Normal)
+                  .width('100%')
+                  .height(44)
+                  .fontSize(14)
+                  .fontColor(Palette.textPrimary(this.isDark))
+                  .backgroundColor($r('app.color.comp_background_chip'))
+                  .borderRadius(8)
+                  .padding({ left: 12, right: 12 })
+                  .onChange((val: string): void => { this.editLineName = val; })
+
+                Row({ space: 8 }) {
+                  Button('取消')
+                    .btnSecondarySettings(this.bp, this.isDark)
+                    .layoutWeight(1)
+                    .onClick(() => {
+                      this.showEditLineDialog = false;
+                      this.openHistoryDialog();
+                    })
+                  Button('保存')
+                    .btnSecondarySettings(this.bp, this.isDark)
+                    .layoutWeight(1)
+                    .onClick(() => { this.commitEditLine(); })
+                }
+                .width('100%')
+                .margin({ top: 8 })
+              }
+              .width('100%')
+            }
+          }
+
+          // ========== 配置线路命名对话框（单仓/多仓统一，自动核对已存线路） ==========
+          if (this.showNameLinesDialog) {
+            BottomSheet({
+              show: true,
+              title: this.namingTitle,
+              sheetHeight: 0,
+              onClose: () => { this.cancelNamingLines(); }
+            }) {
+              Column() {
+                Text('已与已存线路核对，重复地址不会重复添加；可修改名称，默认取地址最后的文件名（不含后缀）')
+                  .fontSize(12)
+                  .fontColor(Palette.textSecondary(this.isDark))
+                  .width('100%')
+                  .margin({ bottom: 10 })
+
+                Scroll() {
+                  Column({ space: 10 }) {
+                    ForEach(this.namingLines, (item: ConfigLine, index: number) => {
+                      Column({ space: 4 }) {
+                        Row({ space: 6 }) {
+                          Text('线路 ' + (index + 1))
+                            .fontSize(12)
+                            .fontColor(Palette.textSecondary(this.isDark))
+                          if (this.namingExisting[item.url]) {
+                            Text('已存在 · 沿用原名称')
+                              .fontSize(11)
+                              .fontColor(Palette.accent())
+                              .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                              .borderRadius(4)
+                              .backgroundColor($r('app.color.comp_background_chip'))
+                          }
+                        }
+                        .width('100%')
+                        TextInput({ text: item.name, placeholder: '请输入线路名称' })
+                          .type(InputType.Normal)
+                          .width('100%')
+                          .height(40)
+                          .fontSize(14)
+                          .fontColor(Palette.textPrimary(this.isDark))
+                          .backgroundColor($r('app.color.comp_background_chip'))
+                          .borderRadius(8)
+                          .padding({ left: 12, right: 12 })
+                          .onChange((val: string): void => {
+                            const arr: ConfigLine[] = this.namingLines.slice();
+                            arr[index] = { url: item.url, name: val };
+                            this.namingLines = arr;
+                          })
+                        Text(item.url.length > 80 ? item.url.substring(0, 80) + '…' : item.url)
+                          .fontSize(11)
+                          .fontColor(Palette.textTertiary(this.isDark))
+                          .maxLines(2)
+                          .textOverflow({ overflow: TextOverflow.Ellipsis })
+                          .width('100%')
+                      }
+                      .width('100%')
+                      .padding({ left: 8, right: 8, top: 8, bottom: 8 })
+                      .borderRadius(8)
+                      .backgroundColor($r('app.color.diagnostic_panel'))
+                    }, (item: ConfigLine, index: number): string => 'naming_' + index + '_' + item.url)
+                  }
+                  .width('100%')
+                }
+                .width('100%')
+                .height(this.namingLines.length > 3 ? 320 : 110 * this.namingLines.length)
+                .scrollBar(BarState.Auto)
+
+                Row({ space: 8 }) {
+                  Button('取消')
+                    .btnSecondarySettings(this.bp, this.isDark)
+                    .layoutWeight(1)
+                    .onClick(() => { this.cancelNamingLines(); })
+                  Button('确认并继续')
+                    .btnSecondarySettings(this.bp, this.isDark)
+                    .layoutWeight(1)
+                    .onClick(() => { this.commitNamingLines(); })
+                }
+                .width('100%')
+                .margin({ top: 12 })
               }
               .width('100%')
             }

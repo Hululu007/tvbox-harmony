@@ -164,3 +164,10 @@ export function clearRecords(sourceKey: string): void {
   }
   latestBySource.delete(sourceKey);
 }
+
+/** 用某线路保存的历史检测结果回填内存诊断记录（切换线路且选择「不检测」时调用） */
+export function restoreRecords(items: ParseRecord[]): void {
+  records.length = 0;
+  latestBySource.clear();
+  for (const r of items) { push(r); }
+}
