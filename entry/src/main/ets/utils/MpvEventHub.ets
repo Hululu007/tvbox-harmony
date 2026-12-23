@@ -1,4 +1,5 @@
-import { Player, Track, Tracks } from '@mpv-ohos/mpv-arkts';
+import { Player, PlayerLog, Track, Tracks } from '@mpv-ohos/mpv-arkts';
+import { hilog } from '@kit.PerformanceAnalysisKit';
 
 /** mpv 视频参数（与 MpvPlayerPage 内部 MpvVideoParams 结构一致） */
 export interface MpvVideoParams {
@@ -69,6 +70,11 @@ export class MpvPlayerEventHub {
     player.stream.error.listen((value: string): void => {
       const sink: MpvEventSink | null = MpvPlayerEventHub.sink;
       if (sink !== null) { sink.onError(value); }
+    });
+    player.stream.log.listen((log: PlayerLog): void => {
+      if (log.level === 'error' || log.level === 'warn') {
+        hilog.warn(0x0001, 'MpvNative', '[%{public}s/%{public}s] %{public}s', log.prefix, log.level, log.text);
+      }
     });
     player.stream.videoParams.listen((value: MpvVideoParams): void => {
       const sink: MpvEventSink | null = MpvPlayerEventHub.sink;

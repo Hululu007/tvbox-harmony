@@ -832,7 +832,8 @@ struct MpvPlayerPage {
     this.selectedSubtitleTrackId = '';
     this.updateCastMetadata();
     try {
-      this.player.open(new Media(url, { httpHeaders: headers }));
+      MpvPlayerHolder.setHttpHeaders(headers);
+      this.player.open(new Media(url));
       this.resetDelays();
       this.applyAudioEffect();
       this.resetAbLoopSilent();

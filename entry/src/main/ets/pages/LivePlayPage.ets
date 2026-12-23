@@ -418,7 +418,8 @@ struct LivePlayPage {
     const headers: Map<string, string> = ch ? ch.channelHeader : new Map<string, string>();
     try {
       try { this.mpvPlayer.stop(); } catch (_e) {}
-      this.mpvPlayer.open(new Media(this.playUrl, { httpHeaders: headers }));
+      MpvPlayerHolder.setHttpHeaders(headers);
+      this.mpvPlayer.open(new Media(this.playUrl));
       this.startLoadTimeout();
       hilog.info(DOMAIN, TAG, 'mpv open: %{public}s', this.playUrl);
     } catch (e) {

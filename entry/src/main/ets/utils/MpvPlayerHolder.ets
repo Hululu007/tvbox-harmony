@@ -1,4 +1,5 @@
 import { MpvLogLevel, Player, PlayerConfig } from '@mpv-ohos/mpv-arkts';
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import { PreferencesUtil } from './PreferencesUtil';
 
 /**
@@ -55,6 +56,35 @@ export class MpvPlayerHolder {
     try {
       MpvPlayerHolder.instance.native.setProperty('hwdec', enabled ? MpvPlayerHolder.HWDEC_OHOS : 'no');
     } catch (_e) {}
+  }
+
+  /**
+   * 设置自定义 HTTP 请求头（绕开 mpv-arkts 1.0.0 Media.httpHeaders 的 %n% 编码缺陷）。
+   *
+   * 上游 Player.open() 把每个头拼成 "%<字节数>%<Name: Value>" 再用逗号连接，
+   * 塞进 http-header-fields 字符串列表；但 mpv 0.41 的列表解析只处理反斜杠转义，
+   * 不解码 %n%，导致 curl 实际发出 "%361%Authorization: Bearer ..." 这类畸形头，
+   * 带鉴权的源（如次元城 cycstream）直接 Failed to open。
+   * 这里按 mpv 原生 string-list 语法写入，逗号/反斜杠用反斜杠转义。
+   */
+  static setHttpHeaders(headers: Map<string, string>): void {
+    const player: Player = MpvPlayerHolder.ensure();
+    const items: string[] = [];
+    headers.forEach((value: string, name: string): void => {
+      if (name.length === 0) { return; }
+      const safeName: string = name.replace(/\\/g, '\\\\').replace(/,/g, '\\,');
+      const safeValue: string = value.replace(/\\/g, '\\\\').replace(/,/g, '\\,');
+      items.push(safeName + ': ' + safeValue);
+    });
+    try {
+      if (items.length === 0) {
+        player.native.command(['change-list', 'http-header-fields', 'clr', '']);
+      } else {
+        player.native.command(['change-list', 'http-header-fields', 'set', items.join(',')]);
+      }
+    } catch (e) {
+      hilog.warn(0x0001, 'MpvPlayerHolder', 'set http headers failed: %{public}s', String(e));
+    }
   }
 
   static stopPlaying(): void {

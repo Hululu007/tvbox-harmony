@@ -29,6 +29,9 @@ export function describeMpvError(raw: string): string {
   if (lower.indexOf('404') >= 0 || lower.indexOf('not found') >= 0) {
     return '资源地址不存在或已失效（404）';
   }
+  if (lower.indexOf('gl_out_of_memory') >= 0 || lower.indexOf('opengl error') >= 0) {
+    return '渲染资源暂时不足，请重试或切换播放内核';
+  }
   if (lower.indexOf('decoder') >= 0 || lower.indexOf('unsupported') >= 0
     || lower.indexOf('codec') >= 0 || lower.indexOf('demux') >= 0) {
     return '视频格式暂不支持，可尝试切换线路或切换播放内核';
@@ -51,5 +54,7 @@ export function isTransientMpvError(raw: string): boolean {
     || lower.indexOf('etimedout') >= 0
     || lower.indexOf('enetunreach') >= 0
     || lower.indexOf('econnrefused') >= 0
-    || lower.indexOf('enotfound') >= 0;
+    || lower.indexOf('enotfound') >= 0
+    || lower.indexOf('gl_out_of_memory') >= 0
+    || lower.indexOf('opengl error') >= 0;
 }
