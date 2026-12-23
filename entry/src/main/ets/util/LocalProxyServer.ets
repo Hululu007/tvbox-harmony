@@ -18,6 +18,7 @@ import { util } from '@kit.ArkTS';
 import { cryptoFramework } from '@kit.CryptoArchitectureKit';
 import jvm from 'libjvm_napi.so';
 import { BiliConfig } from '../utils/BiliConfig';
+import { streamPanRange, StreamResult } from './PanBoostProxy';
 
 const TAG = 'LocalProxyServer';
 const DOMAIN = 0x0001;
@@ -43,6 +44,7 @@ export function unregisterProxyJar(siteKey: string): void {
 interface PanProxyEntry {
   url: string;
   headers: Map<string, string>;
+  total: number;
   expiresAt: number;
 }
 
@@ -71,7 +73,7 @@ function randomPanProxyId(): string {
 /** 注册一个网盘直链代理任务，返回只含随机 id 的本地 URL（不把 Cookie 放进 URL） */
 export function registerPanProxy(url: string, headers: Map<string, string>): string {
   const id: string = randomPanProxyId();
-  panProxyEntries.set(id, { url: url, headers: headers, expiresAt: Date.now() + PAN_PROXY_TTL_MS });
+  panProxyEntries.set(id, { url: url, headers: headers, total: 0, expiresAt: Date.now() + PAN_PROXY_TTL_MS });
   return 'http://' + HOST + ':' + PORT + '/pan?id=' + id;
 }
 
@@ -447,6 +449,13 @@ export class LocalProxyServer {
     }
     let client: http.HttpRequest | null = null;
     try {
+      // 优先 4 路并发 Range 预取：夸克等 CDN 单连接限速约 1MB/s，4 路实测可达 ~3MB/s；
+      // 首块前失败才回退原单连接透传，已写出数据时不可重复发响应头。
+      const boosted: StreamResult = await streamPanRange(conn, entry.url, entry.headers,
+        reqRange, entry.total, false);
+      if (boosted.total > 0) entry.total = boosted.total;
+      if (!boosted.fallback || boosted.sentBytes > 0) return;
+      hilog.info(DOMAIN, TAG, 'pan boost fallback to single connection id=%{public}s', id);
       const header: Record<string, string> = {};
       entry.headers.forEach((v: string, k: string): void => { header[k] = v; });
       if (reqRange.length > 0) header['Range'] = reqRange;

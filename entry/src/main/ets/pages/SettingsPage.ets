@@ -242,6 +242,7 @@ struct SettingsPage {
   @State mpvFallback: boolean = false;
   @State mpvHwdec: boolean = true;
   @State panLocalProxy: boolean = false;
+  @State panBoostEnabled: boolean = true;
   @State playerEngine: string = 'mpv 内核';
   @State defaultSpeed: number = 1.0;
   @State floatPlayEnabled: boolean = false;
@@ -433,6 +434,7 @@ struct SettingsPage {
     PreferencesUtil.getBool('player_mpv_fallback', false).then((v: boolean): void => { this.mpvFallback = v; }).catch((): void => {});
     this.mpvHwdec = MpvPlayerHolder.hwdecEnabled();
     PreferencesUtil.getBool('pan_local_proxy', false).then((v: boolean): void => { this.panLocalProxy = v; }).catch((): void => {});
+    PreferencesUtil.getBool('pan_boost_enabled', true).then((v: boolean): void => { this.panBoostEnabled = v; }).catch((): void => {});
     this.cacheTier = DataCache.getTier();
     DataCache.loadTier();
     this.refreshCacheUsage();
@@ -4376,6 +4378,8 @@ struct SettingsPage {
                   this.SettingRow({ label: 'Cookie 配置', subtitle: '阿里 / 夸克 / UC / 115 / 百度 / 光鸭 / 联通 / AList / WebDAV / 哔哩', value: '进入配置', isPill: false, action: (): void => { router.pushUrl({ url: 'pages/PanConfigPage' }); } })
                   this.RowDivider()
                   this.SettingToggleRow({ label: '网盘本地代理', subtitle: '本机 127.0.0.1 注入 Cookie/Referer/UA 并透传 Range，兼容不支持 header 的播放器', isOn: this.panLocalProxy, onChange: (v: boolean): void => { this.panLocalProxy = v; PreferencesUtil.putBool('pan_local_proxy', v).catch((): void => {}); } })
+                  this.RowDivider()
+                  this.SettingToggleRow({ label: '网盘并发加速', subtitle: '4 路 Range 并发预取，缓解网盘 CDN 单连接限速导致的卡顿；关闭后回退单连接', isOn: this.panBoostEnabled, onChange: (v: boolean): void => { this.panBoostEnabled = v; PreferencesUtil.putBool('pan_boost_enabled', v).catch((): void => {}); } })
                 }
                 .backgroundColor(Palette.surface(this.isDark))
                 .borderRadius(16)

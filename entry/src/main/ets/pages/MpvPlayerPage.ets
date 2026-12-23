@@ -31,6 +31,8 @@ import { ResponsiveWindowObserver } from '../utils/ResponsiveWindowObserver';
 import { SafeAreaBinding } from '../utils/SafeAreaHelper';
 import { ColorHex } from '../utils/ColorHex';
 import { PlaybackTimerBag } from '../utils/PlaybackTimerBag';
+import { photoAccessHelper } from '@kit.MediaLibraryKit';
+import { fileIo, fileUri } from '@kit.CoreFileKit';
 import fs from '@ohos.file.fs';
 import { PageNav } from '../components/PageNav';
 import { BottomSheet } from '../components/BottomSheet';
@@ -46,6 +48,7 @@ import { SubtitleSession } from '../utils/SubtitleSession';
 import { CastSessionHelper } from '../utils/CastSessionHelper';
 import { MpvAudioEffect, MPV_EQ_FREQS, MPV_PRESETS } from '../utils/MpvAudioEffect';
 import { resolvePlaybackUrl } from '../utils/PlaybackUrlResolver';
+import { getPanBoostProxy, isBoostablePanUrl } from '../util/PanBoostProxy';
 
 interface MpvXComponentContext {
   getXComponentSurfaceId(): string;
@@ -207,7 +210,9 @@ struct MpvPlayerPage {
   @Local abLoopCount: number = 0;
   @Local loopMode: string = '不循环';
   @Local shuffleEnabled: boolean = false;
-  private screenshotPaths: string[] = [];
+  @Local screenshotPaths: string[] = [];
+  @Local screenshotPreviewPixel: image.PixelMap | null = null;
+  private screenshotPreviewIndex: number = 0;
   private infoRefreshSeq: number = 0;
   @Local subtitleLabel: string = '字幕';
   @Local subtitleBusy: boolean = false;
@@ -872,10 +877,23 @@ struct MpvPlayerPage {
     const seq: number = this.playRequestSeq;
     let safeUrl: string = url;
     let safeHeaders: Map<string, string> = headers;
+    let mediaUrl: string = url;
     try {
       const resolved = await resolvePlaybackUrl(url, headers);
       safeUrl = resolved.url;
       safeHeaders = resolved.headers;
+      mediaUrl = safeUrl;
+      // 网盘 CDN 单连接限速约 1MB/s，4K 原画易周期性卡缓存；为可 Range 的网盘直链
+      // 启用 :mpv 进程内独立 4 路并发预取代理（端口 9981，不触碰主进程 9979）。
+      // 关闭设置项 pan_boost_enabled 或代理启动失败时自动回退直连。
+      // 仅 mediaUrl 使用本地代理，this.url 保留真实直链供投屏/回退/诊断使用。
+      if (isBoostablePanUrl(safeUrl) && PreferencesUtil.getBoolSync('pan_boost_enabled', true)) {
+        const boost = getPanBoostProxy();
+        if (await boost.start()) {
+          mediaUrl = boost.register(safeUrl, safeHeaders);
+          hilog.info(0x0001, 'MpvPlayerPage', 'pan boost enabled: %{public}s', mediaUrl);
+        }
+      }
       this.url = safeUrl;
       this.headers = safeHeaders;
     } catch (e) {
@@ -920,7 +938,7 @@ struct MpvPlayerPage {
     this.updateCastMetadata();
     try {
       MpvPlayerHolder.setHttpHeaders(safeHeaders);
-      this.player.open(new Media(safeUrl));
+      this.player.open(new Media(mediaUrl));
       this.resetDelays();
       this.applyAudioEffect();
       this.resetAbLoopSilent();
@@ -978,7 +996,7 @@ struct MpvPlayerPage {
   }
 
   private captureAndDetectCrop(): void {
-    if (this.disposed || !this.actualPlaying) { return; }
+    if (this.disposed || !this.actualPlaying || !this.hasStarted) { return; }
     // 超过 1080p 的截图 RGBA buffer 可达 30MB+，同步逐行扫描易造成卡顿与内存峰值，直接跳过裁剪探测
     if (this.pipVideoWidth > 1920 || this.pipVideoHeight > 1080) { return; }
     try {
@@ -1222,6 +1240,7 @@ struct MpvPlayerPage {
 
   aboutToDisappear(): void {
     this.disposed = true;
+    this.closeScreenshotPreview();
     if (this.transTimer !== -1) { clearTimeout(this.transTimer); this.transTimer = -1; }
     if (this.surfaceTimerId !== -1) { clearTimeout(this.surfaceTimerId); this.surfaceTimerId = -1; }
     this.clearBufferOverlayTimer();
@@ -1948,7 +1967,7 @@ struct MpvPlayerPage {
     return (n < 10 ? '0' : '') + String(n);
   }
 
-  /** 截取当前视频帧保存到应用截图目录（滚动保留最近 5 张） */
+  /** 截取当前视频帧并写入用户可见相册（沙箱仅作中转，写入成功后删除） */
   private takeScreenshot(withSub: boolean): void {
     if (this.disposed || !this.hasStarted) {
       promptAction.showToast({ message: '请先开始播放' });
@@ -1962,27 +1981,108 @@ struct MpvPlayerPage {
       const stamp: string = `${now.getFullYear()}${this.pad2(now.getMonth() + 1)}${this.pad2(now.getDate())}` +
         `_${this.pad2(now.getHours())}${this.pad2(now.getMinutes())}${this.pad2(now.getSeconds())}`;
       const path: string = `${dir}/mpv_${stamp}.png`;
-      this.player.native.commandWithReturn(['screenshot-to-file', path, withSub ? 'subtitles' : 'video']);
-      this.scheduleTimer((): void => {
+      // screenshot-to-file 为异步命令：4K 帧编码 PNG 可能耗时 1s 以上，旧实现固定等待 250ms
+      // 容易误判「截图失败」。改为与 PiP 裁切探测一致的 command() 并轮询等待文件落盘。
+      this.player.native.command(['screenshot-to-file', path, withSub ? 'subtitles' : 'video']);
+      const startAt: number = Date.now();
+      const poll = (): void => {
         if (this.disposed) { return; }
-        try {
-          const st: fs.Stat = fs.statSync(path);
-          if (st.size <= 0) { promptAction.showToast({ message: '截图失败' }); return; }
-          this.screenshotPaths.push(path);
-          while (this.screenshotPaths.length > 5) {
-            const old: string | undefined = this.screenshotPaths.shift();
-            try { if (old !== undefined) { fs.unlinkSync(old); } } catch (_e) {}
-          }
-          promptAction.showToast({ message: withSub ? '已保存含字幕截图' : '已保存画面截图' });
-          hilog.info(0x0001, 'MpvPlayerPage', 'screenshot saved %{public}s size=%{public}d', path, st.size);
-        } catch (_e) {
-          promptAction.showToast({ message: '截图失败' });
+        let size: number = 0;
+        try { size = fs.statSync(path).size; } catch (_e) {}
+        if (size > 0) {
+          hilog.info(0x0001, 'MpvPlayerPage', 'screenshot captured %{public}s size=%{public}d', path, size);
+          this.saveScreenshotToGallery(path, '鸿视截图_' + stamp).then((saved: boolean): void => {
+            if (this.disposed) { return; }
+            if (saved) {
+              // 已写入用户可见相册，清理私有目录临时文件
+              try { fs.unlinkSync(path); } catch (_e) {}
+              promptAction.showToast({
+                message: withSub ? '含字幕截图已保存到相册' : '画面截图已保存到相册'
+              });
+            } else {
+              // 用户取消授权或系统弹窗失败：保留沙箱副本供应用内查看
+              this.screenshotPaths.push(path);
+              while (this.screenshotPaths.length > 5) {
+                const old: string | undefined = this.screenshotPaths.shift();
+                try { if (old !== undefined) { fs.unlinkSync(old); } } catch (_e) {}
+              }
+              promptAction.showToast({ message: '已保存截图（可在播放信息中查看）' });
+            }
+          });
+          return;
         }
-      }, 250);
+        if (Date.now() - startAt < 3500) {
+          this.scheduleTimer(poll, 200);
+        } else {
+          hilog.warn(0x0001, 'MpvPlayerPage', 'screenshot timeout: %{public}s', path);
+          promptAction.showToast({ message: '截图失败，请稍后重试' });
+        }
+      };
+      this.scheduleTimer(poll, 200);
     } catch (e) {
       hilog.warn(0x0001, 'MpvPlayerPage', 'screenshot failed: %{public}s', String(e));
       promptAction.showToast({ message: '截图失败' });
     }
+  }
+
+  /**
+   * 通过系统授权弹窗把沙箱截图写入用户可见相册（无需 WRITE_IMAGEVIDEO 受限权限）。
+   * @returns true 表示已写入媒体库；false 表示用户取消或弹窗不可用
+   */
+  private async saveScreenshotToGallery(path: string, title: string): Promise<boolean> {
+    try {
+      const ctx: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      const helper: photoAccessHelper.PhotoAccessHelper = photoAccessHelper.getPhotoAccessHelper(ctx);
+      const srcUri: string = fileUri.getUriFromPath(path);
+      const configs: photoAccessHelper.PhotoCreationConfig[] = [{
+        title: title,
+        fileNameExtension: 'png',
+        photoType: photoAccessHelper.PhotoType.IMAGE,
+        subtype: photoAccessHelper.PhotoSubtype.DEFAULT
+      }];
+      const destUris: string[] = await helper.showAssetsCreationDialog([srcUri], configs);
+      if (destUris.length === 0) { return false; }
+      const srcFile: fileIo.File = await fileIo.open(srcUri, fileIo.OpenMode.READ_ONLY);
+      const destFile: fileIo.File = await fileIo.open(destUris[0], fileIo.OpenMode.WRITE_ONLY);
+      try {
+        await fileIo.copyFile(srcFile.fd, destFile.fd);
+      } finally {
+        await fileIo.close(srcFile);
+        await fileIo.close(destFile);
+      }
+      hilog.info(0x0001, 'MpvPlayerPage', 'screenshot saved to gallery %{public}s', destUris[0]);
+      return true;
+    } catch (e) {
+      hilog.warn(0x0001, 'MpvPlayerPage', 'save screenshot to gallery failed: %{public}s', String(e));
+      return false;
+    }
+  }
+
+  /** 打开最近截图预览（PixelMap 直载，避免沙箱路径在 Image 组件中不可读） */
+  private openScreenshotPreview(index: number): void {
+    if (index < 0 || index >= this.screenshotPaths.length) {
+      promptAction.showToast({ message: '暂无截图' });
+      return;
+    }
+    // 先收起播放信息面板，避免 BottomSheet 覆盖在截图预览之上
+    this.showInfoPanel = false;
+    this.stopInfoAutoRefresh();
+    const path: string = this.screenshotPaths[index];
+    image.createImageSource(path).createPixelMap().then((pm: image.PixelMap): void => {
+      if (this.disposed) { try { pm.release(); } catch (_e) {} return; }
+      const old: image.PixelMap | null = this.screenshotPreviewPixel;
+      this.screenshotPreviewIndex = index;
+      this.screenshotPreviewPixel = pm;
+      if (old !== null) { try { old.release(); } catch (_e) {} }
+    }).catch((): void => {
+      promptAction.showToast({ message: '无法读取截图' });
+    });
+  }
+
+  private closeScreenshotPreview(): void {
+    const old: image.PixelMap | null = this.screenshotPreviewPixel;
+    this.screenshotPreviewPixel = null;
+    if (old !== null) { try { old.release(); } catch (_e) {} }
   }
 
   private openAbLoopMenu(): void {
@@ -3065,6 +3165,31 @@ struct MpvPlayerPage {
                         .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
                         .onClick(() => { this.showSpeedMenu = true; })
 
+                      // 竖屏也保留「音效」「信息」入口，避免窄屏下只能在横屏使用
+                      Text('音效')
+                        .fontSize(14)
+                        .fontColor($r('app.color.media_text'))
+                        .height(36)
+                        .padding({ left: 12, right: 12 })
+                        .borderRadius(999)
+                        .backgroundColor($r('app.color.media_overlay'))
+                        .border({ width: 1, color: $r('app.color.media_text_tertiary') })
+                        .margin({ left: 8 })
+                        .stateStyles({ pressed: { opacity: 0.6 } })
+                        .onClick(() => this.openAudioEffectMenu())
+
+                      Text('信息')
+                        .fontSize(14)
+                        .fontColor($r('app.color.media_text'))
+                        .height(36)
+                        .padding({ left: 12, right: 12 })
+                        .borderRadius(999)
+                        .backgroundColor($r('app.color.media_overlay'))
+                        .border({ width: 1, color: $r('app.color.media_text_tertiary') })
+                        .margin({ left: 8 })
+                        .stateStyles({ pressed: { opacity: 0.6 } })
+                        .onClick(() => this.openInfoPanel())
+
                       if (isWide(this.bp)) {
                       Text(this.scaleNames[this.scaleMode])
                         .fontSize(14)
@@ -3114,18 +3239,6 @@ struct MpvPlayerPage {
                         .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
                         .onClick(() => { this.showSkipSettings = !this.showSkipSettings; })
 
-                      Text('音效')
-                        .fontSize(14)
-                        .fontColor($r('app.color.media_text'))
-                        .height(36)
-                        .padding({ left: 12, right: 12 })
-                        .borderRadius(999)
-                        .backgroundColor($r('app.color.media_overlay'))
-                        .border({ width: 1, color: $r('app.color.media_text_tertiary') })
-                        .margin({ left: 8 })
-                        .stateStyles({ pressed: { opacity: 0.6 } })
-                        .onClick(() => this.openAudioEffectMenu())
-
                       Text((this.audioDelaySec !== 0 || this.subDelaySec !== 0) ? '延迟·已调' : '延迟')
                         .fontSize(14)
                         .fontColor(this.audioDelaySec !== 0 || this.subDelaySec !== 0 ? Palette.accent() : $r('app.color.media_text'))
@@ -3137,18 +3250,6 @@ struct MpvPlayerPage {
                         .margin({ left: 8 })
                         .stateStyles({ pressed: { opacity: 0.6 } })
                         .onClick(() => this.openDelayMenu())
-
-                      Text('信息')
-                        .fontSize(14)
-                        .fontColor($r('app.color.media_text'))
-                        .height(36)
-                        .padding({ left: 12, right: 12 })
-                        .borderRadius(999)
-                        .backgroundColor($r('app.color.media_overlay'))
-                        .border({ width: 1, color: $r('app.color.media_text_tertiary') })
-                        .margin({ left: 8 })
-                        .stateStyles({ pressed: { opacity: 0.6 } })
-                        .onClick(() => this.openInfoPanel())
 
                       Text('截图')
                         .fontSize(14)
@@ -3805,6 +3906,43 @@ struct MpvPlayerPage {
                   .borderRadius(16)
                   .backgroundColor($r('app.color.media_overlay'))
                   .onClick(() => this.refreshPlaybackInfo())
+                Row({ space: 8 }) {
+                  Text('画面截图')
+                    .fontSize(14)
+                    .fontColor($r('app.color.media_text'))
+                    .height(44)
+                    .layoutWeight(1)
+                    .textAlign(TextAlign.Center)
+                    .borderRadius(16)
+                    .backgroundColor($r('app.color.media_overlay'))
+                    .border({ width: 1, color: $r('app.color.media_border') })
+                    .stateStyles({ pressed: { opacity: 0.6 } })
+                    .onClick(() => this.takeScreenshot(false))
+                  Text('含字幕截图')
+                    .fontSize(14)
+                    .fontColor($r('app.color.media_text'))
+                    .height(44)
+                    .layoutWeight(1)
+                    .textAlign(TextAlign.Center)
+                    .borderRadius(16)
+                    .backgroundColor($r('app.color.media_overlay'))
+                    .border({ width: 1, color: $r('app.color.media_border') })
+                    .stateStyles({ pressed: { opacity: 0.6 } })
+                    .onClick(() => this.takeScreenshot(true))
+                }
+                .width('100%')
+                if (this.screenshotPaths.length > 0) {
+                  Text('最近截图（' + this.screenshotPaths.length + '）· 点击查看')
+                    .fontSize(14)
+                    .fontColor(Palette.accent())
+                    .width('100%')
+                    .height(44)
+                    .textAlign(TextAlign.Center)
+                    .borderRadius(16)
+                    .backgroundColor($r('app.color.media_overlay'))
+                    .stateStyles({ pressed: { opacity: 0.6 } })
+                    .onClick(() => this.openScreenshotPreview(this.screenshotPaths.length - 1))
+                }
               }
               .width('100%')
             }
@@ -3976,6 +4114,57 @@ struct MpvPlayerPage {
             .backgroundColor($r('app.color.media_overlay_strong'))
             .borderRadius(16)
             .zIndex(90)
+          }
+
+          // 最近截图全屏预览：与播放控制栏同层并置于最上层，点击图片或「关闭」退出，支持左右切换
+          if (this.screenshotPreviewPixel !== null) {
+            Column() {
+              Image(this.screenshotPreviewPixel as image.PixelMap)
+                .objectFit(ImageFit.Contain)
+                .width('100%')
+                .layoutWeight(1)
+                .onClick(() => this.closeScreenshotPreview())
+              Row({ space: 12 }) {
+                if (this.screenshotPreviewIndex > 0) {
+                  Text('上一张')
+                    .fontSize(14)
+                    .fontColor($r('app.color.media_text'))
+                    .height(40)
+                    .padding({ left: 16, right: 16 })
+                    .borderRadius(20)
+                    .backgroundColor($r('app.color.media_overlay'))
+                    .onClick(() => this.openScreenshotPreview(this.screenshotPreviewIndex - 1))
+                }
+                Text((this.screenshotPreviewIndex + 1) + ' / ' + this.screenshotPaths.length)
+                  .fontSize(13)
+                  .fontColor($r('app.color.media_text_secondary'))
+                if (this.screenshotPreviewIndex < this.screenshotPaths.length - 1) {
+                  Text('下一张')
+                    .fontSize(14)
+                    .fontColor($r('app.color.media_text'))
+                    .height(40)
+                    .padding({ left: 16, right: 16 })
+                    .borderRadius(20)
+                    .backgroundColor($r('app.color.media_overlay'))
+                    .onClick(() => this.openScreenshotPreview(this.screenshotPreviewIndex + 1))
+                }
+                Text('关闭')
+                  .fontSize(14)
+                  .fontColor($r('app.color.media_text'))
+                  .height(40)
+                  .padding({ left: 16, right: 16 })
+                  .borderRadius(20)
+                  .backgroundColor($r('app.color.media_overlay'))
+                  .onClick(() => this.closeScreenshotPreview())
+              }
+              .width('100%')
+              .justifyContent(FlexAlign.Center)
+              .padding({ left: 16, right: 16, bottom: 24 + this.bottomInset })
+            }
+            .width('100%')
+            .height('100%')
+            .backgroundColor($r('app.color.media_background'))
+            .zIndex(1200)
           }
         }
         .width('100%')

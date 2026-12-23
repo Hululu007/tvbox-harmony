@@ -101,18 +101,27 @@ function isTokenObject(obj: Record<string, Object>): boolean {
   const provider: string = firstText(obj, ['providerId', 'provider_id', 'provider']);
   const hasPlayToken: boolean = obj['playToken'] !== undefined
     || obj['play_token'] !== undefined || obj['token'] !== undefined;
-  const shareId: string = firstText(obj, ['shareId', 'share_id', 'pwd_id']);
-  const fileId: string = firstText(obj, ['fileId', 'file_id', 'fid']);
-  if (firstText(obj, DIRECT_URL_KEYS).length > 0 && (provider.length > 0 || shareId.length > 0)) return true;
-  return provider.length > 0 && (hasPlayToken || (shareId.length > 0 && fileId.length > 0));
+  const shareId: string = firstText(obj, ['shareId', 'share_id', 'pwd_id', 'shareCode', 'share_code']);
+  const fileId: string = firstText(obj, ['fileId', 'file_id', 'fid', 'pickCode', 'pick_code', 'fs_id', 'fsId']);
+  const tokenLike: boolean = firstText(obj, [
+    'shareFidToken', 'fid_token', 'share_fid_token', 'fidToken', 'stoken', 'share_token'
+  ]).length > 0;
+  // 其他网盘令牌可能只带 shareId+fileId（阿里/百度/115）或 pickCode（115），不一定带 providerId
+  if (firstText(obj, DIRECT_URL_KEYS).length > 0
+    && (provider.length > 0 || shareId.length > 0 || fileId.length > 0 || tokenLike)) return true;
+  if (provider.length > 0 && (hasPlayToken || shareId.length > 0 || fileId.length > 0 || tokenLike)) return true;
+  return (shareId.length > 0 && fileId.length > 0)
+    || (fileId.length > 0 && tokenLike)
+    || (shareId.length > 0 && tokenLike);
 }
 
 /**
  * 判断并解码 base64 编码的 JSON 播放令牌；普通 URL 返回 null。
  * 支持标准 base64、URL-safe base64、可选 base64:/b64: 前缀与空白字符。
+ * 兼容顶层直接带 providerId 的夸克/UC 令牌，以及 providerId 藏在 playToken 内层的其他网盘令牌。
  */
 export function decodePlaybackToken(rawUrl: string): Record<string, Object> | null {
-  if (rawUrl.length < 64 || rawUrl.length > 16384) return null;
+  if (rawUrl.length < 64 || rawUrl.length > 32768) return null;
   let s: string = rawUrl.trim().replace(/\s+/g, '');
   if (s.indexOf('://') >= 0 || s.startsWith('data:')) return null;
   if (/^(base64|b64):/i.test(s)) { s = s.substring(s.indexOf(':') + 1); }
@@ -129,6 +138,9 @@ export function decodePlaybackToken(rawUrl: string): Record<string, Object> | nu
       if (!text.trim().startsWith('{')) continue;
       const obj: Record<string, Object> = JSON.parse(text) as Record<string, Object>;
       if (isTokenObject(obj)) return obj;
+      // 兼容嵌套令牌：顶层只有 playToken/token 字符串，providerId 与分享字段在内层 JSON
+      const inner: Record<string, Object> = asObject(obj['playToken'] ?? obj['play_token'] ?? obj['token']);
+      if (isTokenObject(inner)) return obj;
     } catch (_e) { /* 非令牌字符串，忽略 */ }
   }
   return null;
@@ -154,7 +166,10 @@ function findNestedUrl(v: Object): string {
   if (typeof v === 'string') {
     const s: string = (v as string).trim();
     if (s.startsWith('http') && (s.indexOf('dl-c-') >= 0
-      || s.indexOf('drive.quark.cn') >= 0 || s.indexOf('drive.uc.cn') >= 0)) {
+      || s.indexOf('drive.quark.cn') >= 0 || s.indexOf('drive.uc.cn') >= 0
+      || s.indexOf('aliyuncs.com') >= 0 || s.indexOf('alipan.com') >= 0
+      || s.indexOf('baidu.com') >= 0 || s.indexOf('115.com') >= 0
+      || s.indexOf('guangyapan.com') >= 0 || s.indexOf('pan.wo.cn') >= 0)) {
       return s;
     }
     return '';
@@ -332,21 +347,21 @@ async function resolveOtherProvider(
   let client: PanClient | null = null;
   let shareUrl: string = '';
   const p: string = provider.toLowerCase();
-  if (p === 'ali' || p === 'alipan' || p === 'aliyun') {
+  if (p === 'ali' || p === 'alipan' || p === 'aliyun' || p === 'aliyundrive') {
     client = new AliClient();
     if (shareId.length > 0 && fileId.length > 0) {
       shareUrl = 'ali://' + shareId + '@' + fileId + (pwd.length > 0 ? '?share_pwd=' + encodeURIComponent(pwd) : '');
     }
-  } else if (p === 'baidu') {
+  } else if (p === 'baidu' || p === 'baidupan' || p === 'bd') {
     client = new BaiduClient();
     if (shareId.length > 0 && fileId.length > 0) {
       shareUrl = 'baidu://' + shareId + '@' + fileId + (pwd.length > 0 ? '?pwd=' + encodeURIComponent(pwd) : '');
     }
-  } else if (p === '115' || p === 's115') {
+  } else if (p === '115' || p === 's115' || p === '115pan') {
     client = new S115Client();
     if (fileId.length > 0) shareUrl = '115://' + fileId;
     else if (shareId.length > 0) shareUrl = 'https://115.com/s/' + shareId + (pwd.length > 0 ? '?password=' + encodeURIComponent(pwd) : '');
-  } else if (p === 'guangya' || p === 'gy') {
+  } else if (p === 'guangya' || p === 'gy' || p === 'guangyapan') {
     client = new GuangYaClient();
     if (shareId.length > 0) shareUrl = 'guangya://' + shareId + (pwd.length > 0 ? '?pwd=' + encodeURIComponent(pwd) : '');
   } else if (p === 'wopan' || p === 'wo') {
@@ -361,7 +376,8 @@ async function resolveOtherProvider(
     }
     if (res.error.length > 0) throw new Error(res.error);
   }
-  throw new Error('暂不支持的网盘播放令牌（providerId=' + provider + '），请切换其他线路');
+  throw new Error('暂不支持的网盘播放令牌（providerId=' + provider
+    + '；目前支持夸克/UC/阿里/百度/115/光鸭/我盘），请切换其他线路');
 }
 
 async function resolveTokenObject(token: Record<string, Object>): Promise<ResolvedInner> {
@@ -386,7 +402,7 @@ async function resolveTokenObject(token: Record<string, Object>): Promise<Resolv
     || firstText(top, ['stoken', 'share_token']).length > 0) {
     return await resolveQuarkLike('quark', play, top);
   }
-  throw new Error('无法识别的播放令牌，请切换线路重试');
+  throw new Error('播放令牌缺少 providerId（网盘标识），无法确定换链通道；请切换其他线路');
 }
 
 /**
