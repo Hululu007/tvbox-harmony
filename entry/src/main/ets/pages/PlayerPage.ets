@@ -2739,6 +2739,7 @@ struct PlayerPage {
   // 长按临时 2 倍速，松开恢复
   private onLongPressStart(): void {
     if (this.screenLocked) { return; }
+    if (this.panAxis !== '') { return; }
     if (!this.avPlayer) return;
     if (this.avPlayer.state !== 'playing') return;
     this.longPressActive = true;
@@ -2773,6 +2774,7 @@ struct PlayerPage {
   private onVerticalPanStart(fingerX: number, fingerY: number): void {
     if (this.screenLocked) { return; }
     if (this.panAxis !== '') return;
+    if (this.longPressActive) { this.onLongPressEnd(); }
     // 规避系统手势区域：顶部下拉状态栏、底部上滑返回桌�?
     if (fingerY >= 0) {
       const topBound: number = Math.max(this.topSafe, 48);
@@ -2815,6 +2817,7 @@ struct PlayerPage {
   private onHorizPanStart(): void {
     if (this.screenLocked) { return; }
     if (this.panAxis !== '') return;
+    if (this.longPressActive) { this.onLongPressEnd(); }
     this.panAxis = 'h';
     if (this.pendingClickTimerId !== -1) { clearTimeout(this.pendingClickTimerId); this.pendingClickTimerId = -1; }
     // 手势开始：关闭所有悬浮弹框（一次只能开一个弹框）

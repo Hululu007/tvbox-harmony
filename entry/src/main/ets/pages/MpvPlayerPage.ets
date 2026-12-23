@@ -158,9 +158,14 @@ struct MpvPlayerPage {
   @Local gestureHudText: string = '';
   private gestureIsLeft: boolean = false;
   private panAxis: string = '';
+  private lastPanEndTime: number = 0;
   private gestureStartBrightness: number = 0.5;
   private gestureStartVolume: number = 0;
   private gestureHudTimer: number = -1;
+  /** 左右滑动快进快退：与 AVPlayer 一致，整屏宽度映射整个视频时长 */
+  private horizSeeking: boolean = false;
+  private gestureStartSeekSec: number = 0;
+  private gestureSeekTargetSec: number = 0;
   private brightWin: window.Window | null = null;
   private brightTouched: boolean = false;
   private lastBrightVal: number = -1;
@@ -1141,6 +1146,7 @@ struct MpvPlayerPage {
   private onMpvPanStart(fingerX: number, fingerY: number): void {
     if (this.screenLocked || this.panAxis !== '') return;
     if (fingerY >= 0 && (fingerY < 48 || (this.containerH > 0 && fingerY > this.containerH - 48))) return;
+    if (this.longPressActive) { this.onLongPressEnd(); }
     // 拖拽前收起浮层，避免误触
     this.closeAllToolSheets();
     this.panAxis = 'v';
@@ -1174,7 +1180,53 @@ struct MpvPlayerPage {
     if (this.panAxis === 'v') {
       if (this.gestureIsLeft) { this.applyBrightness(this.screenBrightness, true); }
       this.panAxis = '';
+      this.lastPanEndTime = Date.now();
     }
+  }
+
+  /** 水平滑动开始：锁定横轴，记录起播位置并关闭浮层 */
+  private onMpvHorizPanStart(): void {
+    if (this.screenLocked || this.panAxis !== '' || this.duration <= 0) return;
+    if (this.longPressActive) { this.onLongPressEnd(); }
+    this.closeAllToolSheets();
+    this.panAxis = 'h';
+    this.horizSeeking = true;
+    this.gestureStartSeekSec = this.currentPositionSec;
+    this.gestureSeekTargetSec = this.currentPositionSec;
+    if (this.gestureHudTimer !== -1) {
+      clearTimeout(this.gestureHudTimer);
+      this.gestureHudTimer = -1;
+    }
+  }
+
+  /** dx 向右为正：整屏宽度映射整个视频时长，右滑前进、左滑后退 */
+  private onMpvHorizPanUpdate(dx: number): void {
+    if (this.screenLocked || this.panAxis !== 'h' || !this.horizSeeking || this.duration <= 0) return;
+    const range: number = this.containerW > 0 ? this.containerW : 1280;
+    const deltaSec: number = (dx / range) * this.duration;
+    let target: number = this.gestureStartSeekSec + deltaSec;
+    if (target < 0) target = 0;
+    if (target > this.duration) target = this.duration;
+    this.gestureSeekTargetSec = target;
+    const diffSec: number = Math.round(target - this.gestureStartSeekSec);
+    const sign: string = diffSec >= 0 ? '+' : '-';
+    this.showGestureFeedback(this.formatTime(target) + ' / ' + this.formatTime(this.duration)
+      + '  (' + sign + Math.abs(diffSec) + 's)');
+    this.progress.sliderSec = target;
+  }
+
+  private onMpvHorizPanEnd(): void {
+    const wasH: boolean = this.panAxis === 'h';
+    if (wasH) {
+      this.panAxis = '';
+      this.lastPanEndTime = Date.now();
+    }
+    if (!this.horizSeeking || !wasH) return;
+    this.horizSeeking = false;
+    if (this.duration > 0 && this.url.length > 0) {
+      this.commitSeek(this.gestureSeekTargetSec, !this.isPlayerPaused());
+    }
+    this.showGestureFeedback(this.formatTime(this.gestureSeekTargetSec));
   }
 
   private applyBrightness(b: number, force: boolean = false): void {
@@ -2765,6 +2817,7 @@ struct MpvPlayerPage {
   /** 长按临时 2x 倍速：按下记录当前速度并切到 2x，松开/取消恢复 */
   private onLongPressStart(): void {
     if (this.screenLocked) { return; }
+    if (this.panAxis !== '') { return; }
     if (this.error.length > 0 || !this.playing) { return; }
     this.longPressActive = true;
     this.speedBeforeLongPress = this.speed > 0 ? this.speed : 1.0;
@@ -4186,6 +4239,8 @@ struct MpvPlayerPage {
         })
         .onClick(() => {
           if (this.longPressActive || Date.now() - this.lastLongPressEndTime < 300) { return; }
+          // 滑动手势进行中或刚结束 300ms 内忽略单击（Parallel 模式下 Tap 在抬手时仍可能触发）
+          if (this.panAxis !== '' || Date.now() - this.lastPanEndTime < 300) { return; }
           if (this.castPickerOpen) { return; }
           if (this.showSpeedMenu || this.showSubtitleMenu || this.showAudioMenu
             || this.showAudioEffectMenu || this.showDelayMenu || this.showInfoPanel
@@ -4198,7 +4253,7 @@ struct MpvPlayerPage {
           this.showControls = !this.showControls;
         })
         .gesture(
-          GestureGroup(GestureMode.Exclusive,
+          GestureGroup(GestureMode.Parallel,
             LongPressGesture({ repeat: false, duration: 400 })
               .onAction((_e: GestureEvent): void => { this.onLongPressStart(); })
               .onActionEnd((_e: GestureEvent): void => { this.onLongPressEnd(); })
@@ -4209,7 +4264,12 @@ struct MpvPlayerPage {
               })
               .onActionUpdate((e: GestureEvent): void => { this.onMpvPanUpdate(e.offsetY); })
               .onActionEnd((): void => { this.onMpvPanEnd(); })
-              .onActionCancel((): void => { this.onMpvPanEnd(); })
+              .onActionCancel((): void => { this.onMpvPanEnd(); }),
+            PanGesture({ direction: PanDirection.Horizontal, distance: 12 })
+              .onActionStart((): void => { this.onMpvHorizPanStart(); })
+              .onActionUpdate((e: GestureEvent): void => { this.onMpvHorizPanUpdate(e.offsetX); })
+              .onActionEnd((): void => { this.onMpvHorizPanEnd(); })
+              .onActionCancel((): void => { this.onMpvHorizPanEnd(); })
           )
         )
       }
