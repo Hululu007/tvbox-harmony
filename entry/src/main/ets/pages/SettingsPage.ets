@@ -42,6 +42,7 @@ import { common, bundleManager, Want } from '@kit.AbilityKit';
 import { window } from '@kit.ArkUI';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { ParseRecord, getSourceRecords, summarize, kindLabel, clearRecords, recordFail, decideHiddenKeys, restoreRecords } from '../api/ParseDiagnostic';
+import { engineWeightForApi, weightedSortKeys, WeightedSlotPool } from '../utils/SearchCapacity';
 import { ConfigLine, LineScanRecord, loadConfigLines, saveConfigLines, defaultLineName, loadLineScanRecords, getLineScanRecord, putLineScanRecord, deleteLineScanRecord, loadSiteCooldowns, saveSiteCooldowns, formatScanTime, formatScanAge } from '../utils/ConfigLineStore';
 import { SourceStage } from '../api/SourceStage';
 import { LanConfigServer, getLanIp } from '../utils/LanConfigServer';
@@ -2982,9 +2983,31 @@ struct SettingsPage {
     const scanStartTs: number = Date.now();
     const CONCURRENCY: number = 12;
     const generation: number = this.scanGeneration; // 本轮扫描代际，重载后旧 worker 退出
+    // P1：按引擎权重 + 历史耗时/可用性排序，快源先出结果；重引擎源占 2 个槽位
+    const cfgForWeight = getApiConfig();
+    const weightOf = (key: string): number => {
+      try {
+        const sb = cfgForWeight.getSource(key);
+        return sb !== null ? engineWeightForApi(sb.api) : 1;
+      } catch (_e) { return 1; }
+    };
+    const scoreOf = (key: string): number => {
+      const w: number = weightOf(key);
+      const heavyPenalty: number = (w - 1) * 8000;
+      try {
+        const recs: ParseRecord[] = getSourceRecords(key, 1);
+        if (recs.length > 0) {
+          const r: ParseRecord = recs[0];
+          return (r.ok ? r.costMs : 60000 + r.costMs) + heavyPenalty;
+        }
+      } catch (_e) {}
+      return 8000 + heavyPenalty;
+    };
+    const orderedKeys: string[] = weightedSortKeys(keys, scoreOf);
+    const slots: WeightedSlotPool = new WeightedSlotPool(CONCURRENCY);
     let cursor: number = 0;
     const workers: Promise<void>[] = [];
-    const count: number = Math.min(CONCURRENCY, keys.length);
+    const count: number = Math.min(CONCURRENCY, orderedKeys.length);
     // 记录正确的源：成功的 key 与失败的 key 分开统计
     const okKeys: string[] = [];
     // 源 -> 首页检测耗时(ms)，用于检测完成后挑最快的设为默认源。
@@ -3000,7 +3023,8 @@ struct SettingsPage {
         if (this.scanGeneration !== generation) { break; } // 配置已重载，旧扫描退出
         const i: number = cursor++;
         if (i >= keys.length) { break; }
-        const key: string = keys[i];
+        const key: string = orderedKeys[i];
+        let acquiredWeight: number = 0;
         if (this.isSiteCooling(key)) {
           // 熔断中的站点直接跳过，不再占 worker；白名单会保住它之前已验证的状态
           this.statusDone++;
@@ -3009,7 +3033,10 @@ struct SettingsPage {
           this.refreshOneStatus(key, false);
           continue;
         }
-        const t0: number = Date.now();
+        acquiredWeight = weightOf(key);
+        await slots.acquire(acquiredWeight);
+        try {
+          const t0: number = Date.now();
         SourceStage.set(key, '排队…');
         let videoCount: number = 0;
         let timedOut: boolean = false;
@@ -3133,6 +3160,9 @@ struct SettingsPage {
         } else {
           releaseSpider();
         }
+        } finally {
+          if (acquiredWeight > 0) slots.release(acquiredWeight);
+        }
       }
     };
     // 每个 worker 包一层：任何未预期异常都记录为失败并吞掉，
@@ -3142,7 +3172,7 @@ struct SettingsPage {
         try {
           this.statusDone++;
           this.statusFail++;
-          SourceStage.clear(keys[Math.max(0, cursor - 1)] ?? '');
+          SourceStage.clear(orderedKeys[Math.max(0, cursor - 1)] ?? '');
         } catch (_e2) {}
       }
     };

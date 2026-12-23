@@ -1309,7 +1309,7 @@ export class ApiConfig {
     // 不清则换配置后规则解析仍指向旧域名。
     clearGuardSpiders();
     clearEngineCache();      // drpy 引擎源码缓存（单份可达 1MB）
-    clearJvmCaches();        // JVM 预热标记/在途转换任务（换配置后重新建立）
+    clearJvmCaches(true);    // 换配置保留仍存在的 jar 预热标记，清在途转换任务
     GuardDexEngine.clearCache(); // 实验路径的 dex VM 缓存（每 jar 数 MB）
     // 先 destroy 所有 JS/QuickJS 上下文再清 Map，换配置时释放旧 VM，避免内存泄漏
     this.spiders.forEach((sp: Spider): void => { try { sp.destroy(); } catch (_e) {} });

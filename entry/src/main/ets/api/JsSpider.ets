@@ -30,11 +30,16 @@ import * as DrpyEngine from './DrpyEngine';
 import { Spider } from './Spider';
 import { common } from '@kit.AbilityKit';
 import { util } from '@kit.ArkTS';
+import { fileIo } from '@kit.CoreFileKit';
+import { getInjectedContext } from '../utils/PreferencesUtil';
+import { sha256Hex } from '../util/AESUtil';
 
 /** 引擎/站点脚本源码缓存（按 URL）——151 源检测时避免重复下载同一份引擎 */
 const engineCache: Map<string, string> = new Map();
 /** 缓存条目上限：drpy2.min.js 约 1MB/份，不设上限时每换一次配置就永久多留几份 */
 const ENGINE_CACHE_MAX: number = 32;
+const ENGINE_DISK_DIR: string = 'engine_cache_v1';
+const ENGINE_DISK_MAX_BYTES: number = 4 * 1024 * 1024;
 /** 并发 ESM 依赖下载去重：12 个 drpy_js 源同时加载 dual.js 时只发一次请求 */
 const esmFetchTasks: Map<string, Promise<string>> = new Map();
 
@@ -71,9 +76,53 @@ function putEngineCache(key: string, code: string): void {
   engineCache.set(key, code);
 }
 
-/** 配置切换时清空引擎缓存，避免旧配置的引擎脚本跨配置常驻 */
+/** 配置切换时清空内存引擎缓存；磁盘缓存按 URL 指纹保留，换配置免重复下载 ~1MB */
 export function clearEngineCache(): void {
   engineCache.clear();
+}
+
+function engineDiskDir(): string {
+  try {
+    const ctx: common.UIAbilityContext = getInjectedContext() ?? (getContext() as common.UIAbilityContext);
+    const dir: string = ctx.cacheDir + '/' + ENGINE_DISK_DIR;
+    if (!fileIo.accessSync(dir)) fileIo.mkdirSync(dir, true);
+    return dir;
+  } catch (_e) {
+    return '';
+  }
+}
+
+async function engineDiskPath(url: string): Promise<string> {
+  const dir: string = engineDiskDir();
+  if (dir.length === 0) return '';
+  return dir + '/' + (await sha256Hex(url)).substring(0, 24) + '.js';
+}
+
+async function readEngineDisk(url: string): Promise<string> {
+  try {
+    const p: string = await engineDiskPath(url);
+    if (p.length === 0 || !fileIo.accessSync(p)) return '';
+    const st = fileIo.statSync(p);
+    if (st.size <= 0 || st.size > ENGINE_DISK_MAX_BYTES) return '';
+    const buf = new ArrayBuffer(st.size);
+    const f = fileIo.openSync(p, fileIo.OpenMode.READ_ONLY);
+    try { fileIo.readSync(f.fd, buf); } finally { fileIo.closeSync(f); }
+    const code: string = new util.TextDecoder('utf-8').decodeToString(new Uint8Array(buf));
+    return validateJsContent(code, url);
+  } catch (_e) {
+    return '';
+  }
+}
+
+async function writeEngineDisk(url: string, code: string): Promise<void> {
+  try {
+    const p: string = await engineDiskPath(url);
+    if (p.length === 0) return;
+    const tmp: string = p + '.tmp';
+    const f = fileIo.openSync(tmp, fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC | fileIo.OpenMode.WRITE_ONLY);
+    try { fileIo.writeSync(f.fd, code); } finally { fileIo.closeSync(f); }
+    fileIo.renameSync(tmp, p);
+  } catch (_e) {}
 }
 
 /** 统一调用结果（drpy / 标准 spider 共用） */
@@ -131,6 +180,39 @@ export class JsSpider extends Spider {
   }
 
   /**
+   * 统一的脚本/引擎读取：内存 → URL 指纹磁盘缓存 → 网络（镜像竞速）→ 可选内置引擎。
+   * 磁盘缓存按完整 URL 键控，换配置复用同一份引擎脚本，且不影响配置隔离。
+   */
+  private async loadEngineScript(url: string, allowBundled: boolean): Promise<string> {
+    const mem: string | undefined = engineCache.get(url);
+    if (mem !== undefined && mem.length > 0) return mem;
+    const disk: string = await readEngineDisk(url);
+    if (disk.length > 0) {
+      putEngineCache(url, disk);
+      return disk;
+    }
+    try {
+      const downloaded: string = await this.reqScript(url);
+      const valid: string = validateJsContent(downloaded, url);
+      if (valid.length > 0) {
+        putEngineCache(url, valid);
+        await writeEngineDisk(url, valid);
+        return valid;
+      }
+    } catch (e) {
+      console.warn('[JsSpider] 引擎网络拉取失败 ' + url + ': ' + String(e));
+    }
+    if (allowBundled) {
+      const local: string = loadBundledEngine(bundledEngineName(url));
+      if (local.length > 0) {
+        putEngineCache(url, local);
+        return local;
+      }
+    }
+    return '';
+  }
+
+  /**
    * 加载 drpy 源：引擎脚本来自 api，站点规则脚本来自 ext。
    * ext 可能是 "url$$$参数" 形式，只取第一段；非 .js 说明该源不是脚本式 drpy。
    */
@@ -138,22 +220,11 @@ export class JsSpider extends Spider {
     if (this.initialized && DrpyEngine.isLoaded(this.siteKey)) {
       return true;
     }
-    // 回归修复：网络优先，本地 rawfile 只在网络失败时兜底。
+    // 回归修复：网络/磁盘缓存优先，本地 rawfile 只在两者都失败时兜底。
     // 影视仓 APK 里的 drpy2.min.js 版本可能与站点脚本不匹配，优先用会破坏原本能用的源。
-    let engineCode: string = engineCache.get(this.siteApi) ?? '';
+    let engineCode: string = await this.loadEngineScript(this.siteApi, true);
     if (engineCode.length === 0) {
-      try {
-        const downloadedEngine: string = await this.reqScript(this.siteApi);
-        engineCode = validateJsContent(downloadedEngine, this.siteApi);
-        if (engineCode.length > 0) putEngineCache(this.siteApi, engineCode);
-      } catch (e) {
-        console.warn('[JsSpider] drpy 引擎网络拉取失败，尝试本地: ' + String(e));
-        engineCode = loadBundledEngine(bundledEngineName(this.siteApi));
-        if (engineCode.length > 0) putEngineCache(this.siteApi, engineCode);
-      }
-    }
-    if (engineCode.length === 0) {
-      console.error('[JsSpider] drpy 引擎加载失败（网络+本地均不可用）');
+      console.error('[JsSpider] drpy 引擎加载失败（磁盘/网络/本地均不可用）');
       return false;
     }
 
@@ -165,17 +236,7 @@ export class JsSpider extends Spider {
         console.error('[JsSpider] drpy ext 不是脚本地址: ' + ext);
         return false;
       }
-      siteCode = engineCache.get(extUrl) ?? '';
-      if (siteCode.length === 0) {
-        try {
-          const downloaded: string = await this.reqScript(extUrl);
-          siteCode = validateJsContent(downloaded, extUrl);
-          if (siteCode.length > 0) putEngineCache(extUrl, siteCode);
-        } catch (e) {
-          console.error('[JsSpider] drpy 站点脚本拉取失败: ' + String(e));
-          return false;
-        }
-      }
+      siteCode = await this.loadEngineScript(extUrl, false);
     }
     if (siteCode.length === 0) return false;
 
@@ -230,15 +291,9 @@ export class JsSpider extends Spider {
   }
 
   private async downloadEsmModule(url: string): Promise<string> {
-    try {
-      const downloaded: string = await this.reqScript(url);
-      const valid: string = validateJsContent(downloaded, url);
-      if (valid.length === 0) console.error('[JsSpider] ESM 依赖内容无效: ' + url);
-      return valid;
-    } catch (e) {
-      console.error('[JsSpider] ESM 依赖拉取失败 ' + url + ': ' + String(e));
-      return '';
-    }
+    const valid: string = await this.loadEngineScript(url, false);
+    if (valid.length === 0) console.error('[JsSpider] ESM 依赖内容无效: ' + url);
+    return valid;
   }
 
   /** 用 QuickJS native 引擎加载 spider（同步；脚本从 api URL 或 preloadedCode 取） */
@@ -249,16 +304,8 @@ export class JsSpider extends Spider {
     if (this.initialized && QuickJsEngine.isLoaded(this.siteKey)) {
       return true;
     }
-    let code: string = this.preloadedCode;
-    if (code.length === 0) {
-      try {
-        const downloaded: string = await this.reqScript(this.siteApi);
-        code = validateJsContent(downloaded, this.siteApi);
-      } catch (e) {
-        console.error('[JsSpider] 拉取脚本失败: ' + String(e));
-        return false;
-      }
-    }
+    let code: string = this.preloadedCode.length > 0
+      ? this.preloadedCode : await this.loadEngineScript(this.siteApi, false);
     if (code.length === 0) return false;
     // TVBox 新式 JS 源（qist js/*.js）使用 ESM：import {dual} from "../lib/dual.js"。
     // QuickJS 全局 eval 没有模块加载器，先把依赖递归打包成模块命名空间。

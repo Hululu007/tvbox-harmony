@@ -38,6 +38,9 @@
 #include <mbedtls/x509_crt.h>
 #include "quickjs/quickjs.h"
 
+// mbedtls 3.x 的会话拷贝是库内导出符号，但公开头未声明；手工补原型以启用客户端会话复用
+extern "C" int mbedtls_ssl_session_copy(mbedtls_ssl_session *dst, const mbedtls_ssl_session *src);
+
 namespace {
 
 struct Ctx {
@@ -558,12 +561,50 @@ static mbedtls_x509_crt g_tlsCa{};
 static mbedtls_ssl_config g_tlsConf{};
 static mbedtls_entropy_context g_tlsEntropy{};
 static mbedtls_ctr_drbg_context g_tlsDrbg{};
+// 客户端 TLS 会话复用：命中缓存可省去一次完整握手（检测期 12 并发尤其明显）
+struct ClientSessionEntry {
+    mbedtls_ssl_session session;
+    std::chrono::steady_clock::time_point expires;
+    bool valid = false;
+};
+static std::mutex g_clientSessionMutex;
+static std::map<std::string, ClientSessionEntry> g_clientSessions;
 static bool g_tlsConfigured = false;
 static std::mutex g_tlsMutex;
 static int tlsRandom(void *opaque, unsigned char *buf, size_t len) {
     (void)opaque;
     std::lock_guard<std::mutex> lk(g_tlsMutex);
     return mbedtls_ctr_drbg_random(&g_tlsDrbg, buf, len);
+}
+static bool copyClientSession(const std::string &key, mbedtls_ssl_session *out) {
+    std::lock_guard<std::mutex> lk(g_clientSessionMutex);
+    auto it = g_clientSessions.find(key);
+    if (it == g_clientSessions.end() || !it->second.valid ||
+        std::chrono::steady_clock::now() >= it->second.expires) return false;
+    return mbedtls_ssl_session_copy(out, &it->second.session) == 0;
+}
+static void saveClientSession(const std::string &key, const mbedtls_ssl_session *src) {
+    std::lock_guard<std::mutex> lk(g_clientSessionMutex);
+    auto &e = g_clientSessions[key];
+    if (e.valid) mbedtls_ssl_session_free(&e.session);
+    mbedtls_ssl_session_init(&e.session);
+    if (mbedtls_ssl_session_copy(&e.session, src) == 0) {
+        e.valid = true;
+        e.expires = std::chrono::steady_clock::now() + std::chrono::seconds(300);
+    } else {
+        e.valid = false;
+    }
+    if (g_clientSessions.size() > 64) {
+        const auto now = std::chrono::steady_clock::now();
+        for (auto it = g_clientSessions.begin(); it != g_clientSessions.end(); ) {
+            if (!it->second.valid || now >= it->second.expires) {
+                if (it->second.valid) mbedtls_ssl_session_free(&it->second.session);
+                it = g_clientSessions.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
 }
 static bool ensureTlsConfigured() {
     std::lock_guard<std::mutex> lk(g_tlsMutex);
@@ -615,8 +656,18 @@ struct DnsCacheEntry {
     std::chrono::steady_clock::time_point expires;
     std::vector<DnsAddr> addrs;
 };
+// DNS 按 host:port single-flight：12 并发打同一域名时只做一次 getaddrinfo
+struct DnsInflight {
+    std::mutex m;
+    std::condition_variable cv;
+    bool done = false;
+    bool ok = false;
+    std::vector<DnsAddr> addrs;
+};
 static std::mutex g_dnsMutex;
 static std::map<std::string, DnsCacheEntry> g_dnsCache;
+static std::mutex g_dnsInflightMutex;
+static std::map<std::string, std::shared_ptr<DnsInflight>> g_dnsInflight;
 static const int kDnsTtlSec = 60;
 
 static bool resolveAllowedAddrs(const std::string &host, const std::string &port,
@@ -653,11 +704,46 @@ static bool resolveCached(const std::string &host, const std::string &port,
             return true;
         }
     }
-    if (!resolveAllowedAddrs(host, port, out)) return false;
-    std::lock_guard<std::mutex> lk(g_dnsMutex);
-    if (g_dnsCache.size() > 512) g_dnsCache.clear();
-    g_dnsCache[key] = DnsCacheEntry{now + std::chrono::seconds(kDnsTtlSec), out};
-    return true;
+    std::shared_ptr<DnsInflight> flight;
+    bool leader = false;
+    {
+        std::lock_guard<std::mutex> lk(g_dnsInflightMutex);
+        auto it = g_dnsInflight.find(key);
+        if (it != g_dnsInflight.end()) {
+            flight = it->second;
+        } else {
+            flight = std::make_shared<DnsInflight>();
+            g_dnsInflight[key] = flight;
+            leader = true;
+        }
+    }
+    if (!leader) {
+        std::unique_lock<std::mutex> lk(flight->m);
+        if (!flight->cv.wait_for(lk, std::chrono::milliseconds(2500),
+                                 [&flight]() { return flight->done; })) return false;
+        out = flight->addrs;
+        return flight->ok;
+    }
+    bool ok = resolveAllowedAddrs(host, port, out);
+    if (ok) {
+        std::lock_guard<std::mutex> lk(g_dnsMutex);
+        if (g_dnsCache.size() > 512) g_dnsCache.clear();
+        g_dnsCache[key] = DnsCacheEntry{
+            std::chrono::steady_clock::now() + std::chrono::seconds(kDnsTtlSec), out};
+    }
+    {
+        std::lock_guard<std::mutex> lk(flight->m);
+        flight->ok = ok;
+        flight->addrs = out;
+        flight->done = true;
+    }
+    flight->cv.notify_all();
+    {
+        std::lock_guard<std::mutex> lk(g_dnsInflightMutex);
+        auto it = g_dnsInflight.find(key);
+        if (it != g_dnsInflight.end() && it->second == flight) g_dnsInflight.erase(it);
+    }
+    return ok;
 }
 
 static void invalidateDns(const std::string &host, const std::string &port) {
@@ -667,6 +753,21 @@ static void invalidateDns(const std::string &host, const std::string &port) {
 
 // HTTP 超时：全源检测时临时收紧到 2.5s，避免同步 HTTP 卡住 ArkTS 主线程触发系统 3s 冻结杀进程
 static std::atomic<int64_t> g_httpTimeoutMs{12000};
+
+static void setSockTimeout(int fd, int64_t ms) {
+    if (ms <= 0) ms = 1;
+    struct timeval tv{};
+    tv.tv_sec = ms / 1000;
+    tv.tv_usec = (ms % 1000) * 1000;
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+}
+
+struct SslSessionGuard {
+    mbedtls_ssl_session session;
+    SslSessionGuard() { mbedtls_ssl_session_init(&session); }
+    ~SslSessionGuard() { mbedtls_ssl_session_free(&session); }
+};
 
 static HttpResponse fetchUrl(const std::string &hostport, const std::string &host,
                              const std::string &port, const std::string &path, bool tls,
@@ -687,13 +788,9 @@ static HttpResponse fetchUrl(const std::string &hostport, const std::string &hos
     for (const DnsAddr &da : addrs) {
         fd = socket(da.family, da.socktype, da.protocol);
         if (fd < 0) continue;
-        struct timeval tv{};
-        // 单次 recv/send 也必须受总截止时间约束：TLS 握手阶段不检查 httpDeadline，
-        // 15s 的 socket 超时会让一次 drpy 调用卡住主线程 >3s 触发系统冻结杀进程。
-        tv.tv_sec = kHttpTimeoutMs / 1000;
-        tv.tv_usec = (kHttpTimeoutMs % 1000) * 1000;
-        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
-        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+        // 单次 recv/send 也必须受总截止时间约束：TLS 握手阶段单独收紧，
+        // 避免慢握手让一次 drpy 调用卡住主线程 >3s 触发系统冻结杀进程。
+        setSockTimeout(fd, kHttpTimeoutMs);
         if (connect(fd, reinterpret_cast<const struct sockaddr *>(&da.addr), da.len) == 0) break;
         close(fd); fd = -1;
     }
@@ -717,9 +814,38 @@ static HttpResponse fetchUrl(const std::string &hostport, const std::string &hos
         if (mbedtls_ssl_setup(&ssl, &g_tlsConf) != 0) goto cleanup;
         mbedtls_ssl_set_bio(&ssl, &fd, tlsSend, tlsRecv, nullptr);
         mbedtls_ssl_set_hostname(&ssl, host.c_str());
+        // 复用同 hostport 的会话（TLS 1.2 session id / TLS 1.3 ticket）
+        SslSessionGuard saved;
+        if (copyClientSession(hostport, &saved.session)) {
+            mbedtls_ssl_set_session(&ssl, &saved.session);
+        }
+        // 握手纳入总截止：按剩余时间收紧 socket 超时，检测期（2.5s）握手上限 2s，
+        // 避免 mbedtls_ssl_handshake 内部多次 recv 累积超出 httpDeadline。
+        int64_t handshakeRemain = std::chrono::duration_cast<std::chrono::milliseconds>(
+            httpDeadline - std::chrono::steady_clock::now()).count();
+        if (handshakeRemain <= 0) goto cleanup;
+        int64_t handshakeCap = (kHttpTimeoutMs <= 2500) ? 2000 : 4000;
+        setSockTimeout(fd, handshakeRemain < handshakeCap ? handshakeRemain : handshakeCap);
         if (mbedtls_ssl_handshake(&ssl) != 0) goto cleanup;
         if (std::chrono::steady_clock::now() >= httpDeadline) goto cleanup;
+        // 保存协商出的会话供下次连接复用（失败静默忽略，不影响本次请求）
+        {
+            SslSessionGuard negotiated;
+            if (mbedtls_ssl_get_session(&ssl, &negotiated.session) == 0) {
+                saveClientSession(hostport, &negotiated.session);
+            }
+        }
+        // 握手后恢复为总截止时间剩余值，继续约束请求/响应读写
+        int64_t bodyRemain = std::chrono::duration_cast<std::chrono::milliseconds>(
+            httpDeadline - std::chrono::steady_clock::now()).count();
+        if (bodyRemain <= 0) goto cleanup;
+        setSockTimeout(fd, bodyRemain);
         tlsReady = true;
+    } else {
+        int64_t bodyRemain = std::chrono::duration_cast<std::chrono::milliseconds>(
+            httpDeadline - std::chrono::steady_clock::now()).count();
+        if (bodyRemain <= 0) goto cleanup;
+        setSockTimeout(fd, bodyRemain);
     }
 
     {

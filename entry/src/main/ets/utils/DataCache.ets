@@ -31,13 +31,15 @@ const DIR_NAME: string = 'datacache/v1';
 const INDEX_FILE: string = 'index.json';
 
 /** 单条内容上限：超过则跳过缓存，避免单条撑爆内存或磁盘 */
-const MAX_ITEM_BYTES: number = 256 * 1024;
+const MAX_ITEM_BYTES: number = 512 * 1024;
 /** 高水位触发后回收到该比例，避免逐条淘汰抖动 */
 const LOW_WATER_RATIO: number = 0.8;
 
 const TTL_HOME_MS: number = 10 * 60 * 1000;
 const TTL_CAT_FIRST_MS: number = 5 * 60 * 1000;
 const TTL_CAT_DEEP_MS: number = 2 * 60 * 1000;
+/** 详情原始 content 短 TTL：线路有时效性，90s 内复用，过期由 SWR 后台刷新 */
+const TTL_DETAIL_MS: number = 90 * 1000;
 const MEM_IDLE_TTL_MS: number = 10 * 60 * 1000;
 
 interface TierSpec {
@@ -108,6 +110,10 @@ const state: CacheState = {
 
 let g_tier: string = CACHE_TIER_STANDARD;
 let g_configVersion: string = '';
+/** 磁盘索引合并落盘：避免每次 put 都全量 JSON.stringify + 原子重写 */
+let indexPersistTimer: number = -1;
+let indexDirty: boolean = false;
+let indexDirtyCount: number = 0;
 
 function specFor(tier: string): TierSpec {
   if (tier === CACHE_TIER_LIGHT) {
@@ -148,6 +154,7 @@ function ensureDir(dir: string): boolean {
 function ttlFor(tier: number): number {
   if (tier === 0) return TTL_HOME_MS;
   if (tier === 1) return TTL_CAT_FIRST_MS;
+  if (tier === 3) return TTL_DETAIL_MS;
   return TTL_CAT_DEEP_MS;
 }
 
@@ -316,7 +323,27 @@ function persistIndex(): void {
   const arr: DiskEntry[] = Array.from(state.disk.values());
   try {
     writeTextAtomic(dir + '/' + INDEX_FILE, JSON.stringify(arr));
+    indexDirty = false;
+    indexDirtyCount = 0;
   } catch (_e) {}
+}
+
+/** 索引延迟合并落盘：1.5s 内多次写入只落一次；累计 16 次或强制刷盘时立即写 */
+function scheduleIndexPersist(force: boolean = false): void {
+  indexDirty = true;
+  indexDirtyCount++;
+  if (indexPersistTimer >= 0) {
+    clearTimeout(indexPersistTimer);
+    indexPersistTimer = -1;
+  }
+  if (force || indexDirtyCount >= 16) {
+    persistIndex();
+    return;
+  }
+  indexPersistTimer = setTimeout((): void => {
+    indexPersistTimer = -1;
+    if (indexDirty) persistIndex();
+  }, 1500);
 }
 
 export class DataCache {
@@ -360,9 +387,10 @@ export class DataCache {
     return g_configVersion + '|' + sourceKey + '|' + op;
   }
 
-  /** 分级：0=首页(P0保留)，1=分类首屏，2=深页/筛选页(优先淘汰) */
+  /** 分级：0=首页(P0保留)，1=分类首屏，2=深页/筛选页(优先淘汰)，3=详情短TTL(最先淘汰) */
   static tierFor(op: string, page: number, hasFilter: boolean): number {
     if (op === 'home' || op === 'homeVideo') return 0;
+    if (op === 'detail') return 3;
     if (page <= 1 && !hasFilter) return 1;
     return 2;
   }
@@ -389,7 +417,7 @@ export class DataCache {
         safeUnlink(dirPath() + '/' + d.f);
         state.disk.delete(key);
         state.diskBytes -= d.b;
-        persistIndex();
+        scheduleIndexPersist();
         state.misses++;
         return '';
       }
@@ -408,11 +436,30 @@ export class DataCache {
         safeUnlink(dirPath() + '/' + d.f);
         state.disk.delete(key);
         state.diskBytes -= d.b;
-        persistIndex();
+        scheduleIndexPersist();
       }
     }
     state.misses++;
     return '';
+  }
+
+  /** 读取已过期但仍保存在内存/磁盘的内容，供 stale-while-revalidate 先渲染（不计命中率） */
+  static async getStale(key: string): Promise<string> {
+    if (!enabled()) return '';
+    await ensureInit();
+    return DataCache.readStale(key);
+  }
+
+  private static readStale(key: string): string {
+    const m: MemEntry | undefined = state.mem.get(key);
+    if (m !== undefined && m.content.length > 0) return m.content;
+    const d: DiskEntry | undefined = state.disk.get(key);
+    if (d === undefined) return '';
+    try {
+      return readText(dirPath() + '/' + d.f);
+    } catch (_e) {
+      return '';
+    }
   }
 
   /** 写缓存：只接受非空、非 hostPending、未超单条上限的内容 */
@@ -437,17 +484,20 @@ export class DataCache {
     try {
       const dir: string = dirPath();
       if (!enabled() || dir.length === 0 || !ensureDir(dir)) return;
-      if (state.disk.has(key)) return;
-      const fname: string = (await sha256Hex(key)).substring(0, 24) + '.dat';
+      // 同一 key 刷新时复用已有文件名，省去 sha256Hex 且避免留下孤儿 .dat
+      const existing: DiskEntry | undefined = state.disk.get(key);
+      const fname: string = existing !== undefined
+        ? existing.f : (await sha256Hex(key)).substring(0, 24) + '.dat';
       const p: string = dir + '/' + fname;
       try {
         writeTextAtomic(p, content);
+        const prevBytes: number = existing !== undefined ? existing.b : 0;
         const entry: DiskEntry = { k: key, f: fname, b: bytes, t: tier, a: now };
         state.disk.set(key, entry);
-        state.diskBytes += bytes;
+        state.diskBytes = Math.max(0, state.diskBytes - prevBytes + bytes);
         state.diskWrites++;
         evictDisk();
-        persistIndex();
+        scheduleIndexPersist();
         hilog.info(0x0001, 'DataCache', 'diskPut key=%{public}s bytes=%{public}d total=%{public}d entries=%{public}d',
           key.substring(0, 72), bytes, state.diskBytes, state.disk.size);
       } catch (_e) {
@@ -462,10 +512,31 @@ export class DataCache {
   /**
    * 读缓存或执行 fetcher（single-flight 按完整 key 去重）。
    * fetcher 失败或返回空/pending 内容不会写入缓存。
+   * staleWhileRevalidate=true 时命中过期缓存先返回旧内容，后台单飞刷新，不阻塞首屏渲染。
    */
-  static async getOrFetch(key: string, tier: number, fetcher: () => Promise<string>): Promise<string> {
+  static async getOrFetch(key: string, tier: number, fetcher: () => Promise<string>,
+    staleWhileRevalidate: boolean = false): Promise<string> {
     const hit: string = await DataCache.get(key, tier);
     if (hit.length > 0) return hit;
+    if (staleWhileRevalidate) {
+      const stale: string = DataCache.readStale(key);
+      if (stale.length > 0) {
+        if (!state.inflight.has(key)) {
+          const task: Promise<string> = (async (): Promise<string> => {
+            const content: string = await fetcher();
+            if (content.trim().length > 0 && !isHostPendingContent(content)) {
+              await DataCache.put(key, content, tier);
+            }
+            return content;
+          })().catch((): string => '');
+          state.inflight.set(key, task);
+          task.then((): void => {
+            if (state.inflight.get(key) === task) state.inflight.delete(key);
+          });
+        }
+        return stale;
+      }
+    }
     const running: Promise<string> | undefined = state.inflight.get(key);
     if (running !== undefined) return await running;
     const task: Promise<string> = (async (): Promise<string> => {
@@ -508,7 +579,7 @@ export class DataCache {
           removed++;
         }
       });
-      if (removed > 0) persistIndex();
+      if (removed > 0) scheduleIndexPersist();
       return removed;
     } finally {
       unlock();
@@ -523,6 +594,12 @@ export class DataCache {
       state.memBytes = 0;
       state.disk.clear();
       state.diskBytes = 0;
+      if (indexPersistTimer >= 0) {
+        clearTimeout(indexPersistTimer);
+        indexPersistTimer = -1;
+      }
+      indexDirty = false;
+      indexDirtyCount = 0;
       const dir: string = dirPath();
       if (dir.length === 0 || !fileIo.accessSync(dir)) return;
       try {
@@ -534,6 +611,11 @@ export class DataCache {
     } finally {
       unlock();
     }
+  }
+
+  /** 立即合并落盘磁盘索引（进后台 / 退出前调用，避免延迟窗口内丢失索引更新） */
+  static flush(): void {
+    scheduleIndexPersist(true);
   }
 
   /** 诊断统计 */

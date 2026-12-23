@@ -14,6 +14,7 @@ import { PanConfig } from '../utils/PanConfig';
 import { BackupService } from '../utils/BackupService';
 import { fileIo } from '@kit.CoreFileKit';
 import { BP_WIDTH, BP_HEIGHT, BP_KEY, BP_IS_LAND, BP_ASPECT, getBreakpointByVp, getVerticalBreakpointByVp } from '../utils/ScreenAdapter';
+import { DataCache } from '../utils/DataCache';
 import qjs from 'libqjs_napi.so';
 
 interface PipFullParams {
@@ -375,6 +376,7 @@ export default class EntryAbility extends UIAbility {
     hilog.info(DOMAIN, 'EntryAbility', 'onBackground');
     // 退出备份必须用主 Ability 的 context；mpv Ability 的 context 此时已失效
     setPreferencesContext(this.context);
+    DataCache.flush();
     AppStorage.setOrCreate<boolean>('floatPipActive', true);
     // 请求短时任务延迟挂起，确保 setVolume(0)/pause() 有时间生效
     try {

@@ -92,9 +92,21 @@ let jvmTimeoutStreak: number = 0;
 /** FishGuard 加固 jar 未获准入时的统一错误文案（不是可用内容） */
 const HOST_PENDING_ERR: string = '加固爬虫组件未就绪（hostAdmission pending）';
 
-/** 配置切换时清掉模块级 JVM 缓存（预热标记/在途转换任务），避免跨配置常驻 */
-export function clearJvmCaches(): void {
-  guardWarmed.clear();
+/** 配置切换时清掉模块级 JVM 缓存；keepWarmed=true 时保留磁盘仍存在的 jar 预热标记 */
+export function clearJvmCaches(keepWarmed: boolean = false): void {
+  if (keepWarmed) {
+    // guardWarmed 按 jarPath（含 URL 指纹）键控，同 jar 跨配置复用，
+    // 避免每次切配置重复 15~30s guardWarmup；仅清理已不存在的 jarPath。
+    for (const p of Array.from(guardWarmed)) {
+      try {
+        if (!fileIo.accessSync(p)) guardWarmed.delete(p);
+      } catch (_e) {
+        guardWarmed.delete(p);
+      }
+    }
+  } else {
+    guardWarmed.clear();
+  }
   jarTasks.clear();
   warmTasks.clear();
 }
@@ -445,10 +457,11 @@ export class JvmSpider extends Spider {
         if (this.jarPath.length === 0) await this.ensureGuardJar();
         if (this.jarPath.length > 0) {
           // 【修复】预热不能因为 Node 运行时仍在而跳过：
-          // 配置切换时 clearJvmCaches() 会清空 guardWarmed，而 Node 从未停止
+          // 历史上配置切换时 clearJvmCaches() 会清空 guardWarmed，而 Node 从未停止
           // (stopCatVodNodeRuntime 无调用点)，导致 nodeBusy 恒为 true，
           // 于是"先 Node 再切 TVBox"永远跳过 warmup，冷启动直接 callJar 触发 JIT 崩溃。
-          // JVM 与 Node 本就共存，warmup 只是 JVM 侧初始化，允许在 Node 活跃时执行。
+          // 现在换配置调用 clearJvmCaches(true) 保留仍存在的 jar 预热标记；
+          // 对未预热的新 jar，仍允许在 Node 活跃时执行 JVM 侧 warmup。
           const nodeBusy: boolean = getCatVodNodeRuntime().isStarted();
           if (!guardWarmed.has(this.jarPath)) {
             hilog.info(0x0001, 'YSC', 'JvmSpider guardWarmup jar=%{public}s nodeBusy=%{public}s',

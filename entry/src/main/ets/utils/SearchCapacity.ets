@@ -154,3 +154,57 @@ export function deviceSearchCapacity(): DeviceSearchCapacity {
   out.reason = `性能等级 ${tierText} / 设备 ${deviceClass} → ${out.concurrency} 并发`;
   return out;
 }
+
+/** 源引擎权重：JVM / CPython / QuickJS 重引擎占 2 个槽位，CMS/T4/规则源占 1 个 */
+export function engineWeightForApi(api: string): number {
+  const lower: string = api.toLowerCase().trim();
+  if (lower.startsWith('csp_') || lower.startsWith('guard_') ||
+      /\.jar(\?|#|$)/.test(lower) || /\.py(\?|#|$)/.test(lower) ||
+      /\.js(\?|#|$)/.test(lower) || lower.indexOf('drpy') >= 0 ||
+      lower.indexOf('catvod') >= 0) {
+    return 2;
+  }
+  return 1;
+}
+
+interface ScoredKey {
+  key: string;
+  score: number;
+}
+
+/** 按代价升序排序：轻引擎/历史快源优先，慢源与历史失败源后置 */
+export function weightedSortKeys(keys: string[], scoreOf: (key: string) => number): string[] {
+  const scored: ScoredKey[] = keys.map((k: string): ScoredKey => {
+    return { key: k, score: scoreOf(k) };
+  });
+  scored.sort((a: ScoredKey, b: ScoredKey): number => a.score - b.score);
+  return scored.map((x: ScoredKey): string => x.key);
+}
+
+/** 加权槽位池：重引擎源占 2 槽，避免多个 JVM/CPython/QuickJS 同时抢占内存 */
+export class WeightedSlotPool {
+  private total: number;
+  private free: number;
+  private waiters: Array<() => void> = [];
+
+  constructor(total: number) {
+    this.total = total > 0 ? total : 1;
+    this.free = this.total;
+  }
+
+  async acquire(weight: number): Promise<void> {
+    const w: number = weight > 1 ? 2 : 1;
+    while (this.free < w) {
+      await new Promise<void>((resolve: () => void): void => { this.waiters.push(resolve); });
+    }
+    this.free -= w;
+  }
+
+  release(weight: number): void {
+    const w: number = weight > 1 ? 2 : 1;
+    this.free = Math.min(this.total, this.free + w);
+    const pending: Array<() => void> = this.waiters;
+    this.waiters = [];
+    for (const r of pending) { r(); }
+  }
+}

@@ -16,6 +16,7 @@ import { DexVmEngine, DexVmCallResult } from './DexVmEngine';
 import { SourceBean } from '../model/SourceBean';
 import { PreferencesUtil } from '../utils/PreferencesUtil';
 import { recordFail } from './ParseDiagnostic';
+import { KeyedMutex } from '../utils/KeyedMutex';
 
 
 /** 简单稳定哈希（FNV-1a），用于把 jar URL 映射成缓存文件名 */
@@ -151,19 +152,31 @@ export class CspSpider extends JsSpider {
       console.error('[CspSpider] 取 filesDir 失败: ' + formatError(e as Object));
       return '';
     }
-    const safeKey: string = this.safeName(this.siteKey);
+    const jarHash: string = shortHash(bean.jar);
     // unzipFile 对后缀敏感，统一用 .zip
     // 同一份 jar 被所有 csp_ 源共用（配置级 spider），按 URL 哈希命名才能复用；
-    // 之前按源 key 命名，96 个源会把同一份 1MB jar 下载 96 次。
-    const jarPath: string = cacheDir + '/cspjar_' + shortHash(bean.jar) + '.zip';
-    const outDir: string = cacheDir + '/csp_' + safeKey;
+    // 解压目录同样按 jarHash 共享只读复用（此前按源 key 隔离导致每源重复解压）。
+    const jarPath: string = cacheDir + '/cspjar_' + jarHash + '.zip';
+    const outDir: string = cacheDir + '/csp_unzip_' + jarHash;
+    const doneFlag: string = outDir + '/.done';
 
     try {
       if (!await this.ensureJarFile(bean.jar, jarPath)) {
         return '';
       }
-      fileIo.mkdirSync(outDir, true);
-      await zlib.decompressFile(jarPath, outDir);
+      // 同源共享 jar 的解压用 key 锁串行，避免并发 decompressFile 互相覆盖
+      const unlock: () => void = await KeyedMutex.acquire('csp:unzip:' + jarHash);
+      try {
+        if (!fileIo.accessSync(doneFlag)) {
+          fileIo.mkdirSync(outDir, true);
+          await zlib.decompressFile(jarPath, outDir);
+          const f = fileIo.openSync(doneFlag,
+            fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC | fileIo.OpenMode.WRITE_ONLY);
+          fileIo.closeSync(f);
+        }
+      } finally {
+        unlock();
+      }
       return await this.readSpiderJs(outDir, bean.api);
     } catch (e) {
       console.error('[CspSpider] 解包失败: ' + formatError(e as Object));

@@ -5,6 +5,7 @@
 import { AbsXml, VodInfo, VodItem, PlayInfo, emptyAbsXml, HomeResult } from '../model/Movie';
 import { MovieSort, SortData, applyCategoryOrder } from '../model/MovieSort';
 import { getApiConfig } from '../api/ApiConfig';
+import { Spider } from '../api/Spider';
 import { parseXmlHome, parseXmlCategory, parseXmlDetail, parseXmlSearch } from '../api/XmlParser';
 import { parseJsonHome, parseJsonCategory, parseJsonDetail, parseJsonSearch } from '../api/JsonParser';
 import { formatError, isHostPendingContent } from '../utils/HttpUtil';
@@ -12,8 +13,8 @@ import { PanConfig } from '../utils/PanConfig';
 import { detectPanByFlag } from '../util/PanDetector';
 import { syncCredentialToBackend, syncUcTvTokensToBackend } from '../util/BackendSync';
 import { syncPanCredentialsToJvm } from '../utils/PanCredentialBridge';
-import { recordOk, recordFail } from '../api/ParseDiagnostic';
-import { deviceSearchCapacity } from '../utils/SearchCapacity';
+import { recordOk, recordFail, getSourceRecords } from '../api/ParseDiagnostic';
+import { deviceSearchCapacity, engineWeightForApi, weightedSortKeys, WeightedSlotPool } from '../utils/SearchCapacity';
 import { DataCache } from '../utils/DataCache';
 import { decodePlaybackToken, isUnsafePlaybackUrl, resolvePlaybackUrl } from '../utils/PlaybackUrlResolver';
 
@@ -247,21 +248,48 @@ export class SourceViewModel {
 
     const t0: number = Date.now();
     let content: string = '';
-    let detailTimer: number = -1;
-    try {
+    // P1：详情原始 content 增加 90s 短 TTL 缓存（不缓存播放地址，避免过期签名串味）。
+    // 过期命中先渲染旧内容，后台刷新重新经过 withSpider 屏障，防止配置切换与在途 native 调用交错。
+    const detailKey: string = DataCache.buildKey(sourceKey, 'detail', ids.join(','));
+    const detailTier: number = DataCache.tierFor('detail', 1, false);
+    const fetchDetailOnce = async (sp: Spider, timeoutMs: number): Promise<string> => {
       // 详情请求必须有上限：JVM 源的同步 OkHttp 调用在部分失效站点会长时间不返回，
       // 之前没有超时会一直停在详情页白屏 LoadingIndicator。
-      spider.requestTimeoutMs = timeoutMs;
-      spider.requestRetries = 0;
+      sp.requestTimeoutMs = timeoutMs;
+      sp.requestRetries = 0;
+      let detailTimer: number = -1;
       const timeoutPromise: Promise<string> = new Promise<string>((_resolve, reject): void => {
         detailTimer = setTimeout((): void => { reject(new Error('详情加载超时')); }, timeoutMs);
       });
       try {
-        content = await Promise.race([spider.detailContent(ids), timeoutPromise]);
+        return await Promise.race([sp.detailContent(ids), timeoutPromise]);
       } finally {
         if (detailTimer !== -1) {
           clearTimeout(detailTimer);
           detailTimer = -1;
+        }
+      }
+    };
+    const fetchDetail = async (): Promise<string> => await fetchDetailOnce(spider, timeoutMs);
+    try {
+      content = await DataCache.get(detailKey, detailTier);
+      if (content.length === 0) {
+        const stale: string = await DataCache.getStale(detailKey);
+        if (stale.length > 0) {
+          content = stale;
+          void (async (): Promise<void> => {
+            try {
+              const updated: string = await config.withSpider(sourceKey, async (): Promise<string> => {
+                const sp = config.getSpider(sourceKey);
+                return await fetchDetailOnce(sp, timeoutMs);
+              });
+              if (updated.trim().length > 0 && !isHostPendingContent(updated)) {
+                await DataCache.put(detailKey, updated, detailTier);
+              }
+            } catch (_e) {}
+          })();
+        } else {
+          content = await DataCache.getOrFetch(detailKey, detailTier, fetchDetail);
         }
       }
     } catch (e) {
@@ -373,12 +401,32 @@ export class SourceViewModel {
   ): void {
     const total: number = sourceKeys.length;
     if (total === 0) { onDone(); return; }
-    // 按机型性能自动定并发（探测不到退回 6），上限 16；全量源统一并发，不折半。
+    // 按机型性能自动定并发（探测不到退回 6），上限 16；
+    // P1：按引擎权重 + 历史耗时排序，快源先出结果；重引擎源占 2 槽位。
     const capacity = deviceSearchCapacity();
     const concurrency: number = capacity.concurrency;
+    const config = getApiConfig();
+    const weightOf = (key: string): number => {
+      try {
+        const sb = config.getSource(key);
+        return sb !== null ? engineWeightForApi(sb.api) : 1;
+      } catch (_e) { return 1; }
+    };
+    const scoreOf = (key: string): number => {
+      const heavyPenalty: number = (weightOf(key) - 1) * 8000;
+      try {
+        const recs = getSourceRecords(key, 1);
+        if (recs.length > 0) {
+          const r = recs[0];
+          return (r.ok ? r.costMs : 60000 + r.costMs) + heavyPenalty;
+        }
+      } catch (_e) {}
+      return 8000 + heavyPenalty;
+    };
+    const orderedKeys: string[] = weightedSortKeys(sourceKeys, scoreOf);
+    const slots: WeightedSlotPool = new WeightedSlotPool(concurrency);
     let cursor: number = 0;
     let doneCount: number = 0;
-    const config = getApiConfig();
     const finishOne = (): void => {
       doneCount++;
       if (doneCount >= total) { try { onDone(); } catch (_e) {} }
@@ -390,9 +438,12 @@ export class SourceViewModel {
         while (true) {
           if (shouldCancel !== undefined && shouldCancel()) break; // 退页后不再发起新源请求
           const i: number = cursor++;
-          if (i >= sourceKeys.length) break;
-          const key: string = sourceKeys[i];
+          if (i >= orderedKeys.length) break;
+          const key: string = orderedKeys[i];
+          const weight: number = weightOf(key);
+          await slots.acquire(weight);
           try {
+            if (shouldCancel !== undefined && shouldCancel()) break;
             const xml: AbsXml = await SourceViewModel.searchWithTimeout(key, keyword, timeoutMs);
             if (shouldCancel !== undefined && shouldCancel()) break;
             try { onEach(key, xml, ''); } catch (_e) {}
@@ -401,6 +452,7 @@ export class SourceViewModel {
           } finally {
             // clearSpider 移进 finally：即使它抛异常也被外层 try 兜住
             try { config.clearSpider(key); } catch (_e) {}
+            slots.release(weight);
           }
           finishOne();
         }
