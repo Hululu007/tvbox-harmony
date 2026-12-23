@@ -5,13 +5,23 @@ import { common } from '@kit.AbilityKit';
 import { util } from '@kit.ArkTS';
 import { PreferencesUtil, getInjectedContext } from './PreferencesUtil';
 
-const CONF_VERSION: string = 'tvbox-mpv-conf: 1';
+const CONF_VERSION: string = 'tvbox-mpv-conf: 2';
 
 /**
- * 起播/缓存调优参数（参考 Amane-Harmony 真机调优结论）。
- * mpv 默认 demuxer-lavf-probesize=5MB / analyzeduration=1.5s，开播前要读满 5MB 才认格式；
- * 压到 256KB / 0.4s 后容器头几十 KB 即可出首帧。缓存上限从 1024MiB 降到 64MiB，
- * 降低多任务切换时的内存压力。
+ * 起播/缓存调优参数（v2：兼顾首帧与持续播放流畅度）。
+ *
+ * v1 为了首帧快与降低内存，把 demuxer-max-bytes 压到 64MiB（其中 back-bytes 占 32MiB，
+ * 前向仅剩 32MiB）、readahead 压到 6s、lavf 探测压到 256KB/0.4s + nostreams。
+ * 实测在 4K 原画（20~50Mbps）下前向缓存只够 5~13 秒，网络稍有抖动就触发
+ * cache-pause 暂停，体感明显不如系统 AVPlayer（系统缓冲窗口通常 20~30 秒以上）。
+ *
+ * v2 调整：
+ * - demuxer-max-bytes 64MiB -> 256MiB、max-back-bytes 32MiB -> 64MiB，前向可用 192MiB，
+ *   4K 50Mbps 约 30 秒缓冲；低码率按需增长，不会预分配 256MiB。
+ * - demuxer-readahead-secs 6 -> 20，并设 hysteresis=20 减少缓存满后反复断连重连。
+ * - cache-pause-wait=2，容忍 2 秒内短暂带宽抖动而不立刻暂停播放。
+ * - lavf 探测 256KB/0.4s -> 2MiB/1s、probe-info 恢复 auto，保证大码率容器/索引可靠识别，
+ *   仍显著快于 mpv 默认 5MB/1.5s，首帧开销可控。
  *
  * 注意：hwdec 与画面比例（keepaspect-window）由 PlayerConfig / 页面控制，不写进 conf。
  */
@@ -20,26 +30,34 @@ const CONF_TEXT: string = [
   '# 由 MpvPlayerHolder 自动生成，请勿手改',
   'cache=yes',
   'stream-buffer-size=4MiB',
-  'demuxer-max-bytes=64MiB',
-  'demuxer-max-back-bytes=32MiB',
-  'demuxer-lavf-probesize=262144',
-  'demuxer-lavf-analyzeduration=0.4',
-  'demuxer-lavf-probe-info=nostreams',
+  'demuxer-max-bytes=256MiB',
+  'demuxer-max-back-bytes=64MiB',
+  'demuxer-readahead-secs=20',
+  'demuxer-hysteresis-secs=20',
+  'demuxer-lavf-probesize=2097152',
+  'demuxer-lavf-analyzeduration=1',
+  'demuxer-lavf-probe-info=auto',
   'cache-pause-initial=no',
-  'demuxer-readahead-secs=6',
   'cache-pause=yes',
+  'cache-pause-wait=2',
   'demuxer-seekable-cache=yes',
   'hr-seek=no'
 ].join('\n');
 
 /** 需要在 onReady 回读并自愈的运行期参数 */
 const TUNING_EXPECT: Map<string, string> = new Map<string, string>([
-  ['demuxer-max-bytes', '67108864'],
-  ['demuxer-max-back-bytes', '33554432'],
-  ['demuxer-readahead-secs', '6'],
-  ['demuxer-lavf-probesize', '262144'],
-  ['demuxer-lavf-analyzeduration', '0.4'],
+  ['cache', 'yes'],
+  ['stream-buffer-size', '4194304'],
+  ['demuxer-max-bytes', '268435456'],
+  ['demuxer-max-back-bytes', '67108864'],
+  ['demuxer-readahead-secs', '20'],
+  ['demuxer-hysteresis-secs', '20'],
+  ['demuxer-lavf-probesize', '2097152'],
+  ['demuxer-lavf-analyzeduration', '1'],
+  ['demuxer-lavf-probe-info', 'auto'],
   ['cache-pause-initial', 'no'],
+  ['cache-pause', 'yes'],
+  ['cache-pause-wait', '2'],
   ['hr-seek', 'no']
 ]);
 

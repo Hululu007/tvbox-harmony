@@ -2423,7 +2423,7 @@ struct MpvPlayerPage {
     }
   }
 
-  /** 缓冲遮罩去抖：起播 3s warmup 与 seek 后短暂 paused-for-cache 不弹全屏「缓存中」 */
+  /** 缓冲遮罩去抖：起播 5s warmup 与 seek 后短暂 paused-for-cache 不弹全屏「缓存中」 */
   private refreshBufferOverlay(): void {
     const now: number = Date.now();
     if (!this.buffering) {
@@ -2432,8 +2432,9 @@ struct MpvPlayerPage {
       this.clearBufferOverlayTimer();
       return;
     }
-    // 起播 3 秒内 mpv 需要攒 cache-pause-wait，此时闪遮罩会让人误以为「每次都重新缓存」
-    if (this.openStartedAt > 0 && now - this.openStartedAt < 3000) {
+    // 起播 5 秒内 mpv 需要完成容器探测并攒 cache-pause-wait（4K 原画更久），
+    // 此时闪遮罩会让人误以为「每次都重新缓存」
+    if (this.openStartedAt > 0 && now - this.openStartedAt < 5000) {
       this.bufferingSince = -1;
       this.showBufferOverlay = false;
       this.clearBufferOverlayTimer();
@@ -2441,7 +2442,7 @@ struct MpvPlayerPage {
     }
     if (this.bufferingSince < 0) { this.bufferingSince = now; }
     const afterSeek: boolean = now - this.lastSeekAt < 1500;
-    const threshold: number = afterSeek ? 1200 : 450;
+    const threshold: number = afterSeek ? 1200 : 800;
     const elapsed: number = now - this.bufferingSince;
     if (elapsed >= threshold) {
       this.showBufferOverlay = true;
