@@ -1,7 +1,7 @@
 # 鸿视（tvbox-harmony）交接手册（权威版）
 
 > **接手第一件事**：先读本文件全文，再读 `docs/DEV-EXPERIENCE.md`（踩坑与经验），按需要查 `README.md`（产品说明）与 `docs/`（历史审查存档）。
-> 本文件是当前唯一权威交接入口，快照时间 **2026-12-23 11:00 CST**（0.10.0 + 后续未发布改动）。
+> 本文件是当前唯一权威交接入口，快照时间 **2026-12-23 11:06 CST**（0.10.0 + 后续未发布改动）。
 >
 > ⚠️ `HANDOFF-STATE.md` / `HANDOFF-VERIFY.md` 是 **v0.8.0 时代的旧文档**（Linux 路径 `/vol3/...`、旧 SHA、旧版本号），
 > 已归档，**不要照它执行**。以本文件为准。
@@ -22,7 +22,7 @@
 | GitHub Release | `v0.10.0`，标题「鸿视 0.10.0（未签名 HAP）」，仅上传未签名 HAP `com.wyf.tvbox-0.10.0-YYYYMMDD-HHMM-unsigned.hap`（以 Release 页面实际资产为准） |
 | 编译状态 | 后台 `--no-daemon` 编译 `BUILD SUCCESSFUL`，0 ERROR；signed / unsigned HAP 均产出 |
 | 真机 | 有线连接，device id `4DT0224C18033421` |
-| 工作区 | 干净（`git status` 无输出）；本地有 4 个 0.10.0 之后的提交尚未 `git push` |
+| 工作区 | 干净（`git status` 无输出）；本地有 5 个 0.10.0 之后的提交尚未 `git push` |
 
 **一句话**：0.10.0 已发布，代码/分支/tag/Release 同步一致；默认播放器为 mpv，新增 CPython 3.12、两级缓存与 GitHub 镜像加速，审查修复已全部落地。
 
@@ -31,7 +31,7 @@
 - `cc5e506` / `e43883a` / `c837d7b`：mpv 硬解改 `ohcodec` + `mpv_hwdec_manual`；`change-list http-header-fields set` 绕开 `Media.httpHeaders` 编码缺陷；渲染瞬时错误容错；Release 混淆保留 NAPI 导出名与 `libdexvm_bridge.so` 打包修复，恢复 Node/Python/JVM 全源检测。
 - 配置线路管理：新增 `ConfigLineStore.ets`（`config_lines_v1` / `config_line_scan_records_v1`，兼容旧 `config_history` 与 `config_history_names`）；线路仅保存 `url/name`（去掉无法准确判定的类型）；配置地址时弹窗为单仓/多仓逐条命名并与已存线路自动去重；每条线路独立保存检测结果，切换时无记录直接检测、有记录提示上次检测时间并让用户选择「不检测」回放历史或「重新检测」清记录重检（超过 3 天追加建议）；设置页支持编辑线路名称；`AppReset` 同步纳入新键。
 - 真机已验证单仓命名与去重、线路列表去类型显示；多仓命名弹窗未做最终真机确认，后续可补测。
-- 统一播放地址规范化（快映|4K / 夸克原画 base64 token 修复）：新增 `PlaybackUrlResolver.ets`，识别 base64 JSON 网盘播放令牌并按 `providerId` 换取真实 HTTP(S) 直链（夸克/UC 优先 `rich_text/preview`，回退 `video/preview` 多通道与已登录 Cookie `/file/download`；其他网盘委托对应 `PanClient`）；`MAX_PLAYBACK_URL_LEN=3072` 拦截超长伪直链并给可读错误，避免 mpv `Filename too long`。接入 `SourceViewModel.getPlayContentRaw()`、`MpvPlayerPage.openMedia()`、`PlayerPage.loadPlayUrl()/applyPanItem()/startPlayback()`、`PanResolver`、`VideoParseRulerManager` 与各 Spider 嗅探旁路、`DetailPage` 下载解析、`CastSessionHelper` 投屏元数据、`PlayerErrorUtil` 错误文案与缓存清理；后台 `--no-daemon` 编译 0 ERROR。
+- 统一播放地址规范化（快映|4K / 夸克原画 base64 token 修复）：新增 `PlaybackUrlResolver.ets`，识别 base64 JSON 网盘播放令牌并按 `providerId` 换取真实 HTTP(S) 直链（夸克/UC 优先 `rich_text/preview`，回退 `video/preview` 多通道与已登录 Cookie `/file/download`；其他网盘委托对应 `PanClient`）；`MAX_PLAYBACK_URL_LEN=3072` 拦截超长伪直链并给可读错误，避免 mpv `Filename too long`。接入 `SourceViewModel.getPlayContentRaw()`、`MpvPlayerPage.openMedia()`、`PlayerPage.loadPlayUrl()/applyPanItem()/startPlayback()`、`PanResolver`、`VideoParseRulerManager` 与各 Spider 嗅探旁路、`DetailPage` 下载解析、`CastSessionHelper` 投屏元数据、`PlayerErrorUtil` 错误文案与缓存清理；后台 `--no-daemon` 编译 0 ERROR；本地提交 `a2fd754`（含 HANDOFF 更新）。真机已验证：夸克原画 token 成功换链为 `dl-c-zb-u.drive.quark.cn` 直链，mpv 播 3840×1608 4K H.265/OHCodec 首帧正常出图、音轨 2 / 字幕 1、时长 1:50:11，无 `Filename too long`；重启应用首页加载 96 源无异常。
 
 
 ---
