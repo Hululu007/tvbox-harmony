@@ -32,6 +32,7 @@ import { GlassScene, blurStyleFor, blurOptions, tintFor } from '../utils/Materia
 import { PageNav } from '../components/PageNav';
 import { BottomSheet } from '../components/BottomSheet';
 import { RichMediaMeta, RichCast, RichCompany, RichSimilar, RichParental, PersonDetail, CompanyDetail, fetchRichMediaMeta, fetchPersonDetail, fetchCompanyDetail, clearRichMetaCache } from '../utils/RichMediaMeta';
+import { isUnsafePlaybackUrl, resolvePlaybackUrl } from '../utils/PlaybackUrlResolver';
 
 const AGG_ALL_SOURCES: string = '__ALL__';
 /** 剧集分页：每页行数（列数按屏幕断点自动变化） */
@@ -856,6 +857,11 @@ struct DetailPage {
       if (playInfo !== null && playInfo.url.length > 0) { targetUrl = playInfo.url; }
       if (playInfo !== null) {
         playInfo.header.forEach((v: string, k: string): void => { headers[k] = v; });
+      }
+      if (isUnsafePlaybackUrl(targetUrl)) {
+        const normalized = await resolvePlaybackUrl(targetUrl, new Map<string, string>());
+        targetUrl = normalized.url;
+        normalized.headers.forEach((v: string, k: string): void => { headers[k] = v; });
       }
       if (!targetUrl.startsWith('http://') && !targetUrl.startsWith('https://')) { return null; }
       return { url: targetUrl, headers: headers };

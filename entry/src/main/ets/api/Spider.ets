@@ -9,6 +9,7 @@ import { SourceBean } from '../model/SourceBean';
 import { httpGet } from '../utils/HttpUtil';
 import { VideoParseRulerManager, SniffResult, checkVideoFormat } from '../util/VideoParseRuler';
 import { isVipUrl } from '../util/DefaultConfig';
+import { decodePlaybackToken } from '../utils/PlaybackUrlResolver';
 import { getApiConfig } from './ApiConfig';
 
 export class Spider {
@@ -173,8 +174,8 @@ export class Spider {
     // 检查是否为 VIP URL
     const isVip: boolean = isVipUrl(id);
 
-    // 如果不是视频格式或是 VIP URL, 则需要进行嗅探/解析
-    if (!isVideo || isVip) {
+    // 如果不是视频格式或是 VIP URL, 则需要进行嗅探/解析；网盘播放令牌除外（由 PlaybackUrlResolver 换链）
+    if ((!isVideo || isVip) && decodePlaybackToken(id) === null) {
       // 获取默认解析接口
       const cfg = getApiConfig();
       const defaultParse = cfg.getDefaultParse();

@@ -5,6 +5,10 @@
 export function describeMpvError(raw: string): string {
   const text: string = raw.trim();
   const lower: string = text.toLowerCase();
+  // 超长伪直链（如 base64 网盘令牌被当文件名）：须先于通用 cannot open file 匹配
+  if (lower.indexOf('filename too long') >= 0 || lower.indexOf('enametoolong') >= 0) {
+    return '播放地址不是可用的媒体直链或过长，请切换线路/解析接口重试';
+  }
   // 本地文件路径错误须先于通用 404 匹配，避免路径里含 "not found" 被误报成资源失效
   if (lower.indexOf('cannot open file') >= 0 || lower.indexOf('no such file or directory') >= 0
     || lower.indexOf('permission denied') >= 0) {

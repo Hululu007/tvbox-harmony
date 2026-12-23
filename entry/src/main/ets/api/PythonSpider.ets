@@ -14,6 +14,7 @@ import { PlayInfo } from '../model/Movie';
 import { SourceBean } from '../model/SourceBean';
 import { VideoParseRulerManager, SniffResult, checkVideoFormat } from '../util/VideoParseRuler';
 import { isVipUrl } from '../util/DefaultConfig';
+import { decodePlaybackToken } from '../utils/PlaybackUrlResolver';
 import { getApiConfig } from './ApiConfig';
 import { Spider } from './Spider';
 import { getPythonRuntime } from './PythonRuntime';
@@ -356,7 +357,8 @@ export class PythonSpider extends Spider {
         const headers: Map<string, string> = this.pickHeaders(parsed['header']);
         const needSniff: boolean = jx === 1 || parse === 1
           || (playUrl.length > 0 && !checkVideoFormat(playUrl)
-            && !playUrl.startsWith('proxy://') && !playUrl.startsWith('fd://'));
+            && !playUrl.startsWith('proxy://') && !playUrl.startsWith('fd://')
+            && decodePlaybackToken(playUrl) === null);
         if (needSniff) {
           const defaultParse = cfg.getDefaultParse();
           const isAuto: boolean = !!defaultParse && defaultParse.type === -1;
@@ -385,7 +387,7 @@ export class PythonSpider extends Spider {
     let playUrl: string = id;
     let parse: number = 0;
     let jx: number = 0;
-    if (!checkVideoFormat(id) || isVipUrl(id)) {
+    if ((!checkVideoFormat(id) || isVipUrl(id)) && decodePlaybackToken(id) === null) {
       const defaultParse = cfg.getDefaultParse();
       const isAuto: boolean = !!defaultParse && defaultParse.type === -1;
       const parseUrl: string = defaultParse ? defaultParse.url : '';

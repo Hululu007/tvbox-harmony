@@ -5,6 +5,7 @@
 import { avSession } from '@kit.AVSessionKit';
 import { common, wantAgent } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import { isUnsafePlaybackUrl } from './PlaybackUrlResolver';
 
 const DOMAIN: number = 0x0001;
 const TAG: string = 'CastSessionHelper';
@@ -134,6 +135,11 @@ export class CastSessionHelper {
 
   /** 更新媒体元数据（标题 + 封面 + 播放地址），投屏时使用 */
   async updateMetadata(title: string, mediaImage: string, subtitle: string, mediaUri: string): Promise<void> {
+    // 不把 base64 网盘令牌或超长伪直链下发给 DLNA/Cast+ 设备
+    if (mediaUri.length > 0 && isUnsafePlaybackUrl(mediaUri)) {
+      hilog.warn(DOMAIN, TAG, 'skip unsafe cast mediaUri len=%{public}d', mediaUri.length);
+      return;
+    }
     const key: string = `${title}|${mediaImage}|${subtitle}|${mediaUri}`;
     // ensure() 补发与 onPageShow 可能并发进入，先占位去重键，避免 await 前双放
     if (key === this.lastMetadataKey) { return; }

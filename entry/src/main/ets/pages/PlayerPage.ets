@@ -51,6 +51,7 @@ import { PreferencesUtil } from '../utils/PreferencesUtil';
 import { VideoSkipConfig, loadVideoSkipConfig as loadSkipCfg, saveVideoSkipConfig as saveSkipCfg } from '../utils/VideoSkipConfig';
 import { FloatPlayerService, FloatPlayParams, FloatEpisode } from '../utils/FloatPlayerService';
 import { registerPanProxy, getLocalProxyServer } from '../util/LocalProxyServer';
+import { isUnsafePlaybackUrl, resolvePlaybackUrl } from '../utils/PlaybackUrlResolver';
 import fs from '@ohos.file.fs';
 import { image } from '@kit.ImageKit';
 import { SubtitleService, SubtitleCandidate } from '../utils/SubtitleService';
@@ -1344,11 +1345,13 @@ struct PlayerPage {
     if (index < 0 || index >= this.panItems.length) { return; }
     const item: PanPlayItem = this.panItems[index];
     this.panItemIndex = index;
-    this.playUrl = item.url;
     const merged: Map<string, string> = new Map<string, string>();
     this.basePlayHeaders.forEach((v: string, k: string): void => { merged.set(k, v); });
     item.headers.forEach((v: string, k: string): void => { merged.set(k, v); });
-    this.playHeaders = merged;
+    // 代理注册前再次规范化：防止伪直链/网盘令牌被写进本地代理条目
+    const normalized = await resolvePlaybackUrl(item.url, merged);
+    this.playUrl = normalized.url;
+    this.playHeaders = normalized.headers;
     if (item.position !== undefined && item.position > 0) {
       this.savedResumeMs = item.position;
     }
@@ -1371,11 +1374,13 @@ struct PlayerPage {
     this.hasActuallyPlayed = false;
     this.startLoadingWatchdog();
     try {
-      // 预告片等外部直链：不解析源、不套网盘代理，直接起播
+      // 预告片等外部直链：不解析源、不套网盘代理，直接起播；但仍需做伪直链规范化
       if (this.directUrl.length > 0) {
-        this.playUrl = this.directUrl;
-        this.playHeaders = new Map<string, string>(this.directHeaders);
-        this.basePlayHeaders = new Map<string, string>(this.directHeaders);
+        const normalized = await resolvePlaybackUrl(this.directUrl, new Map<string, string>(this.directHeaders));
+        if (seq !== this.playRequestSeq || this.disposed) { return; }
+        this.playUrl = normalized.url;
+        this.playHeaders = normalized.headers;
+        this.basePlayHeaders = new Map<string, string>(normalized.headers);
         this.updateCastMetadata();
         if (this.mpvBridge && !this.forceSystemEngine) { this.openMpvPage(true); } else { this.startPlayback(); }
         return;
@@ -1392,6 +1397,22 @@ struct PlayerPage {
         this.playHeaders = new Map();
         this.basePlayHeaders = new Map();
       }
+      // 统一兜底：playInfo 为 null / epUrl 本身是伪直链 / 未经过 SourceViewModel 的地址
+      // 在此换成真实 HTTP(S) 直链，失败则给出可读提示，避免丢给 AVPlayer/mpv 报 Filename too long
+      try {
+        const normalized = await resolvePlaybackUrl(this.playUrl, this.playHeaders);
+        this.playUrl = normalized.url;
+        this.playHeaders = normalized.headers;
+        if (normalized.converted) {
+          this.basePlayHeaders = new Map<string, string>(normalized.headers);
+        }
+      } catch (e) {
+        this.hasError = true;
+        this.errorMsg = (e as Error).message;
+        this.loading = false;
+        return;
+      }
+      if (seq !== this.playRequestSeq || this.disposed) { return; }
       this.loadVideoSkipConfig().catch((): void => {});
       this.updateCastMetadata();
       // 磁力链/电驴链：AVPlayer 不支持，本地也没有 BT 下载内核，代理层无法转成 HTTP 流。
@@ -3124,6 +3145,13 @@ struct PlayerPage {
   /** Start playback with AVPlayer */
   async startPlayback(): Promise<void> {
     if (this.playUrl.length === 0 || !this.avPlayer) return;
+    // AVPlayer 最后一道防线：拒绝把 base64 令牌/超长伪直链交给系统播放器
+    if (isUnsafePlaybackUrl(this.playUrl)) {
+      this.loading = false;
+      this.hasError = true;
+      this.errorMsg = '播放地址无效或过长，不是可用的媒体直链；请切换线路或解析接口';
+      return;
+    }
 
     this.hasActuallyPlayed = false;
     this.playStarted = false;

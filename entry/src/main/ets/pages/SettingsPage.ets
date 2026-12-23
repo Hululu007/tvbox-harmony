@@ -6,6 +6,7 @@ import { MpvPlayerHolder } from '../utils/MpvPlayerHolder';
 import { router, promptAction } from '@kit.ArkUI';
 import { ObjectDataSource } from '../components/ListDataSource';
 import { getApiConfig, isPyApi } from '../api/ApiConfig';
+import { clearPlaybackTokenCache } from '../utils/PlaybackUrlResolver';
 import { getLocalPackageManager } from '../utils/LocalPackageManager';
 import { regenerateAllGuardRules } from '../api/GuardAutoRule';
 import {
@@ -1662,6 +1663,8 @@ struct SettingsPage {
       return;
     }
     this.loadingConfig = true;
+    // 切换配置线路时令牌换链缓存失效，避免复用旧线路的直链
+    clearPlaybackTokenCache();
     const cfgApi = getApiConfig();
     // 用户手动切换配置：先置切换屏障（挡住旧配置的新 spider 调用，drain 不会被续期），
     // 并通知后台自动刷新让路/丢弃过期结果，整个加载流程结束再放行。

@@ -15,6 +15,7 @@ import { syncPanCredentialsToJvm } from '../utils/PanCredentialBridge';
 import { recordOk, recordFail } from '../api/ParseDiagnostic';
 import { deviceSearchCapacity } from '../utils/SearchCapacity';
 import { DataCache } from '../utils/DataCache';
+import { decodePlaybackToken, isUnsafePlaybackUrl, resolvePlaybackUrl } from '../utils/PlaybackUrlResolver';
 
 const HOST_PENDING_MSG: string = '加固爬虫组件未就绪（hostAdmission pending）';
 
@@ -447,7 +448,7 @@ export class SourceViewModel {
     const timeoutTask: Promise<PlayInfo | null> = new Promise<PlayInfo | null>((_resolve, reject): void => {
       timer = setTimeout((): void => {
         reject(new Error('解析播放地址超时，请重试或切换线路'));
-      }, 12000);
+      }, 22000);
     });
     try {
       return await Promise.race([SourceViewModel.getPlayContentRaw(sourceKey, flag, id), timeoutTask]);
@@ -469,6 +470,16 @@ export class SourceViewModel {
     const t0: number = Date.now();
     try {
       const info = await spider.playerContent(flag, id);
+      // 统一播放地址规范化：部分源（如「快映|4K / 夸克原画」）返回 base64 JSON 网盘令牌而非直链，
+      // 必须在离开 spider 层前换成真实 HTTP(S) 直链，否则 mpv 会把它当本地文件名报 Filename too long；
+      // 同样拦截超过 MAX_PLAYBACK_URL_LEN 的伪直链，避免 AVPlayer / 本地代理 / 投屏被污染。
+      if (info !== null && info.url.length > 0 && isUnsafePlaybackUrl(info.url)) {
+        const resolved = await resolvePlaybackUrl(info.url, info.header);
+        info.url = resolved.url;
+        info.header = resolved.headers;
+        info.parse = 0;
+        info.jx = 0;
+      }
       recordOk(sourceKey, 'play', t0);
       return info;
     } catch (e) {

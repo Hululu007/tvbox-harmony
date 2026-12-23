@@ -13,7 +13,8 @@
  *   guangyapan.com/s / guangya://            -> GuangYaClient
  *   pan.wo.cn/s / wopan://                   -> WopanClient
  */
-import { PanClient, PanResolveResult, emptyResolveResult } from './PanTypes';
+import { PanClient, PanResolveResult, emptyResolveResult, singleResolveResult } from './PanTypes';
+import { decodePlaybackToken, resolvePlaybackUrl } from '../../utils/PlaybackUrlResolver';
 import { AliClient } from './AliClient';
 import { QuarkClient } from './QuarkClient';
 import { S115Client } from './S115Client';
@@ -45,6 +46,7 @@ export class PanResolver {
   /** 是否为受支持的网盘 URL（判定路由，不发起网络请求） */
   static isPanUrl(rawUrl: string): boolean {
     if (rawUrl.length === 0) return false;
+    if (decodePlaybackToken(rawUrl) !== null) return true;
     const list = getClients();
     for (const c of list) {
       if (c.match(rawUrl)) return true;
@@ -55,6 +57,15 @@ export class PanResolver {
   /** 解析出可播放的直链；识别不到时返回 error */
   static async resolve(rawUrl: string): Promise<PanResolveResult> {
     if (rawUrl.length === 0) return emptyResolveResult('empty url');
+    // base64 JSON 播放令牌：统一交给 PlaybackUrlResolver 换直链，不按 URL 前缀路由
+    if (decodePlaybackToken(rawUrl) !== null) {
+      try {
+        const r = await resolvePlaybackUrl(rawUrl);
+        return singleResolveResult(r.url, r.headers, r.label.length > 0 ? r.label : '原画');
+      } catch (e) {
+        return emptyResolveResult((e as Error).message);
+      }
+    }
     const list = getClients();
     for (const c of list) {
       if (c.match(rawUrl)) {

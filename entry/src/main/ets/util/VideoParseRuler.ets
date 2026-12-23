@@ -4,6 +4,7 @@
  */
 import { httpGet } from '../utils/HttpUtil';
 import { isVideoFormat, isVipUrl } from '../util/DefaultConfig';
+import { decodePlaybackToken } from '../utils/PlaybackUrlResolver';
 
 /** 单个解析规则 */
 export interface ParseRule {
@@ -123,6 +124,9 @@ export class VideoParseRulerManager {
   static needParse(url: string): boolean {
     if (url.length === 0) return false;
     if (checkVideoFormat(url)) return false;
+    // base64 JSON 网盘播放令牌不是网页/视频 URL：不得发给解析接口或当 URL 嗅探，
+    // 交给 PlaybackUrlResolver 换真实直链。
+    if (decodePlaybackToken(url) !== null) return false;
     return isVipUrl(url);
   }
 
@@ -168,6 +172,10 @@ export class VideoParseRulerManager {
       result.isVideo = true;
       return result;
     }
+    // 网盘令牌由 PlaybackUrlResolver 统一换链，不进入通用解析/嗅探流程
+    if (decodePlaybackToken(url) !== null) {
+      return result;
+    }
 
     // 如果需要解析
     if (VideoParseRulerManager.needParse(url)) {
@@ -204,6 +212,10 @@ export class VideoParseRulerManager {
     const result: SniffResult = { url: url, headers: headers, isVideo: false };
     if (checkVideoFormat(url)) {
       result.isVideo = true;
+      return result;
+    }
+    // 网盘令牌由 PlaybackUrlResolver 统一换链，不进入通用解析/嗅探流程
+    if (decodePlaybackToken(url) !== null) {
       return result;
     }
     // 依次尝试每个解析接口（单个 5s 超时，失败即跳过下一个）

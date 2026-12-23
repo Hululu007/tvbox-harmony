@@ -6,6 +6,7 @@ import { fileIo as fs } from '@kit.CoreFileKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { PreferencesUtil } from './PreferencesUtil';
 import { HistoryRepository, CollectRepository } from '../data/Database';
+import { clearPlaybackTokenCache } from './PlaybackUrlResolver';
 
 const DOMAIN: number = 0x0007;
 const TAG: string = 'AppReset';
@@ -86,6 +87,7 @@ function clearDirectory(dirPath: string): boolean {
 export async function resetAppDataSelective(ctx: common.UIAbilityContext,
   options: ClearDataOptions): Promise<string> {
   const errors: string[] = [];
+  clearPlaybackTokenCache();
   const wantSubscription: boolean = options.subscription;
   const wantJvm: boolean = options.jvmMode;
   const wantOtherPrefs: boolean = options.preferences;

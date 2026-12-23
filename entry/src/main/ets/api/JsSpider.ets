@@ -22,6 +22,7 @@ import { PlayInfo } from '../model/Movie';
 import { SourceBean } from '../model/SourceBean';
 import { VideoParseRulerManager, SniffResult, checkVideoFormat } from '../util/VideoParseRuler';
 import { isVipUrl } from '../util/DefaultConfig';
+import { decodePlaybackToken } from '../utils/PlaybackUrlResolver';
 import { getApiConfig } from './ApiConfig';
 import * as QuickJsEngine from './QuickJsEngine';
 import { EsmModuleBundler } from './EsmModuleBundler';
@@ -461,7 +462,8 @@ export class JsSpider extends Spider {
           // 都走解析接口；否则页面 URL 会被直接喂给 AVPlayer，表现为「有内容但播不了」。
           const needSniff: boolean = jx === 1 || parse === 1
             || (playUrl.length > 0 && !checkVideoFormat(playUrl)
-              && !playUrl.startsWith('proxy://') && !playUrl.startsWith('fd://'));
+              && !playUrl.startsWith('proxy://') && !playUrl.startsWith('fd://')
+              && decodePlaybackToken(playUrl) === null);
           if (needSniff) {
             const defaultParse = config.getDefaultParse();
             const isAuto: boolean = !!defaultParse && defaultParse.type === -1;
@@ -505,7 +507,7 @@ export class JsSpider extends Spider {
     const isVideo: boolean = checkVideoFormat(id);
     const isVip: boolean = isVipUrl(id);
 
-    if (!isVideo || isVip) {
+    if ((!isVideo || isVip) && decodePlaybackToken(id) === null) {
       const cfg2 = getApiConfig();
       const defaultParse = cfg2.getDefaultParse();
       const isAuto: boolean = !!defaultParse && defaultParse.type === -1;

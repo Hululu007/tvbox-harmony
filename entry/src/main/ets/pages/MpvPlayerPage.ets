@@ -45,6 +45,7 @@ import { decideSkipSeek, SkipSeekDecision } from '../utils/VideoSkipDecision';
 import { SubtitleSession } from '../utils/SubtitleSession';
 import { CastSessionHelper } from '../utils/CastSessionHelper';
 import { MpvAudioEffect, MPV_EQ_FREQS, MPV_PRESETS } from '../utils/MpvAudioEffect';
+import { resolvePlaybackUrl } from '../utils/PlaybackUrlResolver';
 
 interface MpvXComponentContext {
   getXComponentSurfaceId(): string;
@@ -622,7 +623,7 @@ struct MpvPlayerPage {
       return await Promise.race<T>([
         task,
         new Promise<T>((_resolve, reject): void => {
-          timerId = setTimeout((): void => { reject(new Error('解析播放地址超时')); }, 8000);
+          timerId = setTimeout((): void => { reject(new Error('解析播放地址超时')); }, 20000);
         })
       ]);
     } finally {
@@ -864,7 +865,26 @@ struct MpvPlayerPage {
     }
   }
 
-  private openMedia(url: string, headers: Map<string, string>): void {
+  private async openMedia(url: string, headers: Map<string, string>): Promise<void> {
+    // 统一入口防护：直传 URL（resolved=true、手输 URL、历史续播等）也可能携带
+    // base64 网盘令牌或超长伪直链，必须在 mpv open 前换成真实 HTTP(S) 直链，
+    // 否则 mpv 会当本地文件名打开并报 Filename too long。
+    const seq: number = this.playRequestSeq;
+    let safeUrl: string = url;
+    let safeHeaders: Map<string, string> = headers;
+    try {
+      const resolved = await resolvePlaybackUrl(url, headers);
+      safeUrl = resolved.url;
+      safeHeaders = resolved.headers;
+      this.url = safeUrl;
+      this.headers = safeHeaders;
+    } catch (e) {
+      if (this.disposed) { return; }
+      this.showError((e as Error).message);
+      this.castHelper.setPlaying(false).catch((): void => {});
+      return;
+    }
+    if (seq !== this.playRequestSeq || this.disposed) { return; }
     this.clearSeekDebounce();
     this.clearSeekBuffering();
     this.clearBufferOverlayTimer();
@@ -899,8 +919,8 @@ struct MpvPlayerPage {
     this.selectedSubtitleTrackId = '';
     this.updateCastMetadata();
     try {
-      MpvPlayerHolder.setHttpHeaders(headers);
-      this.player.open(new Media(url));
+      MpvPlayerHolder.setHttpHeaders(safeHeaders);
+      this.player.open(new Media(safeUrl));
       this.resetDelays();
       this.applyAudioEffect();
       this.resetAbLoopSilent();
