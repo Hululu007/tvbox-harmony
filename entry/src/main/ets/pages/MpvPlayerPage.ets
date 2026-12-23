@@ -236,6 +236,7 @@ struct MpvPlayerPage {
   private isSeeking: boolean = false;
   private resumePlayAfterSeek: boolean = false;
   private autoRetryKey: string = '';
+  private lastHwdecLogKey: string = '';
   private currentPositionSec: number = 0;
   private currentDurationSec: number = 0;
   private lastEofHandledAt: number = 0;
@@ -475,7 +476,9 @@ struct MpvPlayerPage {
         // 硬解相关错误自动落软解并重试一次，避免用户直接看到失败页
         const lowerPending: string = this.pendingError.toLowerCase();
         const hwdecFail: boolean = lowerPending.indexOf('hwdec') >= 0
+          || lowerPending.indexOf('ohcodec') >= 0
           || lowerPending.indexOf('hardware decoding') >= 0
+          || lowerPending.indexOf('hardware frames') >= 0
           || lowerPending.indexOf('mediacodec') >= 0
           || lowerPending.indexOf('vaapi') >= 0;
         if (hwdecFail && MpvPlayerHolder.hwdecEnabled() && this.autoRetryKey !== 'hwdec|' + retryKey) {
@@ -503,6 +506,14 @@ struct MpvPlayerPage {
         } catch (_e) {}
       }
       if (asp > 0) { this.videoDisplayAspect = asp; }
+      const decodeLogKey: string = this.url + '|' + String(this.epIndex);
+      if (this.lastHwdecLogKey !== decodeLogKey && vp.dw > 0) {
+        this.lastHwdecLogKey = decodeLogKey;
+        hilog.info(0x0001, 'MpvPlayerPage',
+          'mpv decode profile: hwdec=%{public}s current=%{public}s format=%{public}s vcodec=%{public}s',
+          MpvPlayerHolder.hwdecMode(), this.mpvPropString('hwdec-current'),
+          this.mpvPropString('file-format'), this.mpvPropString('video-codec'));
+      }
       hilog.info(0x0001, 'MpvPlayerPage', 'videoParams w=%{public}d h=%{public}d dw=%{public}d dh=%{public}d aspect=%{public}s', vp.w, vp.h, vp.dw, vp.dh, `${asp}`);
       const c: PiPWindow.PiPController | null = this.pipController;
       if (c !== null) {

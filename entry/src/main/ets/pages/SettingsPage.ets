@@ -407,7 +407,7 @@ struct SettingsPage {
     this.themeMode = ThemeManager.getSavedMode();
     this.orientMode = OrientationManager.getSavedMode();
     PreferencesUtil.getBool('player_mpv_fallback', false).then((v: boolean): void => { this.mpvFallback = v; }).catch((): void => {});
-    PreferencesUtil.getBool('mpv_hwdec', true).then((v: boolean): void => { this.mpvHwdec = v; }).catch((): void => {});
+    this.mpvHwdec = MpvPlayerHolder.hwdecEnabled();
     PreferencesUtil.getBool('pan_local_proxy', false).then((v: boolean): void => { this.panLocalProxy = v; }).catch((): void => {});
     this.cacheTier = DataCache.getTier();
     DataCache.loadTier();
@@ -3927,7 +3927,7 @@ struct SettingsPage {
                   this.RowDivider()
                   this.SettingToggleRow({ label: 'mpv 兜底播放', subtitle: '系统内核播放失败时自动用 mpv 重试', isOn: this.mpvFallback, onChange: (v: boolean): void => { this.mpvFallback = v; PreferencesUtil.putBool('player_mpv_fallback', v).catch((): void => {}); } })
                   this.RowDivider()
-                  this.SettingToggleRow({ label: 'mpv 硬件解码', subtitle: '开启硬件加速（auto-safe），个别编码异常可关闭改用软解', isOn: this.mpvHwdec, onChange: (v: boolean): void => { this.mpvHwdec = v; PreferencesUtil.putBool('mpv_hwdec', v).catch((): void => {}); MpvPlayerHolder.setHwdec(v); } })
+                  this.SettingToggleRow({ label: 'mpv 硬件解码', subtitle: '开启鸿蒙原生硬解（ohcodec），个别编码异常可关闭改用软解', isOn: this.mpvHwdec, onChange: (v: boolean): void => { this.mpvHwdec = v; PreferencesUtil.putBool('mpv_hwdec', v).catch((): void => {}); PreferencesUtil.putBool('mpv_hwdec_manual', true).catch((): void => {}); MpvPlayerHolder.setHwdec(v); } })
                   this.RowDivider()
                   this.SettingRow({ label: 'mpv 播放器', subtitle: '手动输入地址或使用 mpv 内核播放', value: '打开', isPill: false, action: (): void => { const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext; launchMpvPlayer(ctx, { bundleName: 'com.wyf.tvbox', abilityName: 'MpvPlayerAbility', parameters: { url: '', title: 'mpv 播放器', returnToApp: true, speed: Number(PreferencesUtil.getSync('default_play_speed', '1')) || 1 } }); } })
                 }
