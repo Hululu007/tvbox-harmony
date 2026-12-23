@@ -16,7 +16,9 @@ import { BiliConfig } from '../utils/BiliConfig';
 import { fileIo } from '@kit.CoreFileKit';
 import { buffer } from '@kit.ArkTS';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { startNode, isNodeStarted, lastNodeError, stopNode, restoreJvmSignals } from 'libcatvod_node_napi.so';
+// 用默认导入而非具名导入：Release 的 -enable-export-obfuscation 会把具名 import
+// 绑定改名（g25），而 .so 的 napi_define_properties 导出名是运行期字符串、不能混淆。
+import catvodNode from 'libcatvod_node_napi.so';
 
 const PORT: number = 18988;
 const SUB_DIR: string = 'catvod';
@@ -46,7 +48,7 @@ class CatVodNodeRuntime {
   async stop(): Promise<void> {
     if (!this.started) { return; }
     try {
-      const ok: boolean = stopNode();
+      const ok: boolean = catvodNode.stopNode();
       hilog.info(DOMAIN, 'CatVodNode', 'stopNode ok=%{public}s', String(ok));
     } catch (e) {
       hilog.warn(DOMAIN, 'CatVodNode', 'stopNode exception: %{public}s', formatError(e));
@@ -101,22 +103,22 @@ class CatVodNodeRuntime {
     this.writeMirrorConfig();
 
     const logPath: string = dir + '/node.log';
-    if (!isNodeStarted()) {
+    if (!catvodNode.isNodeStarted()) {
       // 读取用户选择的 Node.js 运行模式：'jit' 启用 V8 JIT（快），'nojit' 走 --jitless（兼容性好）。
       // 默认 'jit'（真机已验证 RWX 权限可用、无 WASM/SIGSYS 崩溃）。
       const nodeMode: string = await getNodeRunMode();
       const jitless: boolean = nodeMode !== 'jit';
       hilog.info(DOMAIN, 'CatVodNode', 'startNode mode=%{public}s jitless=%{public}d', nodeMode, jitless ? 1 : 0);
-      const err: string = startNode(jsPath, dir, logPath, jitless);
+      const err: string = catvodNode.startNode(jsPath, dir, logPath, jitless);
       hilog.info(DOMAIN, 'CatVodNode', 'startNode err=%{public}s native=%{public}s',
-        err, lastNodeError());
+        err, catvodNode.lastNodeError());
       if (err.length > 0) { throw new Error('CatVod Node 启动失败: ' + err); }
     }
     this.started = true;
     await this.waitHealth();
     // Node/V8 会安装全局 SIGSEGV handler，破坏 JVM 的信号处理链；
     // 待 Node 完全就绪后恢复 JVM 启动时保存的 handler。
-    const restored: string = restoreJvmSignals();
+    const restored: string = catvodNode.restoreJvmSignals();
     hilog.info(DOMAIN, 'CatVodNode', 'restoreJvmSignals: %{public}s', restored);
     AppStorage.setOrCreate<number>('runtime_version', Date.now());
     return this.base;
@@ -244,7 +246,7 @@ class CatVodNodeRuntime {
       await new Promise<void>((resolve): void => { setTimeout(resolve, delay); });
       if (delay < 500) { delay = Math.min(delay * 2, 500); }
     }
-    hilog.error(DOMAIN, 'CatVodNode', 'health timeout native=%{public}s', lastNodeError());
+    hilog.error(DOMAIN, 'CatVodNode', 'health timeout native=%{public}s', catvodNode.lastNodeError());
     throw new Error('CatVod Node: /health 探活超时');
   }
 }

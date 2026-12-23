@@ -14,6 +14,7 @@
  * 以便后续调试启用。
  */
 import jvm from 'libjvm_napi.so';
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import { fileIo } from '@kit.CoreFileKit';
 import { common } from '@kit.AbilityKit';
 import { syncPanCredentialsToJvm } from '../utils/PanCredentialBridge';
@@ -463,7 +464,10 @@ async function bootJvmInnerCore(ctx: common.UIAbilityContext): Promise<boolean> 
       console.info('[JvmBoot] 重试 JIT 模式（一次性迁移）');
     }
     console.info('[JvmBoot] 使用已记录模式: ' + recorded);
+    hilog.info(0x0001, 'JvmBoot', 'boot with recorded mode=%{public}s', recorded);
     const ok: boolean = await startJvmCore(ctx, recorded, false);
+    hilog.info(0x0001, 'JvmBoot', 'boot result=%{public}s startError=%{public}s',
+      String(ok), ok ? '' : lastStartError);
     if (!ok && recorded === 'jit') {
       // 已落盘 jit 但本次启动失败：改记 interp 并（非 fatal 时）同进程回落解释模式
       // fatal 后同进程状态不可信，只能改记录、提示用户重新打开应用（P1-1/P1-2）

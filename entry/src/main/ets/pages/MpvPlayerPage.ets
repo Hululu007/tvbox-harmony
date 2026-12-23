@@ -159,6 +159,10 @@ struct MpvPlayerPage {
   private gestureHudTimer: number = -1;
   private brightWin: window.Window | null = null;
   private brightTouched: boolean = false;
+  private lastBrightVal: number = -1;
+  private lastBrightAt: number = 0;
+  private brightPendingTimer: number = -1;
+  private brightPendingVal: number = -1;
   private volumeCb: ((e: audio.VolumeEvent) => void) | null = null;
   private responsiveObserver = new ResponsiveWindowObserver((bp: Breakpoint, isLand: boolean, _vbp: VerticalBreakpoint): void => {
     this.bp = bp;
@@ -169,6 +173,13 @@ struct MpvPlayerPage {
   @Local orientationMode: 'system' | 'landscape' | 'portrait' = 'system';
   @Local showSpeedMenu: boolean = false;
   @Local buffering: boolean = false;
+  @Local showBufferOverlay: boolean = false;
+  private bufferingSince: number = -1;
+  private bufferOverlayTimerId: number = -1;
+  private openStartedAt: number = 0;
+  private attachStartedAt: number = 0;
+  private firstFrameLogged: boolean = false;
+  private lastSeekAt: number = 0;
   @Local seekBuffering: boolean = false;
   @Local netSpeed: string = '0KB/s';
   @Local showNetSpeed: boolean = true;
@@ -186,6 +197,7 @@ struct MpvPlayerPage {
   @Local eqGains: number[] = [0, 0, 0, 0, 0];
   @Local audioDelaySec: number = 0;
   @Local subDelaySec: number = 0;
+  @Local subStylePreset: number = 0;
   @Local playbackInfoText: string = '';
   @Local showAbLoopMenu: boolean = false;
   @Local showLoopMenu: boolean = false;
@@ -287,6 +299,7 @@ struct MpvPlayerPage {
   private lastSurfaceW: number = -1;
   private lastSurfaceH: number = -1;
   private surfaceTimerId: number = -1;
+  private winPromise: Promise<window.Window> | null = null;
   private lastNetReadAt: number = 0;
   private netReadInFlight: boolean = false;
   private seekBufferingShownAt: number = 0;
@@ -318,6 +331,7 @@ struct MpvPlayerPage {
     this.isDark = darkVal === undefined ? false : darkVal;
     this.timerBag.reset();
     this.loadAudioEffectPrefs();
+    this.subStylePreset = MpvPlayerHolder.subStylePreset();
     this.loadPlaybackModePrefs();
     this.forceBlackSystemBars().catch((): void => {});
     try { this.responsiveObserver.attach(this.getUIContext().getHostContext() as common.UIAbilityContext); } catch (_eResp) {}
@@ -357,6 +371,30 @@ struct MpvPlayerPage {
     } catch (_e) {}
   }
 
+  private getMpvWindow(): Promise<window.Window> {
+    if (this.winPromise === null) {
+      const ctx: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      this.winPromise = window.getLastWindow(ctx).catch((e: Object): Promise<window.Window> => {
+        this.winPromise = null;
+        throw e instanceof Error ? e : new Error(String(e));
+      });
+    }
+    return this.winPromise;
+  }
+
+  /** 播放中保持屏幕常亮，暂停/错误/退出时释放（与 AVPlayer 页行为一致） */
+  private applyKeepScreenOn(enable: boolean): void {
+    this.getMpvWindow().then((win: window.Window): void => {
+      // 退出页面时即使 disposed 也要下发 false，避免屏幕常亮残留
+      if (this.disposed && enable) { return; }
+      win.setWindowKeepScreenOn(enable).catch((e: Object): void => {
+        hilog.warn(0x0001, 'MpvPlayerPage', 'setWindowKeepScreenOn(%{public}b) failed: %{public}s', enable, String(e));
+      });
+    }).catch((e: Object): void => {
+      hilog.warn(0x0001, 'MpvPlayerPage', 'getLastWindow failed: %{public}s', String(e));
+    });
+  }
+
   private clearErrorTimer(): void {
     if (this.errorTimerId !== -1) {
       clearTimeout(this.errorTimerId);
@@ -370,6 +408,7 @@ struct MpvPlayerPage {
     this.playing = false;
     this.actualPlaying = false;
     this.danmakuPlaying = false;
+    this.applyKeepScreenOn(false);
   }
 
   private setupEventSink(): void {
@@ -380,6 +419,7 @@ struct MpvPlayerPage {
       this.actualPlaying = value;
       this.danmakuPlaying = value;
       this.setMpvPiPAutoStart(value);
+      this.applyKeepScreenOn(value);
       this.castHelper.setPlaying(value).catch((): void => {});
       if (value) {
         this.stablePlaySince = Date.now();
@@ -405,7 +445,22 @@ struct MpvPlayerPage {
     sink.onPosition = (value: number): void => {
       if (this.disposed) { return; }
       // 首帧真正开始播放（播放位置推进）后才撤掉封面；打开文件即上报 playing=true 时会误撤
-      if (value > 0.05) { this.hasStarted = true; }
+      if (value > 0.05) {
+        this.hasStarted = true;
+        if (!this.firstFrameLogged && this.openStartedAt > 0) {
+          this.firstFrameLogged = true;
+          const openMs: number = Date.now() - this.openStartedAt;
+          const attachMs: number = this.attachStartedAt > 0 ? Date.now() - this.attachStartedAt : -1;
+          hilog.info(0x0001, 'MpvPlayerPage', 'mpv startup: first frame after open=%{public}dms attach=%{public}dms',
+            openMs, attachMs);
+        }
+      }
+      // seek 后 1.5s 内 mpv 的 position 可能还停在旧值，避免把本地滑块弹回起点
+      const nowMs: number = Date.now();
+      if (nowMs - this.lastSeekAt < 1500 && this.seekBufferTargetSec >= 0) {
+        if (Math.abs(value - this.seekBufferTargetSec) > 1.5) { return; }
+        this.lastSeekAt = 0;
+      }
       this.currentPositionSec = value;
       // 至少显示 600ms，避免 seek 过快时提示一闪而过根本看不见
       if (this.seekBuffering && !this.isSeeking && this.seekBufferTargetSec >= 0
@@ -441,6 +496,7 @@ struct MpvPlayerPage {
     sink.onBuffering = (value: boolean): void => {
       if (this.disposed) { return; }
       this.buffering = value;
+      this.refreshBufferOverlay();
     };
     sink.onSpeed = (value: number): void => {
       if (this.disposed) { return; }
@@ -646,8 +702,10 @@ struct MpvPlayerPage {
       this.playing = true;
       let playUrl: string = this.url;
       let playHeaders: Map<string, string> = this.headers;
+      const parseStartAt: number = Date.now();
       if (p.resolved !== true && this.sourceKey.length > 0 && this.flag.length > 0 && this.url.length > 0) {
         this.buffering = true;
+        this.showBufferOverlay = true;
         try {
           const info = await this.withParseTimeout(
             SourceViewModel.getPlayContentWithPrefetch(this.sourceKey, this.flag, this.url));
@@ -663,9 +721,11 @@ struct MpvPlayerPage {
           return;
         } finally {
           this.buffering = false;
+          this.showBufferOverlay = false;
         }
       }
       if (seq !== this.playRequestSeq || this.disposed) { return; }
+      hilog.info(0x0001, 'MpvPlayerPage', 'mpv startup: parse=%{public}dms', Date.now() - parseStartAt);
       this.url = playUrl;
       this.headers = playHeaders;
       this.pipCropDetected = false;
@@ -807,6 +867,13 @@ struct MpvPlayerPage {
   private openMedia(url: string, headers: Map<string, string>): void {
     this.clearSeekDebounce();
     this.clearSeekBuffering();
+    this.clearBufferOverlayTimer();
+    this.showBufferOverlay = false;
+    this.bufferingSince = -1;
+    this.openStartedAt = Date.now();
+    this.attachStartedAt = 0;
+    this.firstFrameLogged = false;
+    this.lastSeekAt = 0;
     this.lastTracksSignature = '';
     this.isSeeking = false;
     this.resumePlayAfterSeek = false;
@@ -1066,20 +1133,48 @@ struct MpvPlayerPage {
   }
 
   private onMpvPanEnd(): void {
-    if (this.panAxis === 'v') { this.panAxis = ''; }
+    if (this.panAxis === 'v') {
+      if (this.gestureIsLeft) { this.applyBrightness(this.screenBrightness, true); }
+      this.panAxis = '';
+    }
   }
 
-  private applyBrightness(b: number): void {
+  private applyBrightness(b: number, force: boolean = false): void {
     try {
+      const clamped: number = Math.max(0.02, Math.min(1.0, b));
       this.brightTouched = true;
+      const now: number = Date.now();
+      // 节流下发窗口亮度，避免 60~120Hz 手势帧堆积 IPC 导致跳变/卡顿
+      if (!force && this.lastBrightVal >= 0
+        && Math.abs(clamped - this.lastBrightVal) < 0.015
+        && now - this.lastBrightAt < 28) {
+        this.brightPendingVal = clamped;
+        if (this.brightPendingTimer === -1) {
+          this.brightPendingTimer = setTimeout((): void => {
+            this.brightPendingTimer = -1;
+            if (this.brightPendingVal >= 0) {
+              this.applyBrightness(this.brightPendingVal, true);
+              this.brightPendingVal = -1;
+            }
+          }, 30);
+        }
+        return;
+      }
+      if (this.brightPendingTimer !== -1) {
+        clearTimeout(this.brightPendingTimer);
+        this.brightPendingTimer = -1;
+      }
+      this.brightPendingVal = -1;
+      this.lastBrightVal = clamped;
+      this.lastBrightAt = now;
       if (this.brightWin) {
-        this.brightWin.setWindowBrightness(b).catch((e: Object): void => {});
+        this.brightWin.setWindowBrightness(clamped).catch((e: Object): void => {});
         return;
       }
       const ctx: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
       window.getLastWindow(ctx).then((win: window.Window): void => {
         this.brightWin = win;
-        win.setWindowBrightness(b).catch((e: Object): void => {});
+        win.setWindowBrightness(clamped).catch((e: Object): void => {});
       }).catch((e: Object): void => {});
     } catch (e) {
       hilog.warn(0x0001, 'MpvPlayerPage', 'applyBrightness failed: %{public}s', String(e));
@@ -1109,6 +1204,10 @@ struct MpvPlayerPage {
     this.disposed = true;
     if (this.transTimer !== -1) { clearTimeout(this.transTimer); this.transTimer = -1; }
     if (this.surfaceTimerId !== -1) { clearTimeout(this.surfaceTimerId); this.surfaceTimerId = -1; }
+    this.clearBufferOverlayTimer();
+    if (this.brightPendingTimer !== -1) { clearTimeout(this.brightPendingTimer); this.brightPendingTimer = -1; }
+    this.applyKeepScreenOn(false);
+    this.winPromise = null;
     if (!this.castHelper.isCasting) { this.castHelper.release(); }
     if (this.brightTouched && this.brightWin) {
       try { this.brightWin.setWindowBrightness(-1).catch((e: Object): void => {}); } catch (_eBr) {}
@@ -1661,23 +1760,42 @@ struct MpvPlayerPage {
     }
   }
 
+  private setMpvDoubleProp(name: string, value: number): void {
+    try {
+      this.player.native.command(['set', name, value.toFixed(1)]);
+    } catch (_e) {
+      try { this.player.native.setProperty(name, value); } catch (_e2) {}
+    }
+  }
+
   private setAudioDelay(value: number): void {
     this.audioDelaySec = Math.round(Math.max(-5, Math.min(5, value)) * 10) / 10;
-    try { this.player.native.setProperty('audio-delay', this.audioDelaySec); } catch (_e) {}
+    this.setMpvDoubleProp('audio-delay', this.audioDelaySec);
     hilog.info(0x0001, 'MpvPlayerPage', 'audio delay set to %{public}s', this.audioDelaySec.toFixed(1));
   }
 
   private setSubDelay(value: number): void {
     this.subDelaySec = Math.round(Math.max(-5, Math.min(5, value)) * 10) / 10;
-    try { this.player.native.setProperty('sub-delay', this.subDelaySec); } catch (_e) {}
+    this.setMpvDoubleProp('sub-delay', this.subDelaySec);
     hilog.info(0x0001, 'MpvPlayerPage', 'subtitle delay set to %{public}s', this.subDelaySec.toFixed(1));
   }
 
   private resetDelays(): void {
     this.audioDelaySec = 0;
     this.subDelaySec = 0;
-    try { this.player.native.setProperty('audio-delay', 0); } catch (_e) {}
-    try { this.player.native.setProperty('sub-delay', 0); } catch (_e) {}
+    this.setMpvDoubleProp('audio-delay', 0);
+    this.setMpvDoubleProp('sub-delay', 0);
+  }
+
+  private cycleSubStyle(): void {
+    this.subStylePreset = (MpvPlayerHolder.subStylePreset() + 1) % 4;
+    MpvPlayerHolder.setSubStylePreset(this.subStylePreset);
+    promptAction.showToast({ message: '字幕样式：' + this.subStyleLabel() });
+  }
+
+  private subStyleLabel(): string {
+    const labels: string[] = ['标准', '大字', '粗描边', '半透明底'];
+    return this.subStylePreset >= 0 && this.subStylePreset < labels.length ? labels[this.subStylePreset] : '标准';
   }
 
   private openInfoPanel(): void {
@@ -2278,6 +2396,46 @@ struct MpvPlayerPage {
     return Math.round(bytesPerSec) + 'B/s';
   }
 
+  private clearBufferOverlayTimer(): void {
+    if (this.bufferOverlayTimerId !== -1) {
+      clearTimeout(this.bufferOverlayTimerId);
+      this.bufferOverlayTimerId = -1;
+    }
+  }
+
+  /** 缓冲遮罩去抖：起播 3s warmup 与 seek 后短暂 paused-for-cache 不弹全屏「缓存中」 */
+  private refreshBufferOverlay(): void {
+    const now: number = Date.now();
+    if (!this.buffering) {
+      this.bufferingSince = -1;
+      this.showBufferOverlay = false;
+      this.clearBufferOverlayTimer();
+      return;
+    }
+    // 起播 3 秒内 mpv 需要攒 cache-pause-wait，此时闪遮罩会让人误以为「每次都重新缓存」
+    if (this.openStartedAt > 0 && now - this.openStartedAt < 3000) {
+      this.bufferingSince = -1;
+      this.showBufferOverlay = false;
+      this.clearBufferOverlayTimer();
+      return;
+    }
+    if (this.bufferingSince < 0) { this.bufferingSince = now; }
+    const afterSeek: boolean = now - this.lastSeekAt < 1500;
+    const threshold: number = afterSeek ? 1200 : 450;
+    const elapsed: number = now - this.bufferingSince;
+    if (elapsed >= threshold) {
+      this.showBufferOverlay = true;
+      this.clearBufferOverlayTimer();
+      return;
+    }
+    if (this.bufferOverlayTimerId === -1) {
+      this.bufferOverlayTimerId = setTimeout((): void => {
+        this.bufferOverlayTimerId = -1;
+        if (!this.disposed && this.buffering) { this.refreshBufferOverlay(); }
+      }, threshold - elapsed + 20);
+    }
+  }
+
   private clearSeekBuffering(): void {
     this.seekBuffering = false;
     this.seekBufferTargetSec = -1;
@@ -2313,6 +2471,7 @@ struct MpvPlayerPage {
   private commitSeek(value: number, shouldResume: boolean): void {
     if (this.disposed) { return; }
     hilog.info(0x0001, 'MpvPlayerPage', 'commitSeek value=%{public}s resume=%{public}s', String(value), String(shouldResume));
+    this.lastSeekAt = Date.now();
     this.isSeeking = false;
     this.progress.currentSec = value;
     this.progress.sliderSec = value;
@@ -2345,6 +2504,7 @@ struct MpvPlayerPage {
   private handleSeek(value: number, mode: SliderChangeMode): void {
     if (mode === SliderChangeMode.Begin) {
       this.clearSeekDebounce();
+      this.lastSeekAt = Date.now();
       this.beginSeekBuffering(this.currentPositionSec);
       this.isSeeking = true;
       this.resumePlayAfterSeek = !this.isPlayerPaused();
@@ -2605,6 +2765,7 @@ struct MpvPlayerPage {
               controller: this.pipXcController
             })
               .onLoad((): void => {
+                this.attachStartedAt = Date.now();
                 try {
                   this.player.native.attachSurface(this.pipXcController.getXComponentSurfaceId());
                 } catch (_e) {}
@@ -2742,7 +2903,7 @@ struct MpvPlayerPage {
             }
           }
 
-          if ((this.buffering || this.seekBuffering) && this.url.length > 0 && this.error.length === 0) {
+          if ((this.showBufferOverlay || this.seekBuffering) && this.url.length > 0 && this.error.length === 0) {
             Column({ space: 10 }) {
               LoadingProgress()
                 .width(44)
@@ -3574,6 +3735,17 @@ struct MpvPlayerPage {
                     .onClick(() => this.setSubDelay(this.subDelaySec + 0.1))
                 }
                 .width('100%')
+
+                Row() {
+                  Text('字幕样式').fontSize(14).fontColor($r('app.color.media_text'))
+                  Text(this.subStyleLabel()).fontSize(14).fontColor(Palette.accent())
+                }
+                .width('100%')
+                .justifyContent(FlexAlign.SpaceBetween)
+                .padding({ left: 12, right: 12, top: 10, bottom: 10 })
+                .borderRadius(12)
+                .backgroundColor($r('app.color.media_overlay'))
+                .onClick(() => this.cycleSubStyle())
 
                 Text('重置为 0')
                   .fontSize(14)

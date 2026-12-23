@@ -50,6 +50,12 @@ set_target_properties(jvm_napi PROPERTIES
 
 # dexvm (Apache-2.0)：Rust 编出的 C ABI 库 → NAPI 暴露给 ArkTS
 set(DEXVM_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/dexvm)
+# hvigor 的 collectAllLibs 只收集 entry/libs/<abi> 下的 .so；
+# link_directories 仅用于链接，不会把被链接的预编译库复制进 HAP。
+# 这里在 CMake 配置期同步 bridge 到 entry/libs/arm64-v8a/，保证 libdexvm_napi.so
+# 的 DT_NEEDED:libdexvm_bridge.so 在真机可加载（与 libgo_dex2jar.so 同策略）。
+file(COPY ${DEXVM_DIR}/lib/arm64-v8a/libdexvm_bridge.so
+     DESTINATION ${CMAKE_CURRENT_SOURCE_DIR}/../../../libs/arm64-v8a)
 # 不能用 add_library(... SHARED IMPORTED)：链接器会把 IMPORTED_LOCATION 的
 # 绝对路径写进 DT_NEEDED，真机上加载失败。用 -L + -l: 只记录 basename。
 add_library(dexvm_napi SHARED dexvm_napi.cpp)

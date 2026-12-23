@@ -275,3 +275,12 @@ EOF
 - **明文令牌外发**：UC 网盘 `api.extscreen.com/ucdrive/token` 的 HEAD/GET 返回 404 不代表不支持 HTTPS，用 POST `{}` 探活确认业务响应与 HTTP 一致后切换为 HTTPS；授权码与 `refresh_token` 绝不能走明文 HTTP。
 - **定时器与页面销毁**：`setInterval` 必须保存到成员变量并在 `aboutToDisappear()` 中 `clearInterval` 并置 -1（如 `FloatPlayerPage.pipWatchTimer`）；播放器页面监听器/亮度/窗口/PiP/定时器统一在销毁路径释放。
 - **发布资产约定**：GitHub Release 仅上传**未签名 HAP**（`entry-default-unsigned.hap`，命名 `com.wyf.tvbox-X.Y.Z-YYYYMMDD-HHMM-unsigned.hap`）；`gh` 在本机不可用，用 `git credential fill` 取 token + GitHub REST API 创建 Release 与上传资产。
+
+---
+
+## 13. Release 混淆与预编译原生库打包（0.10.0 后修复沉淀）
+
+- **NAPI 导出名绝不能跟随混淆**：`.so` 的 `napi_define_properties` 注册的是运行期字符串（`startNode` / `jreStart` / `pythonInit` / `loadDex` 等），而 `obfuscation-rules.txt` 开启 `-enable-export-obfuscation` / `-enable-property-obfuscation` 后，ArkTS 侧的具名 import 绑定与属性访问会被改名（真机报 `does not provide an export name 'g25'` 或 `jreStart is not a function`）。`-keep-dts` 只保护 `cpp/types/*.d.ts` 已声明的模块，保护不足。修复：在 `obfuscation-rules.txt` 同时用 `-keep-global-name` + `-keep-property-name` 保留全部自编译 NAPI 导出名；`CatVodNodeRuntime.ets` 改默认导入 `import catvodNode from 'libcatvod_node_napi.so'`。
+- **Release `-remove-log` 会删除 `console.info`**：关键启动诊断必须用 `hilog.info`，否则 Release 包在真机上无法通过日志判断 JVM / Python / Node 是否启动；排查时先 `hilog -b INFO`，再用 `hilog -x -e '...'` 非阻塞读取（不带 `-x` 会一直阻塞）。
+- **`DT_NEEDED` 预编译库必须放进 `entry/libs/<abi>/`**：hvigor 的 `collectAllLibs: true` 只收集 `entry/libs/<abi>/`，`target_link_directories` 仅提供链接路径、不会把被链接的 `.so` 打进 HAP。`libdexvm_napi.so` 依赖 `libdexvm_bridge.so`，漏打包时真机报 `MUSL-LDSO: load libdexvm_bridge.so failed, errno=2`，全部 `csp_*Guard` JVM 源检测失败。修复：`CMakeLists.txt` 在配置期 `file(COPY ...)` 把 bridge 同步到 `${CMAKE_CURRENT_SOURCE_DIR}/../../../libs/arm64-v8a`（注意 `cpp` 到 `entry` 是三级 `../../../`，少一级会误写到 `entry/src/libs/`）。
+- **全运行态交叉验证基线**（同一签名 HAP 真机实测）：Node 猫源 96 源 74 成功 / 22 失败；JVM Guard 98 源 54 成功 / 44 失败；Python 193 源 116 成功 / 77 失败；失败项主要是源自身空源/超时，运行态不再出现 `MUSL-LDSO`、`export name`、`runtime not ready`。

@@ -203,6 +203,100 @@
     status
     statusCode
 
+# ==== 保留 NAPI 导出名（.so 的 napi_define_properties 是运行期字符串，混淆会破坏调用）====
+# 说明：-keep-dts 只保护 cpp/types/*.d.ts 中已声明的模块属性（如 libqjs_napi）；
+# 具名 import 绑定以及没有 .d.ts 的 native 模块（jvm/python/dexvm）仍会被
+# -enable-export-obfuscation / -enable-property-obfuscation 改名，真机报
+# "does not provide an export name 'g25'" 或 "jvm.jreStart is not a function"。
+# 因此这里显式保留全部自编译 NAPI 导出名，Release 与 Debug 行为一致。
+-keep-global-name
+    startNode
+    isNodeStarted
+    stopNode
+    lastNodeError
+    restoreJvmSignals
+    jreStart
+    jreStopAsync
+    guardWarmupAsync
+    callJarAsync
+    callAsync
+    convertAsync
+    callProxyAsync
+    probeExecMem
+    readCrashLog
+    diagSoList
+    probeJre
+    pythonInit
+    pythonRun
+    pythonIsStarted
+    pythonLastError
+    pythonLibDir
+    loadDex
+    loadDexAsync
+    registerNative
+    create
+    eval
+    evalAsync
+    call
+    destroy
+    version
+    registerBridge
+    bridgeCall
+    httpSync
+    setCaFile
+    setTimeouts
+    convert
+    callJar
+    guardWarmup
+    setPanCredentials
+    setPanCredentialsAsync
+    callProxy
+    convertDexToJar
+
+-keep-property-name
+    startNode
+    isNodeStarted
+    stopNode
+    lastNodeError
+    restoreJvmSignals
+    jreStart
+    jreStopAsync
+    call
+    convert
+    callJar
+    guardWarmup
+    setPanCredentials
+    setPanCredentialsAsync
+    callProxy
+    callAsync
+    callJarAsync
+    convertAsync
+    guardWarmupAsync
+    callProxyAsync
+    convertDexToJar
+    version
+    probeExecMem
+    readCrashLog
+    diagSoList
+    probeJre
+    pythonInit
+    pythonRun
+    pythonIsStarted
+    pythonLastError
+    pythonLibDir
+    loadDex
+    loadDexAsync
+    registerNative
+    create
+    eval
+    evalAsync
+    destroy
+    registerBridge
+    bridgeCall
+    httpSync
+    setCaFile
+    setTimeouts
+
 # ==== 保留可能通过反射调用的模块 API ====
 -keep-global-name
     init
