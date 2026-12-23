@@ -43,6 +43,7 @@ import { window } from '@kit.ArkUI';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { ParseRecord, getSourceRecords, summarize, kindLabel, clearRecords, recordFail, decideHiddenKeys, restoreRecords } from '../api/ParseDiagnostic';
 import { engineWeightForApi, weightedSortKeys, WeightedSlotPool } from '../utils/SearchCapacity';
+import { setDetectMode, resetHostBreakers, policySummary } from '../utils/SourceNetPolicy';
 import { ConfigLine, LineScanRecord, loadConfigLines, saveConfigLines, defaultLineName, loadLineScanRecords, getLineScanRecord, putLineScanRecord, deleteLineScanRecord, loadSiteCooldowns, saveSiteCooldowns, formatScanTime, formatScanAge } from '../utils/ConfigLineStore';
 import { SourceStage } from '../api/SourceStage';
 import { LanConfigServer, getLanIp } from '../utils/LanConfigServer';
@@ -2099,6 +2100,7 @@ struct SettingsPage {
     this.mirrorSites = value;
     this.mirrorSitesInput = value;
     PreferencesUtil.put('mirror_sites', value).then((): void => {
+      resetHostBreakers();
       getCatVodNodeRuntime().writeMirrorConfig();
     }).catch((): void => {});
     this.showMirrorDialog = false;
@@ -2127,6 +2129,7 @@ struct SettingsPage {
       this.mirrorEnabled = true;
       await PreferencesUtil.put('mirror_sites', value);
       await PreferencesUtil.putBool('mirror_enabled', true);
+      resetHostBreakers();
       getCatVodNodeRuntime().writeMirrorConfig();
       const first: string = fastest[0].prefix.replace('https://', '').replace(/\/$/, '');
       this.ghProxyTestProgress = '已写入 ' + fastest.length + ' 个最佳节点，最快 ' + first + ' ' + fastest[0].latencyMs + 'ms';
@@ -2908,7 +2911,10 @@ struct SettingsPage {
 
   /** force=true 为用户主动点「检测全部源」：清空熔断强制重试 */
   private async scanAllSources(force: boolean = false): Promise<void> {
-    if (force) { await saveSiteCooldowns(new Map<string, number>()); }
+    if (force) {
+      await saveSiteCooldowns(new Map<string, number>());
+      resetHostBreakers();
+    }
     // 整轮检测最外层兜底：任何未预期异常都只结束检测，绝不让 app 崩溃。
     try {
       return await this.scanAllSourcesInner();
@@ -2957,10 +2963,13 @@ struct SettingsPage {
     // 单次超过 3s 会触发系统 THREAD_BLOCK_3S 直接杀进程。检测期把上限收紧到 2.5s，
     // 结束后恢复播放/搜索用的长超时；宁可把慢源判失败，也不让整机检测闪退。
     try { qjs.setTimeouts(2500, 2500); } catch (_e) {}
+    setDetectMode(true);
     try {
       await this.scanKeys(keys, false);
     } finally {
+      setDetectMode(false);
       try { qjs.setTimeouts(15000, 12000); } catch (_e) {}
+      hilog.info(0x0001, 'SettingsPage', 'source net policy: %{public}s', policySummary());
     }
   }
 
@@ -4203,7 +4212,7 @@ struct SettingsPage {
                   this.GroupTitle('网络代理')
                 Column() {
                   this.SettingToggleRow({ label: 'GitHub 镜像加速', subtitle: '开启后 GitHub 请求优先走代理，失败自动回落直连（下载与猫源内部请求）', isOn: this.mirrorEnabled,
-                    onChange: (v: boolean): void => { this.mirrorEnabled = v; PreferencesUtil.putBool('mirror_enabled', v).then((): void => { getCatVodNodeRuntime().writeMirrorConfig(); }).catch((): void => {}); } })
+                    onChange: (v: boolean): void => { this.mirrorEnabled = v; PreferencesUtil.putBool('mirror_enabled', v).then((): void => { resetHostBreakers(); getCatVodNodeRuntime().writeMirrorConfig(); }).catch((): void => {}); } })
                   this.RowDivider()
                   this.SettingRow({ label: '镜像站点', subtitle: '一行一个代理/镜像地址，下载时依次优先尝试', value: this.mirrorSites.split('\n').filter((s: string): boolean => s.trim().length > 0).length + ' 个', isPill: false,
                     action: (): void => { this.mirrorSitesInput = this.mirrorSites; this.showMirrorDialog = true; } })

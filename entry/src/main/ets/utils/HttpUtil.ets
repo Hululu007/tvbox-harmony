@@ -4,7 +4,17 @@
  */
 import { http } from '@kit.NetworkKit';
 import { url } from '@kit.ArkTS';
-import { PreferencesUtil } from './PreferencesUtil';
+import {
+  isGithubUrl as policyIsGithubUrl,
+  getMirrorSites as policyGetMirrorSites,
+  mirrorCandidates as policyMirrorCandidates,
+  downloadCandidates as policyDownloadCandidates,
+  hostOf,
+  isMirrorCooling,
+  mirrorRaceForAll,
+  recordMirrorResult,
+  recordOriginResult
+} from './SourceNetPolicy';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 
 const DEFAULT_TIMEOUT = 20000;
@@ -14,72 +24,10 @@ const DEFAULT_UA = 'okhttp/3.15';
 const DOMAIN: number = 0x0001;
 const TAG: string = 'HttpUtil';
 
-// GitHub 镜像加速：代理开关打开时，GitHub 系下载优先经用户配置的代理/镜像，
-// 镜像全部失败后再回落直连。只对 GitHub 系域名生效（raw.githubusercontent.com /
-// github.com / gist / codeload / release 等），避免普通源站经代理反而变慢。
-const MIRROR_ENABLED_KEY: string = 'mirror_enabled';
-const MIRROR_SITES_KEY: string = 'mirror_sites';
-const DEFAULT_MIRROR_SITES: string = 'https://gh-proxy.com/\nhttps://gitproxy.click/';
-const GITHUB_HOSTS: string[] = [
-  'raw.githubusercontent.com', 'github.com', 'gist.githubusercontent.com',
-  'codeload.github.com', 'objects.githubusercontent.com',
-  'githubusercontent.com', 'github.io'
-];
-
-/** 是否为 GitHub 系域名（含子域） */
-export function isGithubUrl(raw: string): boolean {
-  try {
-    const u: url.URL = url.URL.parseURL(raw.trim());
-    const h: string = u.hostname.toLowerCase();
-    for (const host of GITHUB_HOSTS) {
-      if (h === host || h.endsWith('.' + host)) return true;
-    }
-    return false;
-  } catch (_e) {
-    return false;
-  }
-}
-
-/** 读取用户配置的镜像站点（一行一个），已开启时返回；未开启或空返回 [] */
-export function getMirrorSites(): string[] {
-  try {
-    if (!PreferencesUtil.getBoolSync(MIRROR_ENABLED_KEY, true)) return [];
-    const raw: string = PreferencesUtil.getSync(MIRROR_SITES_KEY, DEFAULT_MIRROR_SITES);
-    const out: string[] = [];
-    for (const line of raw.split(/[\r\n]+/)) {
-      let s: string = line.trim();
-      if (s.length === 0) continue;
-      if (!s.startsWith('http://') && !s.startsWith('https://')) s = 'https://' + s;
-      if (!s.endsWith('/')) s += '/';
-      if (out.indexOf(s) < 0) out.push(s);
-    }
-    return out;
-  } catch (_e) {
-    return [];
-  }
-}
-
-/** 把原始 URL 套上镜像前缀：https://gh-proxy.com/ + 原始完整 URL */
-function withMirror(raw: string, mirrorBase: string): string {
-  return mirrorBase + raw;
-}
-
-/** 为 GitHub URL 生成镜像地址（开关关闭时为空数组） */
-function mirrorCandidates(raw: string): string[] {
-  if (!isGithubUrl(raw)) return [];
-  return getMirrorSites().map((base: string): string => withMirror(raw, base));
-}
-
-/**
- * 生成下载候选地址列表（唯一入口，供 HttpUtil 与 JvmSpider 共用）。
- * 开关打开且是 GitHub URL：镜像在前、直连兜底（先代理，失败回落直连）；
- * 开关关闭或非 GitHub URL：仅直连。
- */
-export function downloadCandidates(raw: string): string[] {
-  const mirrors: string[] = mirrorCandidates(raw);
-  if (mirrors.length === 0) return [raw];
-  return [...mirrors, raw];
-}
+// GitHub 镜像加速策略统一在 SourceNetPolicy；此处保留同名导出兼容既有调用方。
+export function isGithubUrl(raw: string): boolean { return policyIsGithubUrl(raw); }
+export function getMirrorSites(): string[] { return policyGetMirrorSites(); }
+export function downloadCandidates(raw: string): string[] { return policyDownloadCandidates(raw); }
 
 /**
  * 把任意异常转为可读的错误信息。
@@ -400,7 +348,10 @@ async function httpRace(urls: string[], method: http.RequestMethod, body: string
   // GitHub URL 代理开关打开时，把镜像候选也加入竞速（并发谁先返回谁生效，与"代理优先"一致）
   const allUrls: string[] = [];
   for (const u of urls) {
-    for (const m of mirrorCandidates(u)) allUrls.push(m);
+    // 熔断中的镜像节点不参与竞速，避免每轮白等失效节点
+    for (const m of policyMirrorCandidates(u)) {
+      if (!isMirrorCooling(hostOf(m))) allUrls.push(m);
+    }
     allUrls.push(u);
   }
   const headerObj: Record<string, string> = {
@@ -433,12 +384,15 @@ async function httpRace(urls: string[], method: http.RequestMethod, body: string
         try { req.destroy(); } catch (_e) {}
       }
     };
-    const onFail = (err: string, req: http.HttpRequest): void => {
+    const isMirrorRaw = (raw: string): boolean => urls.indexOf(raw) < 0;
+    const onFail = (err: string, req: http.HttpRequest, raw: string): void => {
       failed++;
       lastErr = err;
+      if (!settled && isMirrorRaw(raw)) recordMirrorResult(raw, false);
       try { req.destroy(); } catch (_e) {}
       if (failed >= allUrls.length && !settled) {
         settled = true;
+        if (urls.length > 0) recordOriginResult(urls[0], false);
         reject(new Error(lastErr));
       }
     };
@@ -453,13 +407,15 @@ async function httpRace(urls: string[], method: http.RequestMethod, body: string
         const code: number = response.responseCode;
         if (code === 200 || code === 206) {
           settled = true;
+          if (isMirrorRaw(raw)) recordMirrorResult(raw, true);
+          if (urls.length > 0) recordOriginResult(urls[0], true);
           destroyAll(req);
           resolve(response.result as string);
         } else {
-          onFail('HTTP ' + code + ': ' + raw, req);
+          onFail('HTTP ' + code + ': ' + raw, req, raw);
         }
       }).catch((err: Object): void => {
-        onFail(formatError(err), req);
+        onFail(formatError(err), req, raw);
       });
     }
   });
@@ -501,6 +457,16 @@ async function httpRequest(
   };
   if (dnsOverHttps !== undefined && dnsOverHttps.length > 0) options.dnsOverHttps = dnsOverHttps;
 
+  // 可选开关：非竞速入口也改用镜像竞速（默认关闭，保持原串行回退行为）
+  if (mirrorRaceForAll() && isGithubUrl(url) && getMirrorSites().length > 0) {
+    if (method === http.RequestMethod.GET) {
+      return await httpRaceGet([url], headers, timeoutMs, dnsOverHttps);
+    }
+    if (method === http.RequestMethod.POST) {
+      return await httpRacePost([url], body, headers, timeoutMs, dnsOverHttps);
+    }
+  }
+
   // 代理开关打开且 GitHub URL：镜像在前、直连兜底；否则仅直连。
   // 候选顺序：镜像1 → 镜像2… → 原 URL（直连）
   const candidates: string[] = downloadCandidates(url);
@@ -519,7 +485,11 @@ async function httpRequest(
         const code: number = response.responseCode;
         httpReq.destroy();
         if (code === 200 || code === 206) {
-          if (!isDirect) hilog.info(DOMAIN, TAG, 'proxy OK try#%{public}d', ci);
+          if (!isDirect) {
+            recordMirrorResult(target, true);
+            hilog.info(DOMAIN, TAG, 'proxy OK try#%{public}d', ci);
+          }
+          recordOriginResult(url, true);
           return response.result as string;
         }
         // 5xx/429 等服务端瞬时错误：重试；4xx(除429) 直接失败
@@ -534,12 +504,14 @@ async function httpRequest(
         lastErr = formatError(err);
       }
       if (fatal || attempt === retries) {
+        if (!isDirect) recordMirrorResult(target, false);
         break; // 该候选失败，切换到下一个候选（镜像）
       }
       // 退避后重试
       await new Promise<void>((resolve: () => void) => { setTimeout(resolve, 300 + attempt * 400); });
     }
   }
+  recordOriginResult(url, false);
   throw new Error(lastErr);
 }
 
@@ -567,6 +539,9 @@ export async function httpGetBytes(url: string, headers?: Map<string, string>,
     usingCache: false,
     priority: 0
   };
+  if (mirrorRaceForAll() && isGithubUrl(url) && getMirrorSites().length > 0) {
+    return await httpGetBytesRace([url], headers, timeoutMs);
+  }
   const targets: string[] = downloadCandidates(url);
   let lastErr: string = '';
   for (let ci = 0; ci < targets.length; ci++) {
@@ -578,20 +553,28 @@ export async function httpGetBytes(url: string, headers?: Map<string, string>,
       const resp = await req.request(encodeUrl(target), options);
       if (resp.responseCode !== 200) {
         lastErr = 'HTTP ' + resp.responseCode + ' ' + target;
+        if (!isDirect) recordMirrorResult(target, false);
         continue;
       }
       const data = resp.result;
       if (data instanceof ArrayBuffer) {
-        if (!isDirect) hilog.info(DOMAIN, TAG, 'bytes proxy OK try#%{public}d', ci);
+        if (!isDirect) {
+          recordMirrorResult(target, true);
+          hilog.info(DOMAIN, TAG, 'bytes proxy OK try#%{public}d', ci);
+        }
+        recordOriginResult(url, true);
         return new Uint8Array(data);
       }
       lastErr = '响应不是二进制: ' + target;
+      if (!isDirect) recordMirrorResult(target, false);
     } catch (err) {
       lastErr = formatError(err);
+      if (!isDirect) recordMirrorResult(target, false);
     } finally {
       req.destroy();
     }
   }
+  recordOriginResult(url, false);
   throw new Error(lastErr);
 }
 
@@ -604,7 +587,10 @@ export async function httpGetBytesRace(urls: string[], headers?: Map<string, str
   if (urls.length === 0) throw new Error('httpGetBytesRace: empty urls');
   const allUrls: string[] = [];
   for (const u of urls) {
-    for (const m of mirrorCandidates(u)) allUrls.push(m);
+    // 熔断中的镜像节点不参与竞速，避免每轮白等失效节点
+    for (const m of policyMirrorCandidates(u)) {
+      if (!isMirrorCooling(hostOf(m))) allUrls.push(m);
+    }
     allUrls.push(u);
   }
   const headerObj: Record<string, string> = {
@@ -635,12 +621,15 @@ export async function httpGetBytesRace(urls: string[], headers?: Map<string, str
         try { req.destroy(); } catch (_e) {}
       }
     };
-    const onFail = (err: string, req: http.HttpRequest): void => {
+    const isMirrorRaw = (raw: string): boolean => urls.indexOf(raw) < 0;
+    const onFail = (err: string, req: http.HttpRequest, raw: string): void => {
       failed++;
       lastErr = err;
+      if (!settled && isMirrorRaw(raw)) recordMirrorResult(raw, false);
       try { req.destroy(); } catch (_e) {}
       if (failed >= allUrls.length && !settled) {
         settled = true;
+        if (urls.length > 0) recordOriginResult(urls[0], false);
         reject(new Error(lastErr));
       }
     };
@@ -653,19 +642,21 @@ export async function httpGetBytesRace(urls: string[], headers?: Map<string, str
           return;
         }
         if (response.responseCode !== 200 && response.responseCode !== 206) {
-          onFail('HTTP ' + response.responseCode + ': ' + raw, req);
+          onFail('HTTP ' + response.responseCode + ': ' + raw, req, raw);
           return;
         }
         const data: Object = response.result;
         if (!(data instanceof ArrayBuffer)) {
-          onFail('响应不是二进制: ' + raw, req);
+          onFail('响应不是二进制: ' + raw, req, raw);
           return;
         }
         settled = true;
+        if (isMirrorRaw(raw)) recordMirrorResult(raw, true);
+        if (urls.length > 0) recordOriginResult(urls[0], true);
         destroyAll(req);
         resolve(new Uint8Array(data));
       }).catch((err: Object): void => {
-        onFail(formatError(err), req);
+        onFail(formatError(err), req, raw);
       });
     }
   });
