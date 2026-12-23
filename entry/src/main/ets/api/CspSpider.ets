@@ -10,11 +10,10 @@
 import { fileIo } from '@kit.CoreFileKit';
 import zlib from '@ohos.zlib';
 import { common } from '@kit.AbilityKit';
-import { http } from '@kit.NetworkKit';
+import { formatError, isPublicHttpUrl, httpGetBytesWithMirrorRace } from '../utils/HttpUtil';
 import { JsSpider } from './JsSpider';
 import { DexVmEngine, DexVmCallResult } from './DexVmEngine';
 import { SourceBean } from '../model/SourceBean';
-import { formatError, isPublicHttpUrl } from '../utils/HttpUtil';
 import { PreferencesUtil } from '../utils/PreferencesUtil';
 import { recordFail } from './ParseDiagnostic';
 
@@ -200,25 +199,15 @@ export class CspSpider extends JsSpider {
       console.error('[CspSpider] jar 地址非法或指向内网: ' + jarUrl);
       return false;
     }
-    let req: http.HttpRequest | null = null;
     try {
-      req = http.createHttp();
-      const resp: http.HttpResponse = await req.request(jarUrl, {
-        method: http.RequestMethod.GET,
-        expectDataType: http.HttpDataType.ARRAY_BUFFER,
-        connectTimeout: 15000,
-        readTimeout: 30000
-      });
-      if (resp.responseCode !== 200 || typeof resp.result === 'string') {
-        console.error('[CspSpider] 下载 jar 失败 code=' + resp.responseCode);
-        return false;
-      }
+      // GitHub 系 jar：镜像与直连竞速，避免慢镜像拖住 csp_ 源冷启动
+      const bytes: Uint8Array = await httpGetBytesWithMirrorRace(jarUrl, undefined, 45000);
       // open→write→close 必须成组：writeSync 抛错时 closeSync 走不到，fd 就漏了
       let file: fileIo.File | null = null;
       try {
         file = fileIo.openSync(jarPath,
           fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC | fileIo.OpenMode.READ_WRITE);
-        fileIo.writeSync(file.fd, resp.result as ArrayBuffer);
+        fileIo.writeSync(file.fd, bytes.buffer as ArrayBuffer);
       } finally {
         if (file) {
           try { fileIo.closeSync(file); } catch (_eClose) {}
@@ -228,11 +217,6 @@ export class CspSpider extends JsSpider {
     } catch (e) {
       console.error('[CspSpider] 下载 jar 异常: ' + formatError(e as Object));
       return false;
-    } finally {
-      // 原来只在两条成功支路 destroy，任何抛错（DNS/超时/写盘失败）都漏一个 http 客户端
-      if (req) {
-        try { req.destroy(); } catch (_eDestr) {}
-      }
     }
   }
 

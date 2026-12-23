@@ -17,11 +17,10 @@ import { fileIo } from '@kit.CoreFileKit';
 import zlib from '@ohos.zlib';
 import { common } from '@kit.AbilityKit';
 import { WexDecrypt, WexDecryptResult } from '../utils/WexDecrypt';
-import { http } from '@kit.NetworkKit';
 import { PlayInfo } from '../model/Movie';
 import { SourceBean } from '../model/SourceBean';
 import { Spider } from './Spider';
-import { formatError, isPublicHttpUrl, isHostPendingContent, downloadCandidates } from '../utils/HttpUtil';
+import { formatError, isPublicHttpUrl, isHostPendingContent, httpGetBytesWithMirrorRace } from '../utils/HttpUtil';
 import { SourceStage } from './SourceStage';
 import { toLocalProxyUrl } from '../util/ProxyUtil';
 import { registerProxyJar, unregisterProxyJar } from '../util/LocalProxyServer';
@@ -387,42 +386,22 @@ export class JvmSpider extends Spider {
   }
 
   private async downloadFile(url: string, dest: string): Promise<boolean> {
-    // GitHub 系 jar：代理开关打开时镜像优先、失败回落直连（与 HttpUtil 同一套配置）
-    const targets: string[] = downloadCandidates(url);
-    for (let ci = 0; ci < targets.length; ci++) {
-      const target: string = targets[ci];
-      const isDirect: boolean = target === url;
-      if (!isDirect) hilog.info(0x0001, 'JvmSpider', 'jar proxy try#%{public}d %{public}s', ci, target.substring(0, 120));
-      let req: http.HttpRequest | null = null;
+    // GitHub 系 jar：镜像与直连竞速，谁先返回谁生效；非 GitHub 单次短超时不重试。
+    try {
+      const bytes: Uint8Array = await httpGetBytesWithMirrorRace(url, undefined, 45000);
+      let file: fileIo.File | null = null;
       try {
-        req = http.createHttp();
-        const resp: http.HttpResponse = await req.request(target, {
-          method: http.RequestMethod.GET,
-          expectDataType: http.HttpDataType.ARRAY_BUFFER,
-          connectTimeout: 15000,
-          readTimeout: 60000
-        });
-        if (resp.responseCode !== 200 || typeof resp.result === 'string') {
-          console.error('[JvmSpider] 下载 jar 失败 code=' + resp.responseCode + ' url=' + target);
-          continue;
-        }
-        let file: fileIo.File | null = null;
-        try {
-          file = fileIo.openSync(dest,
-            fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC | fileIo.OpenMode.READ_WRITE);
-          fileIo.writeSync(file.fd, resp.result as ArrayBuffer);
-        } finally {
-          if (file) { try { fileIo.closeSync(file); } catch (_e) {} }
-        }
-        if (!isDirect) hilog.info(0x0001, 'JvmSpider', 'jar proxy OK try#%{public}d', ci);
-        return true;
-      } catch (e) {
-        console.error('[JvmSpider] 下载 jar 异常: ' + formatError(e as Object));
+        file = fileIo.openSync(dest,
+          fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC | fileIo.OpenMode.READ_WRITE);
+        fileIo.writeSync(file.fd, bytes.buffer as ArrayBuffer);
       } finally {
-        if (req) { try { req.destroy(); } catch (_e) {} }
+        if (file) { try { fileIo.closeSync(file); } catch (_e) {} }
       }
+      return true;
+    } catch (e) {
+      console.error('[JvmSpider] 下载 jar 异常: ' + formatError(e as Object));
+      return false;
     }
-    return false;
   }
 
   /** JVM 调用硬超时：卡死的第三方 jar 不能无限占住 ArkTS worker。

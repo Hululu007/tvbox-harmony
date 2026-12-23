@@ -8,7 +8,7 @@
  * 与 libjvm_napi.so 同 namespace；不用 HAR 的 libnode_bridge.so（真机闪退）。
  * 网盘 / B 站 Cookie 从 App 设置读取后通过猫源本地管理接口写进去。
  */
-import { httpGet, httpGetBytes, httpPut, formatError, getMirrorSites } from '../utils/HttpUtil';
+import { httpGet, httpGetWithMirrorRace, httpGetBytesWithMirrorRace, httpPut, formatError, getMirrorSites } from '../utils/HttpUtil';
 import { PreferencesUtil, getInjectedContext } from '../utils/PreferencesUtil';
 import { md5 } from '../util/AESUtil';
 import { PanConfig, PanCredential, PanKind } from '../utils/PanConfig';
@@ -79,9 +79,9 @@ class CatVodNodeRuntime {
 
     if (!fileIo.accessSync(jsPath)) {
       const jsUrl: string = md5Url.replace(/\.md5(\?.*)?$/, '');
-      const expected: string = (await httpGet(md5Url, undefined, 20000, 1)).trim().toLowerCase();
+      const expected: string = (await httpGetWithMirrorRace(md5Url, undefined, 12000)).trim().toLowerCase();
       if (!/^[0-9a-f]{32}$/.test(expected)) { throw new Error('CatVod Node: .md5 文件内容不是 32 位哈希'); }
-      const bytes: Uint8Array = await httpGetBytes(jsUrl, undefined, 120000);
+      const bytes: Uint8Array = await httpGetBytesWithMirrorRace(jsUrl, undefined, 120000);
       const text: string = buffer.from(bytes.buffer).toString('utf8');
       const actual: string = (await md5(text)).toLowerCase();
       if (actual !== expected) {

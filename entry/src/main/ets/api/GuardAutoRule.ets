@@ -25,7 +25,7 @@ import fs from '@ohos.file.fs';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import zlib from '@ohos.zlib';
 import util from '@ohos.util';
-import { httpGetBytes, isPublicHttpUrl } from '../utils/HttpUtil';
+import { httpGetBytes, httpGetBytesWithMirrorRace, isPublicHttpUrl } from '../utils/HttpUtil';
 import { WexDecrypt } from '../utils/WexDecrypt';
 import { DexStrings, DexExtractResult, RuleHints, inferRuleHints } from '../utils/DexStrings';
 import { probeRule, ProbeResult } from './RuleProbe';
@@ -393,7 +393,7 @@ export class GuardAutoRule {
       log.push(`复用缓存 jar[${jarKey}]: ${jarBytes.length} 字节`);
     } else {
       try {
-        jarBytes = await httpGetBytes(cleanUrl, undefined, 45000);
+        jarBytes = await httpGetBytesWithMirrorRace(cleanUrl, undefined, 45000);
         log.push(`下载 jar[${jarKey}]: ${jarBytes.length} 字节`);
       } catch (e) {
         res.error = 'jar 下载失败: ' + String(e);

@@ -255,11 +255,23 @@ function encodePreservingEscapes(part: string): string {
   return out;
 }
 
+const UNSAFE_URL_CHAR: RegExp = /[\s\[\]<>"'{}|\\^`]/;
+
 function encodeUrl(rawUrl: string): string {
   try {
     if (rawUrl.length === 0) return rawUrl;
     const idx = rawUrl.indexOf('://');
     if (idx < 0) return rawUrl;
+    // 快速路径：全 ASCII 且无不安全字符时直接返回，省去逐字符扫描与 split/map 分配
+    let needsEncode: boolean = false;
+    for (let i = 0; i < rawUrl.length; i++) {
+      const c: number = rawUrl.charCodeAt(i);
+      if (c > 127 || UNSAFE_URL_CHAR.test(rawUrl.charAt(i))) {
+        needsEncode = true;
+        break;
+      }
+    }
+    if (!needsEncode) return rawUrl;
     const scheme = rawUrl.substring(0, idx + 3);
     const rest = rawUrl.substring(idx + 3);
     const slash = rest.indexOf('/');
@@ -367,6 +379,19 @@ export async function httpRaceGet(urls: string[], headers?: Map<string, string>,
 export async function httpRacePost(urls: string[], body: string, headers?: Map<string, string>,
   timeoutMs: number = 6000, dnsOverHttps?: string): Promise<string> {
   return await httpRace(urls, http.RequestMethod.POST, body, headers, timeoutMs, dnsOverHttps);
+}
+
+/**
+ * 脚本/引擎拉取专用：GitHub URL 且启用镜像时走竞速（镜像与直连谁先返回谁生效），
+ * 取代「镜像1→镜像2→直连」串行回退，避免单个慢镜像把脚本下载拖到几十秒；
+ * 非 GitHub URL 走单次短超时不重试，避免外网抖动时打满 20s×3。
+ */
+export async function httpGetWithMirrorRace(url: string, headers?: Map<string, string>,
+  timeoutMs: number = 12000): Promise<string> {
+  if (isGithubUrl(url) && getMirrorSites().length > 0) {
+    return await httpRaceGet([url], headers, timeoutMs);
+  }
+  return await httpGet(url, headers, timeoutMs, 0);
 }
 
 async function httpRace(urls: string[], method: http.RequestMethod, body: string,
@@ -568,4 +593,89 @@ export async function httpGetBytes(url: string, headers?: Map<string, string>,
     }
   }
   throw new Error(lastErr);
+}
+
+/**
+ * 二进制多源并发竞速：镜像与直连谁先返回 200 二进制谁生效，立刻 destroy 其余请求。
+ * 与 httpGetBytes 的串行镜像回退相比，避免慢镜像把 jar/引擎包下载拖到几十秒。
+ */
+export async function httpGetBytesRace(urls: string[], headers?: Map<string, string>,
+  timeoutMs: number = 30000): Promise<Uint8Array> {
+  if (urls.length === 0) throw new Error('httpGetBytesRace: empty urls');
+  const allUrls: string[] = [];
+  for (const u of urls) {
+    for (const m of mirrorCandidates(u)) allUrls.push(m);
+    allUrls.push(u);
+  }
+  const headerObj: Record<string, string> = {
+    'User-Agent': DEFAULT_UA,
+    'Accept': '*/*'
+  };
+  if (headers) {
+    headers.forEach((v: string, k: string): void => { headerObj[k] = v; });
+  }
+  const options: http.HttpRequestOptions = {
+    method: http.RequestMethod.GET,
+    header: headerObj,
+    expectDataType: http.HttpDataType.ARRAY_BUFFER,
+    connectTimeout: timeoutMs,
+    readTimeout: timeoutMs,
+    usingCache: false,
+    priority: 0
+  };
+  const requests: http.HttpRequest[] = [];
+  return new Promise<Uint8Array>((resolve: (value: Uint8Array) => void,
+    reject: (reason: Object) => void): void => {
+    let settled: boolean = false;
+    let failed: number = 0;
+    let lastErr: string = '';
+    const destroyAll = (except: http.HttpRequest | null): void => {
+      for (const req of requests) {
+        if (req === except) continue;
+        try { req.destroy(); } catch (_e) {}
+      }
+    };
+    const onFail = (err: string, req: http.HttpRequest): void => {
+      failed++;
+      lastErr = err;
+      try { req.destroy(); } catch (_e) {}
+      if (failed >= allUrls.length && !settled) {
+        settled = true;
+        reject(new Error(lastErr));
+      }
+    };
+    for (const raw of allUrls) {
+      const req: http.HttpRequest = http.createHttp();
+      requests.push(req);
+      req.request(encodeUrl(raw), options).then((response: http.HttpResponse): void => {
+        if (settled) {
+          try { req.destroy(); } catch (_e) {}
+          return;
+        }
+        if (response.responseCode !== 200 && response.responseCode !== 206) {
+          onFail('HTTP ' + response.responseCode + ': ' + raw, req);
+          return;
+        }
+        const data: Object = response.result;
+        if (!(data instanceof ArrayBuffer)) {
+          onFail('响应不是二进制: ' + raw, req);
+          return;
+        }
+        settled = true;
+        destroyAll(req);
+        resolve(new Uint8Array(data));
+      }).catch((err: Object): void => {
+        onFail(formatError(err), req);
+      });
+    }
+  });
+}
+
+/** 二进制脚本/引擎包拉取专用：GitHub 走镜像竞速，非 GitHub 单次短超时不重试 */
+export async function httpGetBytesWithMirrorRace(url: string, headers?: Map<string, string>,
+  timeoutMs: number = 30000): Promise<Uint8Array> {
+  if (isGithubUrl(url) && getMirrorSites().length > 0) {
+    return await httpGetBytesRace([url], headers, timeoutMs);
+  }
+  return await httpGetBytes(url, headers, timeoutMs);
 }

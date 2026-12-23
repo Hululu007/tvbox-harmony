@@ -19,7 +19,7 @@ import { getApiConfig } from './ApiConfig';
 import { Spider } from './Spider';
 import { getPythonRuntime } from './PythonRuntime';
 import { KeyedMutex } from '../utils/KeyedMutex';
-import { httpGet } from '../utils/HttpUtil';
+import { httpGetWithMirrorRace } from '../utils/HttpUtil';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { buffer } from '@kit.ArkTS';
 import { hilog } from '@kit.PerformanceAnalysisKit';
@@ -155,11 +155,11 @@ export class PythonSpider extends Spider {
       return cached;
     }
 
-    // 缓存未命中/URL 变化：走独立超时下载（含 GitHub 镜像回退），
-    // 不继承检测期的 10s 短超时，确保镜像切换有机会完成。
+    // 缓存未命中/URL 变化：走镜像竞速 + 独立短超时下载（不继承检测期的 10s 短超时，
+    // 也不打满 20s×3 或串行等两个慢镜像）。
     let raw: string = '';
     try {
-      raw = await httpGet(this.siteApi, undefined, PY_SCRIPT_DOWNLOAD_TIMEOUT_MS, 0);
+      raw = await httpGetWithMirrorRace(this.siteApi, undefined, PY_SCRIPT_DOWNLOAD_TIMEOUT_MS);
     } catch (e) {
       hilog.warn(DOMAIN, TAG, '下载 py 源失败 %{public}s: %{public}s', this.siteApi, String(e));
     }

@@ -12,7 +12,7 @@
 import qjs from 'libqjs_napi.so';
 import * as JsBridge from './JsBridge';
 import * as BridgeRegistry from './BridgeRegistry';
-import { httpGet } from '../utils/HttpUtil';
+import { httpGetWithMirrorRace } from '../utils/HttpUtil';
 import { KeyedMutex } from '../utils/KeyedMutex';
 import { stripEsImports, unsafeScriptReason } from './JsScriptGuard';
 
@@ -144,7 +144,7 @@ export async function prefetchHttps(key: string, urls: string[]): Promise<void> 
   for (const u of urls) {
     let body: string = '';
     try {
-      body = await httpGet(u);
+      body = await httpGetWithMirrorRace(u, undefined, 8000);
     } catch (_e) {
       body = '';
     }

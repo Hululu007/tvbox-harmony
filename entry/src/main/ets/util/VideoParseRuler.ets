@@ -130,8 +130,8 @@ export class VideoParseRulerManager {
     return isVipUrl(url);
   }
 
-  /** 使用解析接口解析视频 */
-  static async parseWithApi(parseUrl: string, videoUrl: string): Promise<string> {
+  /** 使用解析接口解析视频（底层 HTTP 自带短超时且不重试，避免竞速超时后遗留长连接） */
+  static async parseWithApi(parseUrl: string, videoUrl: string, timeoutMs: number = 5000): Promise<string> {
     if (parseUrl.length === 0) return videoUrl;
     let url: string = parseUrl;
     if (url.includes('{url}')) {
@@ -142,7 +142,7 @@ export class VideoParseRulerManager {
       url = url + encodeURIComponent(videoUrl);
     }
     try {
-      const body: string = await httpGet(url);
+      const body: string = await httpGet(url, undefined, timeoutMs, 0);
       // 尝试从 JSON 中提取 URL
       const trimmed: string = body.trim();
       if (trimmed.startsWith('{')) {
@@ -191,7 +191,7 @@ export class VideoParseRulerManager {
 
       // 尝试嗅探页面
       try {
-        const html: string = await httpGet(url, headers);
+        const html: string = await httpGet(url, headers, 5000, 0);
         const sniffed: string = sniffVideoUrl(html, url);
         if (sniffed.length > 0) {
           result.url = sniffed;
@@ -207,7 +207,37 @@ export class VideoParseRulerManager {
   }
 
 
-  /** 自动解析：按顺序尝试多个解析接口，直到有一个返回可播放地址 */
+  /** 前 3 个解析接口并发竞速：首个返回可播放地址即生效，单个超时/失败不阻塞其余候选 */
+  private static raceParseApis(parseUrls: string[], videoUrl: string, timeoutMs: number): Promise<string> {
+    return new Promise<string>((resolve: (value: string) => void): void => {
+      let settled: boolean = false;
+      let finished: number = 0;
+      for (const parseUrl of parseUrls) {
+        VideoParseRulerManager.parseWithApi(parseUrl, videoUrl, timeoutMs).then((parsed: string): void => {
+          if (settled) return;
+          if (checkVideoFormat(parsed)) {
+            settled = true;
+            resolve(parsed);
+            return;
+          }
+          finished++;
+          if (finished >= parseUrls.length) {
+            settled = true;
+            resolve('');
+          }
+        }).catch((): void => {
+          if (settled) return;
+          finished++;
+          if (finished >= parseUrls.length) {
+            settled = true;
+            resolve('');
+          }
+        });
+      }
+    });
+  }
+
+  /** 自动解析：前 3 个解析接口并发竞速，全部失败后再嗅探页面 */
   static async resolveVideoUrlAuto(url: string, parseUrls: string[], headers: Map<string, string>): Promise<SniffResult> {
     const result: SniffResult = { url: url, headers: headers, isVideo: false };
     if (checkVideoFormat(url)) {
@@ -218,33 +248,26 @@ export class VideoParseRulerManager {
     if (decodePlaybackToken(url) !== null) {
       return result;
     }
-    // 依次尝试每个解析接口（单个 5s 超时，失败即跳过下一个）
+    // 前 3 个解析接口并发竞速，每个底层 5s 超时且 0 重试；首个命中可播放格式即返回
     const perParseTimeoutMs: number = 5000;
+    const candidates: string[] = [];
     for (const parseUrl of parseUrls) {
       if (!parseUrl || parseUrl.length === 0) continue;
-      try {
-        const parsePromise: Promise<string> = VideoParseRulerManager.parseWithApi(parseUrl, url);
-        let timerId: number = -1;
-        const timeoutPromise: Promise<string> = new Promise<string>((_resolve, reject) => {
-          timerId = setTimeout((): void => { reject(new Error('parse-timeout')); }, perParseTimeoutMs);
-        });
-        let parsed: string = '';
-        try {
-          parsed = await Promise.race([parsePromise, timeoutPromise]);
-        } finally {
-          if (timerId >= 0) clearTimeout(timerId);
-        }
-        if (checkVideoFormat(parsed)) {
-          result.url = parsed;
-          result.isVideo = true;
-          return result;
-        }
-      } catch (_e) {}
+      candidates.push(parseUrl);
+      if (candidates.length >= 3) break;
+    }
+    if (candidates.length > 0) {
+      const parsed: string = await VideoParseRulerManager.raceParseApis(candidates, url, perParseTimeoutMs);
+      if (checkVideoFormat(parsed)) {
+        result.url = parsed;
+        result.isVideo = true;
+        return result;
+      }
     }
     // 最后尝试嗅探页面
     if (VideoParseRulerManager.needParse(url)) {
       try {
-        const html: string = await httpGet(url, headers);
+        const html: string = await httpGet(url, headers, 5000, 0);
         const sniffed: string = sniffVideoUrl(html, url);
         if (sniffed.length > 0) {
           result.url = sniffed;

@@ -34,6 +34,7 @@ const KEY_LINES: string = 'config_lines_v1';
 const KEY_RECORDS: string = 'config_line_scan_records_v1';
 const KEY_OLD_HISTORY: string = 'config_history';
 const KEY_OLD_NAMES: string = 'config_history_names';
+const KEY_COOLDOWN: string = 'source_scan_cooldown_v1';
 
 /** 默认名称：取地址最后一个文件名（不含后缀），去 query/fragment 并解码 URI */
 export function defaultLineName(url: string): string {
@@ -143,6 +144,34 @@ export async function deleteLineScanRecord(url: string): Promise<void> {
     if (k !== url) { next[k] = all[k]; }
   }
   await PreferencesUtil.put(KEY_RECORDS, JSON.stringify(next));
+}
+
+/** 读取仍有效的源超时熔断（sourceKey -> openUntil），跨轮检测/重启保留 */
+export function loadSiteCooldowns(): Map<string, number> {
+  const now: number = Date.now();
+  const out: Map<string, number> = new Map<string, number>();
+  try {
+    const raw: string = PreferencesUtil.getSync(KEY_COOLDOWN, '');
+    if (raw.length === 0) return out;
+    const obj: Record<string, number> = JSON.parse(raw) as Record<string, number>;
+    for (const k of Object.keys(obj)) {
+      const until: number = Number(obj[k]);
+      if (Number.isFinite(until) && until > now) out.set(k, until);
+    }
+  } catch (_e) {}
+  return out;
+}
+
+/** 保存源超时熔断（丢弃已过期项） */
+export async function saveSiteCooldowns(map: Map<string, number>): Promise<void> {
+  const now: number = Date.now();
+  const obj: Record<string, number> = {};
+  map.forEach((until: number, k: string): void => {
+    if (until > now) obj[k] = until;
+  });
+  try {
+    await PreferencesUtil.put(KEY_COOLDOWN, JSON.stringify(obj));
+  } catch (_e) {}
 }
 
 /** 格式化检测时间：YYYY-MM-DD HH:mm */

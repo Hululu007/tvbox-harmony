@@ -6,7 +6,7 @@
  */
 import { PlayInfo } from '../model/Movie';
 import { SourceBean } from '../model/SourceBean';
-import { httpGet } from '../utils/HttpUtil';
+import { httpGet, httpGetWithMirrorRace } from '../utils/HttpUtil';
 import { VideoParseRulerManager, SniffResult, checkVideoFormat } from '../util/VideoParseRuler';
 import { isVipUrl } from '../util/DefaultConfig';
 import { decodePlaybackToken } from '../utils/PlaybackUrlResolver';
@@ -32,6 +32,12 @@ export class Spider {
       return await httpGet(url, headers, this.requestTimeoutMs, this.requestRetries);
     }
     return await httpGet(url, headers);
+  }
+
+  /** 脚本/引擎下载专用：GitHub 镜像竞速，非 GitHub 单次短超时不重试，避免冷启动打满 20s×3 */
+  protected async reqScript(url: string, headers?: Map<string, string>): Promise<string> {
+    const timeoutMs: number = this.requestTimeoutMs > 0 ? this.requestTimeoutMs : 12000;
+    return await httpGetWithMirrorRace(url, headers, timeoutMs);
   }
 
   /** Check if this source api is a usable HTTP URL (not a JAR/csp_ source) */

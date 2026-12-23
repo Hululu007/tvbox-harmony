@@ -143,7 +143,7 @@ export class JsSpider extends Spider {
     let engineCode: string = engineCache.get(this.siteApi) ?? '';
     if (engineCode.length === 0) {
       try {
-        const downloadedEngine: string = await this.req(this.siteApi);
+        const downloadedEngine: string = await this.reqScript(this.siteApi);
         engineCode = validateJsContent(downloadedEngine, this.siteApi);
         if (engineCode.length > 0) putEngineCache(this.siteApi, engineCode);
       } catch (e) {
@@ -168,7 +168,7 @@ export class JsSpider extends Spider {
       siteCode = engineCache.get(extUrl) ?? '';
       if (siteCode.length === 0) {
         try {
-          const downloaded: string = await this.req(extUrl);
+          const downloaded: string = await this.reqScript(extUrl);
           siteCode = validateJsContent(downloaded, extUrl);
           if (siteCode.length > 0) putEngineCache(extUrl, siteCode);
         } catch (e) {
@@ -231,7 +231,7 @@ export class JsSpider extends Spider {
 
   private async downloadEsmModule(url: string): Promise<string> {
     try {
-      const downloaded: string = await this.req(url);
+      const downloaded: string = await this.reqScript(url);
       const valid: string = validateJsContent(downloaded, url);
       if (valid.length === 0) console.error('[JsSpider] ESM 依赖内容无效: ' + url);
       return valid;
@@ -252,7 +252,7 @@ export class JsSpider extends Spider {
     let code: string = this.preloadedCode;
     if (code.length === 0) {
       try {
-        const downloaded: string = await this.req(this.siteApi);
+        const downloaded: string = await this.reqScript(this.siteApi);
         code = validateJsContent(downloaded, this.siteApi);
       } catch (e) {
         console.error('[JsSpider] 拉取脚本失败: ' + String(e));

@@ -27,7 +27,7 @@ import { PreferencesUtil } from '../utils/PreferencesUtil';
 import { DanmakuService, DEFAULT_DANMAKU_API } from '../utils/DanmakuService';
 import { BackupService, BackupStatus, BackupTarget } from '../utils/BackupService';
 import { BackupRestorePanel } from '../components/BackupRestorePanel';
-import { SourceViewModel } from '../viewmodel/SourceViewModel';
+import { SourceViewModel, HomeRecommendMode } from '../viewmodel/SourceViewModel';
 import { SortData, applyCustomOrder } from '../model/MovieSort';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { VerticalBreakpoint, getTopSafeAreaVp, getTopSafeAreaSync, getBottomSafeAreaVp, getLeftSafeAreaVp, getRightSafeAreaVp, getTopCutoutVp, getBreakpoint, Breakpoint, BP_SM, isWide } from '../utils/ScreenAdapter';
@@ -42,7 +42,7 @@ import { common, bundleManager, Want } from '@kit.AbilityKit';
 import { window } from '@kit.ArkUI';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { ParseRecord, getSourceRecords, summarize, kindLabel, clearRecords, recordFail, decideHiddenKeys, restoreRecords } from '../api/ParseDiagnostic';
-import { ConfigLine, LineScanRecord, loadConfigLines, saveConfigLines, defaultLineName, loadLineScanRecords, getLineScanRecord, putLineScanRecord, deleteLineScanRecord, formatScanTime, formatScanAge } from '../utils/ConfigLineStore';
+import { ConfigLine, LineScanRecord, loadConfigLines, saveConfigLines, defaultLineName, loadLineScanRecords, getLineScanRecord, putLineScanRecord, deleteLineScanRecord, loadSiteCooldowns, saveSiteCooldowns, formatScanTime, formatScanAge } from '../utils/ConfigLineStore';
 import { SourceStage } from '../api/SourceStage';
 import { LanConfigServer, getLanIp } from '../utils/LanConfigServer';
 import { appendCrashLog } from '../utils/CrashLog';
@@ -2896,7 +2896,18 @@ struct SettingsPage {
     this.siteBreakerState.set(key, st);
   }
 
-  private async scanAllSources(): Promise<void> {
+  private cooldownMap(): Map<string, number> {
+    const out: Map<string, number> = new Map<string, number>();
+    const now: number = Date.now();
+    this.siteBreakerState.forEach((st: SiteBreakerState, k: string): void => {
+      if (st.openUntil > now) out.set(k, st.openUntil);
+    });
+    return out;
+  }
+
+  /** force=true 为用户主动点「检测全部源」：清空熔断强制重试 */
+  private async scanAllSources(force: boolean = false): Promise<void> {
+    if (force) { await saveSiteCooldowns(new Map<string, number>()); }
     // 整轮检测最外层兜底：任何未预期异常都只结束检测，绝不让 app 崩溃。
     try {
       return await this.scanAllSourcesInner();
@@ -2918,6 +2929,10 @@ struct SettingsPage {
     this.statusOk = 0;
     this.statusFail = 0;
     this.siteBreakerState.clear();
+    // 恢复仍有效的超时熔断：冷启动/切线路后不重复打满慢源 15s×N；用户主动重新检测会清空
+    loadSiteCooldowns().forEach((until: number, k: string): void => {
+      this.siteBreakerState.set(k, { timeouts: 2, openUntil: until });
+    });
     // 重新检测即清除当前线路的历史检测结果，避免下次切换时误用旧数据
     if (this.configUrl.length > 0) {
       await deleteLineScanRecord(this.configUrl).catch((_e: Object): void => {});
@@ -3028,7 +3043,7 @@ struct SettingsPage {
               }, TIMEOUT_MS);
             });
           // 全源检测必须绕过业务缓存写入：否则一次检测 100+ 源会把磁盘缓存打满并挤掉用户常用源
-          homeP = SourceViewModel.getHomeContent(key, 10000, 0, false);
+          homeP = SourceViewModel.getHomeContent(key, 10000, 0, false, HomeRecommendMode.DETECT);
           // 超时后底层仍在跑：挂 catch 防止 unhandled rejection，等它 settle 后再释放上下文
           homeP.then((): void => {}, (): void => {});
           let home: HomeResult | null = null;
@@ -3039,17 +3054,18 @@ struct SettingsPage {
             if (timerId >= 0) { clearTimeout(timerId); }
           }
           // 首页只返回分类、没有推荐列表的源：逐个试前 3 个分类（很多源第一个分类为空，
-          // 后续分类才有视频），总耗时上限 15s，避免慢源拖垮整轮检测。
+          // 后续分类才有视频），收紧每分类超时与总预算，避免慢源拖垮整轮检测。
+          // 注：同源请求由 ApiConfig.withSpider 串行化，无法在同源代码层并发分类请求。
           if (videoCount === 0 && home !== null && home.sort !== null &&
               home.sort.sortList.length > 0) {
             const cats: SortData[] = home.sort.sortList.slice(0, 3);
-            // py 源脚本首次加载已消耗时间，分类重试预算放宽到 30s，
-            // 避免刚下载完脚本就因 15s 上限被中断、误判为空源。
-            const catBudgetMs: number = isPySource ? 30000 : 15000;
+            const catBudgetMs: number = isPySource ? 20000 : 9000;
+            const perCatTimeoutMs: number = isPySource ? 8000 : 4000;
             for (const sort of cats) {
               if (videoCount > 0 || Date.now() - t0 > catBudgetMs) break;
               try {
-                const cat = await SourceViewModel.getCategoryContent(key, sort.id, 1, new Map<string, string>(), 10000, 0, false);
+                const cat = await SourceViewModel.getCategoryContent(key, sort.id, 1,
+                  new Map<string, string>(), perCatTimeoutMs, 0, false);
                 videoCount = cat.videoList.length;
               } catch (_ce) {
                 // 当前分类失败：继续下一个分类
@@ -3176,6 +3192,8 @@ struct SettingsPage {
       this.statusStage = '检测完成';
       // 持久化本轮检测耗时：首页源选择列表据此显示耗时并按从快到慢排序
       await saveSourceScanCosts(sourceCostMs);
+      // 持久化超时熔断，跨轮检测/重启生效
+      await saveSiteCooldowns(this.cooldownMap());
       // 按线路持久化本次检测结果，供下次切换线路时提示上次检测时间与回放
       try {
         const recs: ParseRecord[] = [];
@@ -3319,7 +3337,7 @@ struct SettingsPage {
             .btnSecondarySettings(this.bp, this.isDark)
             .layoutWeight(1)
             .enabled(!this.statusBusy)
-            .onClick((): void => { this.scanAllSources(); })
+            .onClick((): void => { this.scanAllSources(true); })
           Button(this.statusBusy ? '检测中…' : '关闭')
             .btnSecondarySettings(this.bp, this.isDark)
             .layoutWeight(1)

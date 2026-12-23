@@ -19,6 +19,13 @@ import { decodePlaybackToken, isUnsafePlaybackUrl, resolvePlaybackUrl } from '..
 
 const HOST_PENDING_MSG: string = '加固爬虫组件未就绪（hostAdmission pending）';
 
+/** 首页推荐拉取策略：默认 / 检测（已有视频即短路）/ 跳过（推荐区已由豆瓣覆盖） */
+export enum HomeRecommendMode {
+  DEFAULT = 0,
+  DETECT = 1,
+  SKIP = 2
+}
+
 export class SourceViewModel {
 
   /** extend Map 转稳定字符串，保证同参数不同插入顺序命中同一缓存 key */
@@ -34,7 +41,8 @@ export class SourceViewModel {
     sourceKey: string,
     timeoutMs?: number,
     retries?: number,
-    cacheable: boolean = true
+    cacheable: boolean = true,
+    recommendMode: HomeRecommendMode = HomeRecommendMode.DEFAULT
   ): Promise<HomeResult> {
     await syncPanCredentialsToJvm();
     const config = getApiConfig();
@@ -104,7 +112,12 @@ export class SourceViewModel {
       // CMS 采集源(ac=list)只返回分类和无封面的列表，需要用 ac=detail 补全带封面的推荐。
       const homeHasPic: boolean = result.list.videoList.some((v: VodItem): boolean => v.pic.length > 0);
       const needRec: boolean = isJsSource || bean.type === 3 || !homeHasPic;
-      if (needRec && (result.list.videoList.length <= 1 || !homeHasPic)) {
+      // P0：豆瓣推荐缓存已就绪时，HomePage 最终会用豆瓣覆盖源推荐，跳过这次 RTT；
+      // 全源检测只要 home 已拿到视频就直接成功，同样不必再串行等一次 homeVideoContent；
+      // 检测下 home 为 0 条时仍保留 homeVideoContent 兜底，避免漏判靠 homeVod 出数据的源。
+      const skipRecommend: boolean = recommendMode === HomeRecommendMode.SKIP
+        || (recommendMode === HomeRecommendMode.DETECT && result.list.videoList.length > 0);
+      if (!skipRecommend && needRec && (result.list.videoList.length <= 1 || !homeHasPic)) {
         try {
           const t0: number = Date.now();
           let recContent: string = '';

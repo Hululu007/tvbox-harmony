@@ -7,7 +7,7 @@ import { ParseBean } from '../model/ParseBean';
 import { ProxyRule, parseProxyRules } from '../model/ProxyRule';
 import { IJKCode } from '../model/IJKCode';
 import { LiveChannelGroup } from '../model/LiveChannel';
-import { httpGet, formatError, isHostPendingContent } from '../utils/HttpUtil';
+import { httpGet, httpGetWithMirrorRace, isGithubUrl, formatError, isHostPendingContent } from '../utils/HttpUtil';
 import { PreferencesUtil } from '../utils/PreferencesUtil';
 import { findResult, isJson, sha256Hex } from '../util/AESUtil';
 import { safeJsonString, safeJsonInt, safeJsonStringList, safeJsonObject, safeJsonArray, trimJsonObject, fixContentPath } from '../util/DefaultConfig';
@@ -442,7 +442,10 @@ export class ApiConfig {
       return await getCatVodNodeRuntime().loadConfigJson(resolvedUrl);
     }
     const configKey: string | null = this.tempKey;
-    const rawResponse: string = await httpGet(resolvedUrl);
+    // GitHub 配置走镜像竞速，非 GitHub 保留原有的重试策略（配置文件是启动关键路径，不宜去掉重试）
+    const rawResponse: string = isGithubUrl(resolvedUrl)
+      ? await httpGetWithMirrorRace(resolvedUrl, undefined, 15000)
+      : await httpGet(resolvedUrl);
     return fixContentPath(resolvedUrl, await findResult(rawResponse, configKey));
   }
 

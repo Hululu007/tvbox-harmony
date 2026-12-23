@@ -146,6 +146,18 @@ export class DoubanRecommend {
     return [];
   }
 
+  /** 同步判断豆瓣推荐缓存是否新鲜（供首页跳过无效的源 homeVideoContent 请求） */
+  static hasFreshCache(): boolean {
+    if (DoubanRecommend.memoryCache !== null && DoubanRecommend.memoryCache.length > 0) return true;
+    try {
+      const raw: string = PreferencesUtil.getSync(CACHE_KEY, '');
+      const ts: number = parseInt(PreferencesUtil.getSync(CACHE_TS_KEY, ''), 10);
+      return raw.length > 0 && !isNaN(ts) && Date.now() - ts < TTL_MS;
+    } catch (_e) {
+      return false;
+    }
+  }
+
   /** 扁平化接口（兼容旧调用方） */
   static async getRecommend(): Promise<VodItem[]> {
     const cats: DoubanCategory[] = await DoubanRecommend.getCategories();

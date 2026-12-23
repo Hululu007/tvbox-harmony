@@ -10,7 +10,7 @@ import { getPythonRuntime, isPythonNativeStarted } from '../api/PythonRuntime';
 import { waitJvmBoot, waitJvmBootWithTimeout, bootJvmAsync, isJvmBootDone, isJvmStarted, getRecordedJvmMode, startJvmWithChoice, getLastJvmError, isLastJitPending } from '../api/JvmBoot';
 import { isCatVodMd5Url, getCatVodNodeRuntime, saveNodeRunMode } from '../api/CatVodNodeRuntime';
 import { DoubanRecommend, DoubanCategory, DOUBAN_SOURCE_KEY } from '../utils/DoubanRecommend';
-import { SourceViewModel } from '../viewmodel/SourceViewModel';
+import { SourceViewModel, HomeRecommendMode } from '../viewmodel/SourceViewModel';
 import { AbsXml, VodItem, emptyAbsXml, HomeResult } from '../model/Movie';
 import { MovieSort, SortData, SortFilter, applyCustomOrder, createSortData } from '../model/MovieSort';
 import { PreferencesUtil } from '../utils/PreferencesUtil';
@@ -949,7 +949,10 @@ struct HomePage {
     this.loading = true;
     this.hasError = false;
     try {
-      const result = await SourceViewModel.getHomeContent(sourceKey);
+      // 豆瓣推荐缓存已就绪时，源推荐列表会被覆盖，通知 ViewModel 跳过无效的 homeVideoContent 请求
+      const recommendMode: HomeRecommendMode = DoubanRecommend.hasFreshCache()
+        ? HomeRecommendMode.SKIP : HomeRecommendMode.DEFAULT;
+      const result = await SourceViewModel.getHomeContent(sourceKey, undefined, undefined, true, recommendMode);
       if (sourceKey !== this.sourceKey || seq !== this.homeLoadSeq) return; // 旧请求已被新请求取代，丢弃结果
       hilog.info(0x0001, 'YSC', 'loadHomeContent result: sortList=%{public}d videoList=%{public}d',
         result.sort.sortList.length, result.list.videoList.length);
