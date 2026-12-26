@@ -360,13 +360,19 @@ struct SearchPage {
         }
         const rawList: VodItem[] = xml.videoList;
         const list: VodItem[] = [];
+        let gatewayEntryId: string = '';
         for (const v of rawList) {
           const nm: string = (v.name || '').toString();
           if (nm.length === 0) { continue; }
-          // 工具型规则的「🔍 关键词」入口是分站结果网关，必须放行；
+          // 工具型规则（如磁力搜索）的「🔍 关键词」入口只是规则站点网关，
+          // 不作为结果展示、不计入命中数，避免顶部来源栏出现规则名（如 MagnetSearch）；
+          // 仅记住入口 ID，配置源结束后据此展开规则内站点。
+          if (nm.startsWith('🔍') && nm.length > 1 && v.id.length > 0) {
+            if (gatewayEntryId.length === 0) gatewayEntryId = v.id;
+            continue;
+          }
           // 其余结果一律过通用关联度算法，滤掉广告引流与长句埋词。
-          const toolEntry: boolean = nm.startsWith('🔍') && nm.length > 1 && v.id.length > 0;
-          if (!toolEntry && !isRelevantResult(nm, kw)) {
+          if (!isRelevantResult(nm, kw)) {
             pendingDropped++;
             continue;
           }
@@ -374,20 +380,12 @@ struct SearchPage {
           v.sourceKey = key;
           list.push(v);
         }
+        if (gatewayEntryId.length > 0 && this.pendingRuleEntry === null) {
+          this.pendingRuleEntry = { sourceKey: key, entryId: gatewayEntryId };
+        }
         if (list.length > 0) {
           for (const v of list) { pendingResults.push(v); }
           pendingCounts.set(key, list.length);
-          // 工具型规则（如磁力搜索）的「🔍 关键词」入口：配置源结束后展开规则内站点，
-          // 只把真正搜到结果的站点放进来源栏，并聚合进「全部来源」。
-          if (this.pendingRuleEntry === null) {
-            for (const v of list) {
-              const nm: string = (v.name || '').toString().trim();
-              if (nm.startsWith('🔍') && nm.length > 1 && v.id.length > 0) {
-                this.pendingRuleEntry = { sourceKey: key, entryId: v.id };
-                break;
-              }
-            }
-          }
           if (isFirstBatch) {
             isFirstBatch = false;
             flush();
