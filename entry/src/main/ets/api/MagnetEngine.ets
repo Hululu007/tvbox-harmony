@@ -1,0 +1,270 @@
+/**
+ * MagnetEngine.ets —— 磁力引擎 NAPI 封装与磁力 URI 解析。
+ *
+ * 合规约束：仅提供本地 BT 协议解析与播放能力，不内置任何资源索引/搜索/排行榜；
+ * 日志中不记录完整磁力 URI（Native 侧只记 info_hash）。
+ */
+import torrent from 'libtorrent_napi.so';
+
+export interface MagnetTaskState {
+  id: number;
+  infoHash: string;
+  name: string;
+  state: number;
+  paused: boolean;
+  hasMeta: boolean;
+  done: number;
+  total: number;
+  downRate: number;
+  peers: number;
+  seeds: number;
+  trkOk: boolean;
+  trkErr: string;
+  lastErr: string;
+}
+
+export interface MagnetFileItem {
+  index: number;
+  path: string;
+  size: number;
+  offset: number;
+}
+
+export interface MagnetListFilesResult {
+  ok: boolean;
+  hasMeta: boolean;
+  count: number;
+  files: MagnetFileItem[];
+}
+
+export interface MagnetOpenStreamResult {
+  ok: boolean;
+  streamId?: number;
+  url?: string;
+  length?: number;
+  hasMeta?: boolean;
+}
+
+export interface MagnetParseResult {
+  infoHash: string;
+  name: string;
+  trackers: string[];
+}
+
+export interface MagnetPollResult {
+  tasks?: MagnetTaskState[];
+}
+
+const B32_ALPHABET: string = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+
+/** 识别 magnet:?xt=urn:btih:<40hex|32base32> */
+export function isMagnetUri(input: string): boolean {
+  const s: string = (input ?? '').trim();
+  if (!/^magnet:\?/i.test(s)) return false;
+  return parseMagnet(s) !== null;
+}
+
+/** 解析磁力 URI，返回规范化 40 位小写 hex infoHash、显示名与 tracker 列表 */
+export function parseMagnet(uri: string): MagnetParseResult | null {
+  const s: string = (uri ?? '').trim();
+  if (!/^magnet:\?/i.test(s)) return null;
+  const query: string = s.slice(s.indexOf('?') + 1);
+  const params: string[] = query.split('&');
+  let hash: string = '';
+  let name: string = '';
+  const trackers: string[] = [];
+  for (const p of params) {
+    const eq: number = p.indexOf('=');
+    if (eq < 0) continue;
+    const key: string = decodeURIComponent(p.slice(0, eq)).toLowerCase();
+    const val: string = decodeURIComponent(p.slice(eq + 1).replace(/\+/g, ' '));
+    if (key === 'xt' && hash.length === 0) {
+      const m: RegExpMatchArray | null = val.match(/^urn:btih:([0-9a-zA-Z]{32,40})$/i);
+      if (m) {
+        const raw: string = m[1];
+        if (raw.length === 40 && /^[0-9a-fA-F]{40}$/.test(raw)) {
+          hash = raw.toLowerCase();
+        } else if (raw.length === 32 && /^[A-Z2-7]{32}$/i.test(raw)) {
+          hash = base32ToHex(raw.toUpperCase());
+        }
+      }
+    } else if (key === 'dn' && name.length === 0) {
+      name = val;
+    } else if (key === 'tr' && val.length > 0) {
+      trackers.push(val);
+    }
+  }
+  if (hash.length !== 40) return null;
+  return { infoHash: hash, name: name, trackers: trackers };
+}
+
+function base32ToHex(b32: string): string {
+  let bits: number = 0;
+  let value: number = 0;
+  let out: string = '';
+  for (let i = 0; i < b32.length; i++) {
+    const idx: number = B32_ALPHABET.indexOf(b32[i]);
+    if (idx < 0) return '';
+    value = (value << 5) | idx;
+    bits += 5;
+    if (bits >= 8) {
+      bits -= 8;
+      out += ((value >> bits) & 0xff).toString(16).padStart(2, '0');
+    }
+  }
+  return out;
+}
+
+export function isTorrentFileData(data: Uint8Array): boolean {
+  return data !== undefined && data.length > 20 && data[0] === 0x64 && data[1] === 0x31;
+}
+
+export function init(saveDir: string): boolean {
+  try {
+    return Boolean(torrent.init(saveDir));
+  } catch (_e) {
+    return false;
+  }
+}
+
+export function addMagnet(uri: string): number {
+  try {
+    return Number(torrent.addMagnet(uri));
+  } catch (_e) {
+    return -1;
+  }
+}
+
+export function addTorrentBuffer(data: Uint8Array): number {
+  try {
+    return Number(torrent.addTorrentBuffer(data));
+  } catch (_e) {
+    return -1;
+  }
+}
+
+export function listFiles(taskId: number): MagnetListFilesResult {
+  const empty: MagnetListFilesResult = { ok: false, hasMeta: false, count: 0, files: [] };
+  try {
+    const raw: string = String(torrent.listFiles(taskId));
+    return JSON.parse(raw) as MagnetListFilesResult;
+  } catch (_e) {
+    return empty;
+  }
+}
+
+export function setFilePriority(taskId: number, idxs: number[], prio: number): boolean {
+  try {
+    return Boolean(torrent.setFilePriority(taskId, idxs, prio));
+  } catch (_e) {
+    return false;
+  }
+}
+
+export function setSequential(taskId: number, on: boolean): boolean {
+  try {
+    return Boolean(torrent.setSequential(taskId, on));
+  } catch (_e) {
+    return false;
+  }
+}
+
+export function openStream(taskId: number, fileIdx: number): MagnetOpenStreamResult {
+  const fail: MagnetOpenStreamResult = { ok: false };
+  try {
+    const raw: string = String(torrent.openStream(taskId, fileIdx));
+    return JSON.parse(raw) as MagnetOpenStreamResult;
+  } catch (_e) {
+    return fail;
+  }
+}
+
+export function closeStream(streamId: number): boolean {
+  try {
+    return Boolean(torrent.closeStream(streamId));
+  } catch (_e) {
+    return false;
+  }
+}
+
+export function setSeekWindow(taskId: number, fileIdx: number, byteOffset: number): boolean {
+  try {
+    return Boolean(torrent.setSeekWindow(taskId, fileIdx, byteOffset));
+  } catch (_e) {
+    return false;
+  }
+}
+
+export function pause(taskId: number): boolean {
+  try {
+    return Boolean(torrent.pause(taskId));
+  } catch (_e) {
+    return false;
+  }
+}
+
+export function resume(taskId: number): boolean {
+  try {
+    return Boolean(torrent.resume(taskId));
+  } catch (_e) {
+    return false;
+  }
+}
+
+export function remove(taskId: number, deleteFiles: boolean = false): boolean {
+  try {
+    return Boolean(torrent.remove(taskId, deleteFiles));
+  } catch (_e) {
+    return false;
+  }
+}
+
+export function saveResume(taskId: number): boolean {
+  try {
+    return Boolean(torrent.saveResume(taskId));
+  } catch (_e) {
+    return false;
+  }
+}
+
+export function restoreTasks(): number {
+  try {
+    return Number(torrent.restoreTasks());
+  } catch (_e) {
+    return 0;
+  }
+}
+
+export function poll(): MagnetTaskState[] {
+  try {
+    const raw: string = String(torrent.poll());
+    const obj: MagnetPollResult = JSON.parse(raw) as MagnetPollResult;
+    return obj.tasks ?? [];
+  } catch (_e) {
+    return [];
+  }
+}
+
+export function netCheck(): string {
+  try {
+    return String(torrent.netCheck());
+  } catch (_e) {
+    return 'error=1';
+  }
+}
+
+export function exportLog(path: string): string {
+  try {
+    return String(torrent.exportLog(path));
+  } catch (_e) {
+    return '';
+  }
+}
+
+export function shutdown(): boolean {
+  try {
+    return Boolean(torrent.shutdown());
+  } catch (_e) {
+    return false;
+  }
+}
