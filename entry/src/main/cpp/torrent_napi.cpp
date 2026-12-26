@@ -195,6 +195,12 @@ std::vector<std::thread> g_httpThreads;
 std::deque<std::string> g_alerts;
 std::deque<std::string> g_sessionLogs;
 
+// 网络检测在后台线程执行，避免阻塞 JS 主线程（探测包含多个 1~3 秒超时的 connect）
+std::mutex g_netMutex;
+std::atomic<bool> g_netProbing{false};
+std::string g_netCache;
+std::chrono::steady_clock::time_point g_netProbeAt;
+
 struct TaskInfo {
   int id = 0;
   lt::torrent_handle handle;
@@ -212,7 +218,6 @@ struct TaskInfo {
   std::string lastErr;
   int pieceLength = 0;
   int numPieces = 0;
-  int64_t fileGlobalOffset = 0;
   std::chrono::steady_clock::time_point lastForceReannounce;
   std::string torrentFile;
   std::string resumeFile;
@@ -543,15 +548,100 @@ bool parseRange(const std::string& header, int64_t length, int64_t& start, int64
   return true;
 }
 
-bool waitPiecesReady(TaskInfo* t, int64_t fileOff, int64_t len, int timeoutMs) {
+// 单条 HTTP 连接的时间关键分片窗口：按连接独立维护，避免多个并发 Range 请求互相清除对方窗口
+struct SeekWindow {
+  int first = -1;
+  int last = -1;
+};
+
+void scheduleWindow(TaskInfo* t, SeekWindow* w, int64_t globalByteOffset) {
+  if (!t || !t->hasMeta || t->pieceLength <= 0 || t->numPieces <= 0) return;
+  try {
+    int p = static_cast<int>(globalByteOffset / t->pieceLength);
+    if (p < 0) p = 0;
+    if (p >= t->numPieces) p = t->numPieces - 1;
+    int k = std::max(8, static_cast<int>((16 * 1024 * 1024) / t->pieceLength));
+    int limit = std::min(t->numPieces, p + k);
+    if (w != nullptr) {
+      if (w->first >= 0) {
+        for (int i = w->first; i < w->last; ++i) {
+          if (i < p || i >= limit) t->handle.reset_piece_deadline(lt::piece_index_t(i));
+        }
+      }
+      w->first = p;
+      w->last = limit;
+    }
+    for (int i = p; i < limit; ++i) {
+      t->handle.set_piece_deadline(lt::piece_index_t(i), 100 * (i - p));
+    }
+    static int lastLoggedP = -1;
+    if (lastLoggedP != p) {
+      lastLoggedP = p;
+      LOGI("seek window id=%{public}d off=%{public}lld p=%{public}d..%{public}d plen=%{public}d",
+           t->id, static_cast<long long>(globalByteOffset), p, limit - 1, t->pieceLength);
+    }
+  } catch (...) {}
+}
+
+void resetWindow(TaskInfo* t, SeekWindow* w) {
+  if (!t || !w || w->first < 0) return;
+  try {
+    for (int i = w->first; i < w->last; ++i) {
+      t->handle.reset_piece_deadline(lt::piece_index_t(i));
+    }
+  } catch (...) {}
+  w->first = -1;
+  w->last = -1;
+}
+
+void logWaitTimeoutLocked(TaskInfo* t, int64_t fileBase, int64_t start, int64_t len, int first, int last) {
+  try {
+    lt::torrent_status st = t->handle.status();
+    std::string detail;
+    int from = std::max(0, first - 2);
+    int to = std::min(t->numPieces - 1, std::max(last + 2, first + 4));
+    for (int p = from; p <= to; ++p) {
+      bool have = false;
+      int prio = -1;
+      try {
+        have = t->handle.have_piece(lt::piece_index_t(p));
+        prio = static_cast<int>(static_cast<unsigned char>(t->handle.piece_priority(lt::piece_index_t(p))));
+      } catch (...) {}
+      detail += " p" + std::to_string(p) + ":" + (have ? "H" : "-") + "/" + std::to_string(prio);
+    }
+    std::string dq;
+    try {
+      std::vector<lt::partial_piece_info> q;
+      t->handle.get_download_queue(q);
+      for (const auto& pi : q) {
+        dq += " q" + std::to_string(static_cast<int>(pi.piece_index)) + "("
+            + std::to_string(pi.finished) + "/" + std::to_string(pi.requested) + "/"
+            + std::to_string(pi.writing) + ")";
+      }
+    } catch (...) {}
+    LOGW("HTTP wait timeout detail id=%{public}d base=%{public}lld fileOff=%{public}lld len=%{public}lld first=%{public}d last=%{public}d "
+         "plen=%{public}d nPieces=%{public}d peers=%{public}d seeds=%{public}d rate=%{public}d "
+         "done=%{public}lld wanted=%{public}lld seq=%{public}d paused=%{public}d%{public}s%{public}s",
+         t->id, static_cast<long long>(fileBase), static_cast<long long>(start), static_cast<long long>(len), first, last,
+         t->pieceLength, t->numPieces, t->peers, t->seeds, static_cast<int>(st.download_payload_rate),
+         static_cast<long long>(st.total_done), static_cast<long long>(st.total_wanted_done),
+         static_cast<int>((st.flags & lt::torrent_flags::sequential_download) != 0),
+         static_cast<int>(st.paused), detail.c_str(), dq.c_str());
+  } catch (...) {}
+}
+
+bool waitPiecesReady(TaskInfo* t, SeekWindow* win, int64_t fileBase, int64_t fileOff, int64_t len, int timeoutMs) {
   if (!t || !t->hasMeta || t->pieceLength <= 0 || t->numPieces <= 0 || len <= 0) return false;
-  int64_t globalStart = t->fileGlobalOffset + fileOff;
+  int64_t globalStart = fileBase + fileOff;
   int first = static_cast<int>(globalStart / t->pieceLength);
   int last = static_cast<int>((globalStart + len - 1) / t->pieceLength);
   if (first < 0 || last >= t->numPieces) return false;
 
-  auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
+  auto now = std::chrono::steady_clock::now();
+  auto deadline = now + std::chrono::milliseconds(timeoutMs);
   std::unique_lock<std::mutex> lk(g_mutex);
+  // 等待期间持续重设时间关键窗口，避免顺序下载游标不在当前请求区间时一直等不到分片
+  auto rearm = now;
   while (g_running) {
     bool ready = true;
     for (int p = first; p <= last; ++p) {
@@ -560,23 +650,19 @@ bool waitPiecesReady(TaskInfo* t, int64_t fileOff, int64_t len, int timeoutMs) {
       } catch (...) { return false; }
     }
     if (ready) return true;
-    if (g_pieceCv.wait_until(lk, deadline) == std::cv_status::timeout) return false;
+    auto tick = std::chrono::steady_clock::now();
+    if (tick >= rearm) {
+      scheduleWindow(t, win, globalStart);
+      rearm = tick + std::chrono::milliseconds(1000);
+    }
+    if (g_pieceCv.wait_until(lk, std::min(deadline, rearm)) == std::cv_status::timeout) {
+      if (std::chrono::steady_clock::now() >= deadline) {
+        logWaitTimeoutLocked(t, fileBase, fileOff, len, first, last);
+        return false;
+      }
+    }
   }
   return false;
-}
-
-void scheduleSeekWindow(TaskInfo* t, int64_t globalByteOffset) {
-  if (!t || !t->hasMeta || t->pieceLength <= 0 || t->numPieces <= 0) return;
-  try {
-    int p = static_cast<int>(globalByteOffset / t->pieceLength);
-    if (p < 0) p = 0;
-    if (p >= t->numPieces) p = t->numPieces - 1;
-    int k = std::max(8, static_cast<int>((16 * 1024 * 1024) / t->pieceLength));
-    int limit = std::min(t->numPieces, p + k);
-    for (int i = p; i < limit; ++i) {
-      t->handle.set_piece_deadline(lt::piece_index_t(i), 100 * (i - p));
-    }
-  } catch (...) {}
 }
 
 void handleHttpConn(int fd) {
@@ -584,6 +670,8 @@ void handleHttpConn(int fd) {
   setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
   setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
   char buf[8192];
+  SeekWindow connWin;
+  std::shared_ptr<TaskInfo> winTask;
   for (int req = 0; req < 64 && g_httpRunning; ++req) {
     size_t used = 0;
     bool got = false;
@@ -720,27 +808,37 @@ void handleHttpConn(int fd) {
       break;
     }
     const int64_t MAX_SEND = 128 * 1024;
+    // 注意：文件在种子全局字节流中的偏移必须取 stream->fileGlobalOffset（StreamInfo），
+    // 不能取 TaskInfo（多文件种子中非 0 文件否则会错误地等待全局 0 号分片）
+    const int64_t fileBase = stream->fileGlobalOffset;
+    winTask = task;
+    // 先给当前请求区间设置时间关键窗口，再等待首段就绪
+    scheduleWindow(task.get(), &connWin, fileBase + start);
+    LOGI("HTTP first-chunk wait id=%{public}d file=%{public}d base=%{public}lld start=%{public}lld end=%{public}lld total=%{public}lld",
+         task->id, stream->fileIdx, static_cast<long long>(fileBase), static_cast<long long>(start),
+         static_cast<long long>(end), static_cast<long long>(length));
     // 首段就绪后再发响应头，否则返回 503 + Retry-After 让客户端稍后重试
-    if (!waitPiecesReady(task.get(), start, std::min(MAX_SEND, end - start + 1), PIECE_WAIT_TIMEOUT_MS)) {
+    if (!waitPiecesReady(task.get(), &connWin, fileBase, start, std::min(MAX_SEND, end - start + 1), PIECE_WAIT_TIMEOUT_MS)) {
       LOGW("HTTP first-chunk wait timeout start=%{public}lld len=%{public}lld",
            static_cast<long long>(start), static_cast<long long>(std::min(MAX_SEND, end - start + 1)));
       sendStatus(fd, 503, "Service Unavailable", "Retry-After: 1\r\nCache-Control: no-store\r\n");
       break;
     }
+    LOGI("HTTP first-chunk ready id=%{public}d start=%{public}lld", task->id, static_cast<long long>(start));
     if (!sendAll(fd, resp.data(), resp.size())) { ::close(dataFd); break; }
     int64_t cur = start;
     bool ok = true;
     // 无 Range 时按总长度逐步等待分片并发送；有 Range 时仅发送受限区间
     while (cur <= end && ok) {
       int64_t want = std::min(MAX_SEND, end - cur + 1);
-      if (!waitPiecesReady(task.get(), cur, want, PIECE_WAIT_TIMEOUT_MS)) {
+      if (!waitPiecesReady(task.get(), &connWin, fileBase, cur, want, PIECE_WAIT_TIMEOUT_MS)) {
         LOGW("HTTP wait timeout start=%{public}lld len=%{public}lld",
              static_cast<long long>(cur), static_cast<long long>(want));
         // 响应头已发出，不能再插入第二份 HTTP 状态行，直接断开让客户端重连
         ok = false;
         break;
       }
-      scheduleSeekWindow(task.get(), task->fileGlobalOffset + cur);
+      scheduleWindow(task.get(), &connWin, fileBase + cur);
       std::vector<char> outBuf(static_cast<size_t>(want));
       int64_t done = 0;
       while (done < want && ok) {
@@ -754,6 +852,10 @@ void handleHttpConn(int fd) {
     }
     ::close(dataFd);
     if (!ok) break;
+  }
+  if (winTask && connWin.first >= 0) {
+    std::lock_guard<std::mutex> lk(g_mutex);
+    resetWindow(winTask.get(), &connWin);
   }
   ::close(fd);
 }
@@ -967,7 +1069,9 @@ void refreshTaskStatusLocked(TaskInfo* t) {
         }
       }
     }
-    if (!static_cast<bool>(st.flags & lt::torrent_flags::paused) && !t->hasMeta) {
+    // 元数据未就绪或当前 0 个对端（如边下边播中途掉线）时，每 15 秒强制重新宣告以重新发现 Peers
+    const bool needPeers = !t->hasMeta || t->peers == 0;
+    if (!static_cast<bool>(st.flags & lt::torrent_flags::paused) && needPeers) {
       auto now = std::chrono::steady_clock::now();
       if (now - t->lastForceReannounce >= std::chrono::seconds(15)) {
         t->lastForceReannounce = now;
@@ -1219,6 +1323,8 @@ napi_value NapiSetFilePriority(napi_env env, napi_callback_info info) {
     for (int i = 0; i < static_cast<int>(all.size()); ++i) {
       it->second->handle.file_priority(lt::file_index_t(i), all[i]);
     }
+    LOGI("setFilePriority id=%{public}d prio=%{public}d nFiles=%{public}d idx0=%{public}d",
+         taskId, prio, static_cast<int>(all.size()), idxs.empty() ? -1 : idxs[0]);
     return retBool(env, true);
   } catch (...) { return retBool(env, false); }
 }
@@ -1259,14 +1365,22 @@ napi_value NapiOpenStream(napi_env env, napi_callback_info info) {
     s->fileIdx = fileIdx;
     s->token = token;
     s->length = ti->files().file_size(lt::file_index_t(fileIdx));
-    s->fileGlobalOffset = fileIdx < static_cast<int>(t->fileOffsets.size())
-        ? t->fileOffsets[fileIdx] : 0;
+    int64_t baseOff = 0;
+    if (fileIdx < static_cast<int>(t->fileOffsets.size())) {
+      baseOff = t->fileOffsets[fileIdx];
+    } else {
+      for (int i = 0; i < fileIdx; ++i) baseOff += ti->files().file_size(lt::file_index_t(i));
+    }
+    s->fileGlobalOffset = baseOff;
     g_streams[sid] = s;
     g_tokenToStream[token] = sid;
     t->handle.set_flags(lt::torrent_flags::sequential_download);
-    scheduleSeekWindow(t, s->fileGlobalOffset);
+    scheduleWindow(t, nullptr, s->fileGlobalOffset);
     std::string url = "http://127.0.0.1:" + std::to_string(g_httpPort) +
         "/s/" + token + "/" + std::to_string(taskId) + "/" + std::to_string(fileIdx);
+    LOGI("openStream id=%{public}d file=%{public}d size=%{public}lld globalOff=%{public}lld plen=%{public}d nPieces=%{public}d",
+         taskId, fileIdx, static_cast<long long>(s->length), static_cast<long long>(s->fileGlobalOffset),
+         t->pieceLength, t->numPieces);
     return retStr(env, "{\"ok\":true,\"streamId\":" + std::to_string(sid) +
         ",\"url\":\"" + url + "\",\"length\":" + std::to_string(s->length) + "}");
   } catch (...) {
@@ -1297,7 +1411,7 @@ napi_value NapiSetSeekWindow(napi_env env, napi_callback_info info) {
   if (it == g_tasks.end()) return retBool(env, false);
   int64_t base = (fileIdx >= 0 && fileIdx < static_cast<int>(it->second->fileOffsets.size()))
       ? it->second->fileOffsets[fileIdx] : 0;
-  scheduleSeekWindow(it->second.get(), base + byteOffset);
+  scheduleWindow(it->second.get(), nullptr, base + byteOffset);
   return retBool(env, true);
 }
 
@@ -1439,23 +1553,66 @@ napi_value NapiPoll(napi_env env, napi_callback_info info) {
   return retStr(env, out);
 }
 
-napi_value NapiNetCheck(napi_env env, napi_callback_info info) {
-  (void)env; (void)info;
-  std::lock_guard<std::mutex> lk(g_mutex);
-  int lis = (g_session && g_session->is_listening()) ? 1 : 0;
-  int paused = (g_session && g_session->is_paused()) ? 1 : 0;
-  std::string ip = g_localIp.empty() ? detectLocalIp() : g_localIp;
+void runNetCheckProbe() {
+  int lis = 0, paused = 0, healed = 0, port = 0;
+  size_t taskCount = 0;
+  std::string ip;
+  {
+    std::lock_guard<std::mutex> lk(g_mutex);
+    lis = (g_session && g_session->is_listening()) ? 1 : 0;
+    paused = (g_session && g_session->is_paused()) ? 1 : 0;
+    ip = g_localIp;
+    healed = g_sandboxHealed ? 1 : 0;
+    taskCount = g_tasks.size();
+    port = g_httpPort;
+  }
+  if (ip.empty()) ip = detectLocalIp();
+  int r443 = probeTcp443();
+  int rBind = probeBind();
+  int rDns = probeDns();
+  int r80 = probeTcpPort("223.5.5.5", 80, 2);
+  int r6969 = probeTcpPort("bttracker.debian.org", 6969, 3);
+  int rIp = probeTcpPort("130.239.18.158", 6969, 3);
+  int r1337 = probeTcpPort("tracker.opentrackr.org", 1337, 3);
   char buf[512];
   std::snprintf(buf, sizeof(buf),
     "tcp443=%d;bind=%d;dns=%d;p80=%d;trk6969=%d;trkip=%d;trk1337=%d;lis=%d;ip=%s;paused=%d;port=%d;healed=%d;tasks=%zu",
-    probeTcp443(), probeBind(), probeDns(),
-    probeTcpPort("223.5.5.5", 80, 2),
-    probeTcpPort("bttracker.debian.org", 6969, 3),
-    probeTcpPort("130.239.18.158", 6969, 3),
-    probeTcpPort("tracker.opentrackr.org", 1337, 3),
-    lis, ip.c_str(), paused,
-    g_httpPort, g_sandboxHealed ? 1 : 0, g_tasks.size());
-  return retStr(env, buf);
+    r443, rBind, rDns, r80, r6969, rIp, r1337, lis, ip.c_str(), paused,
+    port, healed, taskCount);
+  {
+    std::lock_guard<std::mutex> lk(g_netMutex);
+    g_netCache = buf;
+    g_netProbeAt = std::chrono::steady_clock::now();
+  }
+  g_netProbing.store(false);
+}
+
+napi_value NapiNetCheck(napi_env env, napi_callback_info info) {
+  (void)info;
+  std::string out = "pending";
+  bool start = false;
+  {
+    std::lock_guard<std::mutex> lk(g_netMutex);
+    if (g_netProbing.load()) {
+      out = "pending";
+    } else if (g_netCache.empty()
+        || std::chrono::steady_clock::now() - g_netProbeAt > std::chrono::seconds(8)) {
+      g_netProbing.store(true);
+      start = true;
+      out = "pending";
+    } else {
+      out = g_netCache;
+    }
+  }
+  if (start) {
+    try {
+      std::thread(runNetCheckProbe).detach();
+    } catch (...) {
+      g_netProbing.store(false);
+      out = "pending";
+    }
+  }
+  return retStr(env, out);
 }
 
 napi_value NapiExportLog(napi_env env, napi_callback_info info) {
