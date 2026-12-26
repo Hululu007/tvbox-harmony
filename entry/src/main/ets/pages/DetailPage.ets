@@ -12,6 +12,7 @@ import { window } from '@kit.ArkUI';
 import { common, Want } from '@kit.AbilityKit';
 import { dispatchDownloads, DownloadItem } from '../utils/DownloadDispatcher';
 import { MagnetTaskManager, MagnetPrepareProgress } from '../service/MagnetTaskManager';
+import { parseMagnet } from '../api/MagnetEngine';
 import { SourceViewModel } from '../viewmodel/SourceViewModel';
 import { VodInfo, VodSeries, VodSeriesFlag, VodItem, AbsXml } from '../model/Movie';
 import { getApiConfig } from '../api/ApiConfig';
@@ -42,6 +43,18 @@ const AGG_ALL_SOURCES: string = '__ALL__';
 /** 剧集分页：每页行数（列数按屏幕断点自动变化） */
 const EP_ROWS_PER_PAGE: number = 6;
 const EMPTY_HEADERS: Record<string, string> = {};
+
+/**
+ * 磁力载荷归一化：规则（如 MagnetSearch）详情用 Copy Magnet 条目把磁力包成
+ * copy://magnet:?xt=...，Open Magnet 条目则是裸 magnet:?xt=...，统一还原为 magnet URI。
+ * 非磁力的 copy:// 口令（迅雷/ed2k 等）返回空串，保持原有复制链路。
+ */
+function magnetTargetOf(raw: string): string {
+  const s: string = (raw ?? '').trim();
+  if (/^magnet:\?/i.test(s)) { return s; }
+  if (/^copy:\/\/magnet:\?/i.test(s)) { return s.substring('copy://'.length); }
+  return '';
+}
 
 interface DetailParams {
   vodId: string;
@@ -352,6 +365,40 @@ struct DetailPage {
     }
   }
 
+  /**
+   * 规则（如 MagnetSearch）详情把同一个磁力链接渲染成「Copy Magnet」「Open Magnet」两个按钮条目
+   * （载荷分别是 copy://magnet:?xt=... 与 magnet:?xt=...）。内置磁力引擎可直接边下边播，
+   * 「复制到外部工具」的语义已无必要：整条线路都是磁力载荷时归一化为单条「磁力播放」。
+   */
+  private normalizeMagnetSeries(info: VodInfo): void {
+    for (const flag of info.seriesFlags) {
+      const list: VodSeries[] | undefined = info.seriesMap.get(flag.name);
+      if (list === undefined || list.length === 0) { continue; }
+      const merged: VodSeries[] = [];
+      const seen: Set<string> = new Set<string>();
+      let hasNonMagnet: boolean = false;
+      for (const ep of list) {
+        const magnet: string = magnetTargetOf(ep.url);
+        if (magnet.length === 0) { hasNonMagnet = true; break; }
+        const parsed = parseMagnet(magnet);
+        const key: string = parsed !== null ? parsed.infoHash : magnet;
+        if (seen.has(key)) { continue; }
+        seen.add(key);
+        const isRuleMagnetLabel: boolean = /^(copy\s*magnet|open\s*magnet)$/i.test(ep.name.trim());
+        const item: VodSeries = {
+          name: isRuleMagnetLabel ? '磁力播放' : ep.name,
+          url: magnet,
+          selected: ep.selected
+        };
+        merged.push(item);
+      }
+      // 仅整条线路都是磁力载荷时替换，避免误伤「普通选集 + 磁力」混合线路
+      if (!hasNonMagnet && merged.length > 0) {
+        info.seriesMap.set(flag.name, merged);
+      }
+    }
+  }
+
   /** 线路排序：直链优先、集数多的优先；播放失败过的靠后（PlayerPage 会记录到 AppStorage） */
   private rankFlags(info: VodInfo): void {
     const failedRaw: string = AppStorage.get<string>('line_failed_' + this.sourceKey + '_' + this.vodId) ?? '';
@@ -392,6 +439,7 @@ struct DetailPage {
         }
       }
       if (info && info.seriesFlags.length > 0) {
+        this.normalizeMagnetSeries(info);
         this.rankFlags(info);
         this.vodInfo = info;
         this.currentFlagIndex = 0;
@@ -1066,8 +1114,9 @@ struct DetailPage {
    */
   private async resolvePlaybackEntry(flagName: string, epUrl: string): Promise<ResolvedPlaybackEntry> {
     const raw: string = (epUrl ?? '').trim();
-    if (/^magnet:\?/i.test(raw)) {
-      return { magnet: raw, url: raw, headers: {}, resolved: true };
+    const rawMagnet: string = magnetTargetOf(raw);
+    if (rawMagnet.length > 0) {
+      return { magnet: rawMagnet, url: rawMagnet, headers: {}, resolved: true };
     }
     try {
       const playInfo = await SourceViewModel.getPlayContentWithPrefetch(this.sourceKey, flagName, raw);
@@ -1081,8 +1130,9 @@ struct DetailPage {
           headerMap.set(k, v);
         });
       }
-      if (/^magnet:\?/i.test(targetUrl)) {
-        return { magnet: targetUrl, url: targetUrl, headers: headers, resolved: true };
+      const playMagnet: string = magnetTargetOf(targetUrl);
+      if (playMagnet.length > 0) {
+        return { magnet: playMagnet, url: playMagnet, headers: headers, resolved: true };
       }
       if (isUnsafePlaybackUrl(targetUrl)) {
         const normalized = await resolvePlaybackUrl(targetUrl, headerMap);
@@ -1091,8 +1141,9 @@ struct DetailPage {
           headers[k] = v;
         });
       }
-      if (/^magnet:\?/i.test(targetUrl)) {
-        return { magnet: targetUrl, url: targetUrl, headers: headers, resolved: true };
+      const normalizedMagnet: string = magnetTargetOf(targetUrl);
+      if (normalizedMagnet.length > 0) {
+        return { magnet: normalizedMagnet, url: normalizedMagnet, headers: headers, resolved: true };
       }
       return { magnet: '', url: targetUrl, headers: headers, resolved: true };
     } catch (_e) {
