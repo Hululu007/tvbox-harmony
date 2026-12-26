@@ -1488,6 +1488,10 @@ public class HikerRule extends Spider {
         try {
             String raw = ids.get(0) == null ? "" : ids.get(0).trim();
             if (raw.isEmpty()) return emptyDetail();
+            // 通用分站入口：hiker://...@rule=...#__state=<key>=<value>
+            // 在执行详情脚本前预设规则进程变量（MyVar），使工具型规则直接渲染指定站点/状态的内容，
+            // 而不是由宿主自动探测并锁死首个可用状态。
+            applyDetailStateSpec(raw);
             HikerUrl.RuleSplit split = HikerUrl.split(raw);
             String base = HikerUrl.clearTag(split.url);
             String paramsJson = paramsOfUrl(base);
@@ -1594,6 +1598,10 @@ public class HikerRule extends Spider {
             List<Map<String, Object>> one = new ArrayList<Map<String, Object>>();
             one.add(vod);
             out.put("list", one);
+            // 通用站点清单：详情页存在 putMyVar + refreshPage 驱动的按钮组时一并返回，
+            // 供前端把规则内站点与「全部来源」并列展示、分站加载内容。
+            List<Map<String, Object>> siteOpts = extractSiteOptions(items);
+            if (!siteOpts.isEmpty()) out.put("__sites", siteOpts);
             if (items.isEmpty()) {
                 out.put("__hiker_error", "detail items empty: " + split.rule + " / " + split.lazyRule);
             }
@@ -1698,6 +1706,70 @@ public class HikerRule extends Spider {
             if (isDirectPlayPayload(u) || isPlayableUrl(u) || u.startsWith("video://")) return u;
         }
         return "";
+    }
+
+    /** 详情入口携带 #__state=<key>=<value>[&<key>=<value>] 时，预设规则 MyVar 后再渲染 */
+    private void applyDetailStateSpec(String raw) {
+        if (raw == null) return;
+        int idx = raw.indexOf("#__state=");
+        if (idx < 0) return;
+        String spec = raw.substring(idx + "#__state=".length()).split("#")[0];
+        String ns = ruleTitleNamespace() + "@";
+        for (String pair : spec.split("&")) {
+            int eq = pair.indexOf('=');
+            if (eq <= 0 || eq >= pair.length() - 1) continue;
+            String k = pair.substring(0, eq).trim();
+            String v = pair.substring(eq + 1).trim();
+            if (k.isEmpty()) continue;
+            try { v = java.net.URLDecoder.decode(v.replace("+", "%2B"), "UTF-8"); } catch (Exception ignored) {}
+            HikerSession.putProcessVar(ns + k, v);
+        }
+    }
+
+    /** 通用：从详情页状态按钮组中提取站点/筛选选项 [{label,key,value}]，供前端分站展示 */
+    private static List<Map<String, Object>> extractSiteOptions(List<HikerItem> items) {
+        List<Map<String, Object>> out = new ArrayList<Map<String, Object>>();
+        if (items == null || items.isEmpty()) return out;
+        int i = 0;
+        while (i < items.size()) {
+            if (items.get(i) == null || !isSwitchButtonCol(items.get(i).colType)) { i++; continue; }
+            int j = i;
+            while (j < items.size() && items.get(j) != null && isSwitchButtonCol(items.get(j).colType)) j++;
+            if (j - i >= 2) {
+                List<String[]> actions = new ArrayList<String[]>();
+                Map<String, Integer> counts = new LinkedHashMap<String, Integer>();
+                for (int k = i; k < j; k++) {
+                    HikerItem it = items.get(k);
+                    String[] p = parseUiButtonAction(uiActionFromUrl(it.url == null ? "" : it.url));
+                    if (p == null || p[2].isEmpty()) continue;
+                    actions.add(new String[]{it.title == null ? "" : it.title.trim(), p[0], p[1]});
+                    Integer n = counts.get(p[0]);
+                    counts.put(p[0], n == null ? 1 : n + 1);
+                }
+                String mainKey = "";
+                int best = 1;
+                for (Map.Entry<String, Integer> e : counts.entrySet()) {
+                    if (e.getValue() >= best) { best = e.getValue(); mainKey = e.getKey(); }
+                }
+                if (!mainKey.isEmpty() && best >= 2) {
+                    Set<String> seen = new HashSet<String>();
+                    for (String[] a : actions) {
+                        if (!a[1].equals(mainKey) || a[0].isEmpty() || seen.contains(a[2])) continue;
+                        seen.add(a[2]);
+                        String label = cleanSingleLineTitle(a[0]).replaceFirst("^[✓✔√\\s]+", "").trim();
+                        if (label.isEmpty()) continue;
+                        Map<String, Object> one = new LinkedHashMap<String, Object>();
+                        one.put("label", label);
+                        one.put("key", mainKey);
+                        one.put("value", a[2]);
+                        out.add(one);
+                    }
+                    if (!out.isEmpty()) return out;
+                }
+            }
+            i = j;
+        }
+        return out;
     }
 
     /**

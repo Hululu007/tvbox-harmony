@@ -5,7 +5,7 @@
  */
 import { router } from '@kit.ArkUI';
 import { getApiConfig } from '../api/ApiConfig';
-import { SourceViewModel } from '../viewmodel/SourceViewModel';
+import { SourceViewModel, RuleSite } from '../viewmodel/SourceViewModel';
 import { AbsXml, VodItem, emptyAbsXml } from '../model/Movie';
 import { VodCard } from '../components/VodCard';
 import { VodItemDataSource } from '../components/ListDataSource';
@@ -26,6 +26,14 @@ import { HotSearchHelper } from '../utils/HotSearchHelper';
 import { PageNav } from '../components/PageNav';
 
 const ALL_SOURCE_KEY: string = '__ALL__';
+/** 规则内站点虚拟来源前缀：与配置源并列显示在顶部来源栏，按站点按需加载内容 */
+const RULE_SITE_PREFIX: string = '__rulesite__';
+
+interface RuleSiteEntry {
+  sourceKey: string;
+  entryId: string;
+  site: RuleSite;
+}
 
 @Entry
 @Component
@@ -42,6 +50,11 @@ struct SearchPage {
   @State sourceNames: Map<string, string> = new Map();
   @State hitCounts: Map<string, number> = new Map();
   @State selectedSourceKey: string = ALL_SOURCE_KEY;
+  @State ruleSiteKeys: string[] = [];
+  @State ruleSiteNames: Map<string, string> = new Map();
+  @State ruleSiteResults: Map<string, VodItem[]> = new Map();
+  private ruleSiteMeta: Map<string, RuleSiteEntry> = new Map();
+  private ruleSiteGen: number = 0;
   @State searchHistory: string[] = [];
   @State hotWords: string[] = [];
   @State topSafe: number = AppStorage.get<number>('SAFE_TOP') ?? 0;
@@ -211,6 +224,11 @@ struct SearchPage {
     this.refreshFiltered();
     this.hitCounts = new Map();
     this.selectedSourceKey = ALL_SOURCE_KEY;
+    this.ruleSiteKeys = [];
+    this.ruleSiteNames = new Map();
+    this.ruleSiteResults = new Map();
+    this.ruleSiteMeta.clear();
+    this.ruleSiteGen++;
     this.syncVisibleSourceKeys();
     this.saveSearchHistory(kw).then((): void => {}).catch((): void => {});
     this.errorMsg = '';
@@ -256,6 +274,15 @@ struct SearchPage {
         if (list.length > 0) {
           for (const v of list) { pendingResults.push(v); }
           pendingCounts.set(key, list.length);
+          // 工具型规则（如磁力搜索）的「🔍 关键词」入口：展开规则内站点到顶部来源栏，
+          // 由用户点选站点后按站加载内容，避免默认站点忽略关键词导致结果雷同。
+          for (const v of list) {
+            const nm: string = (v.name || '').toString().trim();
+            if (nm.startsWith('🔍') && nm.length > 1 && v.id.length > 0) {
+              this.loadRuleSites(key, v.id, gen);
+              break;
+            }
+          }
           if (isFirstBatch) {
             isFirstBatch = false;
             flush();
@@ -275,10 +302,68 @@ struct SearchPage {
       }, (): boolean => gen !== this.searchGen);
   }
 
+  /** 加载工具型规则暴露的站点清单，追加到顶部来源栏与「全部来源」并列 */
+  private async loadRuleSites(sourceKey: string, entryId: string, gen: number): Promise<void> {
+    try {
+      const sites: RuleSite[] = await SourceViewModel.getRuleSites(sourceKey, entryId);
+      if (gen !== this.searchGen || sites.length === 0) return;
+      const keys: string[] = [];
+      const names: Map<string, string> = new Map();
+      for (const s of sites) {
+        const vk: string = RULE_SITE_PREFIX + sourceKey + '|' + s.value;
+        keys.push(vk);
+        names.set(vk, s.label);
+        this.ruleSiteMeta.set(vk, { sourceKey: sourceKey, entryId: entryId, site: s });
+      }
+      this.ruleSiteKeys = keys;
+      this.ruleSiteNames = names;
+      this.ruleSiteResults = new Map();
+    } catch (e) {
+      console.error('[SearchPage] loadRuleSites failed source=' + sourceKey + ' err=' + formatError(e));
+    }
+  }
+
+  /** 点击来源：规则站点按需加载，配置源直接过滤已返回结果 */
+  private onSelectSource(key: string): void {
+    this.selectedSourceKey = key;
+    if (key.startsWith(RULE_SITE_PREFIX) && !this.ruleSiteResults.has(key)) {
+      this.loadRuleSiteResult(key);
+    }
+    this.refreshFiltered();
+  }
+
+  private async loadRuleSiteResult(key: string): Promise<void> {
+    const meta: RuleSiteEntry | undefined = this.ruleSiteMeta.get(key);
+    if (meta === undefined) return;
+    const gen: number = ++this.ruleSiteGen;
+    this.loading = true;
+    this.errorMsg = '';
+    try {
+      const items: VodItem[] = await SourceViewModel.getRuleSiteItems(
+        meta.sourceKey, meta.entryId, meta.site, key);
+      if (gen !== this.ruleSiteGen || this.selectedSourceKey !== key) return;
+      const m: Map<string, VodItem[]> = new Map(this.ruleSiteResults);
+      m.set(key, items);
+      this.ruleSiteResults = m;
+    } catch (e) {
+      if (gen !== this.ruleSiteGen) return;
+      console.error('[SearchPage] loadRuleSiteResult failed key=' + key + ' err=' + formatError(e));
+      const m: Map<string, VodItem[]> = new Map(this.ruleSiteResults);
+      m.set(key, []);
+      this.ruleSiteResults = m;
+      this.errorMsg = '站点加载失败：' + formatError(e);
+    } finally {
+      if (gen === this.ruleSiteGen) this.loading = false;
+    }
+    this.refreshFiltered();
+  }
+
   /** 过滤后的结果必须是 @State：普通私有字段变化不会触发 Grid 重绘，
    *  之前在 build 里惰性刷缓存，标题条数更新了但卡片只画一部分。 */
   private refreshFiltered(): void {
-    if (this.selectedSourceKey === ALL_SOURCE_KEY) {
+    if (this.selectedSourceKey.startsWith(RULE_SITE_PREFIX)) {
+      this.filteredList = this.ruleSiteResults.get(this.selectedSourceKey) ?? [];
+    } else if (this.selectedSourceKey === ALL_SOURCE_KEY) {
       this.filteredList = this.searchResults.slice();
     } else {
       const key: string = this.selectedSourceKey;
@@ -290,7 +375,12 @@ struct SearchPage {
   totalHits(): number { return this.searchResults.length; }
 
   goDetail(item: VodItem) {
-    router.pushUrl({ url: 'pages/DetailPage', params: { vodId: item.id, sourceKey: item.sourceKey, name: item.name, pic: item.pic } });
+    let sk: string = item.sourceKey;
+    if (sk.startsWith(RULE_SITE_PREFIX)) {
+      const meta: RuleSiteEntry | undefined = this.ruleSiteMeta.get(sk);
+      if (meta !== undefined) sk = meta.sourceKey;
+    }
+    router.pushUrl({ url: 'pages/DetailPage', params: { vodId: item.id, sourceKey: sk, name: item.name, pic: item.pic } });
   }
 
   goBack() { router.back(); }
@@ -329,8 +419,7 @@ struct SearchPage {
     .clickEffect({ level: ClickEffectLevel.LIGHT })
     .onClick(() => {
       // 切源筛选是直接替换数据集，不把整个 Grid 包进 animateTo
-      this.selectedSourceKey = key;
-      this.refreshFiltered(); // 必须立即更新 @State，否则 Grid 不重绘
+      this.onSelectSource(key);
     })
   }
 
@@ -345,8 +434,10 @@ struct SearchPage {
       if ((this.hitCounts.get(key) ?? 0) > 0) out.push(key);
     }
     this.visibleSourceKeys = out;
-    // 当前选中的源如果没结果被移除，回到"全部来源"
-    if (this.selectedSourceKey !== ALL_SOURCE_KEY && out.indexOf(this.selectedSourceKey) < 0) {
+    // 当前选中的源如果没结果被移除，回到"全部来源"（规则站点不受配置源命中数影响）
+    if (this.selectedSourceKey !== ALL_SOURCE_KEY
+      && !this.selectedSourceKey.startsWith(RULE_SITE_PREFIX)
+      && out.indexOf(this.selectedSourceKey) < 0) {
       this.selectedSourceKey = ALL_SOURCE_KEY;
       this.refreshFiltered();
     }
@@ -355,6 +446,7 @@ struct SearchPage {
   /** 响应式获取某个源当前的搜索结果数量（key=ALL_SOURCE_KEY 时返回全部）*/
   private cellCount(key: string): number {
     if (key === ALL_SOURCE_KEY) return this.searchResults.length;
+    if (key.startsWith(RULE_SITE_PREFIX)) return (this.ruleSiteResults.get(key) ?? []).length;
     return this.hitCounts.get(key) ?? 0;
   }
 
@@ -382,13 +474,18 @@ struct SearchPage {
       .clickEffect({ level: ClickEffectLevel.LIGHT })
       .onClick(() => {
         // 与宽屏 SourceCell 一致：切换选中源后必须立即刷新 @State 数据集，LazyForEach 才会重绘
-        this.selectedSourceKey = key;
-        this.refreshFiltered();
+        this.onSelectSource(key);
       })
   }
 
+  private sourceLabel(key: string): string {
+    if (key === ALL_SOURCE_KEY) return '全部来源';
+    if (key.startsWith(RULE_SITE_PREFIX)) return this.ruleSiteNames.get(key) ?? key;
+    return this.sourceNames.get(key) ?? key;
+  }
+
   private narrowSourceKeys(): string[] {
-    return [ALL_SOURCE_KEY].concat(this.visibleSourceKeys);
+    return [ALL_SOURCE_KEY].concat(this.visibleSourceKeys, this.ruleSiteKeys);
   }
 
   build() {
@@ -398,7 +495,7 @@ struct SearchPage {
           Column().width('100%').height(this.topSafe)
 
           Row() {
-            if (this.hasSearched && this.sourceKeys.length > 0 && isWide(this.bp)) {
+            if (this.hasSearched && (this.sourceKeys.length > 0 || this.ruleSiteKeys.length > 0) && isWide(this.bp)) {
               Column() {
                 Text('搜索来源')
                   .fontSize(12)
@@ -411,6 +508,19 @@ struct SearchPage {
                       this.SourceCell(this.sourceNames.get(key) ?? key, key)
                     }
                   }, (key: string): string => 'src_' + key)
+                  if (this.ruleSiteKeys.length > 0) {
+                    ListItem() {
+                      Text('规则站点')
+                        .fontSize(11)
+                        .fontColor(Palette.textSecondary(this.isDark))
+                        .padding({ left: 10, top: 8, bottom: 4 })
+                    }
+                  }
+                  ForEach(this.ruleSiteKeys, (key: string) => {
+                    ListItem() {
+                      this.SourceCell(this.sourceLabel(key), key)
+                    }
+                  }, (key: string): string => 'rs_' + key)
                 }
                 .width('100%')
                 .layoutWeight(1)
@@ -427,11 +537,11 @@ struct SearchPage {
             }
 
             Column() {
-              if (this.hasSearched && this.sourceKeys.length > 0 && !isWide(this.bp)) {
+              if (this.hasSearched && (this.sourceKeys.length > 0 || this.ruleSiteKeys.length > 0) && !isWide(this.bp)) {
                 Scroll() {
                   Row({ space: 8 }) {
                     ForEach(this.narrowSourceKeys(), (key: string) => {
-                      this.SourceChip(key === ALL_SOURCE_KEY ? '全部来源' : (this.sourceNames.get(key) ?? key), key)
+                      this.SourceChip(this.sourceLabel(key), key)
                     }, (key: string): string => 'src_chip_' + key)
                   }
                   .padding({ left: 12, right: 12 })
@@ -451,7 +561,7 @@ struct SearchPage {
                   Row() {
                     Text(this.selectedSourceKey === ALL_SOURCE_KEY
                       ? '搜索结果: ' + this.filteredList.length + ' 条'
-                      : (this.sourceNames.get(this.selectedSourceKey) ?? this.selectedSourceKey) + ': ' + this.filteredList.length + ' 条')
+                      : this.sourceLabel(this.selectedSourceKey) + ': ' + this.filteredList.length + ' 条')
                       .fontSize(12)
                       .fontColor(Palette.textSecondary(this.isDark))
                       .layoutWeight(1)

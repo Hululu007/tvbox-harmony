@@ -30,6 +30,13 @@ export enum HomeRecommendMode {
   SKIP = 2
 }
 
+/** 工具型规则（如磁力搜索）暴露的规则内站点/筛选状态选项 */
+export interface RuleSite {
+  label: string;
+  key: string;
+  value: string;
+}
+
 export class SourceViewModel {
 
   /** extend Map 转稳定字符串，保证同参数不同插入顺序命中同一缓存 key */
@@ -725,5 +732,81 @@ export class SourceViewModel {
       }
     }
     return await SourceViewModel.getPlayContent(sourceKey, flag, id);
+  }
+
+  /** 构造预设规则状态的详情入口 ID：#__state=<key>=<value>（位于 @rule= 之前，避免污染脚本体） */
+  private static buildRuleStateEntryId(entryId: string, key: string, value: string): string {
+    const pair: string = '#__state=' + key + '=' + encodeURIComponent(value);
+    const ri: number = entryId.indexOf('@rule=');
+    if (ri > 0) {
+      return entryId.substring(0, ri) + pair + '#' + entryId.substring(ri);
+    }
+    return entryId + pair;
+  }
+
+  /** 通用：读取工具型规则的站点/状态清单（宿主 detailContent 输出 __sites） */
+  static async getRuleSites(sourceKey: string, entryId: string): Promise<RuleSite[]> {
+    return await getApiConfig().withSpider(sourceKey, async (): Promise<RuleSite[]> => {
+      const spider = getApiConfig().getSpider(sourceKey);
+      spider.requestTimeoutMs = 12000;
+      spider.requestRetries = 0;
+      const raw: string = await spider.detailContent([entryId]);
+      const obj: Record<string, Object> = JSON.parse(raw) as Record<string, Object>;
+      const sitesRaw: Object | undefined = obj['__sites'];
+      if (!Array.isArray(sitesRaw)) return [];
+      const out: RuleSite[] = [];
+      for (const s of sitesRaw as Object[]) {
+        const o: Record<string, Object> = s as Record<string, Object>;
+        const label: string = String(o['label'] ?? '');
+        const key: string = String(o['key'] ?? '');
+        const value: string = String(o['value'] ?? '');
+        if (label.length > 0 && key.length > 0 && value.length > 0) {
+          out.push({ label: label, key: key, value: value });
+        }
+      }
+      return out;
+    });
+  }
+
+  /** 通用：按指定站点/状态渲染工具型规则内容，返回可直接展示的结果条目 */
+  static async getRuleSiteItems(
+    sourceKey: string, entryId: string, site: RuleSite, virtualKey: string
+  ): Promise<VodItem[]> {
+    const stateId: string = SourceViewModel.buildRuleStateEntryId(entryId, site.key, site.value);
+    return await getApiConfig().withSpider(sourceKey, async (): Promise<VodItem[]> => {
+      const spider = getApiConfig().getSpider(sourceKey);
+      spider.requestTimeoutMs = 14000;
+      spider.requestRetries = 0;
+      const raw: string = await spider.detailContent([stateId]);
+      const obj: Record<string, Object> = JSON.parse(raw) as Record<string, Object>;
+      const detailErr: Object | undefined = obj['__hiker_error'];
+      if (detailErr !== undefined) {
+        hilog.warn(0x0001, 'SourceViewModel', 'getRuleSiteItems detail error %{public}s', String(detailErr).substring(0, 200));
+      }
+      const listRaw: Object | undefined = obj['list'];
+      if (!Array.isArray(listRaw) || listRaw.length === 0) return [];
+      const vod: Record<string, Object> = listRaw[0] as Record<string, Object>;
+      const playUrl: string = String(vod['vod_play_url'] ?? '');
+      const out: VodItem[] = [];
+      for (const seg of playUrl.split('#')) {
+        const sep: number = seg.indexOf('$');
+        if (sep <= 0) continue;
+        const title: string = seg.substring(0, sep).trim();
+        const url: string = seg.substring(sep + 1).trim();
+        const ruleBacked: boolean = url.includes('@rule=') || url.includes('@lazyRule=')
+          || /^(hiker:\/\/|\.js:|js:|magnet:|thunder:|ed2k:)/i.test(url);
+        if (!ruleBacked || title.length === 0) continue;
+        out.push({
+          id: url, tid: 0, name: title, type: '', pic: '', lang: '', area: '', year: 0,
+          state: '', note: '', actor: '', director: '', des: '', sourceKey: virtualKey,
+          tag: '', action: '', last: ''
+        });
+      }
+      if (out.length === 0 && playUrl.length > 0) {
+        hilog.warn(0x0001, 'SourceViewModel', 'getRuleSiteItems no rule-backed items head=%{public}s',
+          playUrl.substring(0, 120).replace('\n', ' '));
+      }
+      return out;
+    });
   }
 }
