@@ -9,12 +9,31 @@
 import { common } from '@kit.AbilityKit';
 import { fileIo } from '@kit.CoreFileKit';
 import * as MagnetEngine from '../api/MagnetEngine';
-import { MagnetFileItem, MagnetListFilesResult, MagnetOpenStreamResult, MagnetTaskState } from '../api/MagnetEngine';
+import { MagnetFileItem, MagnetListFilesResult, MagnetOpenStreamResult, MagnetParseResult, MagnetTaskState } from '../api/MagnetEngine';
 
 const POLL_INTERVAL_MS: number = 500;
 const APP_STORAGE_KEY: string = 'magnetTasksTick';
+/** 播放链路等待 BT 元数据上限：超时即判定无可用种子文件，不进入播放器 */
+const MAGNET_META_TIMEOUT_MS: number = 30000;
+const MAGNET_PREPARE_POLL_MS: number = 500;
 
 const VIDEO_EXT: string[] = ['.mp4', '.mkv', '.avi', '.ts', '.m4v', '.webm', '.mov', '.flv', '.rmvb', '.wmv'];
+
+export interface MagnetPrepareProgress {
+  waitedSec: number;
+  peers: number;
+  seeds: number;
+  hasMeta: boolean;
+}
+
+export interface MagnetPrepareResult {
+  ok: boolean;
+  streamUrl: string;
+  taskId: number;
+  fileIdx: number;
+  title: string;
+  reason: string;
+}
 
 export class MagnetTaskManager {
   private static instance: MagnetTaskManager | null = null;
@@ -212,5 +231,69 @@ export class MagnetTaskManager {
 
   saveResume(taskId: number): boolean {
     return MagnetEngine.saveResume(taskId);
+  }
+
+  /**
+   * 后台等待磁力元数据并打开本地 HTTP Range 流，供详情页解析加载层直接转交播放器。
+   * - 同 infoHash 已存在时复用任务，不重复 add_torrent；
+   * - 元数据就绪后挑最大视频文件并开流；无元数据/无可播文件/超时返回 ok=false；
+   * - 调用方通过 isCanceled 提前中止，中止后不跳转播放器。
+   */
+  async prepareForPlayback(
+    uri: string,
+    onProgress?: (p: MagnetPrepareProgress) => void,
+    isCanceled?: () => boolean,
+    timeoutMs: number = MAGNET_META_TIMEOUT_MS
+  ): Promise<MagnetPrepareResult> {
+    const startAt: number = Date.now();
+    let taskId: number = -1;
+    const parsed: MagnetParseResult | null = MagnetEngine.parseMagnet(uri);
+    if (parsed !== null) {
+      this.tick();
+      for (const t of this.states) {
+        if (t.infoHash === parsed.infoHash) { taskId = t.id; break; }
+      }
+    }
+    if (taskId <= 0) {
+      taskId = await this.addMagnet(uri);
+    }
+    if (taskId <= 0) {
+      return { ok: false, streamUrl: '', taskId: -1, fileIdx: -1, title: '', reason: '磁力引擎初始化失败' };
+    }
+
+    while (true) {
+      if (isCanceled !== undefined && isCanceled()) {
+        return { ok: false, streamUrl: '', taskId: taskId, fileIdx: -1, title: '', reason: '已取消解析' };
+      }
+      this.tick();
+      const task: MagnetTaskState | null = this.getTask(taskId);
+      if (task === null) {
+        return { ok: false, streamUrl: '', taskId: taskId, fileIdx: -1, title: '', reason: '磁力任务已丢失' };
+      }
+      const waitedSec: number = Math.floor((Date.now() - startAt) / 1000);
+      if (onProgress !== undefined) {
+        onProgress({ waitedSec: waitedSec, peers: task.peers, seeds: task.seeds, hasMeta: task.hasMeta });
+      }
+      if (task.hasMeta) {
+        const list: MagnetListFilesResult = this.listFiles(taskId);
+        const fileIdx: number = this.pickBestMediaFile(list.files);
+        if (fileIdx < 0) {
+          return { ok: false, streamUrl: '', taskId: taskId, fileIdx: -1, title: '', reason: '未找到可播放的种子文件' };
+        }
+        const res: MagnetOpenStreamResult = this.openVideoStream(taskId, fileIdx);
+        if (!res.ok || res.url === undefined || res.url.length === 0) {
+          return { ok: false, streamUrl: '', taskId: taskId, fileIdx: -1, title: '', reason: '无法打开本地播放流' };
+        }
+        const file: MagnetFileItem | undefined = list.files.find((x: MagnetFileItem): boolean => x.index === fileIdx);
+        const title: string = file !== undefined ? (file.path.split('/').pop() ?? task.name) : task.name;
+        return { ok: true, streamUrl: res.url, taskId: taskId, fileIdx: fileIdx, title: title, reason: '' };
+      }
+      if (Date.now() - startAt >= timeoutMs) {
+        return { ok: false, streamUrl: '', taskId: taskId, fileIdx: -1, title: '', reason: '未检测到种子元数据' };
+      }
+      await new Promise<void>((resolve: () => void): void => {
+        setTimeout(resolve, MAGNET_PREPARE_POLL_MS);
+      });
+    }
   }
 }

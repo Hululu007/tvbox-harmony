@@ -11,8 +11,7 @@ import { display } from '@kit.ArkUI';
 import { window } from '@kit.ArkUI';
 import { common, Want } from '@kit.AbilityKit';
 import { dispatchDownloads, DownloadItem } from '../utils/DownloadDispatcher';
-import { MagnetTaskManager } from '../service/MagnetTaskManager';
-import { parseMagnet } from '../api/MagnetEngine';
+import { MagnetTaskManager, MagnetPrepareProgress } from '../service/MagnetTaskManager';
 import { SourceViewModel } from '../viewmodel/SourceViewModel';
 import { VodInfo, VodSeries, VodSeriesFlag, VodItem, AbsXml } from '../model/Movie';
 import { getApiConfig } from '../api/ApiConfig';
@@ -113,7 +112,11 @@ struct DetailPage {
   @State parsingDone: number = 0;
   @State parsingTotal: number = 0;
   private magnetHandledCount: number = 0;
-  private magnetLaunching: boolean = false;
+  @State private magnetParsing: boolean = false;
+  @State private magnetParseSeconds: number = 0;
+  @State private magnetParsePeers: number = 0;
+  @State private magnetParseHint: string = '';
+  private magnetCanceled: boolean = false;
   private pendingDownloadFlag: VodSeriesFlag | null = null;
   private pendingDownloadSeries: VodSeries[] = [];
   private pendingDownloadTargetIndex: number = 0;
@@ -277,6 +280,7 @@ struct DetailPage {
   }
 
   aboutToDisappear() {
+    this.magnetCanceled = true; // 离开详情页时中止后台磁力解析回调
     this.responsiveObserver.detach();
     this.aggregateGen++; // 丢弃仍在进行的聚合搜索回调（worker 内部自行结束，不再写已销毁页面）
     if (this.avoidWin && this.avoidCb) {
@@ -1105,38 +1109,56 @@ struct DetailPage {
     if (!series || epIndex >= series.length) return;
     const ep: VodSeries = series[epIndex];
 
-    // 详情页统一解析播放链路：命中磁力链时自动使用内置磁力引擎边下边播，
-    // 不再进入听书 / mpv / 系统播放器的普通播放链路
+    // 详情页统一解析播放链路：命中磁力链时弹出解析加载层，后台等待元数据，
+    // 成功后直接弹出播放器；无种子文件则提示并留在详情页，不跳转磁力任务页
     const resolvedEntry: ResolvedPlaybackEntry = await this.resolvePlaybackEntry(flag.name, ep.url);
     if (resolvedEntry.magnet.length > 0) {
-      if (this.magnetLaunching) return;
-      this.magnetLaunching = true;
-      const manager: MagnetTaskManager = MagnetTaskManager.getInstance();
-      // 同一 infoHash 已在任务列表中时复用已有任务，避免重复 add_torrent
-      const parsed = parseMagnet(resolvedEntry.magnet);
-      let magnetId: number = -1;
-      if (parsed !== null) {
-        for (const task of manager.getTasks()) {
-          if (task.infoHash === parsed.infoHash) { magnetId = task.id; break; }
+      if (this.magnetParsing) return;
+      this.magnetParsing = true;
+      this.magnetCanceled = false;
+      this.magnetParseSeconds = 0;
+      this.magnetParsePeers = 0;
+      this.magnetParseHint = '正在连接种子节点并获取元数据…';
+      const prepare = await MagnetTaskManager.getInstance().prepareForPlayback(
+        resolvedEntry.magnet,
+        (p: MagnetPrepareProgress): void => {
+          this.magnetParseSeconds = p.waitedSec;
+          this.magnetParsePeers = p.peers;
+          this.magnetParseHint = p.hasMeta
+            ? '元数据已就绪，正在打开播放流…'
+            : '正在连接种子节点并获取元数据…';
+        },
+        (): boolean => this.magnetCanceled
+      );
+      this.magnetParsing = false;
+      if (!prepare.ok) {
+        if (prepare.reason !== '已取消解析') {
+          const msg: string = prepare.reason === '未检测到种子元数据' || prepare.reason === '未找到可播放的种子文件'
+            ? '未检测到种子文件，已返回详情页'
+            : prepare.reason + '，已返回详情页';
+          promptAction.showToast({ message: msg, duration: 2200 });
         }
+        return;
       }
-      if (magnetId <= 0) {
-        promptAction.showToast({ message: '解析到磁力链接，正在转交磁力引擎…', duration: 1200 });
-        magnetId = await manager.addMagnet(resolvedEntry.magnet);
-      }
-      if (magnetId > 0) {
-        router.pushUrl({
-          url: 'pages/MagnetTasksPage',
-          params: { autoPlayTaskId: magnetId }
-        }).catch((e: Object): void => {
-          this.magnetLaunching = false;
-          promptAction.showToast({ message: '打开磁力引擎失败：' + formatError(e) });
-        });
-        setTimeout((): void => { this.magnetLaunching = false; }, 1500);
-      } else {
-        this.magnetLaunching = false;
-        promptAction.showToast({ message: '磁力引擎初始化失败' });
-      }
+      router.pushUrl({
+        url: 'pages/PlayerPage',
+        params: {
+          vodId: this.vodId,
+          sourceKey: this.sourceKey,
+          name: info.name,
+          flag: flag.name,
+          epIndex: epIndex,
+          epName: series[epIndex].name,
+          epUrl: '',
+          pic: info.pic,
+          resumeMs: resumeMs,
+          directUrl: prepare.streamUrl,
+          directHeaders: EMPTY_HEADERS,
+          forceSystemEngine: true
+        }
+      }).catch((e: Object): void => {
+        promptAction.showToast({ message: '打开播放器失败：' + formatError(e) });
+      });
       return;
     }
 
@@ -1829,6 +1851,57 @@ struct DetailPage {
     .width('100%')
     .height('100%')
     .zIndex(110)
+  }
+
+  /** 磁力链后台解析加载层：等待元数据，成功直跳播放器，失败留在详情页 */
+  @Builder
+  private MagnetParsingOverlay() {
+    Stack({ alignContent: Alignment.Center }) {
+      Column() {}
+        .width('100%')
+        .height('100%')
+        .backgroundColor($r('app.color.media_overlay'))
+      Column({ space: 12 }) {
+        LoadingProgress()
+          .width(42)
+          .height(42)
+          .color(Palette.accent())
+        Text('正在解析磁力链接')
+          .fontSize(18)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(Palette.textPrimary(this.isDark))
+        Text('已等待 ' + String(this.magnetParseSeconds) + ' 秒 · 连接 Peers ' + String(this.magnetParsePeers))
+          .fontSize(13)
+          .fontColor(Palette.accent())
+        Text(this.magnetParseHint)
+          .fontSize(14)
+          .fontColor(Palette.textSecondary(this.isDark))
+          .textAlign(TextAlign.Center)
+        Text('解析出种子文件后直接打开播放器；未检测到种子文件将返回详情页')
+          .fontSize(12)
+          .fontColor(Palette.textSecondary(this.isDark))
+          .textAlign(TextAlign.Center)
+        Button('取消解析')
+          .fontSize(14)
+          .fontColor(Palette.textSecondary(this.isDark))
+          .backgroundColor(Palette.surface(this.isDark))
+          .border({ width: 1, color: Palette.border(this.isDark) })
+          .borderRadius(8)
+          .height(36)
+          .margin({ top: 6 })
+          .onClick((): void => { this.magnetCanceled = true; })
+      }
+      .width('78%')
+      .constraintSize({ maxWidth: 360 })
+      .padding({ left: 20, right: 20, top: 24, bottom: 24 })
+      .backgroundColor(Palette.surface(this.isDark))
+      .borderRadius(16)
+      .border({ width: 1, color: Palette.border(this.isDark) })
+      .shadow({ radius: 24, color: $r('app.color.media_overlay'), offsetX: 0, offsetY: 8 })
+    }
+    .width('100%')
+    .height('100%')
+    .zIndex(120)
   }
 
 
@@ -3078,6 +3151,9 @@ struct DetailPage {
           }
           if (this.downloading) {
             this.DownloadParsingOverlay()
+          }
+          if (this.magnetParsing) {
+            this.MagnetParsingOverlay()
           }
         }
         .width('100%')
