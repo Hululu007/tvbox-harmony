@@ -24,6 +24,7 @@ import { probeMetaNetworks, MetaProbeResult, META_DOH } from '../utils/MetaNetwo
 import { clearEngineCaches, collectEngineDiagnostics } from '../utils/EngineCacheUtil';
 import { DataCache, CACHE_TIER_OFF, CACHE_TIER_LIGHT, CACHE_TIER_STANDARD, CACHE_TIER_WIDE, DataCacheStats } from '../utils/DataCache';
 import { PreferencesUtil } from '../utils/PreferencesUtil';
+import { DoubanRecommend, PREF_HOME_DOUBAN, PREF_HOME_TMDB } from '../utils/DoubanRecommend';
 import { DanmakuService, DEFAULT_DANMAKU_API } from '../utils/DanmakuService';
 import { BackupService, BackupStatus, BackupTarget } from '../utils/BackupService';
 import { BackupRestorePanel } from '../components/BackupRestorePanel';
@@ -150,8 +151,8 @@ const TAG: string = 'SettingsPage';
 /** 设置页标签顺序：通用 / 播放 / 播放源 / 拓展 / 网络 / 备份 / 赞助 / 调试 / 关于 */
 const SETTINGS_TABS: string[] = ['通用', '播放', '播放源', '拓展', '网络', '备份', '赞助', '调试', '关于'];
 const SETTINGS_TAB_MAX: number = SETTINGS_TABS.length - 1;
-/** 顶部标签两端等量占位，使首/末标签也能严格居中 */
-const SETTINGS_TAB_PAD: number = 2;
+/** 标签宽度：左对齐排列，仅在窄屏标签超出可视区时按需滚动 */
+const SETTINGS_TAB_WIDTH: number = 84;
 
 @Extend(Button)
 function btnPrimarySettings(bp: Breakpoint) {
@@ -311,6 +312,8 @@ struct SettingsPage {
   @State danmakuArea: number = 0.75;
   @State doubaninfoKey: string = '';
   @State tmdbKey: string = '';
+  @State homeDoubanRecommend: boolean = true;
+  @State homeTmdbRecommend: boolean = false;
   @State omdbKey: string = '';
   @State bangumiToken: string = '';
   @State metaFetchEnabled: boolean = false;
@@ -490,7 +493,7 @@ struct SettingsPage {
         if (params['openLineSwitch'] === true) this.pendingOpenLineSwitch = true;
       }
     } catch (_e) {}
-    setTimeout((): void => { this.centerSettingsTab(this.settingsTab); }, 120);
+    setTimeout((): void => { this.ensureSettingsTabVisible(this.settingsTab); }, 120);
     this.quietStartAppId = PreferencesUtil.getSync('quietstart_app_id', '774');
     if (this.quietStartAppId.length === 0 || this.quietStartAppId === '0') this.quietStartAppId = '774';
     this.themeMode = ThemeManager.getSavedMode();
@@ -533,6 +536,8 @@ struct SettingsPage {
     PreferencesUtil.get('danmaku_area', '0.75').then((v: string): void => { this.danmakuArea = Number(v) || 0.75; }).catch((): void => {});
     PreferencesUtil.get(KEY_DOUBANINFO, '').then((v: string): void => { this.doubaninfoKey = v; }).catch((): void => {});
     PreferencesUtil.get(KEY_TMDB, '').then((v: string): void => { this.tmdbKey = v; }).catch((): void => {});
+    this.homeDoubanRecommend = PreferencesUtil.getBoolSync(PREF_HOME_DOUBAN, true);
+    this.homeTmdbRecommend = PreferencesUtil.getBoolSync(PREF_HOME_TMDB, false);
     PreferencesUtil.get(KEY_OMDB, '').then((v: string): void => { this.omdbKey = v; }).catch((): void => {});
     PreferencesUtil.get(KEY_BANGUMI, '').then((v: string): void => { this.bangumiToken = v; }).catch((): void => {});
     PreferencesUtil.getBool(KEY_META_FETCH, false).then((v: boolean): void => { this.metaFetchEnabled = v; }).catch((): void => {});
@@ -2771,23 +2776,21 @@ struct SettingsPage {
       this.swipeDx = 0;
       if (next >= 0 && next <= SETTINGS_TAB_MAX) {
         this.settingsTab = next;
-        this.centerSettingsTab(next);
+        this.ensureSettingsTabVisible(next);
       }
     });
   }
 
-  /** 顶部标签跟随内容切换，始终将当前标签滚动到居中位置 */
-  private centerSettingsTab(index: number): void {
+  /** 顶部标签左对齐排列，仅当目标标签不在可视区时才最小幅度滚动，避免首标签居中留出大片空白 */
+  private ensureSettingsTabVisible(index: number): void {
     try {
-      this.settingsTabScroller.scrollToIndex(index + SETTINGS_TAB_PAD, true, ScrollAlign.CENTER);
+      this.settingsTabScroller.scrollToIndex(index, true, ScrollAlign.AUTO);
     } catch (_e) {}
   }
 
   @Builder
   SettingsTabBar() {
     List({ space: 0, scroller: this.settingsTabScroller }) {
-      ListItem() { Column().width(76).height(48) }
-      ListItem() { Column().width(76).height(48) }
       ForEach(SETTINGS_TABS, (label: string, index: number) => {
         ListItem() {
           Column() {
@@ -2803,7 +2806,7 @@ struct SettingsPage {
               .backgroundColor(Palette.accentFill())
               .margin({ top: 6 })
           }
-          .width(76)
+          .width(SETTINGS_TAB_WIDTH)
           .height(48)
           .justifyContent(FlexAlign.Center)
           .padding({ top: 6, bottom: 6 })
@@ -2813,12 +2816,10 @@ struct SettingsPage {
           .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
           .onClick(() => {
             this.settingsTab = index;
-            this.centerSettingsTab(index);
+            this.ensureSettingsTabVisible(index);
           })
         }
       }, (label: string, index: number): string => 'settab_' + label)
-      ListItem() { Column().width(76).height(48) }
-      ListItem() { Column().width(76).height(48) }
     }
     .listDirection(Axis.Horizontal)
     .alignListItem(ListItemAlign.Center)
@@ -5031,6 +5032,20 @@ struct SettingsPage {
                 .margin({ left: 20, right: 20, bottom: 18 })
 
                 } else if (this.settingsTab === 3) {
+                  this.GroupTitle('首页推荐')
+                Column() {
+                  this.SettingToggleRow({ label: '首页豆瓣推荐', subtitle: '关闭后推荐页显示当前源自身的推荐内容', isOn: this.homeDoubanRecommend,
+                    onChange: (v: boolean): void => { this.homeDoubanRecommend = v; PreferencesUtil.putBool(PREF_HOME_DOUBAN, v).catch((): void => {}); } })
+                  this.RowDivider()
+                  this.SettingToggleRow({ label: 'TMDB 热门推荐', subtitle: DoubanRecommend.isTmdbConfigured()
+                    ? '与豆瓣共同丰富首页推荐，复用已配置的 TMDB API Key'
+                    : '需先在下方「影片信息」中配置 TMDB API Key', isOn: this.homeTmdbRecommend,
+                    onChange: (v: boolean): void => { this.homeTmdbRecommend = v; PreferencesUtil.putBool(PREF_HOME_TMDB, v).catch((): void => {}); } })
+                }
+                .backgroundColor(Palette.surface(this.isDark))
+                .borderRadius(16)
+                .margin({ left: 20, right: 20, bottom: 18 })
+
                   this.GroupTitle('影片信息')
                 Column() {
                   this.SettingToggleRow({ label: '联网获取扩展信息', subtitle: '关闭后只显示解析到的内容', isOn: this.metaFetchEnabled,

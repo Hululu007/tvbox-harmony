@@ -9,7 +9,7 @@ import { getApiConfig, isPyApi } from '../api/ApiConfig';
 import { getPythonRuntime, isPythonNativeStarted } from '../api/PythonRuntime';
 import { waitJvmBoot, waitJvmBootWithTimeout, bootJvmAsync, isJvmBootDone, isJvmStarted, getRecordedJvmMode, startJvmWithChoice, getLastJvmError, isLastJitPending } from '../api/JvmBoot';
 import { isCatVodMd5Url, getCatVodNodeRuntime, saveNodeRunMode } from '../api/CatVodNodeRuntime';
-import { DoubanRecommend, DoubanCategory, DOUBAN_SOURCE_KEY } from '../utils/DoubanRecommend';
+import { DoubanRecommend, DoubanCategory, DOUBAN_SOURCE_KEY, PREF_HOME_DOUBAN, PREF_HOME_TMDB } from '../utils/DoubanRecommend';
 import { SourceViewModel, HomeRecommendMode } from '../viewmodel/SourceViewModel';
 import { AbsXml, VodItem, emptyAbsXml, HomeResult } from '../model/Movie';
 import { MovieSort, SortData, SortFilter, applyCustomOrder, createSortData } from '../model/MovieSort';
@@ -1084,7 +1084,11 @@ struct HomePage {
       // 海阔独立线路展示规则自身首页（小程序式规则通常无 TVBox class 分类），
       // 不套用全局豆瓣热门覆盖，避免首页被豆瓣数据取代或被误判无数据。
       const hikerOnly: boolean = getActiveLineKind() === LINE_KIND_HIKER && isHikerRulesEnabledSync();
-      const recommendMode: HomeRecommendMode = !hikerOnly && DoubanRecommend.hasFreshCache()
+      const doubanOn: boolean = PreferencesUtil.getBoolSync(PREF_HOME_DOUBAN, true);
+      const tmdbOn: boolean = PreferencesUtil.getBoolSync(PREF_HOME_TMDB, false) && DoubanRecommend.isTmdbConfigured();
+      const useRecommend: boolean = !hikerOnly && (doubanOn || tmdbOn);
+      const recommendMode: HomeRecommendMode = !hikerOnly &&
+        ((doubanOn && DoubanRecommend.hasFreshCache()) || (tmdbOn && DoubanRecommend.hasFreshTmdbCache()))
         ? HomeRecommendMode.SKIP : HomeRecommendMode.DEFAULT;
       const result = await SourceViewModel.getHomeContent(sourceKey, undefined, undefined, true, recommendMode);
       if (sourceKey !== this.sourceKey || seq !== this.homeLoadSeq) return; // 旧请求已被新请求取代，丢弃结果
@@ -1136,14 +1140,14 @@ struct HomePage {
           this.errorMsg = '首页无数据，请检查源配置';
         }
       }
-      if (hikerOnly) {
-        // 海阔独立线路不使用豆瓣分组，避免残留的分类/列表渲染覆盖规则自身首页
+      if (!useRecommend) {
+        // 关闭首页推荐来源开关后，推荐页直接显示当前源自身的推荐内容
         this.doubanCategories = [];
       } else {
-        // 推荐页统一用豆瓣热门数据（与当前源无关），避免有的源首页有数据、有的空白。
+        // 推荐页按开关聚合豆瓣/TMDB 热门数据（与当前源无关），关闭全部开关则回退源推荐。
         // 分类页仍走当前源的 categoryContent，不受影响。
         try {
-          const cats: DoubanCategory[] = await DoubanRecommend.getCategories();
+          const cats: DoubanCategory[] = await DoubanRecommend.getHomeCategories(doubanOn, tmdbOn);
           if (sourceKey !== this.sourceKey || seq !== this.homeLoadSeq) return;
           const flat: VodItem[] = [];
           for (const cat of cats) { for (const v of cat.items) flat.push(v); }

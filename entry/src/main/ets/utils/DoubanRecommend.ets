@@ -8,10 +8,15 @@
  */
 import { httpGet } from './HttpUtil';
 import { PreferencesUtil } from './PreferencesUtil';
+import { KEY_TMDB } from './RichMediaMeta';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { VodItem } from '../model/Movie';
 
 export const DOUBAN_SOURCE_KEY: string = '__DOUBAN__';
+/** 首页推荐来源开关：关闭豆瓣后回退显示当前源自身的推荐内容 */
+export const PREF_HOME_DOUBAN: string = 'home_douban_recommend';
+/** 是否叠加 TMDB 热门推荐（需已配置 TMDB API Key） */
+export const PREF_HOME_TMDB: string = 'home_tmdb_recommend';
 
 export interface DoubanCategory {
   name: string;
@@ -20,7 +25,10 @@ export interface DoubanCategory {
 
 const CACHE_KEY: string = 'douban_recommend_categories_v2_cache';
 const CACHE_TS_KEY: string = 'douban_recommend_cache_ts';
+const TMDB_CACHE_KEY: string = 'tmdb_recommend_categories_v1_cache';
+const TMDB_CACHE_TS_KEY: string = 'tmdb_recommend_cache_ts';
 const TTL_MS: number = 6 * 60 * 60 * 1000;
+const TMDB_IMAGE_BASE: string = 'https://image.tmdb.org/t/p/w500';
 const DOMAIN: number = 0x0001;
 const TAG: string = 'DoubanRecommend';
 
@@ -33,6 +41,24 @@ interface DoubanSubject {
 
 interface DoubanResp {
   subjects: DoubanSubject[];
+}
+
+interface TmdbSubject {
+  id: number;
+  title?: string;
+  name?: string;
+  vote_average?: number;
+  poster_path?: string;
+}
+
+interface TmdbResp {
+  results: TmdbSubject[];
+}
+
+interface TmdbCategoryDef {
+  name: string;
+  path: string;
+  isMovie: boolean;
 }
 
 function toVodItem(s: DoubanSubject, isMovie: boolean): VodItem | null {
@@ -156,6 +182,124 @@ export class DoubanRecommend {
     } catch (_e) {
       return false;
     }
+  }
+
+  /** 是否已在「设置-拓展」配置 TMDB API Key（TMDB 推荐复用该 Key） */
+  static isTmdbConfigured(): boolean {
+    try {
+      return PreferencesUtil.getSync(KEY_TMDB, '').trim().length > 0;
+    } catch (_e) {
+      return false;
+    }
+  }
+
+  /** TMDB 推荐缓存是否新鲜（供首页跳过无效的源 homeVideoContent 请求） */
+  static hasFreshTmdbCache(): boolean {
+    try {
+      const raw: string = PreferencesUtil.getSync(TMDB_CACHE_KEY, '');
+      const ts: number = parseInt(PreferencesUtil.getSync(TMDB_CACHE_TS_KEY, ''), 10);
+      return raw.length > 0 && !isNaN(ts) && Date.now() - ts < TTL_MS;
+    } catch (_e) {
+      return false;
+    }
+  }
+
+  /**
+   * TMDB 热门推荐：趋势电影 / 趋势剧集 / 高分电影，各 10 条，6 小时缓存。
+   * 复用设置页已有的 TMDB API Key，不额外申请资质；条目 sourceKey 仍标记为
+   * DOUBAN_SOURCE_KEY，点击时与豆瓣推荐一样走「按片名跨源搜索」，避免进入无播放源的详情页。
+   */
+  static async getTmdbCategories(): Promise<DoubanCategory[]> {
+    const key: string = PreferencesUtil.getSync(KEY_TMDB, '').trim();
+    if (key.length === 0) return [];
+    try {
+      const raw: string = PreferencesUtil.getSync(TMDB_CACHE_KEY, '');
+      const ts: number = parseInt(PreferencesUtil.getSync(TMDB_CACHE_TS_KEY, ''), 10);
+      if (raw.length > 0 && !isNaN(ts) && Date.now() - ts < TTL_MS) {
+        const cached: DoubanCategory[] = JSON.parse(raw) as DoubanCategory[];
+        if (cached.length > 0) return cached;
+      }
+    } catch (_e) {}
+
+    // api.tmdb.org 国内可达（实测 ~1s），api.themoviedb.org 常超时，作为兜底
+    const tmdbHosts: string[] = ['https://api.tmdb.org/3/', 'https://api.themoviedb.org/3/'];
+    const defs: TmdbCategoryDef[] = [
+      { name: 'TMDB 热门电影', path: 'trending/movie/week?language=zh-CN', isMovie: true },
+      { name: 'TMDB 热门剧集', path: 'trending/tv/week?language=zh-CN', isMovie: false },
+      { name: 'TMDB 高分电影', path: 'movie/top_rated?language=zh-CN&page=1', isMovie: true }
+    ];
+    const fetched: Array<DoubanCategory | null> = await Promise.all(
+      defs.map(async (def: TmdbCategoryDef): Promise<DoubanCategory | null> => {
+        let body: string = '';
+        for (const host of tmdbHosts) {
+          try {
+            const sep: string = def.path.includes('?') ? '&' : '?';
+            body = await httpGet(host + def.path + sep + 'api_key=' + encodeURIComponent(key),
+              new Map<string, string>(), 8000, 0);
+            if (body.length > 0) break;
+          } catch (e) {
+            hilog.warn(DOMAIN, TAG, 'fetch TMDB %{public}s via %{public}s failed: %{public}s',
+              def.name, host, JSON.stringify(e) ?? '');
+          }
+        }
+        if (body.length === 0) return null;
+        try {
+          const obj: TmdbResp = JSON.parse(body) as TmdbResp;
+          const items: VodItem[] = [];
+          for (const s of obj.results ?? []) {
+            const title: string = ((def.isMovie ? s.title : s.name) ?? '').trim();
+            if (title.length === 0) continue;
+            const score: number = Number(s.vote_average ?? 0);
+            const rate: string = score > 0 ? score.toFixed(1) : '';
+            items.push({
+              id: 'tmdb_' + String(s.id ?? title),
+              tid: def.isMovie ? 1 : 2,
+              name: title,
+              type: def.isMovie ? '电影' : '电视剧',
+              pic: (s.poster_path ?? '').length > 0 ? TMDB_IMAGE_BASE + s.poster_path : '',
+              lang: '',
+              area: '',
+              year: 0,
+              state: '',
+              note: rate.length > 0 ? 'TMDB ' + rate : 'TMDB 热门',
+              actor: '',
+              director: '',
+              des: '',
+              sourceKey: DOUBAN_SOURCE_KEY,
+              tag: '',
+              action: '',
+              last: ''
+            });
+            if (items.length >= 10) break;
+          }
+          return items.length > 0 ? { name: def.name, items: items } : null;
+        } catch (e) {
+          hilog.warn(DOMAIN, TAG, 'fetch TMDB %{public}s failed: %{public}s', def.name, JSON.stringify(e) ?? '');
+          return null;
+        }
+      }));
+    const cats: DoubanCategory[] = [];
+    for (const c of fetched) { if (c !== null) cats.push(c); }
+    if (cats.length > 0) {
+      try {
+        await PreferencesUtil.put(TMDB_CACHE_KEY, JSON.stringify(cats));
+        await PreferencesUtil.put(TMDB_CACHE_TS_KEY, String(Date.now()));
+      } catch (_e) {}
+    }
+    return cats;
+  }
+
+  /** 按开关聚合首页推荐来源：豆瓣 + 可选 TMDB，任一启用且有数据即返回 */
+  static async getHomeCategories(doubanOn: boolean, tmdbOn: boolean): Promise<DoubanCategory[]> {
+    const wantTmdb: boolean = tmdbOn && DoubanRecommend.isTmdbConfigured();
+    if (!doubanOn && !wantTmdb) return [];
+    const jobs: Array<Promise<DoubanCategory[]>> = [];
+    if (doubanOn) jobs.push(DoubanRecommend.getCategories());
+    if (wantTmdb) jobs.push(DoubanRecommend.getTmdbCategories());
+    const parts: DoubanCategory[][] = await Promise.all(jobs);
+    const out: DoubanCategory[] = [];
+    for (const part of parts) { for (const c of part) out.push(c); }
+    return out;
   }
 
   /** 扁平化接口（兼容旧调用方） */
