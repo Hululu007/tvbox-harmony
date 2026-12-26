@@ -28,3 +28,7 @@ scripts/dexvm-poc/fixtures/jars/
 
 # JVM 宿主离线测试编译产物
 /tools/jvm-host/test/*.class
+
+# libtorrent OHOS arm64 预编译静态库（由 scripts/build-libtorrent-ohos.sh 生成）
+/entry/src/main/cpp/third_party/libtorrent/arm64-v8a/
+/.build-libtorrent/

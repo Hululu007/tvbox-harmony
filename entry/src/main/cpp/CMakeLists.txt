@@ -95,3 +95,25 @@ add_library(mem_napi SHARED mem_napi.cpp)
 target_link_libraries(mem_napi PUBLIC libace_napi.z.so)
 target_compile_options(mem_napi PRIVATE -fexceptions -frtti -fvisibility=hidden)
 set_target_properties(mem_napi PROPERTIES PREFIX "lib" SUFFIX ".so")
+
+# ===== 磁力引擎（libtorrent 2.0.11 静态链接，BSD-3-Clause）=====
+# 预编译产物由 scripts/build-libtorrent-ohos.sh 生成，不入库（见 .gitignore）。
+set(LT_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/libtorrent/arm64-v8a)
+if (NOT EXISTS ${LT_DIR}/lib/libtorrent-rasterbar.a)
+    message(FATAL_ERROR "缺少 libtorrent-rasterbar.a，请先运行 scripts/build-libtorrent-ohos.sh")
+endif()
+add_library(torrent_napi SHARED torrent_napi.cpp)
+target_include_directories(torrent_napi PRIVATE ${LT_DIR}/include)
+# 必须与 libtorrent-rasterbar.a 编译期一致（构建脚本使用默认 ABI1：deprecated-functions=ON 且无 TORRENT_NO_DEPRECATE）
+# 否则 add_torrent_params 结构体尺寸不同，parse_magnet_uri 会写越界并触发栈保护崩溃
+target_compile_definitions(torrent_napi PRIVATE _GNU_SOURCE TORRENT_ABI_VERSION=1)
+target_link_libraries(torrent_napi PUBLIC
+    ${LT_DIR}/lib/libtorrent-rasterbar.a
+    ${LT_DIR}/lib/libssl.a
+    ${LT_DIR}/lib/libcrypto.a
+    libace_napi.z.so libhilog_ndk.z.so
+    -lm)
+target_compile_options(torrent_napi PRIVATE -fexceptions -frtti -fvisibility=hidden)
+target_link_options(torrent_napi PRIVATE -Wl,--exclude-libs,ALL)
+set_target_properties(torrent_napi PROPERTIES PREFIX "lib" SUFFIX ".so")
+
