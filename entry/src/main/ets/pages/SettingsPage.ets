@@ -154,7 +154,6 @@ const TAG: string = 'SettingsPage';
 const SETTINGS_TABS: string[] = ['通用', '播放', '播放源', '拓展', '磁力引擎', '网络', '备份', '赞助', '调试', '关于'];
 const SETTINGS_TAB_MAX: number = SETTINGS_TABS.length - 1;
 /** 标签宽度：左对齐排列，仅在窄屏标签超出可视区时按需滚动 */
-const SETTINGS_TAB_WIDTH: number = 84;
 
 @Extend(Button)
 function btnPrimarySettings(bp: Breakpoint) {
@@ -2796,6 +2795,11 @@ struct SettingsPage {
     } catch (_e) {}
   }
 
+  /** 标签宽度按最长 4 字标签自适应，收紧标签之间的间隔 */
+  private settingsTabWidth(): number {
+    return DS.categoryFont(this.bp) * 4 + 12;
+  }
+
   @Builder
   SettingsTabBar() {
     List({ space: 0, scroller: this.settingsTabScroller }) {
@@ -2814,7 +2818,7 @@ struct SettingsPage {
               .backgroundColor(Palette.accentFill())
               .margin({ top: 6 })
           }
-          .width(SETTINGS_TAB_WIDTH)
+          .width(this.settingsTabWidth())
           .height(48)
           .justifyContent(FlexAlign.Center)
           .padding({ top: 6, bottom: 6 })

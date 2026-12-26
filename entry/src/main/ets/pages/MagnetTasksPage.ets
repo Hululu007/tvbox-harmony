@@ -17,8 +17,12 @@ import { PageNav } from '../components/PageNav';
 import { SafeAreaBinding } from '../utils/SafeAreaHelper';
 import { MagnetTrackerService, MagnetTrackerStatus, MagnetTrackerUpdateResult } from '../service/MagnetTrackerService';
 import { TrackerSubscriptionSheet } from '../components/TrackerSubscriptionSheet';
+import { PreferencesUtil } from '../utils/PreferencesUtil';
+import { launchMpvPlayer } from '../utils/MpvLaunchHelper';
+import { buildMpvWant } from '../utils/MpvLaunchPayload';
 
 const MAX_COLLAPSED_FILES: number = 6;
+const EMPTY_HEADERS: Record<string, string> = {};
 
 @Entry
 @Component
@@ -38,6 +42,8 @@ struct MagnetTasksPage {
   @State private diagText: string = '';
   @State private showDiagPanel: boolean = false;
   @State private showPlayer: boolean = false;
+  /** 仅调试使用：开启后在页内用 AVPlayer 小播放器起播，默认关闭并交给播放设置选择的外部播放器 */
+  @State private debugInlinePlayer: boolean = false;
   @State private playingTitle: string = '';
   @State private buffering: boolean = false;
   @State private isPlaying: boolean = false;
@@ -414,7 +420,13 @@ struct MagnetTasksPage {
     this.activeTaskId = taskId;
     this.activeFileIdx = fileIdx;
     const f: MagnetFileItem | undefined = filesRes.files.find((x: MagnetFileItem): boolean => x.index === fileIdx);
-    this.playingTitle = f !== undefined ? (f.path.split('/').pop() ?? task.name) : task.name;
+    const title: string = f !== undefined ? (f.path.split('/').pop() ?? task.name) : task.name;
+    this.playingTitle = title;
+    // 默认交给外部播放器（按播放设置选择 mpv / 系统内核）；页内小播放器仅调试时启用
+    if (!this.debugInlinePlayer) {
+      await this.launchExternalPlayer(res.url, title);
+      return;
+    }
     if (!this.showPlayer) this.surfaceId = '';
     this.showPlayer = true;
     this.playerError = '';
@@ -439,6 +451,58 @@ struct MagnetTasksPage {
       },
       onError: (msg: string): void => { this.playerError = msg; this.buffering = false; this.isPlaying = false; }
     });
+  }
+
+  /** 按播放设置把本地磁力流交给 mpv 或系统播放器（PlayerPage 强制 AVPlayer 直链播放） */
+  private async launchExternalPlayer(streamUrl: string, title: string): Promise<void> {
+    let engine: string = 'mpv 内核';
+    try { engine = PreferencesUtil.getSync('player_engine', 'mpv 内核'); } catch (_ePref) {}
+    if (engine === 'mpv 内核') {
+      try {
+        const ctx: common.UIAbilityContext = getContext() as common.UIAbilityContext;
+        const launched: boolean = await launchMpvPlayer(ctx, buildMpvWant(ctx, {
+          bundleName: 'com.wyf.tvbox',
+          abilityName: 'MpvPlayerAbility',
+          parameters: {
+            returnToApp: true,
+            url: streamUrl,
+            title: title,
+            headers: EMPTY_HEADERS,
+            resolved: true,
+            epIndex: 0,
+            resumeMs: 0,
+            episodes: [],
+            speed: Number(PreferencesUtil.getSync('default_play_speed', '1')) || 1
+          }
+        }));
+        if (launched) return;
+        promptAction.showToast({ message: '启动 mpv 失败，已改用系统播放器' });
+      } catch (_eMpv) {
+        promptAction.showToast({ message: '启动 mpv 失败，已改用系统播放器' });
+      }
+    }
+    try {
+      await router.pushUrl({
+        url: 'pages/PlayerPage',
+        params: {
+          vodId: '',
+          sourceKey: '',
+          name: title,
+          flag: '磁力引擎',
+          epIndex: 0,
+          epName: '',
+          epUrl: '',
+          pic: '',
+          resumeMs: 0,
+          directUrl: streamUrl,
+          directTitle: title,
+          directHeaders: EMPTY_HEADERS,
+          forceSystemEngine: true
+        }
+      });
+    } catch (_ePush) {
+      promptAction.showToast({ message: '打开播放器失败' });
+    }
   }
 
   private waitSurfaceId(): Promise<string> {
@@ -889,7 +953,7 @@ struct MagnetTasksPage {
           .enabled(task.hasMeta)
           .opacity(task.hasMeta ? 1 : 0.45)
           .onClick((): void => { this.playTask(task.id).catch((): void => {}); })
-        Button(task.paused ? '继续' : '暂停')
+        Button(task.paused ? '开始' : '暂停')
           .fontSize(13)
           .fontColor(Palette.textPrimary(this.isDark))
           .backgroundColor($r('app.color.comp_background_chip'))
@@ -1054,6 +1118,28 @@ struct MagnetTasksPage {
           }
           .width('100%')
 
+          Row() {
+            Column({ space: 2 }) {
+              Text('页内调试播放器')
+                .fontSize(12)
+                .fontColor(Palette.textPrimary(this.isDark))
+              Text('仅调试用：开启后点播放使用本页小播放器，默认交给 mpv / 系统播放器')
+                .fontSize(11)
+                .fontColor(Palette.textSecondary(this.isDark))
+                .maxLines(2)
+            }
+            .alignItems(HorizontalAlign.Start)
+            .layoutWeight(1)
+            Toggle({ type: ToggleType.Switch, isOn: this.debugInlinePlayer })
+              .selectedColor(Palette.accentFill())
+              .onChange((on: boolean): void => {
+                this.debugInlinePlayer = on;
+                if (!on && this.showPlayer) this.closePlayer();
+              })
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+
           if (this.diagText.length > 0) {
             Text(this.diagText)
               .fontSize(11)
@@ -1086,7 +1172,7 @@ struct MagnetTasksPage {
         Scroll(this.pageScroller) {
           Row() {
             Column() {
-              if (this.showPlayer) {
+              if (this.showPlayer && this.debugInlinePlayer) {
                 this.PlayerPanel()
               }
 

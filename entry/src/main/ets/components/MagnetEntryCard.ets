@@ -28,6 +28,10 @@ export struct MagnetEntryCard {
   aboutToAppear(): void {
     this.refreshTrackerStatus();
     const ctx: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    // 进入磁力引擎标签页时恢复持久化任务（均为暂停状态，不会自动下载）
+    this.manager.ensureInit(ctx).then((ok: boolean): void => {
+      if (ok) this.refreshTrackerStatus();
+    }).catch((): void => {});
     MagnetTrackerService.getInstance().maybeAutoUpdate(ctx).then((updated: boolean): void => {
       if (updated) this.refreshTrackerStatus();
     }).catch((): void => {});
