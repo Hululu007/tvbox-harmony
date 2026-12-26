@@ -10,6 +10,7 @@ import { common } from '@kit.AbilityKit';
 import { fileIo } from '@kit.CoreFileKit';
 import * as MagnetEngine from '../api/MagnetEngine';
 import { MagnetFileItem, MagnetListFilesResult, MagnetOpenStreamResult, MagnetParseResult, MagnetTaskState } from '../api/MagnetEngine';
+import { MagnetTrackerService } from './MagnetTrackerService';
 
 const POLL_INTERVAL_MS: number = 500;
 const APP_STORAGE_KEY: string = 'magnetTasksTick';
@@ -94,8 +95,12 @@ export class MagnetTaskManager {
       const ok: boolean = MagnetEngine.init(this.dataDir);
       if (!ok) return false;
       this.initialized = true;
+      // 先把上一次保存的活跃 tracker 列表下发到 native，恢复任务与新建任务都会带上
+      try { MagnetTrackerService.getInstance().applySavedToEngine(context); } catch (_eTrackers) {}
       MagnetEngine.restoreTasks();
       this.startPolling();
+      // 每天自动更新一次 tracker（不阻塞启动，失败下次再试）
+      MagnetTrackerService.getInstance().maybeAutoUpdate(context).catch((): void => {});
       return true;
     } catch (_e) {
       return false;
@@ -221,6 +226,81 @@ export class MagnetTaskManager {
 
   netCheck(): string {
     return MagnetEngine.netCheck();
+  }
+
+  /** 清空目录内容但保留目录本身（供“清除缓存-磁力下载”使用） */
+  private clearDirKeepSelf(dir: string): boolean {
+    if (dir.length === 0) return false;
+    let ok: boolean = true;
+    try {
+      if (!fileIo.accessSync(dir)) {
+        return true;
+      }
+      const names: string[] = fileIo.listFileSync(dir);
+      for (let i: number = 0; i < names.length; i++) {
+        const child: string = dir + '/' + names[i];
+        try {
+          const st: fileIo.Stat = fileIo.statSync(child);
+          if (st.isDirectory()) {
+            if (!this.clearDirKeepSelf(child)) ok = false;
+          } else {
+            fileIo.unlinkSync(child);
+          }
+        } catch (_eChild) {
+          try {
+            fileIo.rmdirSync(child);
+          } catch (_eDir) {
+            ok = false;
+          }
+        }
+      }
+    } catch (_e) {
+      ok = false;
+    }
+    return ok;
+  }
+
+  /**
+   * 清除全部磁力任务与本地缓存（任务列表、元数据、fastresume、已下载数据与诊断日志）。
+   * 引擎已初始化时逐个 remove（deleteFiles=true）再由 libtorrent 释放对应文件；
+   * 无论引擎是否初始化都会清理磁盘残留目录，供设置-清除缓存调用。
+   */
+  clearAll(deleteFiles: boolean = true, baseDir?: string): boolean {
+    let ok: boolean = true;
+    if (this.initialized) {
+      const tasks: MagnetTaskState[] = MagnetEngine.poll();
+      for (const t of tasks) {
+        try {
+          if (!MagnetEngine.remove(t.id, deleteFiles)) ok = false;
+        } catch (_e) {
+          ok = false;
+        }
+      }
+      this.streamByTask.clear();
+      this.states = [];
+      AppStorage.setOrCreate<number>(APP_STORAGE_KEY, Date.now());
+    }
+    let root: string = baseDir !== undefined ? baseDir : this.saveRoot;
+    if (root.length === 0) {
+      try {
+        const ctx: common.UIAbilityContext = getContext() as common.UIAbilityContext;
+        root = ctx.filesDir + '/torrents';
+      } catch (_eCtx) {
+        root = '';
+      }
+    }
+    if (root.length > 0) {
+      try {
+        const trackerFile: string = root + '/trackers.txt';
+        if (fileIo.accessSync(trackerFile)) fileIo.unlinkSync(trackerFile);
+      } catch (_eTrackerFile) {}
+      const subDirs: string[] = ['/meta', '/resume', '/logs', '/data'];
+      for (const sub of subDirs) {
+        if (!this.clearDirKeepSelf(root + sub)) ok = false;
+      }
+    }
+    try { MagnetEngine.setTrackers(''); } catch (_eClearTrackers) {}
+    return ok;
   }
 
   exportDiagnostics(): string {

@@ -7,6 +7,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { PreferencesUtil } from './PreferencesUtil';
 import { HistoryRepository, CollectRepository } from '../data/Database';
 import { clearPlaybackTokenCache } from './PlaybackUrlResolver';
+import { MagnetTaskManager } from '../service/MagnetTaskManager';
 
 const DOMAIN: number = 0x0007;
 const TAG: string = 'AppReset';
@@ -20,6 +21,8 @@ export interface ClearDataOptions {
   collect: boolean;
   files: boolean;
   cache: boolean;
+  /** 磁力下载：任务列表、元数据、fastresume 与已下载数据（可选，兼容旧调用方） */
+  magnet?: boolean;
 }
 
 /** 订阅配置类 key：订阅地址/内容/历史、失败地址、CSP 入口 */
@@ -137,6 +140,17 @@ export async function resetAppDataSelective(ctx: common.UIAbilityContext,
       errors.push('收藏');
     }
   }
+  if (options.magnet === true) {
+    try {
+      const ok: boolean = MagnetTaskManager.getInstance().clearAll(true, ctx.filesDir + '/torrents');
+      if (!ok) errors.push('磁力下载');
+    } catch (_eMagnet) {
+      errors.push('磁力下载');
+    }
+    try {
+      await PreferencesUtil.deleteKeys(['magnet_tracker_last_sync', 'magnet_tracker_count', 'magnet_tracker_urls']);
+    } catch (_eTrackerPref) {}
+  }
   if (options.files) {
     if (!clearDirectory(ctx.filesDir)) errors.push('应用文件');
   }
@@ -150,6 +164,6 @@ export async function resetAppDataSelective(ctx: common.UIAbilityContext,
 export async function resetAppData(ctx: common.UIAbilityContext): Promise<string> {
   return resetAppDataSelective(ctx, {
     subscription: true, jvmMode: true, preferences: true,
-    history: true, collect: true, files: true, cache: true
+    history: true, collect: true, files: true, cache: true, magnet: true
   });
 }

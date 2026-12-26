@@ -34,6 +34,7 @@
 #include <algorithm>
 #include <arpa/inet.h>
 #include <atomic>
+#include <cctype>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
@@ -194,6 +195,9 @@ std::vector<std::thread> g_httpThreads;
 
 std::deque<std::string> g_alerts;
 std::deque<std::string> g_sessionLogs;
+
+// 用户态动态 tracker 列表（每日从公开列表更新，由 JS 通过 setTrackers 下发）
+std::vector<std::string> g_customTrackers;
 
 // 网络检测在后台线程执行，避免阻塞 JS 主线程（探测包含多个 1~3 秒超时的 connect）
 std::mutex g_netMutex;
@@ -1167,18 +1171,23 @@ int addParamsLocked(lt::add_torrent_params atp, const std::string& savePath) {
   atp.save_path = savePath;
   atp.flags |= lt::torrent_flags::auto_managed;
   atp.flags &= ~lt::torrent_flags::paused;
-  // 合并且去重：磁力自带 tracker 往往已失效或全是 UDP，仅在为空时补默认列表
-  // 会导致自带死 tracker 的磁力永远拿不到其他可用入口，这里始终并入默认公共 tracker。
+  // 合并且去重：优先使用每日更新的活跃 tracker，再补内置公共 tracker；
+  // 磁力自带 tracker 往往已失效或全是 UDP，这里始终并入可用入口。
   {
+    auto appendTracker = [&atp](const std::string& url) {
+      if (!url.empty() && std::find(atp.trackers.begin(), atp.trackers.end(), url) == atp.trackers.end()) {
+        atp.trackers.push_back(url);
+      }
+    };
+    for (const auto& url : g_customTrackers) {
+      appendTracker(url);
+    }
     std::string t = trackerList();
     size_t p = 0;
     while (p < t.size()) {
       size_t comma = t.find(',', p);
       if (comma == std::string::npos) comma = t.size();
-      std::string url = t.substr(p, comma - p);
-      if (!url.empty() && std::find(atp.trackers.begin(), atp.trackers.end(), url) == atp.trackers.end()) {
-        atp.trackers.push_back(url);
-      }
+      appendTracker(t.substr(p, comma - p));
       p = comma + 1;
     }
   }
@@ -1655,6 +1664,52 @@ napi_value NapiExportLog(napi_env env, napi_callback_info info) {
   return retStr(env, out);
 }
 
+napi_value NapiSetTrackers(napi_env env, napi_callback_info info) {
+  std::string raw;
+  if (!argString(env, info, 0, raw)) return retInt(env, 0);
+  std::vector<std::string> parsed;
+  const size_t MAX_CUSTOM_TRACKERS = 200;
+  size_t p = 0;
+  while (p < raw.size() && parsed.size() < MAX_CUSTOM_TRACKERS) {
+    size_t e = raw.find_first_of("\r\n, \t;", p);
+    if (e == std::string::npos) e = raw.size();
+    std::string url = raw.substr(p, e - p);
+    p = e + 1;
+    if (url.size() < 10 || url.size() > 512 || url[0] == '#') continue;
+    // 只保留 libtorrent 支持且可校验的 udp/http/https tracker
+    std::string low = url.substr(0, std::min<size_t>(url.size(), 8));
+    for (char& c : low) c = static_cast<char>(::tolower(static_cast<unsigned char>(c)));
+    const bool schemeOk = low.rfind("udp://", 0) == 0 || low.rfind("http://", 0) == 0 ||
+        low.rfind("https://", 0) == 0;
+    if (!schemeOk) continue;
+    bool charsOk = true;
+    for (char c : url) {
+      unsigned char uc = static_cast<unsigned char>(c);
+      if (uc <= 0x20 || uc >= 0x7f) { charsOk = false; break; }
+    }
+    if (!charsOk) continue;
+    if (std::find(parsed.begin(), parsed.end(), url) == parsed.end()) {
+      parsed.push_back(url);
+    }
+  }
+  std::lock_guard<std::mutex> lk(g_mutex);
+  g_customTrackers = parsed;
+  size_t applied = 0;
+  if (g_session) {
+    for (auto& kv : g_tasks) {
+      for (const auto& url : g_customTrackers) {
+        try {
+          kv.second->handle.add_tracker(lt::announce_entry(url));
+          applied++;
+        } catch (...) {}
+      }
+      try { kv.second->handle.force_reannounce(0, -1); } catch (...) {}
+    }
+  }
+  LOGI("setTrackers custom=%{public}zu tasksApplied=%{public}zu", g_customTrackers.size(), applied);
+  return retInt(env, static_cast<int>(g_customTrackers.size()));
+}
+
 napi_value NapiShutdown(napi_env env, napi_callback_info info) {
   (void)env; (void)info;
   {
@@ -1694,6 +1749,7 @@ napi_value Init(napi_env env, napi_value exports) {
     {"remove", nullptr, NapiRemove, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"saveResume", nullptr, NapiSaveResume, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"restoreTasks", nullptr, NapiRestoreTasks, nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"setTrackers", nullptr, NapiSetTrackers, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"poll", nullptr, NapiPoll, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"netCheck", nullptr, NapiNetCheck, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"exportLog", nullptr, NapiExportLog, nullptr, nullptr, nullptr, napi_default, nullptr},

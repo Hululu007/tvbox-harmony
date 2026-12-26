@@ -70,6 +70,8 @@ import {
   isHikerRuleKeySupported
 } from '../utils/HikerRuleStore';
 import { PageNav } from '../components/PageNav';
+import { MagnetEntryCard } from '../components/MagnetEntryCard';
+import { MagnetTrackerService } from '../service/MagnetTrackerService';
 import { FloatingTabBar } from '../components/FloatingTabBar';
 import { BottomSheet } from '../components/BottomSheet';
 import {
@@ -149,7 +151,7 @@ const DOMAIN: number = 0x0007;
 const TAG: string = 'SettingsPage';
 
 /** 设置页标签顺序：通用 / 播放 / 播放源 / 拓展 / 网络 / 备份 / 赞助 / 调试 / 关于 */
-const SETTINGS_TABS: string[] = ['通用', '播放', '播放源', '拓展', '网络', '备份', '赞助', '调试', '关于'];
+const SETTINGS_TABS: string[] = ['通用', '播放', '播放源', '拓展', '磁力引擎', '网络', '备份', '赞助', '调试', '关于'];
 const SETTINGS_TAB_MAX: number = SETTINGS_TABS.length - 1;
 /** 标签宽度：左对齐排列，仅在窄屏标签超出可视区时按需滚动 */
 const SETTINGS_TAB_WIDTH: number = 84;
@@ -205,6 +207,7 @@ struct SettingsPage {
   @State clearCollect: boolean = true;
   @State clearFiles: boolean = true;
   @State clearCache: boolean = true;
+  @State clearMagnet: boolean = true;
   @State showDiagDialog: boolean = false;
   @State diagSourceKey: string = '';
   @State diagRecords: ParseRecord[] = [];
@@ -478,6 +481,11 @@ struct SettingsPage {
       setTimeout((): void => { this.scanAllSources().catch((): void => {}); }, 600);
     }
     try { this.responsiveObserver.attach(this.getUIContext().getHostContext() as common.UIAbilityContext); } catch (_eResp) {}
+    // 每天自动更新一次磁力 Tracker（已更新则直接跳过，不阻塞设置页）
+    try {
+      const trackerCtx: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      MagnetTrackerService.getInstance().maybeAutoUpdate(trackerCtx).catch((): void => {});
+    } catch (_eTrackerAuto) {}
     try {
       const info = bundleManager.getBundleInfoForSelfSync(bundleManager.BundleFlag.GET_BUNDLE_INFO_DEFAULT);
       this.appVersion = info.versionName;
@@ -2829,7 +2837,7 @@ struct SettingsPage {
     .height(48)
     .padding({ left: 20, right: 20 })
     .border({ width: { bottom: 0.5 }, color: Palette.glassBorder(this.isDark) })
-    .margin({ bottom: 12 })
+    .margin({ bottom: 4 })
   }
 
   private copyText(text: string, tip: string): void {
@@ -4459,7 +4467,7 @@ struct SettingsPage {
       .width('100%')
       .backgroundColor(Palette.surface(this.isDark))
       .borderRadius(16)
-      .margin({ left: 20, right: 20, bottom: 18 })
+      .margin({ left: 20, right: 20, bottom: 10 })
     }
     .width('100%')
   }
@@ -4698,7 +4706,7 @@ struct SettingsPage {
       .backgroundColor(Palette.surface(this.isDark))
       .borderRadius(16)
       .padding({ left: 16, right: 16, top: 8, bottom: 8 })
-      .margin({ left: 20, right: 20, bottom: 18 })
+      .margin({ left: 20, right: 20, bottom: 10 })
 
     }
     .width('100%')
@@ -4790,19 +4798,20 @@ struct SettingsPage {
   @Builder
   GroupTitle(t: string) {
     Text(t)
-      .fontSize(14)
+      .fontSize(13)
       .fontColor(Palette.textSecondary(this.isDark))
       .fontWeight(FontWeight.Medium)
       .width('100%')
-      .textAlign(TextAlign.Center)
-      .margin({ top: 14, bottom: 8 })
+      .textAlign(TextAlign.Start)
+      .padding({ left: 36, right: 36 })
+      .margin({ top: 8, bottom: 4 })
   }
 
   /** 清除全部应用数据并重启到初始状态 */
   async confirmClearData(): Promise<void> {
     if (this.clearingData) return;
     if (!this.clearSubscription && !this.clearJvmMode && !this.clearPrefs &&
-      !this.clearHistory && !this.clearCollect && !this.clearFiles && !this.clearCache) {
+      !this.clearHistory && !this.clearCollect && !this.clearFiles && !this.clearCache && !this.clearMagnet) {
       promptAction.showToast({ message: '请至少选择一项要清除的数据' } as ToastOptions);
       return;
     }
@@ -4816,7 +4825,8 @@ struct SettingsPage {
         history: this.clearHistory,
         collect: this.clearCollect,
         files: this.clearFiles,
-        cache: this.clearCache
+        cache: this.clearCache,
+        magnet: this.clearMagnet
       });
       if (err.length > 0) {
         this.clearingData = false;
@@ -4933,7 +4943,7 @@ struct SettingsPage {
                 }
                 .backgroundColor(Palette.surface(this.isDark))
                 .borderRadius(16)
-                .margin({ left: 20, right: 20, bottom: 18 })
+                .margin({ left: 20, right: 20, bottom: 10 })
 
                   this.GroupTitle('界面材质')
                 Column() {
@@ -4953,7 +4963,7 @@ struct SettingsPage {
                 }
                 .backgroundColor(Palette.surface(this.isDark))
                 .borderRadius(16)
-                .margin({ left: 20, right: 20, bottom: 18 })
+                .margin({ left: 20, right: 20, bottom: 10 })
 
                   this.GroupTitle('数据缓存')
                 Column() {
@@ -4963,7 +4973,7 @@ struct SettingsPage {
                 }
                 .backgroundColor(Palette.surface(this.isDark))
                 .borderRadius(16)
-                .margin({ left: 20, right: 20, bottom: 18 })
+                .margin({ left: 20, right: 20, bottom: 10 })
 
                   this.GroupTitle('存储')
                 Column() {
@@ -4971,7 +4981,7 @@ struct SettingsPage {
                 }
                 .backgroundColor(Palette.surface(this.isDark))
                 .borderRadius(16)
-                .margin({ left: 20, right: 20, bottom: 18 })
+                .margin({ left: 20, right: 20, bottom: 10 })
 
                 } else if (this.settingsTab === 1) {
                   this.GroupTitle('播放器')
@@ -4990,7 +5000,7 @@ struct SettingsPage {
                 }
                 .backgroundColor(Palette.surface(this.isDark))
                 .borderRadius(16)
-                .margin({ left: 20, right: 20, bottom: 18 })
+                .margin({ left: 20, right: 20, bottom: 10 })
 
                   this.GroupTitle('画中画')
                 Column() {
@@ -4998,7 +5008,7 @@ struct SettingsPage {
                 }
                 .backgroundColor(Palette.surface(this.isDark))
                 .borderRadius(16)
-                .margin({ left: 20, right: 20, bottom: 18 })
+                .margin({ left: 20, right: 20, bottom: 10 })
 
                 } else if (this.settingsTab === 2) {
                   this.GroupTitle('播放源')
@@ -5029,7 +5039,7 @@ struct SettingsPage {
                 }
                 .backgroundColor(Palette.surface(this.isDark))
                 .borderRadius(16)
-                .margin({ left: 20, right: 20, bottom: 18 })
+                .margin({ left: 20, right: 20, bottom: 10 })
 
                 } else if (this.settingsTab === 3) {
                   this.GroupTitle('首页推荐')
@@ -5044,16 +5054,7 @@ struct SettingsPage {
                 }
                 .backgroundColor(Palette.surface(this.isDark))
                 .borderRadius(16)
-                .margin({ left: 20, right: 20, bottom: 18 })
-
-                  this.GroupTitle('本地工具')
-                Column() {
-                  this.SettingRow({ label: '磁力引擎', subtitle: '本地 BT 解析与边下边播（仅供合法授权内容）', value: '打开', isPill: false,
-                    action: (): void => { router.pushUrl({ url: 'pages/MagnetTasksPage' }).catch((): void => {}); } })
-                }
-                .backgroundColor(Palette.surface(this.isDark))
-                .borderRadius(16)
-                .margin({ left: 20, right: 20, bottom: 18 })
+                .margin({ left: 20, right: 20, bottom: 10 })
 
                   this.GroupTitle('影片信息')
                 Column() {
@@ -5084,7 +5085,7 @@ struct SettingsPage {
                 }
                 .backgroundColor(Palette.surface(this.isDark))
                 .borderRadius(16)
-                .margin({ left: 20, right: 20, bottom: 18 })
+                .margin({ left: 20, right: 20, bottom: 10 })
 
                   this.GroupTitle('弹幕')
                 Column() {
@@ -5183,9 +5184,36 @@ struct SettingsPage {
                 }
                 .backgroundColor(Palette.surface(this.isDark))
                 .borderRadius(16)
-                .margin({ left: 20, right: 20, bottom: 18 })
+                .margin({ left: 20, right: 20, bottom: 10 })
 
                 } else if (this.settingsTab === 4) {
+                  this.GroupTitle('任务概览')
+                MagnetEntryCard({ isDark: this.isDark })
+                .margin({ left: 20, right: 20, bottom: 10 })
+
+                  this.GroupTitle('下载管理')
+                Column() {
+                  this.SettingRow({ label: '磁力任务管理', subtitle: '查看下载进度、暂停 / 继续、删除任务、选择文件与边下边播', value: '进入', isPill: false,
+                    action: (): void => { router.pushUrl({ url: 'pages/MagnetTasksPage' }).catch((): void => {}); } })
+                }
+                .backgroundColor(Palette.surface(this.isDark))
+                .borderRadius(16)
+                .margin({ left: 20, right: 20, bottom: 10 })
+
+                  this.GroupTitle('说明')
+                Column() {
+                  Text('• 支持磁力链接与 .torrent 种子，下载文件保存在应用私有目录。\n• Tracker 每天自动从订阅源获取活跃节点，可在上方卡片手动更新或修改订阅源。\n• 仅提供本地 BT 下载能力，不内置索引或搜索站点，请用于合法授权内容。')
+                    .fontSize(12)
+                    .fontColor(Palette.textSecondary(this.isDark))
+                    .lineHeight(19)
+                    .width('100%')
+                    .padding({ left: 16, right: 16, top: 12, bottom: 12 })
+                }
+                .backgroundColor(Palette.surface(this.isDark))
+                .borderRadius(16)
+                .margin({ left: 20, right: 20, bottom: 10 })
+
+                } else if (this.settingsTab === 5) {
                   this.GroupTitle('网络代理')
                 Column() {
                   this.SettingToggleRow({ label: 'GitHub 镜像加速', subtitle: '开启后 GitHub 请求优先走代理，失败自动回落直连（下载与猫源内部请求）', isOn: this.mirrorEnabled,
@@ -5199,7 +5227,7 @@ struct SettingsPage {
                 }
                 .backgroundColor(Palette.surface(this.isDark))
                 .borderRadius(16)
-                .margin({ left: 20, right: 20, bottom: 18 })
+                .margin({ left: 20, right: 20, bottom: 10 })
 
                   this.GroupTitle('网盘')
                 Column() {
@@ -5211,13 +5239,13 @@ struct SettingsPage {
                 }
                 .backgroundColor(Palette.surface(this.isDark))
                 .borderRadius(16)
-                .margin({ left: 20, right: 20, bottom: 18 })
+                .margin({ left: 20, right: 20, bottom: 10 })
 
-                } else if (this.settingsTab === 5) {
-                  BackupRestorePanel({ onRestored: () => { this.afterBackupRestore().catch((): void => {}); } })
                 } else if (this.settingsTab === 6) {
-                  this.SponsorPanel()
+                  BackupRestorePanel({ onRestored: () => { this.afterBackupRestore().catch((): void => {}); } })
                 } else if (this.settingsTab === 7) {
+                  this.SponsorPanel()
+                } else if (this.settingsTab === 8) {
                   this.DebugPanel()
                 } else {
                   this.AboutPanel()
@@ -5231,7 +5259,7 @@ struct SettingsPage {
                   .height(40)
               }
               .width('100%')
-              .padding({ top: 12, bottom: 20 + this.bottomSafe })
+              .padding({ top: 4, bottom: 20 + this.bottomSafe })
               .constraintSize({ maxWidth: isWide(this.bp) ? 680 : 10000 })
             }
             .padding({ top: this.topSafe + 56 })
@@ -5289,6 +5317,8 @@ struct SettingsPage {
                     this.clearCollect, (v: boolean): void => { this.clearCollect = v; })
                   this.ClearDataItem('应用文件', '本地媒体包、弹幕、字幕及应用内下载文件',
                     this.clearFiles, (v: boolean): void => { this.clearFiles = v; })
+                  this.ClearDataItem('磁力下载', '磁力任务、元数据、下载进度及已下载的种子文件',
+                    this.clearMagnet, (v: boolean): void => { this.clearMagnet = v; })
                   this.ClearDataItem('应用缓存', '临时缓存文件',
                     this.clearCache, (v: boolean): void => { this.clearCache = v; })
                 }

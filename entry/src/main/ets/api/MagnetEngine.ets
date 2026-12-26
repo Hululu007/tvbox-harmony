@@ -235,6 +235,15 @@ export function restoreTasks(): number {
   }
 }
 
+/** 设置动态 tracker 列表（换行/逗号分隔），会同时应用到已有任务并触发重新宣告；返回接受数量 */
+export function setTrackers(trackers: string): number {
+  try {
+    return Number(torrent.setTrackers(trackers));
+  } catch (_e) {
+    return 0;
+  }
+}
+
 export function poll(): MagnetTaskState[] {
   try {
     const raw: string = String(torrent.poll());
