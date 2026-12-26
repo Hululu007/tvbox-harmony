@@ -40,6 +40,8 @@ const TTL_CAT_FIRST_MS: number = 5 * 60 * 1000;
 const TTL_CAT_DEEP_MS: number = 2 * 60 * 1000;
 /** 详情原始 content 短 TTL：线路有时效性，90s 内复用，过期由 SWR 后台刷新 */
 const TTL_DETAIL_MS: number = 90 * 1000;
+/** 搜索原始 content 短 TTL：重复搜索/切回关键词秒开，过期由 SWR 后台刷新 */
+const TTL_SEARCH_MS: number = 90 * 1000;
 const MEM_IDLE_TTL_MS: number = 10 * 60 * 1000;
 
 interface TierSpec {
@@ -155,6 +157,7 @@ function ttlFor(tier: number): number {
   if (tier === 0) return TTL_HOME_MS;
   if (tier === 1) return TTL_CAT_FIRST_MS;
   if (tier === 3) return TTL_DETAIL_MS;
+  if (tier === 4) return TTL_SEARCH_MS;
   return TTL_CAT_DEEP_MS;
 }
 
@@ -387,10 +390,11 @@ export class DataCache {
     return g_configVersion + '|' + sourceKey + '|' + op;
   }
 
-  /** 分级：0=首页(P0保留)，1=分类首屏，2=深页/筛选页(优先淘汰)，3=详情短TTL(最先淘汰) */
+  /** 分级：0=首页(P0保留)，1=分类首屏，2=深页/筛选页，3=详情短TTL，4=搜索短TTL(最先淘汰) */
   static tierFor(op: string, page: number, hasFilter: boolean): number {
     if (op === 'home' || op === 'homeVideo') return 0;
     if (op === 'detail') return 3;
+    if (op === 'search') return 4;
     if (page <= 1 && !hasFilter) return 1;
     return 2;
   }

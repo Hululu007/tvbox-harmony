@@ -88,3 +88,10 @@ for t in "${TESTS[@]}"; do
 done
 echo "Hiker offline regression: $((${#TESTS[@]} - failed - known)) PASS, $known KNOWN, $failed FAIL"
 [ "$failed" -eq 0 ]
+
+# 搜索关联度算法（直接加载线上 ArkTS 源码，Node 离线执行）
+if command -v node >/dev/null 2>&1; then
+  node "$(dirname "$0")/search-relevance-test.mjs"
+else
+  echo "SKIP SearchRelevanceTest (node not found)"
+fi

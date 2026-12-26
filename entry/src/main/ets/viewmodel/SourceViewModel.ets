@@ -378,11 +378,29 @@ export class SourceViewModel {
 
     const t0: number = Date.now();
     let content: string = '';
+    // 搜索原始 content 90s 短 TTL 缓存（单飞去重）：重复搜索/回退重搜秒开，
+    // 空结果与 hostAdmission 占位不落盘，避免源恢复后被旧空结果挡住。
+    const searchKey: string = DataCache.buildKey(sourceKey, 'search',
+      keyword + '|' + (quick ? '1' : '0') + '|' + String(page ?? 1));
+    const searchTier: number = DataCache.tierFor('search', 1, false);
+    const fetchSearch = async (): Promise<string> => {
+      const c: string = await spider.searchContent(keyword, quick, page);
+      const trimmed: string = c.trim();
+      if (trimmed.length === 0 || isHostPendingContent(c)
+        || /"list"\s*:\s*\[\s*\]/.test(trimmed) || /<list>\s*<\/list>/.test(trimmed)) {
+        throw new Error('__empty_search__');
+      }
+      return c;
+    };
     try {
-      content = await spider.searchContent(keyword, quick, page);
+      content = await DataCache.getOrFetch(searchKey, searchTier, fetchSearch);
     } catch (e) {
-      recordFail(sourceKey, 'search', formatError(e), t0, 0);
-      throw new Error(formatError(e));
+      if (String(e).indexOf('__empty_search__') >= 0) {
+        content = '';
+      } else {
+        recordFail(sourceKey, 'search', formatError(e), t0, 0);
+        throw new Error(formatError(e));
+      }
     }
     if (isHostPendingContent(content)) {
       recordFail(sourceKey, 'search', HOST_PENDING_MSG, t0, 0);
@@ -787,9 +805,10 @@ export class SourceViewModel {
     }
     const sites: RuleSite[] = await getApiConfig().withSpider(sourceKey, async (): Promise<RuleSite[]> => {
       const spider = getApiConfig().getSpider(sourceKey);
-      spider.requestTimeoutMs = 10000;
+      spider.requestTimeoutMs = 6000;
       spider.requestRetries = 0;
-      const raw: string = await spider.detailContent([entryId]);
+      // 宿主快通道：只抽取 __sites 按钮组，跳过状态按钮探测与多线路展开
+      const raw: string = await spider.detailContent([entryId + '#__sitesonly=1']);
       const obj: Record<string, Object> = JSON.parse(raw) as Record<string, Object>;
       const sitesRaw: Object | undefined = obj['__sites'];
       if (!Array.isArray(sitesRaw)) return [];
@@ -830,7 +849,7 @@ export class SourceViewModel {
     const items: VodItem[] = await getApiConfig().withSpider(sourceKey, async (): Promise<VodItem[]> => {
       const spider = getApiConfig().getSpider(sourceKey);
       // 单站短超时：同一规则源一次只允许一个 native JVM 调用在途，避免并发触发 JVM SIGSEGV
-      spider.requestTimeoutMs = 7000;
+      spider.requestTimeoutMs = 5000;
       spider.requestRetries = 0;
       const raw: string = await spider.detailContent([stateId]);
       const obj: Record<string, Object> = JSON.parse(raw) as Record<string, Object>;

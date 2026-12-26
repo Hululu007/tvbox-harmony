@@ -62,6 +62,15 @@ public class MagnetToolFlowTest {
         String entryUrl = "hiker://empty@rule=js:" + sitesJs;
         String detailFind = "js:setResult([{title:'进入',url:'" + entryUrl + "',col_type:'text_1'}]);";
         HikerRule r3 = rule("工具站点探测", "js:setResult([]);", detailFind);
+
+        // 站点清单快通道：仅抽取 __sites，不做状态探测/重绘，供搜索页秒级展开站点栏
+        JsonObject sitesOnly = G.fromJson(r3.detailContent(Collections.singletonList(entryUrl + "#__sitesonly=1")), JsonObject.class);
+        check(sitesOnly.getAsJsonArray("list").size() == 0, "站点清单快通道不返回详情条目");
+        JsonArray siteOpts = sitesOnly.getAsJsonArray("__sites");
+        check(siteOpts != null && siteOpts.size() == 2, "站点清单快通道返回 2 个站点，实际=" + siteOpts);
+        check("s1".equals(siteOpts.get(0).getAsJsonObject().get("value").getAsString()),
+            "站点清单保持声明顺序，实际=" + siteOpts.get(0));
+
         JsonObject dobj = G.fromJson(r3.detailContent(Collections.singletonList(entryUrl)), JsonObject.class);
         JsonObject vod = dobj.getAsJsonArray("list").get(0).getAsJsonObject();
         String playUrl = vod.get("vod_play_url").getAsString();

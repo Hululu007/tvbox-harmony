@@ -1502,15 +1502,23 @@ public class HikerRule extends Spider {
         try {
             String raw = ids.get(0) == null ? "" : ids.get(0).trim();
             if (raw.isEmpty()) return emptyDetail();
+            // 站点清单快通道：前端搜索页只需 __sites，跳过状态按钮探测/多线路展开/详情标题拼装，
+            // 避免一次 getRuleSites 触发 3 次状态重绘 + 22s JVM 硬超时。
+            boolean sitesOnly = raw.contains("#__sitesonly=1");
+            if (sitesOnly) raw = raw.replace("#__sitesonly=1", "").trim();
             // 通用分站入口：hiker://...@rule=...#__state=<key>=<value>
             // 在执行详情脚本前预设规则进程变量（MyVar），使工具型规则直接渲染指定站点/状态的内容，
             // 而不是由宿主自动探测并锁死首个可用状态。
             boolean statePreset = applyDetailStateSpec(raw);
-            // 分站预设入口：单次 HTTP 2s、整次脚本 HTTP 总预算 6.5s，
-            // 保证任一死站最多占用 6.5s，串行扫描 16 站时不会把 45s 总预算耗在前两站。
-            if (statePreset) {
-                HikerHttp.setProbeTimeoutMs(2000);
-                HikerHttp.setRequestDeadlineMs(System.currentTimeMillis() + 6500L);
+            boolean fastSiteProbe = sitesOnly && !statePreset;
+            // 分站预设入口：单次 HTTP 1.2s、整次脚本 HTTP 总预算 3.5s；
+            // 清单快通道total 4s，保证任一死站不会把串行扫描的总预算耗在前两站。
+            if (fastSiteProbe) {
+                HikerHttp.setProbeTimeoutMs(1500);
+                HikerHttp.setRequestDeadlineMs(System.currentTimeMillis() + 4000L);
+            } else if (statePreset) {
+                HikerHttp.setProbeTimeoutMs(1200);
+                HikerHttp.setRequestDeadlineMs(System.currentTimeMillis() + 3500L);
             }
             try {
             HikerUrl.RuleSplit split = HikerUrl.split(raw);
@@ -1603,6 +1611,14 @@ public class HikerRule extends Spider {
                     }
                 }
             }
+            // 站点清单快通道：只跑首轮详情脚本并抽取按钮组，绝不触发状态探测/重绘
+            if (fastSiteProbe) {
+                List<Map<String, Object>> siteOpts = extractSiteOptions(items);
+                Map<String, Object> out = new LinkedHashMap<String, Object>();
+                out.put("list", new ArrayList<Map<String, Object>>());
+                if (!siteOpts.isEmpty()) out.put("__sites", siteOpts);
+                return GSON.toJson(out);
+            }
             // 通用：工具型规则（如磁力搜索）的详情页常只渲染站点/筛选状态按钮组，
             // 无直接播放项；自动探测按钮状态并重绘详情，取首个能产出内容项的状态。
             if (detailMode > 0) {
@@ -1628,7 +1644,7 @@ public class HikerRule extends Spider {
             }
             return GSON.toJson(out);
             } finally {
-                if (statePreset) {
+                if (fastSiteProbe || statePreset) {
                     HikerHttp.setProbeTimeoutMs(null);
                     HikerHttp.setRequestDeadlineMs(null);
                 }
@@ -1834,14 +1850,14 @@ public class HikerRule extends Spider {
         boolean hit = false;
         int probes = 0;
         long t0 = System.currentTimeMillis();
-        HikerHttp.setProbeTimeoutMs(1800);
+        HikerHttp.setProbeTimeoutMs(1500);
         try {
             for (String[] c : candidates) {
                 if (!c[0].equals(mainKey)) continue;
-                if (++probes > 3 || System.currentTimeMillis() - t0 > 6000) break;
+                if (++probes > 3 || System.currentTimeMillis() - t0 > 5000L) break;
                 restoreUiVars(saved);
                 try {
-                    runJsRule(c[2], detailRunUrl, "home", 1, "", "", "", paramsJson, "", 2200);
+                    runJsRule(c[2], detailRunUrl, "home", 1, "", "", "", paramsJson, "", 1800);
                     List<HikerItem> rendered = rerenderDetailItems(detailMode, detailCode,
                         detailRunUrl, detailInput, paramsJson);
                     if (rendered != null && selectDetailPlayItems(rendered, "").size() >= 1) {
