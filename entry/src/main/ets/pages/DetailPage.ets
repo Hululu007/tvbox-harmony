@@ -12,6 +12,7 @@ import { window } from '@kit.ArkUI';
 import { common, Want } from '@kit.AbilityKit';
 import { dispatchDownloads, DownloadItem } from '../utils/DownloadDispatcher';
 import { MagnetTaskManager } from '../service/MagnetTaskManager';
+import { parseMagnet } from '../api/MagnetEngine';
 import { SourceViewModel } from '../viewmodel/SourceViewModel';
 import { VodInfo, VodSeries, VodSeriesFlag, VodItem, AbsXml } from '../model/Movie';
 import { getApiConfig } from '../api/ApiConfig';
@@ -41,6 +42,7 @@ import { extractCoverQuery } from '../utils/SearchCoverEnricher';
 const AGG_ALL_SOURCES: string = '__ALL__';
 /** 剧集分页：每页行数（列数按屏幕断点自动变化） */
 const EP_ROWS_PER_PAGE: number = 6;
+const EMPTY_HEADERS: Record<string, string> = {};
 
 interface DetailParams {
   vodId: string;
@@ -59,6 +61,14 @@ interface MpvEpisodeParam {
 interface ResolvedDownload {
   url: string;
   headers: Record<string, string>;
+}
+
+/** 播放链路解析结果：命中磁力时自动转交磁力引擎，否则透传直链避免下游重复解析 */
+interface ResolvedPlaybackEntry {
+  magnet: string;
+  url: string;
+  headers: Record<string, string>;
+  resolved: boolean;
 }
 
 @Entry
@@ -103,6 +113,7 @@ struct DetailPage {
   @State parsingDone: number = 0;
   @State parsingTotal: number = 0;
   private magnetHandledCount: number = 0;
+  private magnetLaunching: boolean = false;
   private pendingDownloadFlag: VodSeriesFlag | null = null;
   private pendingDownloadSeries: VodSeries[] = [];
   private pendingDownloadTargetIndex: number = 0;
@@ -1042,6 +1053,49 @@ struct DetailPage {
     await this.startDownloadChoice(flag, series, false, targetIndex);
   }
 
+  /**
+   * 解析当前剧集的播放链路：
+   * 1. ep.url 本身为磁力，直接命中；
+   * 2. 否则走与下载一致的 SourceViewModel 解析入口，playInfo.url / 规范化结果若为磁力同样命中；
+   * 3. 非磁力则把直链与请求头透传给下游播放器，避免二次解析；
+   * 4. 解析异常不阻断原播放链路，交给播放器展示既有错误提示。
+   */
+  private async resolvePlaybackEntry(flagName: string, epUrl: string): Promise<ResolvedPlaybackEntry> {
+    const raw: string = (epUrl ?? '').trim();
+    if (/^magnet:\?/i.test(raw)) {
+      return { magnet: raw, url: raw, headers: {}, resolved: true };
+    }
+    try {
+      const playInfo = await SourceViewModel.getPlayContentWithPrefetch(this.sourceKey, flagName, raw);
+      let targetUrl: string = raw;
+      const headers: Record<string, string> = {};
+      const headerMap: Map<string, string> = new Map<string, string>();
+      if (playInfo !== null && playInfo.url.length > 0) { targetUrl = playInfo.url.trim(); }
+      if (playInfo !== null) {
+        playInfo.header.forEach((v: string, k: string): void => {
+          headers[k] = v;
+          headerMap.set(k, v);
+        });
+      }
+      if (/^magnet:\?/i.test(targetUrl)) {
+        return { magnet: targetUrl, url: targetUrl, headers: headers, resolved: true };
+      }
+      if (isUnsafePlaybackUrl(targetUrl)) {
+        const normalized = await resolvePlaybackUrl(targetUrl, headerMap);
+        targetUrl = normalized.url.trim();
+        normalized.headers.forEach((v: string, k: string): void => {
+          headers[k] = v;
+        });
+      }
+      if (/^magnet:\?/i.test(targetUrl)) {
+        return { magnet: targetUrl, url: targetUrl, headers: headers, resolved: true };
+      }
+      return { magnet: '', url: targetUrl, headers: headers, resolved: true };
+    } catch (_e) {
+      return { magnet: '', url: raw, headers: {}, resolved: false };
+    }
+  }
+
   async goPlayer(epIndex: number, resumeMs: number = 0) {
     const info = this.vodInfo;
     if (!info) return;
@@ -1049,6 +1103,42 @@ struct DetailPage {
     if (!flag) return;
     const series = info.seriesMap.get(flag.name);
     if (!series || epIndex >= series.length) return;
+    const ep: VodSeries = series[epIndex];
+
+    // 详情页统一解析播放链路：命中磁力链时自动使用内置磁力引擎边下边播，
+    // 不再进入听书 / mpv / 系统播放器的普通播放链路
+    const resolvedEntry: ResolvedPlaybackEntry = await this.resolvePlaybackEntry(flag.name, ep.url);
+    if (resolvedEntry.magnet.length > 0) {
+      if (this.magnetLaunching) return;
+      this.magnetLaunching = true;
+      const manager: MagnetTaskManager = MagnetTaskManager.getInstance();
+      // 同一 infoHash 已在任务列表中时复用已有任务，避免重复 add_torrent
+      const parsed = parseMagnet(resolvedEntry.magnet);
+      let magnetId: number = -1;
+      if (parsed !== null) {
+        for (const task of manager.getTasks()) {
+          if (task.infoHash === parsed.infoHash) { magnetId = task.id; break; }
+        }
+      }
+      if (magnetId <= 0) {
+        promptAction.showToast({ message: '解析到磁力链接，正在转交磁力引擎…', duration: 1200 });
+        magnetId = await manager.addMagnet(resolvedEntry.magnet);
+      }
+      if (magnetId > 0) {
+        router.pushUrl({
+          url: 'pages/MagnetTasksPage',
+          params: { autoPlayTaskId: magnetId }
+        }).catch((e: Object): void => {
+          this.magnetLaunching = false;
+          promptAction.showToast({ message: '打开磁力引擎失败：' + formatError(e) });
+        });
+        setTimeout((): void => { this.magnetLaunching = false; }, 1500);
+      } else {
+        this.magnetLaunching = false;
+        promptAction.showToast({ message: '磁力引擎初始化失败' });
+      }
+      return;
+    }
 
     const engine: string = PreferencesUtil.getSync('player_engine', 'mpv 内核');
     const episodes: MpvEpisodeParam[] = series.map((s: VodSeries): MpvEpisodeParam => ({ name: s.name, url: s.url }));
@@ -1058,7 +1148,9 @@ struct DetailPage {
 
     // 听书/音频内容：独立 AVPlayer 播放页（参考 legado 后台音频会话 + 顶部控制窗），不走 mpv/视频页
     if (this.isAudioPlaybackTarget(flag.name, series)) {
-      SourceViewModel.prefetchPlayContent(this.sourceKey, flag.name, series[epIndex].url);
+      if (!resolvedEntry.resolved) {
+        SourceViewModel.prefetchPlayContent(this.sourceKey, flag.name, series[epIndex].url);
+      }
       router.pushUrl({
         url: 'pages/AudioPlayerPage',
         params: {
@@ -1082,10 +1174,11 @@ struct DetailPage {
     if (engine === 'mpv 内核') {
       if (this.mpvLaunching) return;
       this.mpvLaunching = true;
-      const ep: VodSeries = series[epIndex];
       promptAction.showToast({ message: '正在启动 mpv…', duration: 1000 });
-      // 不在详情页等待网络解析：先立刻拉起 mpv，解析交给 MpvPlayerPage（预取仍在后台预热）
-      SourceViewModel.prefetchPlayContent(this.sourceKey, flag.name, ep.url);
+      // 详情页已完成播放链路解析时直接透传直链与请求头，避免 mpv 侧重复解析
+      if (!resolvedEntry.resolved) {
+        SourceViewModel.prefetchPlayContent(this.sourceKey, flag.name, ep.url);
+      }
       try {
         const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
         launchMpvPlayer(ctx, buildMpvWant(ctx, {
@@ -1093,10 +1186,10 @@ struct DetailPage {
           abilityName: 'MpvPlayerAbility',
           parameters: {
             returnToApp: true,
-            url: ep.url,
+            url: resolvedEntry.resolved ? resolvedEntry.url : ep.url,
             title: info.name + ' · ' + ep.name,
-            headers: {},
-            resolved: false,
+            headers: resolvedEntry.resolved ? resolvedEntry.headers : EMPTY_HEADERS,
+            resolved: resolvedEntry.resolved,
             epIndex: epIndex,
             resumeMs: resumeMs,
             episodes: episodes,
@@ -1125,7 +1218,9 @@ struct DetailPage {
       return;
     }
 
-    SourceViewModel.prefetchPlayContent(this.sourceKey, flag.name, series[epIndex].url);
+    if (!resolvedEntry.resolved) {
+      SourceViewModel.prefetchPlayContent(this.sourceKey, flag.name, series[epIndex].url);
+    }
     router.pushUrl({
       url: 'pages/PlayerPage',
       params: {
@@ -1137,7 +1232,9 @@ struct DetailPage {
         epName: series[epIndex].name,
         epUrl: series[epIndex].url,
         pic: info.pic,
-        resumeMs: resumeMs
+        resumeMs: resumeMs,
+        directUrl: resolvedEntry.resolved ? resolvedEntry.url : '',
+        directHeaders: resolvedEntry.resolved ? resolvedEntry.headers : EMPTY_HEADERS
       }
     });
   }

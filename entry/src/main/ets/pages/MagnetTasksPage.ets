@@ -36,6 +36,9 @@ struct MagnetTasksPage {
   private surfaceId: string = '';
   private activeTaskId: number = -1;
   private activeFileIdx: number = -1;
+  /** 由详情页自动转交的磁力任务：元数据就绪后自动挑最大视频起播 */
+  private autoPlayTaskId: number = -1;
+  private autoPlayTriggered: boolean = false;
 
   aboutToAppear(): void {
     const params = router.getParams() as Record<string, Object> | undefined;
@@ -44,6 +47,10 @@ struct MagnetTasksPage {
       if (typeof auto === 'string' && auto.length > 0) {
         this.magnetInput = auto;
         this.addMagnet(auto);
+      }
+      const autoPlayTask: number = Number(params['autoPlayTaskId']);
+      if (Number.isFinite(autoPlayTask) && autoPlayTask > 0) {
+        this.autoPlayTaskId = autoPlayTask;
       }
     }
     // 进入磁力工具页时懒初始化会话并刷新网络诊断（不参与应用冷启动）
@@ -72,6 +79,19 @@ struct MagnetTasksPage {
 
   /** 轮询广播到达时补刷文件列表：元数据就绪后 native 才可能提供文件清单 */
   private onTick(): void {
+    // 详情页播放链路命中磁力后转交：元数据就绪即自动起播，无需用户二次点击
+    if (this.autoPlayTaskId > 0 && !this.autoPlayTriggered) {
+      const autoTask: MagnetTaskState | null = this.manager.getTask(this.autoPlayTaskId);
+      if (autoTask === null) {
+        this.autoPlayTaskId = -1;
+      } else if (autoTask.hasMeta) {
+        this.autoPlayTriggered = true;
+        this.selectedTaskId = autoTask.id;
+        this.refreshFiles(autoTask.id);
+        promptAction.showToast({ message: '磁力元数据就绪，开始边下边播' });
+        this.playSelected().catch((): void => {});
+      }
+    }
     if (this.selectedTaskId <= 0) return;
     const task: MagnetTaskState | null = this.manager.getTask(this.selectedTaskId);
     if (task === null) {

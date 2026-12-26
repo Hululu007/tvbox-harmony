@@ -1398,6 +1398,11 @@ struct PlayerPage {
         this.playUrl = normalized.url;
         this.playHeaders = normalized.headers;
         this.basePlayHeaders = new Map<string, string>(normalized.headers);
+        if (this.vodId.length > 0) {
+          SourceViewModel.setTicketRefreshContext(
+            this.sourceKey, this.vodId, this.flag, this.epIndex, this.epName);
+        }
+        this.loadVideoSkipConfig().catch((): void => {});
         this.updateCastMetadata();
         if (this.mpvBridge && !this.forceSystemEngine) { this.openMpvPage(true); } else { this.startPlayback(); }
         return;
