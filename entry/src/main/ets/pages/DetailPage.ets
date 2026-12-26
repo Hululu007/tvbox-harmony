@@ -35,6 +35,7 @@ import { BottomSheet } from '../components/BottomSheet';
 import { RichMediaMeta, RichCast, RichCompany, RichSimilar, RichParental, PersonDetail, CompanyDetail, fetchRichMediaMeta, fetchPersonDetail, fetchCompanyDetail, clearRichMetaCache } from '../utils/RichMediaMeta';
 import { isUnsafePlaybackUrl, resolvePlaybackUrl } from '../utils/PlaybackUrlResolver';
 import { isHikerApi, hikerRuleTypeForKey } from '../utils/HikerRuleStore';
+import { extractCoverQuery } from '../utils/SearchCoverEnricher';
 
 const AGG_ALL_SOURCES: string = '__ALL__';
 /** 剧集分页：每页行数（列数按屏幕断点自动变化） */
@@ -157,7 +158,7 @@ struct DetailPage {
     if (params) {
       this.vodId = params.vodId;
       this.sourceKey = params.sourceKey;
-      this.name = params.name;
+      this.name = (params.name ?? '').trim();
       this.pic = params.pic !== undefined ? params.pic : '';
       this.categoryName = params.categoryName !== undefined ? params.categoryName : '';
     }
@@ -349,7 +350,9 @@ struct DetailPage {
 
   private async fetchDoubanRating(info: VodInfo): Promise<void> {
     this.doubanRating = '';
-    const title: string = (info.name && info.name !== '片名') ? info.name : this.name;
+    const rawTitle: string = (info.name && info.name.trim().length > 0 && info.name !== '片名') ? info.name : this.name;
+    const cleaned: string = extractCoverQuery(rawTitle);
+    const title: string = cleaned.length > 0 ? cleaned : rawTitle.trim();
     const rate: string = await DoubanRating.getRating(title, info.year);
     this.doubanRating = rate;
   }
@@ -362,9 +365,10 @@ struct DetailPage {
     try {
       const info = await SourceViewModel.getDetailContent(this.sourceKey, [this.vodId]);
       if (info) {
-        // 部分源（XBPQ / Guard 等）详情解析不到标题或封面：用列表页带来的 name/pic 兜底
-        if ((info.name.length === 0 || info.name === '片名') && this.name.trim().length > 0) {
-          info.name = this.name;
+        // 部分源（XBPQ / Guard / 工具型磁力规则）详情解析不到标题、返回空白或只返回
+        // "Size: ..." / "Hash: ..." 状态行：用列表页带来的 name/pic 兜底，保证标题是片名。
+        if (DetailPage.isStatusLikeDetailName(info.name) && this.name.trim().length > 0) {
+          info.name = this.name.trim();
         }
         if (info.pic.length === 0 && this.pic.length > 0) {
           info.pic = this.pic;
@@ -412,7 +416,10 @@ struct DetailPage {
 
   private async loadRichMeta(info: VodInfo): Promise<void> {
     const seq: number = ++this.metaReqSeq;
-    const title: string = (info.name && info.name !== '片名') ? info.name : this.name;
+    const rawTitle: string = (info.name && info.name.trim().length > 0 && info.name !== '片名') ? info.name : this.name;
+    // 工具型规则（磁力等）详情标题可能是文件名，清洗后再查扩展资料，命中率更高
+    const cleanTitle: string = extractCoverQuery(rawTitle);
+    const title: string = cleanTitle.length > 0 ? cleanTitle : rawTitle.trim();
     const year: number = info.year > 0 ? info.year : 0;
     if (title.trim().length === 0) { return; }
     this.metaLoading = true;
@@ -471,10 +478,20 @@ struct DetailPage {
     }
   }
 
+  private static isStatusLikeDetailName(name: string): boolean {
+    if (name === undefined || name === null) return true;
+    const s: string = name.trim();
+    return s.length === 0 || s === '片名'
+      || /^(hash|size|filesize|md5|sha1|sha256|info|note|desc|备注|说明|大小|文件大小|哈希|校验|磁力|链接|编号)\s*[:：]/i.test(s);
+  }
+
   private metaTitle(): string {
     const meta: RichMediaMeta | null = this.richMeta;
     if (meta !== null && meta.title.length > 0) { return meta.title; }
-    return this.vodInfo !== null ? this.vodInfo.name : this.name;
+    if (this.vodInfo !== null && !DetailPage.isStatusLikeDetailName(this.vodInfo.name)) {
+      return this.vodInfo.name;
+    }
+    return this.name;
   }
 
   /** 预告封面等横图位兜底：复用 DS 选图策略，强制横版背景优先 */
@@ -1458,8 +1475,8 @@ struct DetailPage {
 
   @Builder
   InfoView() {
-    // 标题
-    Text(this.vodInfo ? this.vodInfo.name : '')
+    // 标题（兜底用列表页带入的名字，避免工具型规则详情返回空标题时只显示 Size 描述）
+    Text(this.vodInfo && this.vodInfo.name.trim().length > 0 ? this.vodInfo.name : this.name)
       .fontSize(this.breakpoint === BP_SM ? 22 : 28)
       .fontColor(Palette.textPrimary(this.isDark))
       .fontWeight(FontWeight.Bold)

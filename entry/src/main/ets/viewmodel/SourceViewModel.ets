@@ -37,6 +37,19 @@ export interface RuleSite {
   value: string;
 }
 
+/** 规则站点清单/结果短时缓存条目（ArkTS 不允许对象字面量作为类型声明） */
+class RuleSiteCacheEntry {
+  at: number;
+  sites: RuleSite[];
+  constructor(at: number, sites: RuleSite[]) { this.at = at; this.sites = sites; }
+}
+
+class RuleSiteItemsCacheEntry {
+  at: number;
+  items: VodItem[];
+  constructor(at: number, items: VodItem[]) { this.at = at; this.items = items; }
+}
+
 export class SourceViewModel {
 
   /** extend Map 转稳定字符串，保证同参数不同插入顺序命中同一缓存 key */
@@ -458,6 +471,12 @@ export class SourceViewModel {
       if (doneCount >= total) { try { onDone(); } catch (_e) {} }
     };
     const worker = async (): Promise<void> => {
+      let finished: boolean = false;
+      const finishOnce = (): void => {
+        if (finished) return;
+        finished = true;
+        finishOne();
+      };
       // 整体 try/catch：worker 是 async 且 fire-and-forget，任何逃逸异常都会
       // 变成 unhandled rejection 直接杀进程；这里兜住并保证 finishOne 一定执行。
       try {
@@ -468,28 +487,36 @@ export class SourceViewModel {
           const key: string = orderedKeys[i];
           const weight: number = weightOf(key);
           await slots.acquire(weight);
+          let started: boolean = false;
           try {
             if (shouldCancel !== undefined && shouldCancel()) break;
+            started = true;
             const xml: AbsXml = await SourceViewModel.searchWithTimeout(key, keyword, timeoutMs);
             if (shouldCancel !== undefined && shouldCancel()) break;
             try { onEach(key, xml, ''); } catch (_e) {}
           } catch (e) {
             try { onEach(key, emptyAbsXml(), formatError(e as Object)); } catch (_e) {}
           } finally {
-            // clearSpider 移进 finally：即使它抛异常也被外层 try 兜住
-            try { config.clearSpider(key); } catch (_e) {}
+            // clearSpider 必须在同一把 keyed 锁内执行：搜索与规则站点分站加载共用同一个 spider，
+            // 锁外 destroy 会打断在途调用，造成「同样关键词有时有结果、有时全空」。
+            void config.clearSpiderSafely(key);
             slots.release(weight);
           }
-          finishOne();
+          if (started) finishOnce();
         }
-      } catch (_e) {
-        // 兜底：异常也要推进进度，避免 onDone 永不触发
-        finishOne();
+      } catch (e) {
+        hilog.warn(0x0001, 'SourceViewModel', 'multiSearchStream worker error %{public}s',
+          formatError(e as Object).substring(0, 160));
+      } finally {
+        finishOnce();
       }
     };
     const workers: number = Math.min(concurrency, total);
     for (let i: number = 0; i < workers; i++) {
-      void worker().catch((): void => { finishOne(); });
+      void worker().catch((e: Object): void => {
+        hilog.warn(0x0001, 'SourceViewModel', 'multiSearchStream worker escaped %{public}s',
+          formatError(e).substring(0, 160));
+      });
     }
     // 不阻塞调用方（fire-and-forget），结果通过 onEach/onDone 回调流式返回
   }
@@ -501,6 +528,8 @@ export class SourceViewModel {
   ): Promise<AbsXml> {
     return new Promise<AbsXml>((resolve) => {
       const timer = setTimeout(() => {
+        hilog.warn(0x0001, 'SourceViewModel', 'searchWithTimeout key=%{public}s kw=%{public}s timeout=%{public}dms',
+          sourceKey, keyword.substring(0, 40), timeoutMs);
         resolve(emptyAbsXml());
       }, timeoutMs);
 
@@ -734,6 +763,11 @@ export class SourceViewModel {
     return await SourceViewModel.getPlayContent(sourceKey, flag, id);
   }
 
+  /** 规则站点清单与分站结果短时缓存：避免同关键词重复搜索反复压 JVM */
+  private static ruleSitesCache: Map<string, RuleSiteCacheEntry> = new Map();
+  private static ruleSiteItemsCache: Map<string, RuleSiteItemsCacheEntry> = new Map();
+  private static readonly RULE_SITE_CACHE_TTL_MS: number = 3 * 60 * 1000;
+
   /** 构造预设规则状态的详情入口 ID：#__state=<key>=<value>（位于 @rule= 之前，避免污染脚本体） */
   private static buildRuleStateEntryId(entryId: string, key: string, value: string): string {
     const pair: string = '#__state=' + key + '=' + encodeURIComponent(value);
@@ -745,10 +779,15 @@ export class SourceViewModel {
   }
 
   /** 通用：读取工具型规则的站点/状态清单（宿主 detailContent 输出 __sites） */
-  static async getRuleSites(sourceKey: string, entryId: string): Promise<RuleSite[]> {
-    return await getApiConfig().withSpider(sourceKey, async (): Promise<RuleSite[]> => {
+  static async getRuleSites(sourceKey: string, entryId: string, keyword: string = ''): Promise<RuleSite[]> {
+    const cacheKey: string = sourceKey + '|' + keyword.trim() + '|' + entryId;
+    const hit = SourceViewModel.ruleSitesCache.get(cacheKey);
+    if (hit !== undefined && Date.now() - hit.at < SourceViewModel.RULE_SITE_CACHE_TTL_MS) {
+      return hit.sites;
+    }
+    const sites: RuleSite[] = await getApiConfig().withSpider(sourceKey, async (): Promise<RuleSite[]> => {
       const spider = getApiConfig().getSpider(sourceKey);
-      spider.requestTimeoutMs = 12000;
+      spider.requestTimeoutMs = 10000;
       spider.requestRetries = 0;
       const raw: string = await spider.detailContent([entryId]);
       const obj: Record<string, Object> = JSON.parse(raw) as Record<string, Object>;
@@ -766,16 +805,32 @@ export class SourceViewModel {
       }
       return out;
     });
+    if (sites.length > 0) {
+      if (SourceViewModel.ruleSitesCache.size > 16) SourceViewModel.ruleSitesCache.clear();
+      SourceViewModel.ruleSitesCache.set(cacheKey, new RuleSiteCacheEntry(Date.now(), sites));
+    }
+    return sites;
   }
 
   /** 通用：按指定站点/状态渲染工具型规则内容，返回可直接展示的结果条目 */
   static async getRuleSiteItems(
-    sourceKey: string, entryId: string, site: RuleSite, virtualKey: string
+    sourceKey: string, entryId: string, site: RuleSite, virtualKey: string, keyword: string = ''
   ): Promise<VodItem[]> {
     const stateId: string = SourceViewModel.buildRuleStateEntryId(entryId, site.key, site.value);
-    return await getApiConfig().withSpider(sourceKey, async (): Promise<VodItem[]> => {
+    // 必须带关键词：同一 #__state + @rule 入口在不同搜索词下产出不同内容，
+    // 否则换词后会命中上一轮的缓存，造成「搜什么结果都一样」。
+    const cacheKey: string = sourceKey + '|' + keyword.trim() + '|' + stateId;
+    const hit = SourceViewModel.ruleSiteItemsCache.get(cacheKey);
+    if (hit !== undefined && Date.now() - hit.at < SourceViewModel.RULE_SITE_CACHE_TTL_MS) {
+      return hit.items.map((v: VodItem): VodItem => {
+        v.sourceKey = virtualKey;
+        return v;
+      });
+    }
+    const items: VodItem[] = await getApiConfig().withSpider(sourceKey, async (): Promise<VodItem[]> => {
       const spider = getApiConfig().getSpider(sourceKey);
-      spider.requestTimeoutMs = 14000;
+      // 单站短超时：同一规则源一次只允许一个 native JVM 调用在途，避免并发触发 JVM SIGSEGV
+      spider.requestTimeoutMs = 7000;
       spider.requestRetries = 0;
       const raw: string = await spider.detailContent([stateId]);
       const obj: Record<string, Object> = JSON.parse(raw) as Record<string, Object>;
@@ -808,5 +863,8 @@ export class SourceViewModel {
       }
       return out;
     });
+    if (SourceViewModel.ruleSiteItemsCache.size > 96) SourceViewModel.ruleSiteItemsCache.clear();
+    SourceViewModel.ruleSiteItemsCache.set(cacheKey, new RuleSiteItemsCacheEntry(Date.now(), items));
+    return items;
   }
 }

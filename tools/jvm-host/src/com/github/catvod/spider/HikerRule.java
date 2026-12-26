@@ -1444,6 +1444,20 @@ public class HikerRule extends Spider {
         return firstLine(stripHtmlTitle(raw)).replaceAll("\\s+", " ").trim();
     }
 
+    /** 详情页状态/说明行，不能作为详情标题（如 "Size: 2.16 GB"、"BTSOW · 17 on this page"） */
+    private static boolean isStatusLikeTitle(String raw) {
+        String t = raw == null ? "" : raw.trim();
+        if (t.isEmpty()) return true;
+        String l = t.toLowerCase(Locale.ROOT);
+        if (l.matches("^(size|filesize|大小|文件大小)\\s*[:：].*")) return true;
+        if (l.matches("^(hash|md5|sha1|sha256|info|note|desc|备注|说明|哈希|校验|磁力|链接|编号)\\s*[:：].*")) return true;
+        if (l.matches("^[\\d.]+\\s*(gb|mb|kb|tb|b|g|m|k)$")) return true;
+        if (l.startsWith("no result") || l.startsWith("blocked") || l.startsWith("请输入")
+            || l.startsWith("请选择") || l.startsWith("点击进入") || l.startsWith("当前关键词")
+            || l.startsWith("搜索中") || l.contains(" on this page") || l.contains("total (")) return true;
+        return false;
+    }
+
     // ---------- search ----------
 
     @Override
@@ -1491,7 +1505,14 @@ public class HikerRule extends Spider {
             // 通用分站入口：hiker://...@rule=...#__state=<key>=<value>
             // 在执行详情脚本前预设规则进程变量（MyVar），使工具型规则直接渲染指定站点/状态的内容，
             // 而不是由宿主自动探测并锁死首个可用状态。
-            applyDetailStateSpec(raw);
+            boolean statePreset = applyDetailStateSpec(raw);
+            // 分站预设入口：单次 HTTP 2s、整次脚本 HTTP 总预算 6.5s，
+            // 保证任一死站最多占用 6.5s，串行扫描 16 站时不会把 45s 总预算耗在前两站。
+            if (statePreset) {
+                HikerHttp.setProbeTimeoutMs(2000);
+                HikerHttp.setRequestDeadlineMs(System.currentTimeMillis() + 6500L);
+            }
+            try {
             HikerUrl.RuleSplit split = HikerUrl.split(raw);
             String base = HikerUrl.clearTag(split.url);
             String paramsJson = paramsOfUrl(base);
@@ -1606,6 +1627,12 @@ public class HikerRule extends Spider {
                 out.put("__hiker_error", "detail items empty: " + split.rule + " / " + split.lazyRule);
             }
             return GSON.toJson(out);
+            } finally {
+                if (statePreset) {
+                    HikerHttp.setProbeTimeoutMs(null);
+                    HikerHttp.setRequestDeadlineMs(null);
+                }
+            }
         } catch (Exception e) {
             Map<String, Object> out = new LinkedHashMap<String, Object>();
             out.put("list", new ArrayList<Map<String, Object>>());
@@ -1709,12 +1736,13 @@ public class HikerRule extends Spider {
     }
 
     /** 详情入口携带 #__state=<key>=<value>[&<key>=<value>] 时，预设规则 MyVar 后再渲染 */
-    private void applyDetailStateSpec(String raw) {
-        if (raw == null) return;
+    private boolean applyDetailStateSpec(String raw) {
+        if (raw == null) return false;
         int idx = raw.indexOf("#__state=");
-        if (idx < 0) return;
+        if (idx < 0) return false;
         String spec = raw.substring(idx + "#__state=".length()).split("#")[0];
         String ns = ruleTitleNamespace() + "@";
+        boolean applied = false;
         for (String pair : spec.split("&")) {
             int eq = pair.indexOf('=');
             if (eq <= 0 || eq >= pair.length() - 1) continue;
@@ -1723,7 +1751,9 @@ public class HikerRule extends Spider {
             if (k.isEmpty()) continue;
             try { v = java.net.URLDecoder.decode(v.replace("+", "%2B"), "UTF-8"); } catch (Exception ignored) {}
             HikerSession.putProcessVar(ns + k, v);
+            applied = true;
         }
+        return applied;
     }
 
     /** 通用：从详情页状态按钮组中提取站点/筛选选项 [{label,key,value}]，供前端分站展示 */
@@ -1804,14 +1834,14 @@ public class HikerRule extends Spider {
         boolean hit = false;
         int probes = 0;
         long t0 = System.currentTimeMillis();
-        HikerHttp.setProbeTimeoutMs(2500);
+        HikerHttp.setProbeTimeoutMs(1800);
         try {
             for (String[] c : candidates) {
                 if (!c[0].equals(mainKey)) continue;
-                if (++probes > 4 || System.currentTimeMillis() - t0 > 10000) break;
+                if (++probes > 3 || System.currentTimeMillis() - t0 > 6000) break;
                 restoreUiVars(saved);
                 try {
-                    runJsRule(c[2], detailRunUrl, "home", 1, "", "", "", paramsJson, "", 3000);
+                    runJsRule(c[2], detailRunUrl, "home", 1, "", "", "", paramsJson, "", 2200);
                     List<HikerItem> rendered = rerenderDetailItems(detailMode, detailCode,
                         detailRunUrl, detailInput, paramsJson);
                     if (rendered != null && selectDetailPlayItems(rendered, "").size() >= 1) {
@@ -2496,11 +2526,16 @@ public class HikerRule extends Spider {
                     }
                 }
             }
-            if (name.isEmpty() && ct.startsWith("movie_") && !it.title.trim().isEmpty()) {
-                name = cleanSingleLineTitle(it.title);
-                pic = "*".equals(it.pic) ? "" : it.pic;
-                remarks = it.desc;
-                content = it.content.isEmpty() ? it.desc : it.content;
+            // rich_text 常被规则用于展示真实片名（URL 为 hiker://empty），不能当纯 UI 控件忽略
+            if (name.isEmpty() && (ct.startsWith("movie_") || ct.equals("rich_text"))
+                && !it.title.trim().isEmpty()) {
+                String candidate = cleanSingleLineTitle(it.title);
+                if (!isStatusLikeTitle(candidate)) {
+                    name = candidate;
+                    pic = "*".equals(it.pic) ? "" : it.pic;
+                    remarks = it.desc;
+                    content = it.content.isEmpty() ? it.desc : it.content;
+                }
             }
         }
         if (name.isEmpty()) {
@@ -2508,7 +2543,23 @@ public class HikerRule extends Spider {
                 if (it == null || it.title == null || it.title.trim().isEmpty()) continue;
                 String ct = lower(it.colType);
                 if (isUiControlItem(ct, it.title, it.url)) continue;
-                name = it.title.trim();
+                String candidate = cleanSingleLineTitle(it.title);
+                // 工具型规则详情页常把 "Size: 2.16 GB" 等状态行排在结果前面，
+                // 不能拿状态行当详情标题；优先取首个可播结果的文件名。
+                if (isStatusLikeTitle(candidate)) continue;
+                name = candidate;
+                pic = "*".equals(it.pic) ? "" : it.pic;
+                remarks = it.desc;
+                content = it.content.isEmpty() ? it.desc : it.content;
+                break;
+            }
+        }
+        if (name.isEmpty()) {
+            List<HikerItem> plays = selectDetailPlayItems(items, baseId);
+            for (HikerItem it : plays) {
+                String candidate = cleanSingleLineTitle(it.title);
+                if (candidate.isEmpty() || isStatusLikeTitle(candidate)) continue;
+                name = candidate;
                 pic = "*".equals(it.pic) ? "" : it.pic;
                 remarks = it.desc;
                 content = it.content.isEmpty() ? it.desc : it.content;

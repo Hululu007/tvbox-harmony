@@ -75,6 +75,22 @@ public class MagnetToolFlowTest {
             && "magnet:?xt=urn:btih:abcdef".equals(p3.get("url").getAsString()),
             "结果条目解析为可复制磁力，实际=" + p3);
 
+        // 4) 详情页状态行（如 "Size: 2.16 GB" / "Hash: ..."）不能抢占详情标题，
+        //    rich_text 展示的真实文件名优先，其次回退到首个可播结果名
+        String statusJs = "var d=[];"
+            + "d.push({title:'凡人修仙传合集.1080p', url:'hiker://empty', col_type:'rich_text'});"
+            + "d.push({title:'Size: 2.16 GB', url:'hiker://empty', col_type:'text_1'});"
+            + "d.push({title:'Hash: cd59b1f9163c7815477c1cc9340389ab0d82c934', url:'hiker://empty', col_type:'text_1'});"
+            + "d.push({title:'Copy Magnet', url:'copy://magnet:?xt=urn:btih:abcdef', col_type:'text_2'});"
+            + "setResult(d);";
+        String statusEntry = "hiker://empty@rule=js:" + statusJs;
+        HikerRule r4 = rule("状态行标题兜底", "js:setResult([]);",
+            "js:setResult([{title:'进入',url:'" + statusEntry + "',col_type:'text_1'}]);");
+        JsonObject s4 = G.fromJson(r4.detailContent(Collections.singletonList(statusEntry)), JsonObject.class);
+        JsonObject v4 = s4.getAsJsonArray("list").get(0).getAsJsonObject();
+        check("凡人修仙传合集.1080p".equals(v4.get("vod_name").getAsString()),
+            "详情标题取首个可播结果名而非 Size 状态行，实际=" + v4.get("vod_name"));
+
         System.out.println("MagnetToolFlowTest ALL PASS (" + passed + ")");
     }
 

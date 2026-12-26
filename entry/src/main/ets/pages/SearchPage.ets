@@ -24,6 +24,8 @@ import { window } from '@kit.ArkUI';
 import { PreferencesUtil } from '../utils/PreferencesUtil';
 import { HotSearchHelper } from '../utils/HotSearchHelper';
 import { PageNav } from '../components/PageNav';
+import { enrichSearchCovers, extractCoverQuery } from '../utils/SearchCoverEnricher';
+import { hilog } from '@kit.PerformanceAnalysisKit';
 
 const ALL_SOURCE_KEY: string = '__ALL__';
 /** 规则内站点虚拟来源前缀：与配置源并列显示在顶部来源栏，按站点按需加载内容 */
@@ -33,6 +35,11 @@ interface RuleSiteEntry {
   sourceKey: string;
   entryId: string;
   site: RuleSite;
+}
+
+interface PendingRuleEntry {
+  sourceKey: string;
+  entryId: string;
 }
 
 @Entry
@@ -55,6 +62,12 @@ struct SearchPage {
   @State ruleSiteResults: Map<string, VodItem[]> = new Map();
   private ruleSiteMeta: Map<string, RuleSiteEntry> = new Map();
   private ruleSiteGen: number = 0;
+  /** 工具型规则（如磁力搜索）的「🔍 关键词」入口，配置源搜索完成后再展开规则站点 */
+  private pendingRuleEntry: PendingRuleEntry | null = null;
+  private coverEnrichGen: number = -1;
+  private coverTimer: number = -1;
+  /** 站点历史命中时间戳：同一规则反复搜索时优先扫描近期出结果的站点，降低上游抖动带来的空结果 */
+  private siteGoodAt: Map<string, number> = new Map();
   @State searchHistory: string[] = [];
   @State hotWords: string[] = [];
   @State topSafe: number = AppStorage.get<number>('SAFE_TOP') ?? 0;
@@ -122,6 +135,21 @@ struct SearchPage {
     this.consumeRouteKeyword();
   }
 
+  /** 页面被覆盖（进详情/再进搜索）时立即作废在途 JVM 站点扫描，
+   *  避免旧页面继续占用同一个 JVM 导致新页面 22s 超时或结果互相串。 */
+  onPageHide(): void {
+    this.searchGen = this.searchGen + 1;
+    this.ruleSiteGen++;
+    if (this.flushTimer !== -1) {
+      clearTimeout(this.flushTimer);
+      this.flushTimer = -1;
+    }
+    if (this.coverTimer !== -1) {
+      clearTimeout(this.coverTimer);
+      this.coverTimer = -1;
+    }
+  }
+
   private async loadHotWords(): Promise<void> {
     const cached: string[] = await HotSearchHelper.getCached();
     if (cached.length > 0) { this.hotWords = cached; }
@@ -170,9 +198,14 @@ struct SearchPage {
     // 退页时作废在途搜索 + 清掉合并刷新定时器：原来是局部变量，退页无从清除，
     // 它们会继续对已销毁页面写 searchResults，闭包还把整页钉在内存里。
     this.searchGen = this.searchGen + 1;
+    this.ruleSiteGen++;
     if (this.flushTimer !== -1) {
       clearTimeout(this.flushTimer);
       this.flushTimer = -1;
+    }
+    if (this.coverTimer !== -1) {
+      clearTimeout(this.coverTimer);
+      this.coverTimer = -1;
     }
   }
 
@@ -228,6 +261,8 @@ struct SearchPage {
     this.ruleSiteNames = new Map();
     this.ruleSiteResults = new Map();
     this.ruleSiteMeta.clear();
+    this.pendingRuleEntry = null;
+    this.coverEnrichGen = -1;
     this.ruleSiteGen++;
     this.syncVisibleSourceKeys();
     this.saveSearchHistory(kw).then((): void => {}).catch((): void => {});
@@ -250,6 +285,7 @@ struct SearchPage {
         pendingCounts.forEach((v: number, k: string): void => { counts.set(k, v); });
         this.hitCounts = counts;
         this.syncVisibleSourceKeys();
+        this.scheduleCoverEnrich(gen);
         pendingResults = [];
         pendingCounts = new Map();
       }
@@ -258,6 +294,10 @@ struct SearchPage {
     SourceViewModel.multiSearchStream(this.sourceKeys, kw, 10000,
       (key: string, xml: AbsXml, err: string): void => {
         if (gen !== this.searchGen) return;
+        if (err.length > 0) {
+          hilog.warn(0x0001, 'SearchPage', 'source search failed key=%{public}s kw=%{public}s err=%{public}s',
+            key, kw.substring(0, 40), err.substring(0, 120));
+        }
         const rawList: VodItem[] = xml.videoList;
         const list: VodItem[] = [];
         for (const v of rawList) {
@@ -266,7 +306,7 @@ struct SearchPage {
           const nmNoSpace: string = nmLower.replace(/\s+/g, '');
           if (nm.length === 0) { continue; }
           if (nmNoSpace.indexOf(kwNoSpace) >= 0 || nmLower.indexOf(kwLower) >= 0) {
-            // 标记命中的源，左侧来源筛选按此字段过滤右侧结果
+            // 标记命中的源，来源筛选按此字段过滤右侧结果
             v.sourceKey = key;
             list.push(v);
           }
@@ -274,13 +314,15 @@ struct SearchPage {
         if (list.length > 0) {
           for (const v of list) { pendingResults.push(v); }
           pendingCounts.set(key, list.length);
-          // 工具型规则（如磁力搜索）的「🔍 关键词」入口：展开规则内站点到顶部来源栏，
-          // 由用户点选站点后按站加载内容，避免默认站点忽略关键词导致结果雷同。
-          for (const v of list) {
-            const nm: string = (v.name || '').toString().trim();
-            if (nm.startsWith('🔍') && nm.length > 1 && v.id.length > 0) {
-              this.loadRuleSites(key, v.id, gen);
-              break;
+          // 工具型规则（如磁力搜索）的「🔍 关键词」入口：配置源结束后展开规则内站点，
+          // 只把真正搜到结果的站点放进来源栏，并聚合进「全部来源」。
+          if (this.pendingRuleEntry === null) {
+            for (const v of list) {
+              const nm: string = (v.name || '').toString().trim();
+              if (nm.startsWith('🔍') && nm.length > 1 && v.id.length > 0) {
+                this.pendingRuleEntry = { sourceKey: key, entryId: v.id };
+                break;
+              }
             }
           }
           if (isFirstBatch) {
@@ -295,31 +337,146 @@ struct SearchPage {
         if (gen !== this.searchGen) return;
         if (this.flushTimer !== -1) { clearTimeout(this.flushTimer); }
         flush();
+        const ruleEntry: PendingRuleEntry | null = this.pendingRuleEntry;
+        if (ruleEntry !== null) {
+          // 规则站点加载中保持 loading，由 loadRuleSitesAndResults 收尾
+          void this.loadRuleSitesAndResults(ruleEntry.sourceKey, ruleEntry.entryId, gen);
+          return;
+        }
         this.loading = false;
         if (this.searchResults.length === 0 && this.errorMsg.length === 0) {
           this.errorMsg = '未找到相关内容';
         }
+        this.scheduleCoverEnrich(gen);
       }, (): boolean => gen !== this.searchGen);
   }
 
-  /** 加载工具型规则暴露的站点清单，追加到顶部来源栏与「全部来源」并列 */
-  private async loadRuleSites(sourceKey: string, entryId: string, gen: number): Promise<void> {
+  /** 加载工具型规则暴露的站点，并将各站实际命中结果流式聚合进「全部来源」 */
+  private async loadRuleSitesAndResults(sourceKey: string, entryId: string, gen: number): Promise<void> {
+    let sites: RuleSite[] = [];
     try {
-      const sites: RuleSite[] = await SourceViewModel.getRuleSites(sourceKey, entryId);
-      if (gen !== this.searchGen || sites.length === 0) return;
-      const keys: string[] = [];
-      const names: Map<string, string> = new Map();
-      for (const s of sites) {
-        const vk: string = RULE_SITE_PREFIX + sourceKey + '|' + s.value;
-        keys.push(vk);
-        names.set(vk, s.label);
-        this.ruleSiteMeta.set(vk, { sourceKey: sourceKey, entryId: entryId, site: s });
-      }
-      this.ruleSiteKeys = keys;
-      this.ruleSiteNames = names;
-      this.ruleSiteResults = new Map();
+      sites = await SourceViewModel.getRuleSites(sourceKey, entryId, this.keyword.trim());
     } catch (e) {
       console.error('[SearchPage] loadRuleSites failed source=' + sourceKey + ' err=' + formatError(e));
+    }
+    if (gen !== this.searchGen) return;
+    if (sites.length === 0) {
+      this.loading = false;
+      if (this.searchResults.length === 0 && this.errorMsg.length === 0) this.errorMsg = '未找到相关内容';
+      return;
+    }
+    const keys: string[] = [];
+    const names: Map<string, string> = new Map();
+    const meta: Map<string, RuleSiteEntry> = new Map();
+    for (const s of sites) {
+      const vk: string = RULE_SITE_PREFIX + sourceKey + '|' + s.value;
+      keys.push(vk);
+      names.set(vk, s.label);
+      meta.set(vk, { sourceKey: sourceKey, entryId: entryId, site: s });
+    }
+    this.ruleSiteKeys = keys;
+    this.ruleSiteNames = names;
+    this.ruleSiteMeta = meta;
+    this.ruleSiteResults = new Map();
+    this.syncVisibleSourceKeys();
+
+    // 近期出过结果的站点优先扫描（通用自适应，不写死站点名），其余保持规则声明顺序
+    keys.sort((a: string, b: string): number => (this.siteGoodAt.get(b) ?? 0) - (this.siteGoodAt.get(a) ?? 0));
+
+    // 严格串行逐站加载：同一规则源底层是同一个 JVM，任一时刻只允许一个 native 调用在途，
+    // 否则会触发 JVM SIGSEGV（真机实测）。有结果的站点立即进入来源栏与「全部来源」，
+    // 无结果/超时站点始终不显示；单站宿主总预算 6.5s，总预算 50s，到点即停。
+    const deadline: number = Date.now() + 50000;
+    for (const vk of keys) {
+      if (gen !== this.searchGen || Date.now() > deadline) break;
+      const item: RuleSiteEntry | undefined = meta.get(vk);
+      if (item === undefined) continue;
+      try {
+        hilog.info(0x0001, 'SearchPage', 'rule site load begin label=%{public}s value=%{public}s',
+          item.site.label, item.site.value);
+        const items: VodItem[] = await SourceViewModel.getRuleSiteItems(
+          item.sourceKey, item.entryId, item.site, vk, this.keyword.trim());
+        if (gen !== this.searchGen) return;
+        hilog.info(0x0001, 'SearchPage', 'rule site load done label=%{public}s count=%{public}d',
+          item.site.label, items.length);
+        if (items.length === 0) continue;
+        this.siteGoodAt.set(vk, Date.now());
+        const results: Map<string, VodItem[]> = new Map(this.ruleSiteResults);
+        results.set(vk, items);
+        this.ruleSiteResults = results;
+        const counts: Map<string, number> = new Map(this.hitCounts);
+        counts.set(vk, items.length);
+        this.hitCounts = counts;
+        const merged: VodItem[] = this.searchResults.slice();
+        for (const v of items) { v.sourceKey = vk; merged.push(v); }
+        this.searchResults = merged;
+        this.refreshFiltered();
+        this.syncVisibleSourceKeys();
+        this.scheduleCoverEnrich(gen);
+      } catch (e) {
+        console.error('[SearchPage] loadRuleSiteResult failed key=' + vk + ' err=' + formatError(e));
+      }
+    }
+    if (gen !== this.searchGen) return;
+    this.loading = false;
+    if (this.searchResults.length === 0 && this.errorMsg.length === 0) {
+      this.errorMsg = '未找到相关内容';
+    }
+    this.scheduleCoverEnrich(gen);
+  }
+
+  /** 异步后补结果封面：受设置页「联网获取扩展信息」开关控制，不阻塞搜索 */
+  private scheduleCoverEnrich(gen: number): void {
+    if (gen !== this.searchGen || this.coverEnrichGen === gen) return;
+    this.coverEnrichGen = gen;
+    if (this.coverTimer !== -1) clearTimeout(this.coverTimer);
+    this.coverTimer = setTimeout((): void => {
+      this.coverTimer = -1;
+      void enrichSearchCovers(gen, this.searchResults.slice(), this.keyword.trim(),
+        (g: number): boolean => g === this.searchGen,
+        (g: number, map: Map<string, string>): void => { this.applyCoverMap(g, map); });
+    }, 600);
+  }
+
+  private static withPic(v: VodItem, pic: string): VodItem {
+    return {
+      id: v.id, tid: v.tid, name: v.name, type: v.type, pic: pic, lang: v.lang, area: v.area, year: v.year,
+      state: v.state, note: v.note, actor: v.actor, director: v.director, des: v.des, sourceKey: v.sourceKey,
+      tag: v.tag, action: v.action, last: v.last
+    };
+  }
+
+  private coverFor(v: VodItem, map: Map<string, string>, kw: string): string {
+    const q: string = extractCoverQuery(v.name);
+    return (q.length > 0 ? map.get(q) : '') || (kw.length > 0 ? map.get(kw) : '') || '';
+  }
+
+  private applyCoverMap(gen: number, map: Map<string, string>): void {
+    if (gen !== this.searchGen || map.size === 0) return;
+    const kw: string = this.keyword.trim();
+    let changed: boolean = false;
+    const updated: VodItem[] = [];
+    for (const v of this.searchResults) {
+      if (v.pic.length === 0) {
+        const pic: string = this.coverFor(v, map, kw);
+        if (pic.length > 0) { updated.push(SearchPage.withPic(v, pic)); changed = true; continue; }
+      }
+      updated.push(v);
+    }
+    if (changed) this.searchResults = updated;
+    const siteMap: Map<string, VodItem[]> = new Map();
+    this.ruleSiteResults.forEach((arr: VodItem[], key: string): void => {
+      siteMap.set(key, arr.map((v: VodItem): VodItem => {
+        if (v.pic.length > 0) return v;
+        const pic: string = this.coverFor(v, map, kw);
+        if (pic.length === 0) return v;
+        changed = true;
+        return SearchPage.withPic(v, pic);
+      }));
+    });
+    if (changed) {
+      this.ruleSiteResults = siteMap;
+      this.refreshFiltered();
     }
   }
 
@@ -340,17 +497,32 @@ struct SearchPage {
     this.errorMsg = '';
     try {
       const items: VodItem[] = await SourceViewModel.getRuleSiteItems(
-        meta.sourceKey, meta.entryId, meta.site, key);
-      if (gen !== this.ruleSiteGen || this.selectedSourceKey !== key) return;
+        meta.sourceKey, meta.entryId, meta.site, key, this.keyword.trim());
+      if (gen !== this.ruleSiteGen) return;
       const m: Map<string, VodItem[]> = new Map(this.ruleSiteResults);
       m.set(key, items);
       this.ruleSiteResults = m;
+      const counts: Map<string, number> = new Map(this.hitCounts);
+      if (items.length > 0) {
+        this.siteGoodAt.set(key, Date.now());
+        counts.set(key, items.length);
+        this.hitCounts = counts;
+        const merged: VodItem[] = this.searchResults.slice();
+        for (const v of items) { v.sourceKey = key; merged.push(v); }
+        this.searchResults = merged;
+        this.scheduleCoverEnrich(this.searchGen);
+      } else {
+        counts.delete(key);
+        this.hitCounts = counts;
+      }
+      this.syncVisibleSourceKeys();
     } catch (e) {
       if (gen !== this.ruleSiteGen) return;
       console.error('[SearchPage] loadRuleSiteResult failed key=' + key + ' err=' + formatError(e));
-      const m: Map<string, VodItem[]> = new Map(this.ruleSiteResults);
-      m.set(key, []);
-      this.ruleSiteResults = m;
+      const counts: Map<string, number> = new Map(this.hitCounts);
+      counts.delete(key);
+      this.hitCounts = counts;
+      this.syncVisibleSourceKeys();
       this.errorMsg = '站点加载失败：' + formatError(e);
     } finally {
       if (gen === this.ruleSiteGen) this.loading = false;
@@ -423,24 +595,37 @@ struct SearchPage {
     })
   }
 
-  /** 根据 hasSearched + hitCounts 刷新左侧可见源列表（有结果的源） */
+  /** 来源栏统一按「有搜索结果」过滤：配置源与规则站点一视同仁，无结果不显示 */
   private syncVisibleSourceKeys(): void {
     if (!this.hasSearched) {
       this.visibleSourceKeys = this.sourceKeys.slice();
       return;
     }
-    const out: string[] = [];
+    const configOut: string[] = [];
     for (const key of this.sourceKeys) {
-      if ((this.hitCounts.get(key) ?? 0) > 0) out.push(key);
+      if ((this.hitCounts.get(key) ?? 0) > 0) configOut.push(key);
     }
-    this.visibleSourceKeys = out;
-    // 当前选中的源如果没结果被移除，回到"全部来源"（规则站点不受配置源命中数影响）
+    const ruleOut: string[] = [];
+    for (const key of this.ruleSiteKeys) {
+      if ((this.hitCounts.get(key) ?? 0) > 0) ruleOut.push(key);
+    }
+    this.visibleSourceKeys = configOut.concat(ruleOut);
+    // 当前选中的源如果没结果被移除，回到"全部来源"
     if (this.selectedSourceKey !== ALL_SOURCE_KEY
-      && !this.selectedSourceKey.startsWith(RULE_SITE_PREFIX)
-      && out.indexOf(this.selectedSourceKey) < 0) {
+      && (this.hitCounts.get(this.selectedSourceKey) ?? 0) <= 0) {
       this.selectedSourceKey = ALL_SOURCE_KEY;
       this.refreshFiltered();
     }
+  }
+
+  /** 宽屏来源列表中：仅有结果的配置源 */
+  private visibleConfigKeys(): string[] {
+    return this.visibleSourceKeys.filter((k: string): boolean => !k.startsWith(RULE_SITE_PREFIX));
+  }
+
+  /** 宽屏来源列表中：仅有结果的规则站点 */
+  private visibleRuleSiteKeys(): string[] {
+    return this.visibleSourceKeys.filter((k: string): boolean => k.startsWith(RULE_SITE_PREFIX));
   }
 
   /** 响应式获取某个源当前的搜索结果数量（key=ALL_SOURCE_KEY 时返回全部）*/
@@ -485,7 +670,7 @@ struct SearchPage {
   }
 
   private narrowSourceKeys(): string[] {
-    return [ALL_SOURCE_KEY].concat(this.visibleSourceKeys, this.ruleSiteKeys);
+    return [ALL_SOURCE_KEY].concat(this.visibleSourceKeys);
   }
 
   build() {
@@ -503,12 +688,12 @@ struct SearchPage {
                   .padding({ left: 10, top: 6, bottom: 6 })
                 List() {
                   ListItem() { this.SourceCell('全部来源', ALL_SOURCE_KEY) }
-                  ForEach(this.visibleSourceKeys, (key: string) => {
+                  ForEach(this.visibleConfigKeys(), (key: string) => {
                     ListItem() {
                       this.SourceCell(this.sourceNames.get(key) ?? key, key)
                     }
                   }, (key: string): string => 'src_' + key)
-                  if (this.ruleSiteKeys.length > 0) {
+                  if (this.visibleRuleSiteKeys().length > 0) {
                     ListItem() {
                       Text('规则站点')
                         .fontSize(11)
@@ -516,7 +701,7 @@ struct SearchPage {
                         .padding({ left: 10, top: 8, bottom: 4 })
                     }
                   }
-                  ForEach(this.ruleSiteKeys, (key: string) => {
+                  ForEach(this.visibleRuleSiteKeys(), (key: string) => {
                     ListItem() {
                       this.SourceCell(this.sourceLabel(key), key)
                     }

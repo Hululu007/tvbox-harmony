@@ -61,10 +61,17 @@ public final class HikerHttp {
     public static final int MAX_TIMEOUT_MS = 60000;
     /** 详情页状态按钮探测等短预算场景的线程级 HTTP 超时上限（null 表示不限制） */
     private static final ThreadLocal<Integer> PROBE_TIMEOUT_MS = new ThreadLocal<Integer>();
+    /** 分站渲染等场景的线程级总截止时间：脚本内多次连续 fetch 也不能超出预算 */
+    private static final ThreadLocal<Long> REQUEST_DEADLINE_MS = new ThreadLocal<Long>();
 
     public static void setProbeTimeoutMs(Integer ms) {
         if (ms == null) PROBE_TIMEOUT_MS.remove();
         else PROBE_TIMEOUT_MS.set(ms);
+    }
+
+    public static void setRequestDeadlineMs(Long epochMs) {
+        if (epochMs == null) REQUEST_DEADLINE_MS.remove();
+        else REQUEST_DEADLINE_MS.set(epochMs);
     }
 
     private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().create();
@@ -422,6 +429,12 @@ public final class HikerHttp {
         if (probeCap != null) timeout = Math.min(timeout, probeCap);
         if (timeout <= 0) timeout = DEFAULT_TIMEOUT_MS;
         if (timeout > MAX_TIMEOUT_MS) timeout = MAX_TIMEOUT_MS;
+        Long deadline = REQUEST_DEADLINE_MS.get();
+        if (deadline != null) {
+            long remain = deadline - System.currentTimeMillis();
+            if (remain <= 0) return "";
+            timeout = (int) Math.min(timeout, Math.max(1, remain));
+        }
 
         if (rawUrl == null || rawUrl.trim().isEmpty()) return "";
         String raw = rawUrl.trim();

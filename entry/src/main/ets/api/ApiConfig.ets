@@ -246,6 +246,8 @@ export class ApiConfig {
   private spiderDrainWaiters: Array<() => void> = [];
   /** 等待配置切换结束的 spider 调用者 */
   private configSwitchWaiters: Array<() => void> = [];
+  /** 每个 key 当前在途 withSpider 调用数：prune/clear 必须避开正在使用的 spider 实例 */
+  private spiderBusyKeys: Map<string, number> = new Map();
 
   private constructor() {}
 
@@ -1909,11 +1911,30 @@ export class ApiConfig {
     let unlock: (() => void) | null = null;
     try {
       unlock = await KeyedMutex.acquire('spider:' + key);
-      return await op();
+      this.spiderBusyKeys.set(key, (this.spiderBusyKeys.get(key) ?? 0) + 1);
+      try {
+        return await op();
+      } finally {
+        const busy: number = (this.spiderBusyKeys.get(key) ?? 1) - 1;
+        if (busy <= 0) this.spiderBusyKeys.delete(key);
+        else this.spiderBusyKeys.set(key, busy);
+      }
     } finally {
       this.inFlightSpiderOps--;
       if (unlock !== null) { unlock(); }
       this.notifySpiderDrainedIfIdle();
+    }
+  }
+
+  /** 与同 key 的 withSpider 串行销毁：搜索/规则站点并发时不再误伤在途调用 */
+  async clearSpiderSafely(key: string): Promise<void> {
+    if (this.configSwitching) return;
+    const unlock: () => void = await KeyedMutex.acquire('spider:' + key);
+    try {
+      this.clearSpider(key);
+    } catch (_e) {}
+    finally {
+      unlock();
     }
   }
 
@@ -2066,7 +2087,10 @@ export class ApiConfig {
     const keys: string[] = Array.from(this.spiderLastUsed.keys());
     for (const key of keys) {
       const at: number | undefined = this.spiderLastUsed.get(key);
-      if (at !== undefined && now - at > ApiConfig.SPIDER_IDLE_TTL_MS) this.clearSpider(key);
+      // 正在执行 native 调用的 spider 不允许淘汰，否则「有时有结果、有时没结果」
+      if (at !== undefined && now - at > ApiConfig.SPIDER_IDLE_TTL_MS && !this.spiderBusyKeys.has(key)) {
+        this.clearSpider(key);
+      }
     }
     if (this.spiderLastUsed.size > ApiConfig.SPIDER_CACHE_MAX) {
       const sorted: Array<[string, number]> = Array.from(this.spiderLastUsed.entries())
@@ -2074,7 +2098,7 @@ export class ApiConfig {
       for (const entry of sorted) {
         if (this.spiderLastUsed.size <= ApiConfig.SPIDER_CACHE_MAX) break;
         // 只淘汰 2 秒前使用的，避免正在执行的 worker 上下文被释放
-        if (now - entry[1] > 2000) this.clearSpider(entry[0]);
+        if (now - entry[1] > 2000 && !this.spiderBusyKeys.has(entry[0])) this.clearSpider(entry[0]);
       }
     }
   }
