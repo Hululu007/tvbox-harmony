@@ -38,6 +38,7 @@ import { DanmakuService, DanmakuItem, DEFAULT_DANMAKU_API } from '../utils/Danma
 import { DanmakuView } from '../components/DanmakuView';
 import { PlayerProgressControl, PlayerProgressState } from '../components/PlayerProgressControl';
 import { PlaybackClock } from '../utils/PlaybackClock';
+import { MagnetTaskManager } from '../service/MagnetTaskManager';
 import { loadDanmakuPrefs, DanmakuPrefs } from '../utils/PlayerPreferenceLoader';
 import { PiPStopWatcher } from '../utils/PiPStopWatcher';
 import { PlayerHistorySaver } from '../utils/PlayerHistorySaver';
@@ -1439,12 +1440,45 @@ struct PlayerPage {
       if (seq !== this.playRequestSeq || this.disposed) { return; }
       this.loadVideoSkipConfig().catch((): void => {});
       this.updateCastMetadata();
-      // 磁力链/电驴链或规则显式标记的复制内容：AVPlayer 不支持，本地也没有 BT 下载内核，
-      // 明确告知用户并提供一键复制，避免进入播放器后只报笼统的 CONTAINER_ERR。
-      if (this.copyPayload || /^(magnet:|thunder:|ed2k:)/i.test(this.playUrl.trim())) {
+      // 磁力链走本地 libtorrent 边下边播；thunder:/ed2k:/规则复制口令仍保留复制提示
+      const isMagnet: boolean = /^magnet:\?/i.test(this.playUrl.trim());
+      if (isMagnet) {
         this.loading = false;
         this.hasError = true;
-        this.errorMsg = '该源返回的是磁力链接或分享口令，无法直接播放；请复制到下载工具打开。';
+        this.errorMsg = '该源返回磁力链接，可用内置磁力引擎边下边播。';
+        promptAction.showDialog({
+          title: '磁力链接',
+          message: '是否使用内置磁力引擎解析并边下边播？',
+          buttons: [
+            { text: '取消', color: $r('app.color.font_secondary') },
+            { text: '复制链接', color: $r('app.color.font_secondary') },
+            { text: '打开任务列表', color: $r('app.color.font_secondary') },
+            { text: '磁力引擎播放', color: $r('app.color.font_on_brand') }
+          ]
+        }).then(async (r): Promise<void> => {
+          if (r.index === 1) {
+            try {
+              const data: pasteboard.PasteData = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, this.playUrl);
+              pasteboard.getSystemPasteboard().setDataSync(data);
+              promptAction.showToast({ message: '磁力链接已复制' });
+            } catch (_e) {}
+          } else if (r.index === 2) {
+            router.pushUrl({ url: 'pages/MagnetTasksPage' }).catch((): void => {});
+          } else if (r.index === 3) {
+            const id: number = await MagnetTaskManager.getInstance().addMagnet(this.playUrl);
+            if (id > 0) {
+              router.pushUrl({ url: 'pages/MagnetTasksPage' }).catch((): void => {});
+            } else {
+              promptAction.showToast({ message: '磁力引擎初始化失败' });
+            }
+          }
+        }).catch((): void => {});
+        return;
+      }
+      if (this.copyPayload || /^(thunder:|ed2k:)/i.test(this.playUrl.trim())) {
+        this.loading = false;
+        this.hasError = true;
+        this.errorMsg = '该源返回的是分享口令或下载链接，无法直接播放；请复制到下载工具打开。';
         promptAction.showDialog({
           title: '无法直接播放',
           message: this.errorMsg,

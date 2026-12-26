@@ -20,6 +20,7 @@
     "pages/PanBrowsePage",
     "pages/WebDavBrowsePage",
     "pages/BiliLoginPage",
-    "pages/ImageViewerPage"
+    "pages/ImageViewerPage",
+    "pages/MagnetTasksPage"
   ]
 }

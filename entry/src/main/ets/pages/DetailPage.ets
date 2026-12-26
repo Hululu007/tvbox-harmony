@@ -11,6 +11,7 @@ import { display } from '@kit.ArkUI';
 import { window } from '@kit.ArkUI';
 import { common, Want } from '@kit.AbilityKit';
 import { dispatchDownloads, DownloadItem } from '../utils/DownloadDispatcher';
+import { MagnetTaskManager } from '../service/MagnetTaskManager';
 import { SourceViewModel } from '../viewmodel/SourceViewModel';
 import { VodInfo, VodSeries, VodSeriesFlag, VodItem, AbsXml } from '../model/Movie';
 import { getApiConfig } from '../api/ApiConfig';
@@ -101,6 +102,7 @@ struct DetailPage {
   @State showDownloadChoice: boolean = false;
   @State parsingDone: number = 0;
   @State parsingTotal: number = 0;
+  private magnetHandledCount: number = 0;
   private pendingDownloadFlag: VodSeriesFlag | null = null;
   private pendingDownloadSeries: VodSeries[] = [];
   private pendingDownloadTargetIndex: number = 0;
@@ -888,6 +890,17 @@ struct DetailPage {
         targetUrl = normalized.url;
         normalized.headers.forEach((v: string, k: string): void => { headers[k] = v; });
       }
+      if (/^magnet:\?/i.test(targetUrl.trim())) {
+        this.magnetHandledCount++;
+        const id: number = await MagnetTaskManager.getInstance().addMagnet(targetUrl.trim());
+        if (id > 0) {
+          promptAction.showToast({ message: '已添加到磁力任务 #' + id });
+          router.pushUrl({ url: 'pages/MagnetTasksPage' }).catch((): void => {});
+        } else {
+          promptAction.showToast({ message: '磁力引擎初始化失败' });
+        }
+        return null;
+      }
       if (!targetUrl.startsWith('http://') && !targetUrl.startsWith('https://')) { return null; }
       return { url: targetUrl, headers: headers };
     } catch (_e) {
@@ -899,6 +912,7 @@ struct DetailPage {
     targetIndex: number): Promise<void> {
     const info = this.vodInfo;
     if (!info) { return; }
+    this.magnetHandledCount = 0;
     const resolvedList: (ResolvedDownload | null)[] = [];
     for (let i: number = 0; i < series.length; i++) { resolvedList.push(null); }
     if (!all) {
@@ -922,6 +936,7 @@ struct DetailPage {
     const items: DownloadItem[] = [];
     let headers: Record<string, string> = {};
     let failed: number = 0;
+    const magnetHandled: number = this.magnetHandledCount;
     for (let i: number = 0; i < series.length; i++) {
       if (!all && i !== targetIndex) { continue; }
       const res: ResolvedDownload | null = resolvedList[i];
@@ -931,7 +946,11 @@ struct DetailPage {
       if (Object.keys(headers).length === 0) { headers = res.headers; }
     }
     if (items.length === 0) {
-      promptAction.showToast({ message: '解析播放地址失败，未找到可下载的视频' });
+      if (magnetHandled > 0) {
+        promptAction.showToast({ message: '已添加到磁力任务列表' });
+      } else {
+        promptAction.showToast({ message: '解析播放地址失败，未找到可下载的视频' });
+      }
       return;
     }
     const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
@@ -942,8 +961,8 @@ struct DetailPage {
       } else {
         promptAction.showToast({ message: '已交给 OneDM 下载' });
       }
-      if (failed > 0) {
-        promptAction.showToast({ message: '有 ' + String(failed) + ' 集地址解析失败，已跳过' });
+      if (failed > magnetHandled) {
+        promptAction.showToast({ message: '有 ' + String(failed - magnetHandled) + ' 集地址解析失败，已跳过' });
       }
     } else {
       promptAction.showToast({ message: '已交给' + handledBy });

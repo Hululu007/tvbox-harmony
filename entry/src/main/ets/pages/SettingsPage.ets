@@ -5046,6 +5046,15 @@ struct SettingsPage {
                 .borderRadius(16)
                 .margin({ left: 20, right: 20, bottom: 18 })
 
+                  this.GroupTitle('本地工具')
+                Column() {
+                  this.SettingRow({ label: '磁力引擎', subtitle: '本地 BT 解析与边下边播（仅供合法授权内容）', value: '打开', isPill: false,
+                    action: (): void => { router.pushUrl({ url: 'pages/MagnetTasksPage' }).catch((): void => {}); } })
+                }
+                .backgroundColor(Palette.surface(this.isDark))
+                .borderRadius(16)
+                .margin({ left: 20, right: 20, bottom: 18 })
+
                   this.GroupTitle('影片信息')
                 Column() {
                   this.SettingToggleRow({ label: '联网获取扩展信息', subtitle: '关闭后只显示解析到的内容', isOn: this.metaFetchEnabled,

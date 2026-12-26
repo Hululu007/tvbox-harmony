@@ -53,6 +53,7 @@ import { SubtitleSession } from '../utils/SubtitleSession';
 import { CastSessionHelper } from '../utils/CastSessionHelper';
 import { MpvAudioEffect, MPV_EQ_FREQS, MPV_PRESETS } from '../utils/MpvAudioEffect';
 import { resolvePlaybackUrl } from '../utils/PlaybackUrlResolver';
+import { MagnetTaskManager } from '../service/MagnetTaskManager';
 import { getPanBoostProxy, isBoostablePanUrl } from '../util/PanBoostProxy';
 
 interface MpvXComponentContext {
@@ -968,6 +969,17 @@ struct MpvPlayerPage {
   }
 
   private async openMedia(url: string, headers: Map<string, string>): Promise<void> {
+    // 磁力链不能进入 mpv openMedia，直接转交内置磁力引擎任务页
+    if (/^magnet:\?/i.test(url.trim())) {
+      promptAction.showToast({ message: '已转交磁力引擎解析' });
+      const id: number = await MagnetTaskManager.getInstance().addMagnet(url.trim());
+      if (id > 0) {
+        router.pushUrl({ url: 'pages/MagnetTasksPage' }).catch((): void => {});
+      } else {
+        this.showError('磁力引擎初始化失败');
+      }
+      return;
+    }
     // 统一入口防护：直传 URL（resolved=true、手输 URL、历史续播等）也可能携带
     // base64 网盘令牌或超长伪直链，必须在 mpv open 前换成真实 HTTP(S) 直链，
     // 否则 mpv 会当本地文件名打开并报 Filename too long。
