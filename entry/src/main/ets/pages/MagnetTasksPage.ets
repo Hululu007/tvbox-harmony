@@ -32,6 +32,7 @@ struct MagnetTasksPage {
 
   private manager: MagnetTaskManager = MagnetTaskManager.getInstance();
   private player: MagnetPlayerLauncher = new MagnetPlayerLauncher();
+  private netCheckTimer: number = -1;
   private xComponentController: XComponentController = new XComponentController();
   private surfaceId: string = '';
   private activeTaskId: number = -1;
@@ -60,8 +61,16 @@ struct MagnetTasksPage {
   }
 
   aboutToDisappear(): void {
+    this.stopNetCheckPoll();
     this.player.release().catch((): void => {});
     if (this.activeTaskId > 0) this.manager.closeStream(this.activeTaskId);
+  }
+
+  private stopNetCheckPoll(): void {
+    if (this.netCheckTimer !== -1) {
+      clearInterval(this.netCheckTimer);
+      this.netCheckTimer = -1;
+    }
   }
 
   private taskList(): MagnetTaskState[] {
@@ -254,7 +263,26 @@ struct MagnetTasksPage {
   }
 
   private runNetCheck(): void {
-    this.diagText = this.manager.netCheck();
+    // 网络探测涉及多个超时请求，native 改为后台线程执行，避免阻塞 UI 主线程触发应用冻屏告警
+    this.stopNetCheckPoll();
+    const first: string = this.manager.netCheck();
+    if (first !== 'pending') {
+      this.diagText = first;
+      return;
+    }
+    this.diagText = '网络检测中…';
+    let tries: number = 0;
+    this.netCheckTimer = setInterval((): void => {
+      tries++;
+      const r: string = this.manager.netCheck();
+      if (r !== 'pending') {
+        this.stopNetCheckPoll();
+        this.diagText = r;
+      } else if (tries >= 40) {
+        this.stopNetCheckPoll();
+        this.diagText = '网络检测超时';
+      }
+    }, 400);
   }
 
   private runExportLog(): void {

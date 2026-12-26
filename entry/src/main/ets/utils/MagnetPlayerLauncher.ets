@@ -19,12 +19,32 @@ export class MagnetPlayerLauncher {
   private surfaceId: string = '';
   private prepared: boolean = false;
   private preparing: boolean = false;
+  private started: boolean = false;
   private released: boolean = false;
   private pendingSeekMs: number = 0;
   private seekDoneCallback?: (ms: number) => void;
 
   isReady(): boolean {
     return this.player !== null && this.prepared && !this.released;
+  }
+
+  /** 仅在 AVPlayer 真正进入可播放状态后起播，避免在 initialized 状态调用 play() 报状态错误 */
+  private tryStartPlayback(p: media.AVPlayer, seekMs: number): void {
+    if (this.released || this.started) return;
+    try {
+      const st: string = p.state;
+      if (st !== 'prepared' && st !== 'paused' && st !== 'completed') return;
+    } catch (_e) {
+      return;
+    }
+    this.started = true;
+    if (seekMs > 0) {
+      try { p.seek(seekMs); } catch (_e) {}
+    }
+    p.play().catch((e: Error): void => {
+      this.started = false;
+      this.callbacks.onError?.('播放失败：' + e.message);
+    });
   }
 
   async start(url: string, surfaceId: string, callbacks: MagnetPlayerCallbacks,
@@ -39,6 +59,7 @@ export class MagnetPlayerLauncher {
     this.surfaceId = surfaceId;
     this.prepared = false;
     this.preparing = false;
+    this.started = false;
     try {
       const p: media.AVPlayer = await media.createAVPlayer();
       if (this.released) {
@@ -58,18 +79,15 @@ export class MagnetPlayerLauncher {
             this.preparing = false;
             if (this.released) return;
             this.prepared = true;
-            if (seekMs > 0) {
-              try { p.seek(seekMs); } catch (_e) {}
-            }
-            p.play().catch((e: Error): void => {
-              this.callbacks.onError?.('播放失败：' + e.message);
-            });
+            this.tryStartPlayback(p, seekMs);
           }).catch((e: Error): void => {
             this.preparing = false;
             this.callbacks.onError?.('准备播放失败：' + e.message);
           });
         } else if (state === 'prepared') {
+          this.preparing = false;
           this.prepared = true;
+          if (!this.released) this.tryStartPlayback(p, seekMs);
         }
       });
       p.on('bufferingUpdate', (infoType: media.BufferingInfoType, value: number): void => {
@@ -120,6 +138,7 @@ export class MagnetPlayerLauncher {
     this.released = true;
     this.prepared = false;
     this.preparing = false;
+    this.started = false;
     const p: media.AVPlayer | null = this.player;
     this.player = null;
     if (p !== null) {
