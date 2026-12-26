@@ -1140,6 +1140,34 @@ struct DetailPage {
         }
         return;
       }
+      // 按播放设置的引擎选择：mpv 内核直接拉起 mpv 打开本地 Range 流；
+      // 系统内核走 PlayerPage 的 AVPlayer 边下边播。磁力流已是本地直链，不再二次解析。
+      const magnetEngine: string = PreferencesUtil.getSync('player_engine', 'mpv 内核');
+      if (magnetEngine === 'mpv 内核') {
+        try {
+          const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+          const launched: boolean = await launchMpvPlayer(ctx, buildMpvWant(ctx, {
+            bundleName: 'com.wyf.tvbox',
+            abilityName: 'MpvPlayerAbility',
+            parameters: {
+              returnToApp: true,
+              url: prepare.streamUrl,
+              title: info.name + ' · ' + series[epIndex].name,
+              headers: EMPTY_HEADERS,
+              resolved: true,
+              epIndex: 0,
+              resumeMs: resumeMs,
+              episodes: [],
+              pic: info.pic,
+              speed: Number(PreferencesUtil.getSync('default_play_speed', '1')) || 1
+            }
+          }));
+          if (launched) return;
+          promptAction.showToast({ message: '启动 mpv 失败，已改用系统播放器' });
+        } catch (_eMpv) {
+          promptAction.showToast({ message: '启动 mpv 失败，已改用系统播放器' });
+        }
+      }
       router.pushUrl({
         url: 'pages/PlayerPage',
         params: {

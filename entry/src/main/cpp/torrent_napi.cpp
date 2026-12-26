@@ -100,6 +100,36 @@ void logMapsFor(const char* needle) {
   ::close(fd);
 }
 
+/** 打印包含指定地址的映射行：用于识别崩溃 PC/LR 实际落在哪个库（不一定是本 so） */
+void logMapContaining(const char* label, uintptr_t addr) {
+  if (addr == 0) return;
+  int fd = ::open("/proc/self/maps", O_RDONLY);
+  if (fd < 0) return;
+  char line[512];
+  size_t used = 0;
+  ssize_t n;
+  while ((n = ::read(fd, line + used, sizeof(line) - 1 - used)) > 0) {
+    used += static_cast<size_t>(n);
+    line[used] = '\0';
+    char* nl = std::strchr(line, '\n');
+    if (nl == nullptr) {
+      if (used >= sizeof(line) - 1) used = 0;
+      continue;
+    }
+    *nl = '\0';
+    unsigned long long start = 0, end = 0;
+    if (std::sscanf(line, "%llx-%llx", &start, &end) == 2 &&
+        addr >= static_cast<uintptr_t>(start) && addr < static_cast<uintptr_t>(end)) {
+      OH_LOG_Print(LOG_APP, LOG_ERROR, MAG_LOG_DOMAIN, MAG_LOG_TAG,
+                   "MAG_MAP_%{public}s %{public}s", label, line);
+    }
+    size_t rem = used - static_cast<size_t>(nl - line) - 1;
+    std::memmove(line, nl + 1, rem);
+    used = rem;
+  }
+  ::close(fd);
+}
+
 void magnetCrashHandler(int sig, siginfo_t* info, void* uctx) {
   if (g_crashLogged.exchange(true)) {
     // 信号处理链若发生递归，立即终止以免刷屏掩盖首次崩溃现场
@@ -123,6 +153,8 @@ void magnetCrashHandler(int sig, siginfo_t* info, void* uctx) {
       static_cast<unsigned long long>(lr), static_cast<unsigned long long>(sp));
   logMapsFor("libtorrent_napi.so");
   logMapsFor("libc.so");
+  logMapContaining("PC", pc);
+  logMapContaining("LR", lr);
   void* bt[32];
   int n = backtrace(bt, 32);
   for (int i = 0; i < n; ++i) {
@@ -419,14 +451,26 @@ void persistResumeDataLocked(const lt::add_torrent_params& params) {
 }
 
 const char* trackerList() {
-  // 仅保留当前网络可达/常见的公共 tracker（已剔除 NXDOMAIN 与 403 项）
+  // 公共 tracker：保留 UDP 主力的同时补充 HTTP(S) 入口。
+  // 真机实测部分移动网络会丢弃/限速 UDP tracker 响应（全部 udp tracker 超时），
+  // HTTP(S) tracker 走 TCP 仍可用，可显著改善仅靠 DHT 找 peer 的元数据获取。
   return
-    "udp://tracker.opentrackr.org:1337/announce,"
     "udp://open.stealth.si:80/announce,"
+    "udp://tracker.opentrackr.org:1337/announce,"
+    "http://tracker.opentrackr.org:1337/announce,"
     "udp://tracker.torrent.eu.org:451/announce,"
+    "https://tracker.torrent.eu.org:443/announce,"
+    "udp://open.demonii.com:1337/announce,"
+    "udp://open.tracker.cl:1337/announce,"
+    "http://open.tracker.cl:1337/announce,"
+    "udp://exodus.desync.com:6969/announce,"
+    "udp://tracker.qu.ax:6969/announce,"
+    "udp://tracker-udp.gbitt.info:80/announce,"
     "udp://tracker.theoks.net:6969/announce,"
-    "udp://tracker.leechers-paradise.org:6969/announce,"
-    "udp://explodie.org:6969/announce,"
+    "http://tracker.dler.com:6969/announce,"
+    "https://tracker.aburaya.live:443/announce,"
+    "https://track3r.site:443/announce,"
+    "https://t1.hloli.org:443/announce,"
     "udp://tracker1.bt.moack.co.kr:80/announce,"
     "udp://tracker.bt4g.com:25/announce";
 }
@@ -1019,13 +1063,18 @@ int addParamsLocked(lt::add_torrent_params atp, const std::string& savePath) {
   atp.save_path = savePath;
   atp.flags |= lt::torrent_flags::auto_managed;
   atp.flags &= ~lt::torrent_flags::paused;
-  if (atp.trackers.empty()) {
+  // 合并且去重：磁力自带 tracker 往往已失效或全是 UDP，仅在为空时补默认列表
+  // 会导致自带死 tracker 的磁力永远拿不到其他可用入口，这里始终并入默认公共 tracker。
+  {
     std::string t = trackerList();
     size_t p = 0;
     while (p < t.size()) {
       size_t comma = t.find(',', p);
       if (comma == std::string::npos) comma = t.size();
-      atp.trackers.push_back(t.substr(p, comma - p));
+      std::string url = t.substr(p, comma - p);
+      if (!url.empty() && std::find(atp.trackers.begin(), atp.trackers.end(), url) == atp.trackers.end()) {
+        atp.trackers.push_back(url);
+      }
       p = comma + 1;
     }
   }
