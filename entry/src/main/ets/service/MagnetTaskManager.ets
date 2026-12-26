@@ -3,8 +3,9 @@
  *
  * 职责：
  *   - 首次使用磁力时才创建 libtorrent 会话（不影响冷启动）；
- *   - 500ms 轮询 NAPI 状态并广播给任务页；
- *   - 自动挑选最大视频文件、维护 streamId、fastresume 与诊断导出。
+ *   - 500ms 轮询 NAPI 状态，仅在状态变化时广播给任务页；
+ *   - 自动挑选视频文件、维护 streamId、fastresume 与诊断导出；
+ *   - 元数据解析失败（超时/取消）的磁力任务自动从下载列表移除，只保留可用任务。
  */
 import { common } from '@kit.AbilityKit';
 import { fileIo } from '@kit.CoreFileKit';
@@ -14,9 +15,12 @@ import { MagnetTrackerService } from './MagnetTrackerService';
 
 const POLL_INTERVAL_MS: number = 500;
 const APP_STORAGE_KEY: string = 'magnetTasksTick';
+const DROPPED_STORAGE_KEY: string = 'magnetDroppedRev';
 /** 播放链路等待 BT 元数据上限：超时即判定无可用种子文件，不进入播放器 */
 const MAGNET_META_TIMEOUT_MS: number = 30000;
 const MAGNET_PREPARE_POLL_MS: number = 500;
+/** 下载列表中正在获取元数据的任务超过该时长仍无元数据，自动从列表移除 */
+const META_DROP_TIMEOUT_MS: number = 45000;
 
 const VIDEO_EXT: string[] = ['.mp4', '.mkv', '.avi', '.ts', '.m4v', '.webm', '.mov', '.flv', '.rmvb', '.wmv'];
 
@@ -45,6 +49,16 @@ export class MagnetTaskManager {
   private logsDir: string = '';
   private states: MagnetTaskState[] = [];
   private streamByTask: Map<number, number> = new Map<number, number>();
+  /** 状态摘要，用于判断是否需要广播 UI 刷新 */
+  private lastSerialized: string = '';
+  private revision: number = 0;
+  private ticking: boolean = false;
+  /** 无元数据且处于下载中的任务起始时间（等待元数据超时后自动移除） */
+  private noMetaSince: Map<number, number> = new Map<number, number>();
+  /** 正在播放链路中解析元数据的任务，watchdog 期间不自动移除（由 prepareForPlayback 负责收尾） */
+  private preparingTasks: Set<number> = new Set<number>();
+  /** 待提示的自动移除任务名 */
+  private droppedLabels: string[] = [];
 
   static getInstance(): MagnetTaskManager {
     if (MagnetTaskManager.instance === null) {
@@ -115,17 +129,94 @@ export class MagnetTaskManager {
     }, POLL_INTERVAL_MS);
   }
 
-  private tick(): void {
-    if (!this.initialized) return;
-    const next: MagnetTaskState[] = MagnetEngine.poll();
-    this.states = next;
-    AppStorage.setOrCreate<number>(APP_STORAGE_KEY, Date.now());
-    // 选中文件完成元数据后自动设高优先级（仅尚未开流时）
-    for (const s of next) {
-      if (s.hasMeta && s.id > 0) {
-        // 由任务页显式调用 setFilePriority，避免自动下载整包占用带宽
+  /**
+   * 检查无元数据任务是否等待超时：暂停中的任务不计时（恢复任务启动即暂停，等用户点击开始/播放后才开始计时），
+   * 超时仍无法解析元数据则自动从下载列表移除并清理来源记录。
+   */
+  private runMetaWatchdog(tasks: MagnetTaskState[]): boolean {
+    const now: number = Date.now();
+    let dropped: boolean = false;
+    const alive: Set<number> = new Set<number>();
+    for (const t of tasks) {
+      alive.add(t.id);
+      if (this.preparingTasks.has(t.id)) continue;
+      if (t.hasMeta || t.paused) {
+        this.noMetaSince.delete(t.id);
+        continue;
+      }
+      const since: number | undefined = this.noMetaSince.get(t.id);
+      if (since === undefined) {
+        this.noMetaSince.set(t.id, now);
+        continue;
+      }
+      if (now - since >= META_DROP_TIMEOUT_MS) {
+        this.dropTaskInternal(t.id, t.name);
+        dropped = true;
       }
     }
+    for (const id of Array.from(this.noMetaSince.keys())) {
+      if (!alive.has(id)) this.noMetaSince.delete(id);
+    }
+    return dropped;
+  }
+
+  private tick(): void {
+    if (!this.initialized || this.ticking) return;
+    this.ticking = true;
+    try {
+      const first: MagnetTaskState[] = MagnetEngine.poll();
+      const dropped: boolean = this.runMetaWatchdog(first);
+      const next: MagnetTaskState[] = dropped ? MagnetEngine.poll() : first;
+      this.states = next;
+      // 仅在任务数据实际变化时广播，空闲时不再每次轮询都刷新整页
+      const serialized: string = JSON.stringify(next);
+      if (serialized !== this.lastSerialized) {
+        this.lastSerialized = serialized;
+        this.revision++;
+        AppStorage.setOrCreate<number>(APP_STORAGE_KEY, this.revision);
+      }
+    } catch (_e) {
+      // 忽略单次轮询异常，下一轮重试
+    } finally {
+      this.ticking = false;
+    }
+  }
+
+  private closeTaskStream(taskId: number): void {
+    const sid: number | undefined = this.streamByTask.get(taskId);
+    if (sid !== undefined) {
+      MagnetEngine.closeStream(sid);
+      this.streamByTask.delete(taskId);
+    }
+  }
+
+  /** 内部移除任务（不触发嵌套轮询）：关闭关联流、清理 native 任务与持久化元数据 */
+  private dropTaskInternal(taskId: number, name: string): void {
+    this.closeTaskStream(taskId);
+    try {
+      MagnetEngine.remove(taskId, false);
+    } catch (_e) {}
+    this.noMetaSince.delete(taskId);
+    this.preparingTasks.delete(taskId);
+    const label: string = name !== undefined && name.length > 0 ? name : ('任务 #' + taskId);
+    this.droppedLabels.push(label);
+    if (this.droppedLabels.length > 8) this.droppedLabels.shift();
+    try {
+      AppStorage.setOrCreate<number>(DROPPED_STORAGE_KEY, Date.now());
+    } catch (_eRev) {}
+  }
+
+  private dropTaskAndBroadcast(taskId: number, name: string): void {
+    this.dropTaskInternal(taskId, name);
+    if (!this.ticking) this.tick();
+  }
+
+  /** 取出待提示的自动移除任务名（设置页/任务页轮询后可弹 toast） */
+  takeDroppedNotices(): string[] {
+    if (this.droppedLabels.length === 0) return [];
+    const out: string[] = this.droppedLabels.slice();
+    this.droppedLabels = [];
+    return out;
   }
 
   async addMagnet(uri: string, ctx?: common.UIAbilityContext): Promise<number> {
@@ -161,17 +252,17 @@ export class MagnetTaskManager {
   }
 
   remove(taskId: number, deleteFiles: boolean = false): boolean {
-    const sid: number | undefined = this.streamByTask.get(taskId);
-    if (sid !== undefined) {
-      MagnetEngine.closeStream(sid);
-      this.streamByTask.delete(taskId);
-    }
+    this.closeTaskStream(taskId);
     const ok: boolean = MagnetEngine.remove(taskId, deleteFiles);
-    if (ok) this.tick();
+    if (ok) {
+      this.noMetaSince.delete(taskId);
+      this.preparingTasks.delete(taskId);
+      this.tick();
+    }
     return ok;
   }
 
-  /** 从文件列表中挑选体积最大的视频文件；没有视频时退到最大文件 */
+  /** 挑选体积最大的视频文件；没有视频文件时返回 -1（不再退回 txt/nfo 等非媒体文件） */
   pickBestMediaFile(files: MagnetFileItem[]): number {
     if (files.length === 0) return -1;
     let bestIdx: number = -1;
@@ -184,20 +275,16 @@ export class MagnetTaskManager {
         bestSize = f.size;
       }
     }
-    if (bestIdx >= 0) return bestIdx;
-    for (const f of files) {
-      if (f.size > bestSize) {
-        bestIdx = f.index;
-        bestSize = f.size;
-      }
-    }
     return bestIdx;
   }
 
-  /** 选中指定视频文件、置高优先级并打开本地 HTTP Range 流 */
+  /** 选中指定视频文件、置高优先级并打开本地 HTTP Range 流（暂停任务会先恢复下载） */
   openVideoStream(taskId: number, fileIdx: number): MagnetOpenStreamResult {
     const state: MagnetTaskState | null = this.getTask(taskId);
     if (state === null || !state.hasMeta) return { ok: false, hasMeta: false };
+    if (state.paused) {
+      MagnetEngine.resume(taskId);
+    }
     const previous: number | undefined = this.streamByTask.get(taskId);
     if (previous !== undefined) {
       MagnetEngine.closeStream(previous);
@@ -217,15 +304,40 @@ export class MagnetTaskManager {
   }
 
   closeStream(taskId: number): void {
-    const sid: number | undefined = this.streamByTask.get(taskId);
-    if (sid !== undefined) {
-      MagnetEngine.closeStream(sid);
-      this.streamByTask.delete(taskId);
-    }
+    this.closeTaskStream(taskId);
   }
 
   netCheck(): string {
     return MagnetEngine.netCheck();
+  }
+
+  /** 切换前后台时请求所有进行中任务落盘 fastresume（非阻塞） */
+  saveAllResume(): number {
+    if (!this.initialized) return 0;
+    try {
+      return MagnetEngine.saveAllResume();
+    } catch (_e) {
+      return 0;
+    }
+  }
+
+  /**
+   * 播放器启动失败时清理本次播放任务：尚未下载任何数据则移除任务，避免留下无法起播的残留条目；
+   * 已下载数据（如持久化恢复的任务）保留，方便稍后重试。
+   */
+  discardPlaybackTask(taskId: number): void {
+    if (taskId <= 0) return;
+    this.tick();
+    const task: MagnetTaskState | null = this.getTask(taskId);
+    if (task === null) return;
+    if (task.done > 0) return;
+    this.closeTaskStream(taskId);
+    try {
+      MagnetEngine.remove(taskId, true);
+    } catch (_e) {}
+    this.noMetaSince.delete(taskId);
+    this.preparingTasks.delete(taskId);
+    this.tick();
   }
 
   /** 清空目录内容但保留目录本身（供“清除缓存-磁力下载”使用） */
@@ -262,7 +374,8 @@ export class MagnetTaskManager {
 
   /**
    * 清除全部磁力任务与本地缓存（任务列表、元数据、fastresume、已下载数据与诊断日志）。
-   * 引擎已初始化时逐个 remove（deleteFiles=true）再由 libtorrent 释放对应文件；
+   * 引擎已初始化时只解除 native 任务登记（deleteFiles=false），文件由下方同步清理，
+   * 避免 libtorrent 异步删除与目录清理互相竞争；
    * 无论引擎是否初始化都会清理磁盘残留目录，供设置-清除缓存调用。
    */
   clearAll(deleteFiles: boolean = true, baseDir?: string): boolean {
@@ -271,14 +384,20 @@ export class MagnetTaskManager {
       const tasks: MagnetTaskState[] = MagnetEngine.poll();
       for (const t of tasks) {
         try {
-          if (!MagnetEngine.remove(t.id, deleteFiles)) ok = false;
+          this.closeTaskStream(t.id);
+          if (!MagnetEngine.remove(t.id, false)) ok = false;
         } catch (_e) {
           ok = false;
         }
       }
       this.streamByTask.clear();
+      this.noMetaSince.clear();
+      this.preparingTasks.clear();
+      this.droppedLabels = [];
       this.states = [];
-      AppStorage.setOrCreate<number>(APP_STORAGE_KEY, Date.now());
+      this.lastSerialized = '';
+      this.revision++;
+      AppStorage.setOrCreate<number>(APP_STORAGE_KEY, this.revision);
     }
     let root: string = baseDir !== undefined ? baseDir : this.saveRoot;
     if (root.length === 0) {
@@ -300,6 +419,8 @@ export class MagnetTaskManager {
       }
     }
     try { MagnetEngine.setTrackers(''); } catch (_eClearTrackers) {}
+    // 同步重置 tracker 同步状态，避免 24h 内认为已同步而不再拉取
+    MagnetTrackerService.getInstance().resetForClear(false).catch((): void => {});
     return ok;
   }
 
@@ -314,9 +435,10 @@ export class MagnetTaskManager {
   }
 
   /**
-   * 后台等待磁力元数据并打开本地 HTTP Range 流，供详情页解析加载层直接转交播放器。
-   * - 同 infoHash 已存在时复用任务，不重复 add_torrent；
+   * 后台等待磁力元数据并打开本地 HTTP Range 流，供详情页/播放器解析加载层直接转交播放器。
+   * - 同 infoHash 已存在时复用任务（已暂停则先恢复下载），不重复 add_torrent；
    * - 元数据就绪后挑最大视频文件并开流；无元数据/无可播文件/超时返回 ok=false；
+   * - 元数据解析失败（超时/取消）且任务尚无元数据时，自动从下载列表移除该任务；
    * - 调用方通过 isCanceled 提前中止，中止后不跳转播放器。
    */
   async prepareForPlayback(
@@ -327,53 +449,78 @@ export class MagnetTaskManager {
   ): Promise<MagnetPrepareResult> {
     const startAt: number = Date.now();
     let taskId: number = -1;
+    let createdHere: boolean = false;
+    // 先确保引擎已初始化并恢复持久化任务，再按 infoHash 匹配，避免误把已有任务当成新建任务
+    if (!(await this.ensureInit())) {
+      return { ok: false, streamUrl: '', taskId: -1, fileIdx: -1, title: '', reason: '磁力引擎初始化失败' };
+    }
+    this.tick();
     const parsed: MagnetParseResult | null = MagnetEngine.parseMagnet(uri);
     if (parsed !== null) {
-      this.tick();
       for (const t of this.states) {
         if (t.infoHash === parsed.infoHash) { taskId = t.id; break; }
       }
     }
     if (taskId <= 0) {
-      taskId = await this.addMagnet(uri);
+      const newId: number = await this.addMagnet(uri);
+      if (newId > 0) {
+        taskId = newId;
+        createdHere = true;
+      }
     }
     if (taskId <= 0) {
       return { ok: false, streamUrl: '', taskId: -1, fileIdx: -1, title: '', reason: '磁力引擎初始化失败' };
     }
-
-    while (true) {
-      if (isCanceled !== undefined && isCanceled()) {
-        return { ok: false, streamUrl: '', taskId: taskId, fileIdx: -1, title: '', reason: '已取消解析' };
-      }
+    this.preparingTasks.add(taskId);
+    try {
+      // 复用持久化恢复的暂停任务时先恢复下载，否则元数据与分片永远不会推进
       this.tick();
-      const task: MagnetTaskState | null = this.getTask(taskId);
-      if (task === null) {
-        return { ok: false, streamUrl: '', taskId: taskId, fileIdx: -1, title: '', reason: '磁力任务已丢失' };
+      const initial: MagnetTaskState | null = this.getTask(taskId);
+      if (initial !== null && initial.paused) {
+        MagnetEngine.resume(taskId);
+        this.tick();
       }
-      const waitedSec: number = Math.floor((Date.now() - startAt) / 1000);
-      if (onProgress !== undefined) {
-        onProgress({ waitedSec: waitedSec, peers: task.peers, seeds: task.seeds, hasMeta: task.hasMeta });
-      }
-      if (task.hasMeta) {
-        const list: MagnetListFilesResult = this.listFiles(taskId);
-        const fileIdx: number = this.pickBestMediaFile(list.files);
-        if (fileIdx < 0) {
-          return { ok: false, streamUrl: '', taskId: taskId, fileIdx: -1, title: '', reason: '未找到可播放的种子文件' };
+      while (true) {
+        this.tick();
+        const task: MagnetTaskState | null = this.getTask(taskId);
+        if (task === null) {
+          return { ok: false, streamUrl: '', taskId: taskId, fileIdx: -1, title: '', reason: '磁力任务已丢失' };
         }
-        const res: MagnetOpenStreamResult = this.openVideoStream(taskId, fileIdx);
-        if (!res.ok || res.url === undefined || res.url.length === 0) {
-          return { ok: false, streamUrl: '', taskId: taskId, fileIdx: -1, title: '', reason: '无法打开本地播放流' };
+        if (isCanceled !== undefined && isCanceled()) {
+          // 本次播放链路新建的任务未起播即取消：自动从下载列表移除；已有任务仅清理无元数据的残留
+          if (createdHere || !task.hasMeta) this.dropTaskAndBroadcast(taskId, task.name);
+          return { ok: false, streamUrl: '', taskId: taskId, fileIdx: -1, title: '', reason: '已取消解析' };
         }
-        const file: MagnetFileItem | undefined = list.files.find((x: MagnetFileItem): boolean => x.index === fileIdx);
-        const title: string = file !== undefined ? (file.path.split('/').pop() ?? task.name) : task.name;
-        return { ok: true, streamUrl: res.url, taskId: taskId, fileIdx: fileIdx, title: title, reason: '' };
+        const waitedSec: number = Math.floor((Date.now() - startAt) / 1000);
+        if (onProgress !== undefined) {
+          onProgress({ waitedSec: waitedSec, peers: task.peers, seeds: task.seeds, hasMeta: task.hasMeta });
+        }
+        if (task.hasMeta) {
+          const list: MagnetListFilesResult = this.listFiles(taskId);
+          const fileIdx: number = this.pickBestMediaFile(list.files);
+          if (fileIdx < 0) {
+            if (createdHere) this.dropTaskAndBroadcast(taskId, task.name);
+            return { ok: false, streamUrl: '', taskId: taskId, fileIdx: -1, title: '', reason: '未找到可播放的种子文件' };
+          }
+          const res: MagnetOpenStreamResult = this.openVideoStream(taskId, fileIdx);
+          if (!res.ok || res.url === undefined || res.url.length === 0) {
+            if (createdHere || !task.hasMeta) this.dropTaskAndBroadcast(taskId, task.name);
+            return { ok: false, streamUrl: '', taskId: taskId, fileIdx: -1, title: '', reason: '无法打开本地播放流' };
+          }
+          const file: MagnetFileItem | undefined = list.files.find((x: MagnetFileItem): boolean => x.index === fileIdx);
+          const title: string = file !== undefined ? (file.path.split('/').pop() ?? task.name) : task.name;
+          return { ok: true, streamUrl: res.url, taskId: taskId, fileIdx: fileIdx, title: title, reason: '' };
+        }
+        if (Date.now() - startAt >= timeoutMs) {
+          this.dropTaskAndBroadcast(taskId, task.name);
+          return { ok: false, streamUrl: '', taskId: taskId, fileIdx: -1, title: '', reason: '未检测到种子元数据' };
+        }
+        await new Promise<void>((resolve: () => void): void => {
+          setTimeout(resolve, MAGNET_PREPARE_POLL_MS);
+        });
       }
-      if (Date.now() - startAt >= timeoutMs) {
-        return { ok: false, streamUrl: '', taskId: taskId, fileIdx: -1, title: '', reason: '未检测到种子元数据' };
-      }
-      await new Promise<void>((resolve: () => void): void => {
-        setTimeout(resolve, MAGNET_PREPARE_POLL_MS);
-      });
+    } finally {
+      this.preparingTasks.delete(taskId);
     }
   }
 }

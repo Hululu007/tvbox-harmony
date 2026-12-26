@@ -64,38 +64,56 @@ export function isMagnetUri(input: string): boolean {
   return parseMagnet(s) !== null;
 }
 
+/** 解码 URI 组件，非法 % 序列时原样返回而不是抛 URIError */
+function safeDecode(s: string): string {
+  try {
+    return decodeURIComponent(s);
+  } catch (_e) {
+    return s;
+  }
+}
+
 /** 解析磁力 URI，返回规范化 40 位小写 hex infoHash、显示名与 tracker 列表 */
 export function parseMagnet(uri: string): MagnetParseResult | null {
-  const s: string = (uri ?? '').trim();
-  if (!/^magnet:\?/i.test(s)) return null;
-  const query: string = s.slice(s.indexOf('?') + 1);
-  const params: string[] = query.split('&');
-  let hash: string = '';
-  let name: string = '';
-  const trackers: string[] = [];
-  for (const p of params) {
-    const eq: number = p.indexOf('=');
-    if (eq < 0) continue;
-    const key: string = decodeURIComponent(p.slice(0, eq)).toLowerCase();
-    const val: string = decodeURIComponent(p.slice(eq + 1).replace(/\+/g, ' '));
-    if (key === 'xt' && hash.length === 0) {
-      const m: RegExpMatchArray | null = val.match(/^urn:btih:([0-9a-zA-Z]{32,40})$/i);
-      if (m) {
-        const raw: string = m[1];
-        if (raw.length === 40 && /^[0-9a-fA-F]{40}$/.test(raw)) {
-          hash = raw.toLowerCase();
-        } else if (raw.length === 32 && /^[A-Z2-7]{32}$/i.test(raw)) {
-          hash = base32ToHex(raw.toUpperCase());
-        }
+  try {
+    const s: string = (uri ?? '').trim();
+    if (!/^magnet:\?/i.test(s)) return null;
+    const query: string = s.slice(s.indexOf('?') + 1);
+    const params: string[] = query.split('&');
+    let hash: string = '';
+    let name: string = '';
+    const trackers: string[] = [];
+    for (const p of params) {
+      const eq: number = p.indexOf('=');
+      if (eq < 0) continue;
+      const key: string = safeDecode(p.slice(0, eq)).toLowerCase();
+      const rawVal: string = p.slice(eq + 1);
+      if (key === 'tr') {
+        // tracker URL 里的 '+' 是字面字符，不能替换为空格
+        const tr: string = safeDecode(rawVal).trim();
+        if (tr.length > 0) trackers.push(tr);
+        continue;
       }
-    } else if (key === 'dn' && name.length === 0) {
-      name = val;
-    } else if (key === 'tr' && val.length > 0) {
-      trackers.push(val);
+      const val: string = safeDecode(rawVal.replace(/\+/g, ' '));
+      if (key === 'xt' && hash.length === 0) {
+        const m: RegExpMatchArray | null = val.match(/^urn:btih:([0-9a-zA-Z]{32,40})$/i);
+        if (m) {
+          const raw: string = m[1];
+          if (raw.length === 40 && /^[0-9a-fA-F]{40}$/.test(raw)) {
+            hash = raw.toLowerCase();
+          } else if (raw.length === 32 && /^[A-Z2-7]{32}$/i.test(raw)) {
+            hash = base32ToHex(raw.toUpperCase());
+          }
+        }
+      } else if (key === 'dn' && name.length === 0) {
+        name = val;
+      }
     }
+    if (hash.length !== 40) return null;
+    return { infoHash: hash, name: name, trackers: trackers };
+  } catch (_e) {
+    return null;
   }
-  if (hash.length !== 40) return null;
-  return { infoHash: hash, name: name, trackers: trackers };
 }
 
 function base32ToHex(b32: string): string {
@@ -115,8 +133,12 @@ function base32ToHex(b32: string): string {
   return out;
 }
 
+/**
+ * 判断是否为 bencode 编码的 .torrent：合法种子顶层是字典（首字节 'd'=0x64），
+ * 第二字节可能是 announce / info / created by 等任意键长度，不能固定要求 "d1"。
+ */
 export function isTorrentFileData(data: Uint8Array): boolean {
-  return data !== undefined && data.length > 20 && data[0] === 0x64 && data[1] === 0x31;
+  return data !== undefined && data.length > 20 && data[0] === 0x64;
 }
 
 export function init(saveDir: string): boolean {
@@ -270,10 +292,11 @@ export function exportLog(path: string): string {
   }
 }
 
-export function shutdown(): boolean {
+/** 切换前后台时请求所有进行中任务落盘 fastresume（非阻塞，由 native 告警线程写盘） */
+export function saveAllResume(): number {
   try {
-    return Boolean(torrent.shutdown());
+    return Number(torrent.saveAllResume());
   } catch (_e) {
-    return false;
+    return 0;
   }
 }

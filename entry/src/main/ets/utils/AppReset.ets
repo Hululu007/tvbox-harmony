@@ -8,6 +8,7 @@ import { PreferencesUtil } from './PreferencesUtil';
 import { HistoryRepository, CollectRepository } from '../data/Database';
 import { clearPlaybackTokenCache } from './PlaybackUrlResolver';
 import { MagnetTaskManager } from '../service/MagnetTaskManager';
+import { MagnetTrackerService } from '../service/MagnetTrackerService';
 
 const DOMAIN: number = 0x0007;
 const TAG: string = 'AppReset';
@@ -142,13 +143,22 @@ export async function resetAppDataSelective(ctx: common.UIAbilityContext,
   }
   if (options.magnet === true) {
     try {
-      const ok: boolean = MagnetTaskManager.getInstance().clearAll(true, ctx.filesDir + '/torrents');
+      const mgr: MagnetTaskManager = MagnetTaskManager.getInstance();
+      let ok: boolean = mgr.clearAll(true, ctx.filesDir + '/torrents');
+      // libtorrent remove_torrent 为异步操作，稍后再扫一次目录，清理释放句柄瞬间仍可能残留的文件
+      await new Promise<void>((resolve: () => void): void => { setTimeout(resolve, 250); });
+      if (!mgr.clearAll(true, ctx.filesDir + '/torrents')) ok = false;
       if (!ok) errors.push('磁力下载');
     } catch (_eMagnet) {
       errors.push('磁力下载');
     }
     try {
-      await PreferencesUtil.deleteKeys(['magnet_tracker_last_sync', 'magnet_tracker_count', 'magnet_tracker_urls']);
+      // 重置 tracker 同步状态与订阅源，避免 24h 内误判已同步而不再拉取
+      await MagnetTrackerService.getInstance().resetForClear(true);
+      // 清理完成后重新拉取一次活跃 tracker（不阻塞清理流程，失败会在后续进入磁力页时重试）
+      if (!options.files) {
+        MagnetTrackerService.getInstance().maybeAutoUpdate(ctx).catch((): void => {});
+      }
     } catch (_eTrackerPref) {}
   }
   if (options.files) {

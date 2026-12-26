@@ -119,21 +119,45 @@ export class MagnetTrackerService {
   private writeSavedTrackers(ctx: common.UIAbilityContext | null, list: string[]): boolean {
     if (ctx === null) return false;
     const dir: string = ctx.filesDir + '/torrents';
+    const path: string = dir + '/' + TRACKER_FILE_NAME;
+    const tmpPath: string = path + '.tmp';
     try {
       if (!fileIo.accessSync(dir)) fileIo.mkdirSync(dir, true);
-      const path: string = dir + '/' + TRACKER_FILE_NAME;
       const text: string = list.join('\n') + '\n';
-      const f: fileIo.File = fileIo.openSync(path,
+      const f: fileIo.File = fileIo.openSync(tmpPath,
         fileIo.OpenMode.CREATE | fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.TRUNC);
       try {
         fileIo.writeSync(f.fd, buffer.from(text, 'utf8').buffer);
       } finally {
         fileIo.closeSync(f);
       }
+      // 先写临时文件再重命名，避免写一半被杀留下空/半截 trackers.txt
+      try {
+        fileIo.renameSync(tmpPath, path);
+      } catch (_eRename) {
+        try { fileIo.unlinkSync(tmpPath); } catch (_eUnlink) {}
+        return false;
+      }
       return true;
     } catch (_e) {
+      try { if (fileIo.accessSync(tmpPath)) fileIo.unlinkSync(tmpPath); } catch (_eTmp) {}
       return false;
     }
+  }
+
+  /**
+   * 清除磁力数据时重置 Tracker 状态：清掉同步时间/数量（可选清订阅源），
+   * 避免 24h 内误判“已同步”而不再拉取活跃 Tracker。
+   */
+  async resetForClear(includeUrls: boolean): Promise<void> {
+    const keys: string[] = [PREF_LAST_SYNC, PREF_COUNT];
+    if (includeUrls) keys.push(PREF_URLS);
+    try {
+      await PreferencesUtil.deleteKeys(keys);
+    } catch (_ePref) {}
+    try {
+      AppStorage.setOrCreate<number>(REVISION_KEY, Date.now());
+    } catch (_eRev) {}
   }
 
   /** 解析用户填写的订阅地址文本（每行一个 http/https 地址） */

@@ -1184,9 +1184,12 @@ struct DetailPage {
       this.magnetParsing = false;
       if (!prepare.ok) {
         if (prepare.reason !== '已取消解析') {
-          const msg: string = prepare.reason === '未检测到种子元数据' || prepare.reason === '未找到可播放的种子文件'
-            ? '未检测到种子文件，已返回详情页'
-            : prepare.reason + '，已返回详情页';
+          let msg: string = prepare.reason + '，已返回详情页';
+          if (prepare.reason === '未检测到种子元数据') {
+            msg = '无法解析种子元数据，任务已自动移除';
+          } else if (prepare.reason === '未找到可播放的种子文件') {
+            msg = '种子内未找到可播放的视频文件';
+          }
           promptAction.showToast({ message: msg, duration: 2200 });
         }
         return;
@@ -1236,6 +1239,8 @@ struct DetailPage {
           forceSystemEngine: true
         }
       }).catch((e: Object): void => {
+        // 播放器未拉起：清理本次磁力播放任务（尚未下载数据则自动移除，不留在下载列表）
+        MagnetTaskManager.getInstance().discardPlaybackTask(prepare.taskId);
         promptAction.showToast({ message: '打开播放器失败：' + formatError(e) });
       });
       return;

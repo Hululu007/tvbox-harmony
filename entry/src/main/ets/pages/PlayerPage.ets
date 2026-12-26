@@ -1382,6 +1382,40 @@ struct PlayerPage {
     }
   }
 
+  /**
+   * 磁力链接统一走内置引擎解析元数据并直接在本页 AVPlayer 起播：
+   * 解析失败/取消且无元数据时任务由管理器自动移除，不再跳转任务列表留下残留任务。
+   */
+  private async playMagnetUrl(uri: string): Promise<void> {
+    this.clearLoadingWatchdog();
+    this.hasError = false;
+    this.loading = true;
+    this.errorMsg = '';
+    const prepared = await MagnetTaskManager.getInstance().prepareForPlayback(
+      uri,
+      undefined,
+      (): boolean => this.disposed
+    );
+    if (this.disposed) return;
+    if (!prepared.ok) {
+      this.loading = false;
+      this.hasError = true;
+      this.errorMsg = prepared.reason === '已取消解析'
+        ? '已取消磁力解析'
+        : (prepared.reason === '未检测到种子元数据'
+          ? '无法解析种子元数据，任务已自动移除'
+          : ('磁力解析失败：' + prepared.reason));
+      return;
+    }
+    this.playUrl = prepared.streamUrl;
+    this.playHeaders = new Map<string, string>();
+    this.basePlayHeaders = new Map<string, string>();
+    this.copyPayload = false;
+    this.loadVideoSkipConfig().catch((): void => {});
+    this.updateCastMetadata();
+    this.startPlayback().catch((): void => {});
+  }
+
   async loadPlayUrl(selectedPanIndex: number = -1) {
     const seq: number = ++this.playRequestSeq;
     this.loading = true;
@@ -1404,6 +1438,15 @@ struct PlayerPage {
         }
         this.loadVideoSkipConfig().catch((): void => {});
         this.updateCastMetadata();
+        // 直传/历史记录里的磁力链同样统一走内置引擎解析，不再弹对话框或跳任务列表
+        if (/^magnet:\?/i.test(this.playUrl.trim())) {
+          if (this.mpvBridge && !this.forceSystemEngine) {
+            this.openMpvPage(true);
+          } else {
+            this.playMagnetUrl(this.playUrl).catch((): void => {});
+          }
+          return;
+        }
         if (this.mpvBridge && !this.forceSystemEngine) { this.openMpvPage(true); } else { this.startPlayback(); }
         return;
       }
@@ -1470,12 +1513,7 @@ struct PlayerPage {
           } else if (r.index === 2) {
             router.pushUrl({ url: 'pages/MagnetTasksPage' }).catch((): void => {});
           } else if (r.index === 3) {
-            const id: number = await MagnetTaskManager.getInstance().addMagnet(this.playUrl);
-            if (id > 0) {
-              router.pushUrl({ url: 'pages/MagnetTasksPage' }).catch((): void => {});
-            } else {
-              promptAction.showToast({ message: '磁力引擎初始化失败' });
-            }
+            this.playMagnetUrl(this.playUrl).catch((): void => {});
           }
         }).catch((): void => {});
         return;

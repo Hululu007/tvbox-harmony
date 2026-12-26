@@ -17,6 +17,7 @@ import { PageNav } from '../components/PageNav';
 import { SafeAreaBinding } from '../utils/SafeAreaHelper';
 import { MagnetTrackerService, MagnetTrackerStatus, MagnetTrackerUpdateResult } from '../service/MagnetTrackerService';
 import { TrackerSubscriptionSheet } from '../components/TrackerSubscriptionSheet';
+import { MagnetTaskCard, MagnetTaskCardModel } from '../components/MagnetTaskCard';
 import { PreferencesUtil } from '../utils/PreferencesUtil';
 import { launchMpvPlayer } from '../utils/MpvLaunchHelper';
 import { buildMpvWant } from '../utils/MpvLaunchPayload';
@@ -29,6 +30,7 @@ const EMPTY_HEADERS: Record<string, string> = {};
 struct MagnetTasksPage {
   @StorageProp('isDarkMode') isDark: boolean = false;
   @StorageProp('magnetTasksTick') @Watch('onTick') tick: number = 0;
+  @StorageProp('magnetDroppedRev') @Watch('onDroppedNotices') droppedRev: number = 0;
   @StorageProp('magnetTrackerRevision') @Watch('onTrackerRevision') trackerRevision: number = 0;
   @State private trackerCount: number = 0;
   @State private trackerUpdating: boolean = false;
@@ -69,6 +71,12 @@ struct MagnetTasksPage {
   /** 由详情页自动转交的磁力任务：元数据就绪后自动挑最大视频起播 */
   private autoPlayTaskId: number = -1;
   private autoPlayTriggered: boolean = false;
+  /** taskList 缓存：同一次渲染/同一次 tick 内复用排序结果 */
+  private cachedTasks: MagnetTaskState[] = [];
+  private cachedTick: number = -1;
+  /** 任务卡片模型缓存：按 taskId 复用 @Observed 模型，避免 ForEach 重建卡片 */
+  private cardModels: Map<number, MagnetTaskCardModel> = new Map<number, MagnetTaskCardModel>();
+  @State private cardOrder: MagnetTaskCardModel[] = [];
 
   aboutToAppear(): void {
     this.safeArea.init(this.getUIContext().getHostContext() as common.UIAbilityContext, {
@@ -77,6 +85,9 @@ struct MagnetTasksPage {
       setLeft: (v: number): void => { this.leftSafe = v; },
       setRight: (v: number): void => { this.rightSafe = v; }
     }).catch((): void => {});
+    // 丢弃进入页面前积压的自动移除提示，仅提示本页停留期间发生的移除
+    this.manager.takeDroppedNotices();
+    this.syncCards();
     const params = router.getParams() as Record<string, Object> | undefined;
     if (params !== undefined) {
       const auto: string = params['autoMagnet'] as string;
@@ -106,7 +117,12 @@ struct MagnetTasksPage {
     this.safeArea.close();
     this.stopNetCheckPoll();
     this.player.release().catch((): void => {});
-    if (this.activeTaskId > 0) this.manager.closeStream(this.activeTaskId);
+    // 仅页内调试播放器的流归本页管理；已交给外部播放器（mpv / PlayerPage）的流不在此关闭，
+    // 否则返回上一页会立刻中断正在播放的 mpv/系统播放器
+    if (this.showPlayer && this.activeTaskId > 0) {
+      this.manager.closeStream(this.activeTaskId);
+      this.activeTaskId = -1;
+    }
   }
 
   private stopNetCheckPoll(): void {
@@ -118,7 +134,8 @@ struct MagnetTasksPage {
 
   private taskList(): MagnetTaskState[] {
     // 读取 tick 以触发 UI 刷新
-    const _t: number = this.tick;
+    const currentTick: number = this.tick;
+    if (this.cachedTick === currentTick) return this.cachedTasks;
     const list: MagnetTaskState[] = (this.manager.getTasks() ?? []).slice();
     for (const t of list) {
       if (typeof t.name !== 'string') t.name = '';
@@ -128,7 +145,15 @@ struct MagnetTasksPage {
     }
     // 新添加的任务排在最前
     list.sort((a: MagnetTaskState, b: MagnetTaskState): number => b.id - a.id);
+    this.cachedTasks = list;
+    this.cachedTick = currentTick;
     return list;
+  }
+
+  private onDroppedNotices(): void {
+    const names: string[] = this.manager.takeDroppedNotices();
+    if (names.length === 0) return;
+    promptAction.showToast({ message: '无法解析元数据，已自动移除：' + names.join('、') });
   }
 
   private activeTaskCount(): number {
@@ -152,7 +177,7 @@ struct MagnetTasksPage {
     return Array.from(this.selectedFiles)[0];
   }
 
-  /** 轮询广播到达时补刷展开的文件列表 */
+  /** 轮询广播到达时同步卡片模型并补刷展开的文件列表 */
   private onTick(): void {
     // 详情页播放链路命中磁力后转交：元数据就绪即自动起播
     if (this.autoPlayTaskId > 0 && !this.autoPlayTriggered) {
@@ -165,19 +190,67 @@ struct MagnetTasksPage {
         this.playTask(autoTask.id).catch((): void => {});
       }
     }
-    if (this.expandedTaskId <= 0) return;
-    const task: MagnetTaskState | null = this.manager.getTask(this.expandedTaskId);
-    if (task === null) {
-      this.expandedTaskId = -1;
-      this.fileResult = this.emptyFiles();
-      this.filesExpandedAll = false;
-      return;
+    if (this.expandedTaskId > 0) {
+      const task: MagnetTaskState | null = this.manager.getTask(this.expandedTaskId);
+      if (task === null) {
+        this.expandedTaskId = -1;
+        this.fileResult = this.emptyFiles();
+        this.filesExpandedAll = false;
+      } else if (task.hasMeta && !this.fileResult.hasMeta) {
+        this.refreshFiles(this.expandedTaskId);
+      } else if (!task.hasMeta && this.fileResult.hasMeta) {
+        this.fileResult = this.emptyFiles();
+      }
     }
-    if (task.hasMeta && !this.fileResult.hasMeta) {
-      this.refreshFiles(this.expandedTaskId);
-    } else if (!task.hasMeta && this.fileResult.hasMeta) {
-      this.fileResult = this.emptyFiles();
+    this.syncCards();
+  }
+
+  /** 把当前任务状态与展开态/选中文件同步到 @Observed 卡片模型（仅字段更新，不重建组件） */
+  private syncCards(): void {
+    const tasks: MagnetTaskState[] = this.taskList();
+    const next: MagnetTaskCardModel[] = [];
+    const nextMap: Map<number, MagnetTaskCardModel> = new Map<number, MagnetTaskCardModel>();
+    const selected: number = this.selectedFileKey();
+    for (const task of tasks) {
+      let m: MagnetTaskCardModel | undefined = this.cardModels.get(task.id);
+      if (m === undefined) {
+        m = new MagnetTaskCardModel();
+        m.taskId = task.id;
+      }
+      const expanded: boolean = this.expandedTaskId === task.id;
+      m.title = this.taskTitle(task);
+      m.stateText = this.stateLabel(task);
+      m.stateTone = this.stateTone(task);
+      m.progress = this.progressPercent(task);
+      m.sizeLine = this.sizeLine(task);
+      m.speedText = this.taskSpeedText(task);
+      m.metaLine = this.taskMetaLine(task);
+      m.metaWarn = task.lastErr.length > 0;
+      m.hasMeta = task.hasMeta;
+      m.paused = task.paused;
+      m.expanded = expanded;
+      m.filesExpandedAll = this.filesExpandedAll;
+      m.fileHasMeta = this.fileResult.hasMeta;
+      m.fileCount = this.fileResult.count;
+      m.selectedIndex = expanded ? selected : -1;
+      let sig: string = '';
+      let files: MagnetFileItem[] = [];
+      if (expanded) {
+        files = this.visibleFiles();
+        sig = (this.fileResult.hasMeta ? '1' : '0') + '/' + this.fileResult.count + '/'
+          + m.selectedIndex + '/' + (this.filesExpandedAll ? '1' : '0');
+        for (const f of files) sig += ',' + f.index + ':' + f.size;
+      }
+      if (m.fileSig !== sig) {
+        m.fileSig = sig;
+        m.fileItems = files;
+        m.filesVersion++;
+      }
+      next.push(m);
+      nextMap.set(task.id, m);
     }
+    this.cardModels = nextMap;
+    this.cardOrder = next;
   }
 
   private emptyFiles(): MagnetListFilesResult {
@@ -237,12 +310,24 @@ struct MagnetTasksPage {
       opt.fileSuffixFilters = ['.torrent'];
       const uris: string[] = await dp.select(opt);
       if (uris.length === 0) return;
+      let bytes: Uint8Array = new Uint8Array(0);
       const f: fileIo.File = fileIo.openSync(uris[0], fileIo.OpenMode.READ_ONLY);
-      const st: fileIo.Stat = fileIo.statSync(f.fd);
-      const buf: ArrayBuffer = new ArrayBuffer(st.size);
-      fileIo.readSync(f.fd, buf);
-      fileIo.closeSync(f);
-      const bytes: Uint8Array = new Uint8Array(buf);
+      try {
+        const st: fileIo.Stat = fileIo.statSync(f.fd);
+        if (st.size <= 0 || st.size > 16 * 1024 * 1024) {
+          promptAction.showToast({ message: '种子文件为空或过大' });
+          return;
+        }
+        const buf: ArrayBuffer = new ArrayBuffer(st.size);
+        const readLen: number = fileIo.readSync(f.fd, buf);
+        if (readLen <= 0) {
+          promptAction.showToast({ message: '读取种子文件失败' });
+          return;
+        }
+        bytes = new Uint8Array(buf, 0, readLen);
+      } finally {
+        fileIo.closeSync(f);
+      }
       const id: number = await this.manager.addTorrentBytes(bytes);
       if (id > 0) {
         promptAction.showToast({ message: '已导入种子任务' });
@@ -258,6 +343,7 @@ struct MagnetTasksPage {
     this.fileResult = this.manager.listFiles(taskId);
     const next: Set<number> = new Set<number>();
     this.selectedFiles = next;
+    this.syncCards();
   }
 
   private taskTitle(task: MagnetTaskState): string {
@@ -273,16 +359,12 @@ struct MagnetTasksPage {
     return '下载中';
   }
 
-  private stateColor(task: MagnetTaskState): Resource {
-    if (task.paused) return Palette.textSecondary(this.isDark);
-    if (!task.hasMeta) return Palette.accent();
-    if (task.total > 0 && task.done >= task.total) return $r('app.color.success');
-    return Palette.accent();
-  }
-
-  private stateChipBg(task: MagnetTaskState): Resource {
-    if (task.paused) return $r('app.color.comp_background_chip');
-    return $r('app.color.brand_container');
+  /** 状态色调：0=暂停 1=获取元数据 2=已完成 3=下载中 */
+  private stateTone(task: MagnetTaskState): number {
+    if (task.paused) return 0;
+    if (!task.hasMeta) return 1;
+    if (task.total > 0 && task.done >= task.total) return 2;
+    return 3;
   }
 
   private progressPercent(task: MagnetTaskState): number {
@@ -293,10 +375,16 @@ struct MagnetTasksPage {
     return p;
   }
 
-  private progressColor(task: MagnetTaskState): Resource {
-    if (task.paused) return $r('app.color.font_tertiary');
-    if (task.hasMeta && task.total > 0 && task.done >= task.total) return $r('app.color.success');
-    return $r('app.color.brand_fill');
+  private taskMetaLine(task: MagnetTaskState): string {
+    if (task.lastErr.length > 0) return '提示：' + task.lastErr;
+    return 'Peers ' + task.peers + ' · Seeds ' + task.seeds;
+  }
+
+  private taskSpeedText(task: MagnetTaskState): string {
+    if (task.hasMeta && !task.paused && task.downRate > 0) {
+      return '↓ ' + this.formatSize(task.downRate) + '/s';
+    }
+    return '';
   }
 
   private sizeLine(task: MagnetTaskState): string {
@@ -357,6 +445,7 @@ struct MagnetTasksPage {
     const next: Set<number> = new Set<number>();
     this.selectedFiles = next;
     promptAction.showToast({ message: ok ? (deleteFiles ? '已删除任务与文件' : '已删除任务') : '删除失败，请稍后重试' });
+    this.syncCards();
   }
 
   private toggleExpand(task: MagnetTaskState): void {
@@ -364,6 +453,7 @@ struct MagnetTasksPage {
       this.expandedTaskId = -1;
       this.fileResult = this.emptyFiles();
       this.filesExpandedAll = false;
+      this.syncCards();
       return;
     }
     if (!task.hasMeta) {
@@ -385,10 +475,15 @@ struct MagnetTasksPage {
     const next: Set<number> = new Set<number>();
     next.add(index);
     this.selectedFiles = next;
+    this.syncCards();
   }
 
-  private isFileSelected(index: number): boolean {
-    return this.selectedFiles.has(index);
+  private openTaskMenu(taskId: number, action: 'pause' | 'remove' | 'expand'): void {
+    const task: MagnetTaskState | null = this.manager.getTask(taskId);
+    if (task === null) return;
+    if (action === 'pause') this.togglePause(task);
+    else if (action === 'remove') this.confirmRemove(task);
+    else this.toggleExpand(task);
   }
 
   private async playTask(taskId: number): Promise<void> {
@@ -406,7 +501,25 @@ struct MagnetTasksPage {
     }
     if (fileIdx < 0) fileIdx = this.manager.pickBestMediaFile(filesRes.files);
     if (fileIdx < 0) {
-      promptAction.showToast({ message: '未找到可播放文件' });
+      promptAction.showToast({ message: '未找到可播放的视频文件' });
+      return;
+    }
+    if (!this.debugInlinePlayer) {
+      // 外部播放器：先关闭本任务旧流再开新流；该流生命周期交给播放器，不在本页销毁时关闭
+      const resExt = this.manager.openVideoStream(taskId, fileIdx);
+      if (!resExt.ok || resExt.url === undefined) {
+        promptAction.showToast({ message: '无法打开本地播放流，请确认元数据已就绪' });
+        return;
+      }
+      const fExt: MagnetFileItem | undefined = filesRes.files.find((x: MagnetFileItem): boolean => x.index === fileIdx);
+      const titleExt: string = fExt !== undefined ? (fExt.path.split('/').pop() ?? task.name) : task.name;
+      this.playingTitle = titleExt;
+      const launched: boolean = await this.launchExternalPlayer(resExt.url, titleExt);
+      if (!launched) {
+        // mpv 与系统播放器都未能拉起：释放流并清理尚未下载数据的任务
+        this.manager.discardPlaybackTask(taskId);
+        promptAction.showToast({ message: '打开播放器失败，请重试' });
+      }
       return;
     }
     if (this.activeTaskId > 0 && this.activeTaskId !== taskId) {
@@ -422,11 +535,6 @@ struct MagnetTasksPage {
     const f: MagnetFileItem | undefined = filesRes.files.find((x: MagnetFileItem): boolean => x.index === fileIdx);
     const title: string = f !== undefined ? (f.path.split('/').pop() ?? task.name) : task.name;
     this.playingTitle = title;
-    // 默认交给外部播放器（按播放设置选择 mpv / 系统内核）；页内小播放器仅调试时启用
-    if (!this.debugInlinePlayer) {
-      await this.launchExternalPlayer(res.url, title);
-      return;
-    }
     if (!this.showPlayer) this.surfaceId = '';
     this.showPlayer = true;
     this.playerError = '';
@@ -453,8 +561,8 @@ struct MagnetTasksPage {
     });
   }
 
-  /** 按播放设置把本地磁力流交给 mpv 或系统播放器（PlayerPage 强制 AVPlayer 直链播放） */
-  private async launchExternalPlayer(streamUrl: string, title: string): Promise<void> {
+  /** 按播放设置把本地磁力流交给 mpv 或系统播放器（PlayerPage 强制 AVPlayer 直链播放）；返回是否有播放器被拉起 */
+  private async launchExternalPlayer(streamUrl: string, title: string): Promise<boolean> {
     let engine: string = 'mpv 内核';
     try { engine = PreferencesUtil.getSync('player_engine', 'mpv 内核'); } catch (_ePref) {}
     if (engine === 'mpv 内核') {
@@ -475,7 +583,7 @@ struct MagnetTasksPage {
             speed: Number(PreferencesUtil.getSync('default_play_speed', '1')) || 1
           }
         }));
-        if (launched) return;
+        if (launched) return true;
         promptAction.showToast({ message: '启动 mpv 失败，已改用系统播放器' });
       } catch (_eMpv) {
         promptAction.showToast({ message: '启动 mpv 失败，已改用系统播放器' });
@@ -500,8 +608,9 @@ struct MagnetTasksPage {
           forceSystemEngine: true
         }
       });
+      return true;
     } catch (_ePush) {
-      promptAction.showToast({ message: '打开播放器失败' });
+      return false;
     }
   }
 
@@ -592,17 +701,6 @@ struct MagnetTasksPage {
     const text: string = this.manager.exportDiagnostics();
     this.diagText = text.length > 6000 ? text.slice(0, 6000) + '\n…（已截断）' : text;
     if (text.length > 0) promptAction.showToast({ message: '诊断日志已导出到应用沙箱' });
-  }
-
-  private taskKey(task: MagnetTaskState): string {
-    const pct: number = this.progressPercent(task);
-    return String(task.id) + ':' + (task.hasMeta ? 1 : 0) + ':' + (task.paused ? 1 : 0)
-      + ':' + task.peers + ':' + task.seeds + ':' + pct
-      + ':' + Math.floor(task.downRate / 1024)
-      + ':' + task.lastErr.length + ':' + (task.trkOk ? 1 : 0)
-      + ':' + (this.expandedTaskId === task.id ? 1 : 0)
-      + ':' + (this.filesExpandedAll ? 1 : 0)
-      + ':' + this.selectedFileKey();
   }
 
   @Builder
@@ -845,205 +943,6 @@ struct MagnetTasksPage {
   }
 
   @Builder
-  FileRow(taskId: number, f: MagnetFileItem) {
-    Row({ space: 8 }) {
-      Text(f.path)
-        .fontSize(12)
-        .fontColor(this.isFileSelected(f.index) ? Palette.accent() : Palette.textPrimary(this.isDark))
-        .layoutWeight(1)
-        .maxLines(1)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
-      Text(this.formatSize(f.size))
-        .fontSize(11)
-        .fontColor(Palette.textSecondary(this.isDark))
-      if (this.isFileSelected(f.index)) {
-        SymbolGlyph($r('sys.symbol.checkmark'))
-          .fontSize(14)
-          .fontColor([Palette.accent()])
-          .renderingStrategy(SymbolRenderingStrategy.SINGLE)
-      }
-    }
-    .width('100%')
-    .padding({ left: 8, right: 8, top: 8, bottom: 8 })
-    .borderRadius(8)
-    .backgroundColor(this.isFileSelected(f.index) ? $r('app.color.brand_container') : Color.Transparent)
-    .onClick((): void => { this.selectFile(f.index); })
-  }
-
-  @Builder
-  TaskCard(task: MagnetTaskState) {
-    Column() {
-      Row({ space: 8 }) {
-        Text(this.taskTitle(task))
-          .fontSize(15)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(Palette.textPrimary(this.isDark))
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .layoutWeight(1)
-        if (!task.hasMeta && !task.paused) {
-          LoadingProgress()
-            .width(14)
-            .height(14)
-            .color(Palette.accent())
-        }
-        Text(this.stateLabel(task))
-          .fontSize(11)
-          .fontColor(this.stateColor(task))
-          .padding({ left: 8, right: 8, top: 3, bottom: 3 })
-          .borderRadius(9)
-          .backgroundColor(this.stateChipBg(task))
-      }
-      .width('100%')
-      .alignItems(VerticalAlign.Center)
-
-      Stack({ alignContent: Alignment.Start }) {
-        Row()
-          .width('100%')
-          .height(5)
-          .borderRadius(2.5)
-          .backgroundColor($r('app.color.border_divider'))
-        Row()
-          .width(this.progressPercent(task) + '%')
-          .height(5)
-          .borderRadius(2.5)
-          .backgroundColor(this.progressColor(task))
-      }
-      .width('100%')
-      .height(5)
-      .margin({ top: 10 })
-
-      Row() {
-        Text(this.sizeLine(task))
-          .fontSize(11)
-          .fontColor(Palette.textSecondary(this.isDark))
-          .layoutWeight(1)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-        if (task.hasMeta && !task.paused && task.downRate > 0) {
-          Text('↓ ' + this.formatSize(task.downRate) + '/s')
-            .fontSize(11)
-            .fontColor(Palette.accent())
-            .margin({ left: 8 })
-        }
-      }
-      .width('100%')
-      .margin({ top: 6 })
-
-      Text(task.lastErr.length > 0
-        ? ('提示：' + task.lastErr)
-        : ('Peers ' + task.peers + ' · Seeds ' + task.seeds))
-        .fontSize(11)
-        .fontColor(task.lastErr.length > 0 ? $r('app.color.warning') : Palette.textTertiary(this.isDark))
-        .maxLines(1)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
-        .width('100%')
-        .margin({ top: 4 })
-
-      Row({ space: 8 }) {
-        Button('播放')
-          .fontSize(13)
-          .fontWeight(FontWeight.Medium)
-          .fontColor($r('app.color.font_on_brand'))
-          .backgroundColor(Palette.accentFill())
-          .height(34)
-          .layoutWeight(1)
-          .padding(0)
-          .borderRadius(17)
-          .enabled(task.hasMeta)
-          .opacity(task.hasMeta ? 1 : 0.45)
-          .onClick((): void => { this.playTask(task.id).catch((): void => {}); })
-        Button(task.paused ? '开始' : '暂停')
-          .fontSize(13)
-          .fontColor(Palette.textPrimary(this.isDark))
-          .backgroundColor($r('app.color.comp_background_chip'))
-          .height(34)
-          .layoutWeight(1)
-          .padding(0)
-          .borderRadius(17)
-          .onClick((): void => { this.togglePause(task); })
-        Button('删除')
-          .fontSize(13)
-          .fontColor($r('app.color.danger'))
-          .backgroundColor($r('app.color.comp_background_chip'))
-          .height(34)
-          .layoutWeight(1)
-          .padding(0)
-          .borderRadius(17)
-          .onClick((): void => { this.confirmRemove(task); })
-        if (task.hasMeta) {
-          Button(this.expandedTaskId === task.id ? '收起' : '文件')
-            .fontSize(13)
-            .fontColor(Palette.textPrimary(this.isDark))
-            .backgroundColor($r('app.color.comp_background_chip'))
-            .height(34)
-            .layoutWeight(1)
-            .padding(0)
-            .borderRadius(17)
-            .onClick((): void => { this.toggleExpand(task); })
-        }
-      }
-      .width('100%')
-      .margin({ top: 10 })
-
-      if (this.expandedTaskId === task.id) {
-        Divider()
-          .strokeWidth(0.5)
-          .color(Palette.border(this.isDark))
-          .margin({ top: 10, bottom: 8 })
-        Row() {
-          Text('文件列表（' + this.fileResult.count + '）')
-            .fontSize(12)
-            .fontColor(Palette.textSecondary(this.isDark))
-          Blank()
-          Text('点击文件可指定播放')
-            .fontSize(11)
-            .fontColor(Palette.textTertiary(this.isDark))
-        }
-        .width('100%')
-
-        if (this.fileResult.hasMeta) {
-          ForEach(this.visibleFiles(), (f: MagnetFileItem): void => {
-            this.FileRow(task.id, f)
-          }, (f: MagnetFileItem): string => String(task.id) + '_' + f.index + '_' + (this.isFileSelected(f.index) ? 1 : 0))
-
-          if (this.fileResult.files.length > MAX_COLLAPSED_FILES) {
-            Row() {
-              Text(this.filesExpandedAll
-                ? '收起文件列表'
-                : ('展开全部 ' + this.fileResult.files.length + ' 个文件'))
-                .fontSize(12)
-                .fontColor(Palette.accent())
-            }
-            .width('100%')
-            .justifyContent(FlexAlign.Center)
-            .padding({ top: 8, bottom: 4 })
-            .onClick((): void => { this.filesExpandedAll = !this.filesExpandedAll; })
-          }
-        } else {
-          Row({ space: 8 }) {
-            LoadingProgress()
-              .width(14)
-              .height(14)
-              .color(Palette.accent())
-            Text('正在读取文件列表…')
-              .fontSize(12)
-              .fontColor(Palette.textSecondary(this.isDark))
-          }
-          .width('100%')
-          .padding({ top: 8, bottom: 4 })
-        }
-      }
-    }
-    .width('100%')
-    .padding(14)
-    .backgroundColor(Palette.surface(this.isDark))
-    .borderRadius(16)
-    .border({ width: 0.5, color: Palette.border(this.isDark) })
-    .margin({ bottom: 10 })
-  }
-
-  @Builder
   EmptyState() {
     Column({ space: 10 }) {
       Stack() {
@@ -1198,9 +1097,20 @@ struct MagnetTasksPage {
                 .padding({ left: 4, right: 4 })
                 .margin({ top: 2, bottom: 8 })
 
-                ForEach(this.taskList(), (task: MagnetTaskState): void => {
-                  this.TaskCard(task)
-                }, (task: MagnetTaskState): string => this.taskKey(task))
+                ForEach(this.cardOrder, (model: MagnetTaskCardModel): void => {
+                  MagnetTaskCard({
+                    model: model,
+                    onPlay: (id: number): void => { this.playTask(id).catch((): void => {}); },
+                    onTogglePause: (id: number): void => { this.openTaskMenu(id, 'pause'); },
+                    onRemove: (id: number): void => { this.openTaskMenu(id, 'remove'); },
+                    onToggleExpand: (id: number): void => { this.openTaskMenu(id, 'expand'); },
+                    onSelectFile: (index: number): void => { this.selectFile(index); },
+                    onToggleFilesExpand: (): void => {
+                      this.filesExpandedAll = !this.filesExpandedAll;
+                      this.syncCards();
+                    }
+                  })
+                }, (model: MagnetTaskCardModel): string => String(model.taskId))
               } else {
                 this.EmptyState()
               }

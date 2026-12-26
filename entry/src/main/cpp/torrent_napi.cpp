@@ -35,6 +35,7 @@
 #include <arpa/inet.h>
 #include <atomic>
 #include <cctype>
+#include <cerrno>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
@@ -50,7 +51,9 @@
 #include <mutex>
 #include <netdb.h>
 #include <netinet/in.h>
+#include <poll.h>
 #include <random>
+#include <set>
 #include <signal.h>
 #include <sstream>
 #include <string>
@@ -187,11 +190,10 @@ int g_httpPort = 0;
 int g_httpFd = -1;
 int g_nextTaskId = 1;
 int g_nextStreamId = 1;
-bool g_running = false;
-bool g_httpRunning = false;
+std::atomic<bool> g_running{false};
+std::atomic<bool> g_httpRunning{false};
 bool g_sandboxHealed = false;
 std::thread g_alertThread;
-std::vector<std::thread> g_httpThreads;
 
 std::deque<std::string> g_alerts;
 std::deque<std::string> g_sessionLogs;
@@ -222,6 +224,12 @@ struct TaskInfo {
   std::string lastErr;
   int pieceLength = 0;
   int numPieces = 0;
+  bool offsetsReady = false;       // 元数据分片信息只初始化一次，避免轮询期间被并发读取撕裂
+  int lastLoggedPiece = -1;        // 按任务记录 seek window 日志位点，避免多 HTTP 线程竞争
+  int reannounceStep = 0;          // 无 peer 重宣告指数退避步数
+  int ltState = 0;                 // 缓存的 torrent_status.state，供 NapiPoll 直接输出
+  bool pausedFlag = false;         // 缓存的 paused 标志，供 NapiPoll / 自动保存直接使用
+  std::atomic<bool> removed{false};
   std::chrono::steady_clock::time_point lastForceReannounce;
   std::chrono::steady_clock::time_point lastResumeSaveReq;
   std::string torrentFile;
@@ -238,7 +246,7 @@ struct StreamInfo {
   std::string token;
   int64_t length = 0;
   int64_t fileGlobalOffset = 0;
-  bool active = true;
+  std::atomic<bool> active{true};
 };
 std::map<int, std::shared_ptr<StreamInfo>> g_streams;
 std::map<std::string, int> g_tokenToStream;
@@ -304,6 +312,29 @@ std::string detectLocalIp() {
   return "";
 }
 
+/** 非阻塞 connect + poll 超时，避免丢包时阻塞在 SYN 重传上导致诊断卡死 */
+int connectWithTimeout(int fd, const sockaddr* addr, socklen_t addrLen, int timeoutMs) {
+  int flags = ::fcntl(fd, F_GETFL, 0);
+  if (flags >= 0) ::fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+  int r = ::connect(fd, addr, addrLen);
+  if (r == 0) {
+    if (flags >= 0) ::fcntl(fd, F_SETFL, flags);
+    return 1;
+  }
+  if (errno != EINPROGRESS) return 0;
+  pollfd pfd{};
+  pfd.fd = fd;
+  pfd.events = POLLOUT;
+  do {
+    r = ::poll(&pfd, 1, timeoutMs);
+  } while (r < 0 && errno == EINTR);
+  if (r <= 0) return 0;
+  int err = 0;
+  socklen_t el = sizeof(err);
+  if (::getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &el) != 0 || err != 0) return 0;
+  return 1;
+}
+
 int probeTcpPort(const char* host, uint16_t port, int timeoutSec) {
   addrinfo hints{};
   hints.ai_family = AF_INET;
@@ -314,16 +345,13 @@ int probeTcpPort(const char* host, uint16_t port, int timeoutSec) {
   for (addrinfo* ai = res; ai != nullptr; ai = ai->ai_next) {
     int fd = ::socket(AF_INET, SOCK_STREAM, 0);
     if (fd < 0) continue;
-    timeval tv{timeoutSec, 0};
-    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
     sockaddr_in dst{};
     dst.sin_family = AF_INET;
     dst.sin_port = htons(port);
     dst.sin_addr = reinterpret_cast<sockaddr_in*>(ai->ai_addr)->sin_addr;
-    int r = ::connect(fd, reinterpret_cast<sockaddr*>(&dst), sizeof(dst));
+    int r = connectWithTimeout(fd, reinterpret_cast<sockaddr*>(&dst), sizeof(dst), timeoutSec * 1000);
     ::close(fd);
-    if (r == 0) { ok = 1; break; }
+    if (r == 1) { ok = 1; break; }
   }
   freeaddrinfo(res);
   return ok;
@@ -332,16 +360,13 @@ int probeTcpPort(const char* host, uint16_t port, int timeoutSec) {
 int probeTcp443() {
   int fd = ::socket(AF_INET, SOCK_STREAM, 0);
   if (fd < 0) return 0;
-  timeval tv{1, 0};
-  setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-  setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
   sockaddr_in dst{};
   dst.sin_family = AF_INET;
   dst.sin_port = htons(443);
   inet_pton(AF_INET, "223.5.5.5", &dst.sin_addr);
-  int r = ::connect(fd, reinterpret_cast<sockaddr*>(&dst), sizeof(dst));
+  int r = connectWithTimeout(fd, reinterpret_cast<sockaddr*>(&dst), sizeof(dst), 1000);
   ::close(fd);
-  return r == 0 ? 1 : 0;
+  return r == 1 ? 1 : 0;
 }
 
 int probeBind() {
@@ -367,7 +392,6 @@ int probeDns() {
 }
 
 std::string toHexHash(const lt::sha1_hash& h) {
-  char buf[64] = {0};
   return lt::aux::to_hex(h.to_string());
 }
 
@@ -403,16 +427,50 @@ void pushSessionLog(const std::string& s) {
   while (g_sessionLogs.size() > MAX_SESSION_LOGS) g_sessionLogs.pop_front();
 }
 
+void removePathRecursive(const std::string& path) {
+  struct stat st{};
+  if (::lstat(path.c_str(), &st) != 0) return;
+  if (S_ISDIR(st.st_mode)) {
+    DIR* d = ::opendir(path.c_str());
+    if (d != nullptr) {
+      struct dirent* e = nullptr;
+      while ((e = ::readdir(d)) != nullptr) {
+        std::string n = e->d_name;
+        if (n == "." || n == "..") continue;
+        removePathRecursive(path + "/" + n);
+      }
+      ::closedir(d);
+    }
+    ::rmdir(path.c_str());
+  } else {
+    ::unlink(path.c_str());
+  }
+}
+
+/** 原子落盘：写临时文件后 rename 覆盖，避免进程被杀/掉电留下半截或空文件 */
 bool writeFileAll(const std::string& path, const std::vector<char>& bytes) {
-  int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+  std::string tmp = path + ".tmp";
+  int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
   if (fd < 0) return false;
   size_t off = 0;
   while (off < bytes.size()) {
     ssize_t n = ::write(fd, bytes.data() + off, bytes.size() - off);
-    if (n <= 0) { ::close(fd); return false; }
+    if (n <= 0) {
+      if (n < 0 && errno == EINTR) continue;
+      ::close(fd);
+      ::unlink(tmp.c_str());
+      return false;
+    }
     off += static_cast<size_t>(n);
   }
-  ::close(fd);
+  if (::close(fd) != 0) {
+    ::unlink(tmp.c_str());
+    return false;
+  }
+  if (::rename(tmp.c_str(), path.c_str()) != 0) {
+    ::unlink(tmp.c_str());
+    return false;
+  }
   return true;
 }
 
@@ -447,14 +505,18 @@ void persistResumeDataLocked(const lt::add_torrent_params& params) {
     if (!resumeBuf.empty()) {
       writeFileAll(resumeDir + "/" + hash + ".resume", resumeBuf);
     }
-    try {
-      std::vector<char> torrentBuf = lt::write_torrent_file_buf(
-          params, lt::write_flags::allow_missing_piece_layer);
-      if (!torrentBuf.empty()) {
-        writeFileAll(metaDir + "/" + hash + ".torrent", torrentBuf);
+    // .torrent 内容在元数据就绪后不再变化，只在首次缺失时写入，避免每次保存都重写数十 KB
+    std::string torrentPath = metaDir + "/" + hash + ".torrent";
+    if (::access(torrentPath.c_str(), F_OK) != 0) {
+      try {
+        std::vector<char> torrentBuf = lt::write_torrent_file_buf(
+            params, lt::write_flags::allow_missing_piece_layer);
+        if (!torrentBuf.empty()) {
+          writeFileAll(torrentPath, torrentBuf);
+        }
+      } catch (...) {
+        // v2 分片层不完整时 write_torrent_file 可能失败，resume 数据已落盘
       }
-    } catch (...) {
-      // v2 分片层不完整时 write_torrent_file 可能失败，resume 数据已落盘
     }
   } catch (...) {}
 }
@@ -586,7 +648,9 @@ void scheduleWindow(TaskInfo* t, SeekWindow* w, int64_t globalByteOffset) {
     int p = static_cast<int>(globalByteOffset / t->pieceLength);
     if (p < 0) p = 0;
     if (p >= t->numPieces) p = t->numPieces - 1;
-    int k = std::max(8, static_cast<int>((16 * 1024 * 1024) / t->pieceLength));
+    // 16MB 预取窗口，按分片数封顶 64 个，避免小分片种子一次设置数百个 deadline
+    int k = static_cast<int>((16 * 1024 * 1024) / t->pieceLength);
+    k = std::max(8, std::min(64, k));
     int limit = std::min(t->numPieces, p + k);
     if (w != nullptr) {
       if (w->first >= 0) {
@@ -600,9 +664,8 @@ void scheduleWindow(TaskInfo* t, SeekWindow* w, int64_t globalByteOffset) {
     for (int i = p; i < limit; ++i) {
       t->handle.set_piece_deadline(lt::piece_index_t(i), 100 * (i - p));
     }
-    static int lastLoggedP = -1;
-    if (lastLoggedP != p) {
-      lastLoggedP = p;
+    if (t->lastLoggedPiece != p) {
+      t->lastLoggedPiece = p;
       LOGI("seek window id=%{public}d off=%{public}lld p=%{public}d..%{public}d plen=%{public}d",
            t->id, static_cast<long long>(globalByteOffset), p, limit - 1, t->pieceLength);
     }
@@ -656,39 +719,50 @@ void logWaitTimeoutLocked(TaskInfo* t, int64_t fileBase, int64_t start, int64_t 
   } catch (...) {}
 }
 
-bool waitPiecesReady(TaskInfo* t, SeekWindow* win, int64_t fileBase, int64_t fileOff, int64_t len, int timeoutMs) {
-  if (!t || !t->hasMeta || t->pieceLength <= 0 || t->numPieces <= 0 || len <= 0) return false;
+/** 大分片种子（如 8~16MB piece）首段等待按分片体积动态放宽，避免低速网络下必然超时 */
+int computeWaitTimeoutMs(const TaskInfo* t) {
+  int64_t plen = (t != nullptr && t->pieceLength > 0) ? t->pieceLength : 0;
+  if (plen <= 2 * 1024 * 1024) return PIECE_WAIT_TIMEOUT_MS;
+  int64_t ms = PIECE_WAIT_TIMEOUT_MS + (plen / (2 * 1024 * 1024)) * PIECE_WAIT_TIMEOUT_MS;
+  if (ms > 120000) ms = 120000;
+  return static_cast<int>(ms);
+}
+
+// 返回值：1=分片就绪，0=超时，-1=已中止（流被关闭/任务被移除/引擎退出）
+int waitPiecesReady(TaskInfo* t, StreamInfo* st, SeekWindow* win, int64_t fileBase, int64_t fileOff,
+                    int64_t len, int timeoutMs) {
+  if (!t || !t->hasMeta || t->pieceLength <= 0 || t->numPieces <= 0 || len <= 0) return -1;
   int64_t globalStart = fileBase + fileOff;
   int first = static_cast<int>(globalStart / t->pieceLength);
   int last = static_cast<int>((globalStart + len - 1) / t->pieceLength);
-  if (first < 0 || last >= t->numPieces) return false;
+  if (first < 0 || last >= t->numPieces) return -1;
 
   auto now = std::chrono::steady_clock::now();
   auto deadline = now + std::chrono::milliseconds(timeoutMs);
   std::unique_lock<std::mutex> lk(g_mutex);
   // 等待期间持续重设时间关键窗口，避免顺序下载游标不在当前请求区间时一直等不到分片
   auto rearm = now;
-  while (g_running) {
+  while (g_running.load()) {
+    if (t->removed.load() || (st != nullptr && !st->active.load())) return -1;
     bool ready = true;
     for (int p = first; p <= last; ++p) {
       try {
         if (!t->handle.have_piece(lt::piece_index_t(p))) { ready = false; break; }
-      } catch (...) { return false; }
+      } catch (...) { return -1; }
     }
-    if (ready) return true;
+    if (ready) return 1;
     auto tick = std::chrono::steady_clock::now();
+    if (tick >= deadline) {
+      logWaitTimeoutLocked(t, fileBase, fileOff, len, first, last);
+      return 0;
+    }
     if (tick >= rearm) {
       scheduleWindow(t, win, globalStart);
       rearm = tick + std::chrono::milliseconds(1000);
     }
-    if (g_pieceCv.wait_until(lk, std::min(deadline, rearm)) == std::cv_status::timeout) {
-      if (std::chrono::steady_clock::now() >= deadline) {
-        logWaitTimeoutLocked(t, fileBase, fileOff, len, first, last);
-        return false;
-      }
-    }
+    g_pieceCv.wait_until(lk, std::min(deadline, rearm));
   }
-  return false;
+  return -1;
 }
 
 void handleHttpConn(int fd) {
@@ -698,7 +772,7 @@ void handleHttpConn(int fd) {
   char buf[8192];
   SeekWindow connWin;
   std::shared_ptr<TaskInfo> winTask;
-  for (int req = 0; req < 64 && g_httpRunning; ++req) {
+  for (int req = 0; req < 64 && g_httpRunning.load(); ++req) {
     size_t used = 0;
     bool got = false;
     while (used < sizeof(buf) - 1) {
@@ -750,7 +824,7 @@ void handleHttpConn(int fd) {
         if (it != g_tokenToStream.end()) sid = it->second;
         if (sid >= 0) {
           auto sit = g_streams.find(sid);
-          if (sit != g_streams.end() && sit->second->active) stream = sit->second;
+          if (sit != g_streams.end() && sit->second->active.load()) stream = sit->second;
         }
       }
       if (stream && std::to_string(stream->taskId) == parts[2] &&
@@ -836,34 +910,46 @@ void handleHttpConn(int fd) {
     // 不能取 TaskInfo（多文件种子中非 0 文件否则会错误地等待全局 0 号分片）
     const int64_t fileBase = stream->fileGlobalOffset;
     winTask = task;
+    const int waitMs = computeWaitTimeoutMs(task.get());
     // 先给当前请求区间设置时间关键窗口，再等待首段就绪
     scheduleWindow(task.get(), &connWin, fileBase + start);
     LOGI("HTTP first-chunk wait id=%{public}d file=%{public}d base=%{public}lld start=%{public}lld end=%{public}lld total=%{public}lld",
          task->id, stream->fileIdx, static_cast<long long>(fileBase), static_cast<long long>(start),
          static_cast<long long>(end), static_cast<long long>(length));
     // 首段就绪后再发响应头，否则返回 503 + Retry-After 让客户端稍后重试
-    if (!waitPiecesReady(task.get(), &connWin, fileBase, start, std::min(MAX_SEND, end - start + 1), PIECE_WAIT_TIMEOUT_MS)) {
-      LOGW("HTTP first-chunk wait timeout start=%{public}lld len=%{public}lld",
-           static_cast<long long>(start), static_cast<long long>(std::min(MAX_SEND, end - start + 1)));
-      sendStatus(fd, 503, "Service Unavailable", "Retry-After: 1\r\nCache-Control: no-store\r\n");
+    const int firstWait = waitPiecesReady(task.get(), stream.get(), &connWin, fileBase, start,
+                                          std::min(MAX_SEND, end - start + 1), waitMs);
+    if (firstWait != 1) {
+      if (firstWait == 0) {
+        LOGW("HTTP first-chunk wait timeout start=%{public}lld len=%{public}lld",
+             static_cast<long long>(start), static_cast<long long>(std::min(MAX_SEND, end - start + 1)));
+        sendStatus(fd, 503, "Service Unavailable", "Retry-After: 1\r\nCache-Control: no-store\r\n");
+      }
       break;
     }
     LOGI("HTTP first-chunk ready id=%{public}d start=%{public}lld", task->id, static_cast<long long>(start));
     if (!sendAll(fd, resp.data(), resp.size())) { ::close(dataFd); break; }
+    // 复用同一块读取缓冲，避免每 128KB 堆分配一次
+    std::vector<char> outBuf(static_cast<size_t>(MAX_SEND));
     int64_t cur = start;
     bool ok = true;
     // 无 Range 时按总长度逐步等待分片并发送；有 Range 时仅发送受限区间
     while (cur <= end && ok) {
+      // 流被关闭或任务被移除时立即中断连接，不再抢占分片窗口与带宽
+      if (!stream->active.load() || task->removed.load()) { ok = false; break; }
       int64_t want = std::min(MAX_SEND, end - cur + 1);
-      if (!waitPiecesReady(task.get(), &connWin, fileBase, cur, want, PIECE_WAIT_TIMEOUT_MS)) {
-        LOGW("HTTP wait timeout start=%{public}lld len=%{public}lld",
-             static_cast<long long>(cur), static_cast<long long>(want));
+      const int wr = waitPiecesReady(task.get(), stream.get(), &connWin, fileBase, cur, want, waitMs);
+      if (wr != 1) {
+        if (wr == 0) {
+          LOGW("HTTP wait timeout start=%{public}lld len=%{public}lld",
+               static_cast<long long>(cur), static_cast<long long>(want));
+        }
         // 响应头已发出，不能再插入第二份 HTTP 状态行，直接断开让客户端重连
         ok = false;
         break;
       }
+      if (!stream->active.load() || task->removed.load()) { ok = false; break; }
       scheduleWindow(task.get(), &connWin, fileBase + cur);
-      std::vector<char> outBuf(static_cast<size_t>(want));
       int64_t done = 0;
       while (done < want && ok) {
         ssize_t got = ::pread(dataFd, outBuf.data() + done, static_cast<size_t>(want - done),
@@ -885,10 +971,12 @@ void handleHttpConn(int fd) {
 }
 
 void httpAcceptLoop() {
-  while (g_httpRunning) {
+  while (g_httpRunning.load()) {
     int fd = ::accept(g_httpFd, nullptr, nullptr);
     if (fd < 0) {
-      if (!g_httpRunning) break;
+      if (!g_httpRunning.load()) break;
+      if (errno == EINTR || errno == ECONNABORTED) continue;
+      std::this_thread::sleep_for(std::chrono::milliseconds(50));
       continue;
     }
     try {
@@ -925,8 +1013,12 @@ bool startHttpServer() {
   }
   g_httpFd = fd;
   g_httpPort = ntohs(bound.sin_port);
-  g_httpRunning = true;
-  for (int i = 0; i < 4; ++i) g_httpThreads.emplace_back(httpAcceptLoop);
+  g_httpRunning.store(true);
+  for (int i = 0; i < 4; ++i) {
+    try {
+      std::thread(httpAcceptLoop).detach();
+    } catch (...) {}
+  }
   LOGI("HTTP Range server listening 127.0.0.1:%{public}d", g_httpPort);
   return true;
 }
@@ -987,18 +1079,27 @@ bool initSession(const std::string& saveDir) {
   try {
     g_session = std::make_unique<lt::session>(pack);
     g_sandboxHealed = false;
-    g_running = true;
+    g_running.store(true);
     g_alertThread = std::thread([]() {
-      auto nextAutoSave = std::chrono::steady_clock::now() + std::chrono::seconds(8);
-      while (g_running) {
+      auto nextAutoSave = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+      while (g_running.load()) {
         std::vector<lt::alert*> alerts;
-        if (g_session) g_session->pop_alerts(&alerts);
+        lt::session* ses = g_session.get();
+        if (ses != nullptr) {
+          try {
+            // 告警到达立即唤醒处理，无告警时最多等待 20ms，显著降低边下边播的唤醒延迟
+            ses->wait_for_alert(std::chrono::milliseconds(20));
+            ses->pop_alerts(&alerts);
+          } catch (...) {}
+        } else {
+          std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
         bool woke = false;
         for (lt::alert* a : alerts) {
           if (!a) continue;
-          std::string msg = a->message();
-          if (msg.size() > 400) msg = msg.substr(0, 400);
           if (auto* sa = lt::alert_cast<lt::session_error_alert>(a)) {
+            std::string msg = sa->message();
+            if (msg.size() > 400) msg.resize(400);
             LOGW("session_error_alert: %{public}s", msg.c_str());
             std::lock_guard<std::mutex> lk(g_mutex);
             pushAlert("session_error: " + msg);
@@ -1013,12 +1114,16 @@ bool initSession(const std::string& saveDir) {
                 pushAlert("sandbox self-heal applied");
               } catch (...) {}
             }
-          } else if (lt::alert_cast<lt::log_alert>(a) != nullptr) {
+          } else if (auto* la = lt::alert_cast<lt::log_alert>(a)) {
+            std::string msg = la->message();
+            if (msg.size() > 400) msg.resize(400);
             std::lock_guard<std::mutex> lk(g_mutex);
             pushSessionLog(msg);
-          } else if (auto* pa = lt::alert_cast<lt::piece_finished_alert>(a)) {
+          } else if (lt::alert_cast<lt::piece_finished_alert>(a) != nullptr) {
             woke = true;
           } else if (auto* ta = lt::alert_cast<lt::tracker_error_alert>(a)) {
+            std::string msg = ta->message();
+            if (msg.size() > 300) msg.resize(300);
             std::lock_guard<std::mutex> lk(g_mutex);
             pushAlert("tracker_error: " + msg);
             for (auto& kv : g_tasks) {
@@ -1036,32 +1141,44 @@ bool initSession(const std::string& saveDir) {
             std::lock_guard<std::mutex> lk(g_mutex);
             persistResumeDataLocked(sra->params);
           } else if (auto* mra = lt::alert_cast<lt::metadata_received_alert>(a)) {
+            std::string msg = mra->message();
+            if (msg.size() > 300) msg.resize(300);
             std::lock_guard<std::mutex> lk(g_mutex);
             pushAlert(msg);
             for (auto& kv : g_tasks) {
               if (kv.second->handle == mra->handle) {
+                kv.second->reannounceStep = 0;
                 kv.second->lastResumeSaveReq = std::chrono::steady_clock::time_point();
                 requestSaveResumeLocked(kv.second.get());
                 break;
               }
             }
           } else if (lt::alert_cast<lt::listen_succeeded_alert>(a) != nullptr ||
-                     lt::alert_cast<lt::listen_failed_alert>(a) != nullptr ||
-                     lt::alert_cast<lt::session_stats_alert>(a) != nullptr) {
+                     lt::alert_cast<lt::listen_failed_alert>(a) != nullptr) {
+            std::string msg = a->message();
+            if (msg.size() > 300) msg.resize(300);
             std::lock_guard<std::mutex> lk(g_mutex);
             pushAlert(msg);
           }
         }
-        if (woke) g_pieceCv.notify_all();
+        if (woke) {
+          // 与谓词检查共用同一把锁发出通知，避免丢失唤醒导致等待线程拖到 1s rearm / 超时
+          std::lock_guard<std::mutex> lk(g_mutex);
+          g_pieceCv.notify_all();
+        }
         auto now = std::chrono::steady_clock::now();
         if (now >= nextAutoSave) {
-          nextAutoSave = now + std::chrono::seconds(8);
+          nextAutoSave = now + std::chrono::seconds(30);
           std::lock_guard<std::mutex> lk(g_mutex);
           for (auto& kv : g_tasks) {
-            if (kv.second && kv.second->hasMeta) requestSaveResumeLocked(kv.second.get());
+            TaskInfo* t = kv.second.get();
+            if (!t || !t->hasMeta) continue;
+            // 暂停/已完成任务不重复保存，只对正在传输的任务做周期落盘
+            if (t->pausedFlag) continue;
+            if (t->total > 0 && t->done >= t->total) continue;
+            requestSaveResumeLocked(t);
           }
         }
-        std::this_thread::sleep_for(std::chrono::milliseconds(100));
       }
     });
     LOGI("session init ok, ip=%{public}s, port=%{public}d, ifaces=%{public}s",
@@ -1069,28 +1186,27 @@ bool initSession(const std::string& saveDir) {
     return true;
   } catch (const std::exception& e) {
     LOGE("session init failed: %{public}s", e.what());
+    g_running.store(false);
     g_session.reset();
     return false;
   }
 }
 
 void refreshTaskStatusLocked(TaskInfo* t) {
-  static int traceCount = 0;
-  const bool trace = traceCount < 2;
-  if (trace) ++traceCount;
+  if (!t) return;
   try {
-    if (trace) LOGI("refreshTaskStatusLocked: status() id=%{public}d", t->id);
     lt::torrent_status st = t->handle.status();
-    if (trace) LOGI("refreshTaskStatusLocked: status ok hasMeta=%{public}d", st.has_metadata ? 1 : 0);
     t->name = st.name;
     t->hasMeta = st.has_metadata;
+    t->ltState = static_cast<int>(st.state);
+    t->pausedFlag = (st.flags & lt::torrent_flags::paused) != 0;
     t->total = st.total_wanted > 0 ? st.total_wanted : st.total;
     t->done = st.total_wanted_done > 0 ? st.total_wanted_done : st.total_done;
     t->downRate = st.download_payload_rate;
     t->peers = st.num_peers;
     t->seeds = st.num_seeds;
-    if (st.errc) t->lastErr = st.errc.message();
-    if (st.has_metadata) {
+    t->lastErr = st.errc ? st.errc.message() : std::string();
+    if (st.has_metadata && !t->offsetsReady) {
       std::shared_ptr<const lt::torrent_info> ti = t->handle.torrent_file();
       if (ti) {
         t->pieceLength = ti->piece_length();
@@ -1101,23 +1217,27 @@ void refreshTaskStatusLocked(TaskInfo* t) {
           t->fileOffsets.push_back(off);
           off += ti->files().file_size(lt::file_index_t(i));
         }
+        t->offsetsReady = true;
       }
     }
-    // 元数据未就绪或当前 0 个对端（如边下边播中途掉线）时，每 15 秒强制重新宣告以重新发现 Peers
-    const bool needPeers = !t->hasMeta || t->peers == 0;
-    if (!static_cast<bool>(st.flags & lt::torrent_flags::paused) && needPeers) {
-      auto now = std::chrono::steady_clock::now();
-      if (now - t->lastForceReannounce >= std::chrono::seconds(15)) {
-        t->lastForceReannounce = now;
-        if (trace) LOGI("refreshTaskStatusLocked: force_reannounce id=%{public}d", t->id);
-        t->handle.force_reannounce(0, -1);
-        if (trace) LOGI("refreshTaskStatusLocked: force_dht_announce id=%{public}d", t->id);
-        t->handle.force_dht_announce();
-        if (trace) LOGI("refreshTaskStatusLocked: reannounce done id=%{public}d", t->id);
-      }
+    const bool completed = t->total > 0 && t->done >= t->total;
+    if (completed || t->peers > 0) {
+      t->reannounceStep = 0;
+      return;
+    }
+    if (t->pausedFlag) return;
+    // 仅未完成、非暂停且当前 0 个对端的任务重新宣告，按 15s→300s 指数退避，避免持续耗电/流量
+    static const int kBackoffSec[6] = {15, 30, 60, 120, 240, 300};
+    const int step = std::min(t->reannounceStep, 5);
+    const int interval = kBackoffSec[step];
+    const auto now = std::chrono::steady_clock::now();
+    if (now - t->lastForceReannounce >= std::chrono::seconds(interval)) {
+      t->lastForceReannounce = now;
+      if (t->reannounceStep < 5) t->reannounceStep++;
+      t->handle.force_reannounce(0, -1);
+      if (!t->hasMeta) t->handle.force_dht_announce();
     }
   } catch (...) {}
-  if (trace) LOGI("refreshTaskStatusLocked: done id=%{public}d", t->id);
 }
 
 // ---------------- NAPI 辅助 ----------------
@@ -1199,6 +1319,15 @@ bool argIntArray(napi_env env, napi_callback_info info, size_t idx, std::vector<
 
 int addParamsLocked(lt::add_torrent_params atp, const std::string& savePath, bool startPaused = false) {
   atp.save_path = savePath;
+  // 同 info_hash 已存在时直接复用，避免 libtorrent 重复添加报错/重建任务
+  const std::string pendingHash = toHexHash(atp.info_hashes.get_best());
+  if (pendingHash.size() == 40) {
+    auto existing = g_hashToTask.find(pendingHash);
+    if (existing != g_hashToTask.end()) {
+      LOGI("duplicate task info_hash=%{public}s", pendingHash.c_str());
+      return existing->second;
+    }
+  }
   if (startPaused) {
     // 恢复的历史任务强制暂停：清除 auto_managed 并置 paused，避免队列管理器自动开跑
     atp.flags &= ~lt::torrent_flags::auto_managed;
@@ -1237,11 +1366,6 @@ int addParamsLocked(lt::add_torrent_params atp, const std::string& savePath, boo
   }
   LOGI("addParamsLocked: add_torrent ok, computing hash");
   std::string hash = toHexHash(h.info_hash());
-  auto existing = g_hashToTask.find(hash);
-  if (existing != g_hashToTask.end()) {
-    LOGI("duplicate task info_hash=%{public}s", hash.c_str());
-    return existing->second;
-  }
   int id = g_nextTaskId++;
   auto t = std::make_unique<TaskInfo>();
   t->id = id;
@@ -1300,7 +1424,7 @@ napi_value NapiAddTorrentBuffer(napi_env env, napi_callback_info info) {
   size_t len = 0;
   napi_typedarray_type type;
   if (napi_get_typedarray_info(env, argv[0], &type, &len, &data, nullptr, nullptr) != napi_ok ||
-      !data || len == 0) {
+      type != napi_uint8_array || !data || len <= 20 || len > 16 * 1024 * 1024) {
     return retInt(env, -1);
   }
   lt::error_code ec;
@@ -1459,13 +1583,20 @@ napi_value NapiOpenStream(napi_env env, napi_callback_info info) {
 napi_value NapiCloseStream(napi_env env, napi_callback_info info) {
   int sid = -1;
   if (!argInt(env, info, 0, sid)) return retBool(env, false);
-  std::lock_guard<std::mutex> lk(g_mutex);
-  auto it = g_streams.find(sid);
-  if (it == g_streams.end()) return retBool(env, false);
-  g_tokenToStream.erase(it->second->token);
-  it->second->active = false;
-  g_streams.erase(it);
-  return retBool(env, true);
+  bool closed = false;
+  {
+    std::lock_guard<std::mutex> lk(g_mutex);
+    auto it = g_streams.find(sid);
+    if (it != g_streams.end()) {
+      g_tokenToStream.erase(it->second->token);
+      it->second->active.store(false);
+      g_streams.erase(it);
+      closed = true;
+    }
+  }
+  // 唤醒阻塞在 waitPiecesReady 的 HTTP 连接，使其立即退出并释放分片窗口
+  if (closed) g_pieceCv.notify_all();
+  return retBool(env, closed);
 }
 
 napi_value NapiSetSeekWindow(napi_env env, napi_callback_info info) {
@@ -1489,8 +1620,16 @@ napi_value NapiPause(napi_env env, napi_callback_info info) {
   std::lock_guard<std::mutex> lk(g_mutex);
   auto it = g_tasks.find(taskId);
   if (it == g_tasks.end()) return retBool(env, false);
-    try { it->second->handle.pause(); requestSaveResumeLocked(it->second.get()); return retBool(env, true); }
-  catch (...) { return retBool(env, false); }
+  try {
+    // libtorrent 规定：暂停 auto_managed 任务前必须先取消队列托管，否则会被队列管理器自动恢复
+    it->second->handle.unset_flags(lt::torrent_flags::auto_managed);
+    it->second->handle.pause();
+    it->second->pausedFlag = true;
+    requestSaveResumeLocked(it->second.get());
+    return retBool(env, true);
+  } catch (...) {
+    return retBool(env, false);
+  }
 }
 
 napi_value NapiResume(napi_env env, napi_callback_info info) {
@@ -1503,9 +1642,15 @@ napi_value NapiResume(napi_env env, napi_callback_info info) {
     // 恢复历史任务曾强制暂停（无 auto_managed），用户点击开始后恢复队列托管
     it->second->handle.set_flags(lt::torrent_flags::auto_managed);
     it->second->handle.resume();
+    it->second->pausedFlag = false;
+    // 恢复后允许立即重新宣告，重新发现 Peer
+    it->second->lastForceReannounce = std::chrono::steady_clock::now() - std::chrono::seconds(15);
+    it->second->reannounceStep = 0;
     requestSaveResumeLocked(it->second.get());
     return retBool(env, true);
-  } catch (...) { return retBool(env, false); }
+  } catch (...) {
+    return retBool(env, false);
+  }
 }
 
 napi_value NapiRemove(napi_env env, napi_callback_info info) {
@@ -1513,30 +1658,41 @@ napi_value NapiRemove(napi_env env, napi_callback_info info) {
   bool deleteFiles = false;
   argInt(env, info, 0, taskId);
   argBool(env, info, 1, deleteFiles);
-  std::lock_guard<std::mutex> lk(g_mutex);
-  auto it = g_tasks.find(taskId);
-  if (it == g_tasks.end()) return retBool(env, false);
-  try {
-    lt::remove_flags_t f = deleteFiles ? lt::session_handle::delete_files : lt::remove_flags_t(0);
-    std::string hash = it->second->infoHash;
-    g_session->remove_torrent(it->second->handle, f);
-    g_hashToTask.erase(hash);
-    // 移除任务时清理持久化的元数据、来源标记与 fastresume，避免重启后“复活”
-    if (!g_saveDir.empty() && hash.size() == 40) {
-      ::unlink((g_saveDir + "/meta/" + hash + ".torrent").c_str());
-      ::unlink((g_saveDir + "/meta/" + hash + ".magnet").c_str());
-      ::unlink((g_saveDir + "/resume/" + hash + ".resume").c_str());
+  bool ok = false;
+  {
+    std::lock_guard<std::mutex> lk(g_mutex);
+    auto it = g_tasks.find(taskId);
+    if (it == g_tasks.end()) return retBool(env, false);
+    try {
+      lt::remove_flags_t f = deleteFiles ? lt::session_handle::delete_files : lt::remove_flags_t(0);
+      std::string hash = it->second->infoHash;
+      it->second->removed.store(true);
+      g_session->remove_torrent(it->second->handle, f);
+      g_hashToTask.erase(hash);
+      // 移除任务时清理持久化的元数据、来源标记与 fastresume，避免重启后“复活”
+      if (!g_saveDir.empty() && hash.size() == 40) {
+        ::unlink((g_saveDir + "/meta/" + hash + ".torrent").c_str());
+        ::unlink((g_saveDir + "/meta/" + hash + ".magnet").c_str());
+        ::unlink((g_saveDir + "/resume/" + hash + ".resume").c_str());
+      }
+      for (auto sit = g_streams.begin(); sit != g_streams.end();) {
+        if (sit->second->taskId == taskId) {
+          g_tokenToStream.erase(sit->second->token);
+          sit->second->active.store(false);
+          sit = g_streams.erase(sit);
+        } else {
+          ++sit;
+        }
+      }
+      g_tasks.erase(it);
+      ok = true;
+    } catch (...) {
+      ok = false;
     }
-    for (auto sit = g_streams.begin(); sit != g_streams.end();) {
-      if (sit->second->taskId == taskId) {
-        g_tokenToStream.erase(sit->second->token);
-        sit->second->active = false;
-        sit = g_streams.erase(sit);
-      } else ++sit;
-    }
-    g_tasks.erase(it);
-    return retBool(env, true);
-  } catch (...) { return retBool(env, false); }
+  }
+  // 唤醒阻塞在该任务/流上的 HTTP 连接，让它们立刻退出并释放窗口
+  if (ok) g_pieceCv.notify_all();
+  return retBool(env, ok);
 }
 
 napi_value NapiSaveResume(napi_env env, napi_callback_info info) {
@@ -1583,6 +1739,51 @@ napi_value NapiRestoreTasks(napi_env env, napi_callback_info info) {
     else it->second.second = name;
   }
   ::closedir(dir);
+  // 清理孤儿残留：无对应任务的 .resume / .<hash>.parts 与临时文件，避免目录无限堆积
+  {
+    std::set<std::string> known;
+    for (const auto& kv : sources) known.insert(kv.first);
+    auto sweepTmpAndOrphans = [&known](const std::string& dirPath, bool removeOrphanResume) {
+      DIR* d = ::opendir(dirPath.c_str());
+      if (d == nullptr) return;
+      struct dirent* e = nullptr;
+      while ((e = ::readdir(d)) != nullptr) {
+        std::string n = e->d_name;
+        if (n == "." || n == "..") continue;
+        if (n.size() >= 4 && n.compare(n.size() - 4, 4, ".tmp") == 0) {
+          ::unlink((dirPath + "/" + n).c_str());
+          continue;
+        }
+        if (removeOrphanResume && n.size() >= 8 &&
+            n.compare(n.size() - 7, 7, ".resume") == 0) {
+          std::string h = n.substr(0, n.size() - 7);
+          if (h.size() == 40 && known.find(h) == known.end()) {
+            ::unlink((dirPath + "/" + n).c_str());
+          }
+        }
+      }
+      ::closedir(d);
+    };
+    sweepTmpAndOrphans(metaDir, false);
+    sweepTmpAndOrphans(resumeDir, true);
+    sweepTmpAndOrphans(g_saveDir, false);
+    DIR* sdir = ::opendir(g_saveDir.c_str());
+    if (sdir != nullptr) {
+      struct dirent* e = nullptr;
+      while ((e = ::readdir(sdir)) != nullptr) {
+        std::string n = e->d_name;
+        // 未完成任务遗留的 .<40hex>.parts 分片文件/目录
+        if (n.size() == 1 + 40 + 6 && n[0] == '.' &&
+            n.compare(n.size() - 6, 6, ".parts") == 0) {
+          std::string h = n.substr(1, 40);
+          if (known.find(h) == known.end()) {
+            removePathRecursive(g_saveDir + "/" + n);
+          }
+        }
+      }
+      ::closedir(sdir);
+    }
+  }
   int restored = 0;
   for (auto& kv : sources) {
     const std::string& hash = kv.first;
@@ -1605,7 +1806,12 @@ napi_value NapiRestoreTasks(napi_env env, napi_callback_info info) {
           have = !mec;
         }
       }
-      if (!have) continue;
+      if (!have) {
+        // 元数据源损坏且无法解析：清理残留文件，避免每次启动重复失败
+        if (!kv.second.first.empty()) ::unlink((metaDir + "/" + kv.second.first).c_str());
+        if (!kv.second.second.empty()) ::unlink((metaDir + "/" + kv.second.second).c_str());
+        continue;
+      }
       std::vector<char> resumeBuf;
       if (readFileAll(resumeDir + "/" + hash + ".resume", resumeBuf) && !resumeBuf.empty()) {
         atp.resume_data = resumeBuf;
@@ -1624,7 +1830,7 @@ napi_value NapiRestoreTasks(napi_env env, napi_callback_info info) {
 }
 
 napi_value NapiPoll(napi_env env, napi_callback_info info) {
-  (void)env; (void)info;
+  (void)info;
   std::string out = "{\"tasks\":[";
   bool first = true;
   std::lock_guard<std::mutex> lk(g_mutex);
@@ -1633,23 +1839,20 @@ napi_value NapiPoll(napi_env env, napi_callback_info info) {
     refreshTaskStatusLocked(t);
     if (!first) out += ",";
     first = false;
-    try {
-      lt::torrent_status st = t->handle.status();
-      out += "{\"id\":" + std::to_string(t->id) +
-        ",\"infoHash\":\"" + t->infoHash + "\"" +
-        ",\"name\":\"" + jsonEscape(t->name) + "\"" +
-        ",\"state\":" + std::to_string(static_cast<int>(st.state)) +
-        ",\"paused\":" + (st.flags & lt::torrent_flags::paused ? "true" : "false") +
-        ",\"hasMeta\":" + (t->hasMeta ? "true" : "false") +
-        ",\"done\":" + std::to_string(t->done) +
-        ",\"total\":" + std::to_string(t->total) +
-        ",\"downRate\":" + std::to_string(t->downRate) +
-        ",\"peers\":" + std::to_string(t->peers) +
-        ",\"seeds\":" + std::to_string(t->seeds) +
-        ",\"trkOk\":" + (t->trkOk ? "true" : "false") +
-        ",\"trkErr\":\"" + jsonEscape(t->trkErr) + "\"" +
-        ",\"lastErr\":\"" + jsonEscape(t->lastErr) + "\"}";
-    } catch (...) {}
+    out += "{\"id\":" + std::to_string(t->id) +
+      ",\"infoHash\":\"" + t->infoHash + "\"" +
+      ",\"name\":\"" + jsonEscape(t->name) + "\"" +
+      ",\"state\":" + std::to_string(t->ltState) +
+      ",\"paused\":" + (t->pausedFlag ? "true" : "false") +
+      ",\"hasMeta\":" + (t->hasMeta ? "true" : "false") +
+      ",\"done\":" + std::to_string(t->done) +
+      ",\"total\":" + std::to_string(t->total) +
+      ",\"downRate\":" + std::to_string(t->downRate) +
+      ",\"peers\":" + std::to_string(t->peers) +
+      ",\"seeds\":" + std::to_string(t->seeds) +
+      ",\"trkOk\":" + (t->trkOk ? "true" : "false") +
+      ",\"trkErr\":\"" + jsonEscape(t->trkErr) + "\"" +
+      ",\"lastErr\":\"" + jsonEscape(t->lastErr) + "\"}";
   }
   out += "]}";
   return retStr(env, out);
@@ -1721,39 +1924,42 @@ napi_value NapiExportLog(napi_env env, napi_callback_info info) {
   std::string path;
   if (!argString(env, info, 0, path) || path.empty()) return retStr(env, "");
   std::string out;
-  std::lock_guard<std::mutex> lk(g_mutex);
-  out += "=== MagnetNapi diagnostics ===\n";
-  out += "saveDir=" + g_saveDir + "\nip=" + g_localIp + "\nhttpPort=" +
-         std::to_string(g_httpPort) + "\n";
-  out += "=== Tasks ===\n";
-  for (auto& kv : g_tasks) {
-    TaskInfo* t = kv.second.get();
-    out += "task=" + std::to_string(t->id) + " hash=" + t->infoHash +
-           " name=" + t->name + " hasMeta=" + (t->hasMeta ? "1" : "0") +
-           " total=" + std::to_string(t->total) + " done=" + std::to_string(t->done) +
-           " peers=" + std::to_string(t->peers) + " err=" + t->lastErr + "\n";
+  std::vector<std::string> alertSnapshot;
+  std::vector<std::string> logSnapshot;
+  size_t alertCount = 0;
+  size_t logCount = 0;
+  {
+    // 持锁只做内存快照，文件 IO 与 hilog 输出移到锁外，避免阻塞 poll 与 HTTP 请求
+    std::lock_guard<std::mutex> lk(g_mutex);
+    out += "=== MagnetNapi diagnostics ===\n";
+    out += "saveDir=" + g_saveDir + "\nip=" + g_localIp + "\nhttpPort=" +
+           std::to_string(g_httpPort) + "\n";
+    out += "=== Tasks ===\n";
+    for (auto& kv : g_tasks) {
+      TaskInfo* t = kv.second.get();
+      out += "task=" + std::to_string(t->id) + " hash=" + t->infoHash +
+             " name=" + t->name + " hasMeta=" + (t->hasMeta ? "1" : "0") +
+             " total=" + std::to_string(t->total) + " done=" + std::to_string(t->done) +
+             " peers=" + std::to_string(t->peers) + " err=" + t->lastErr + "\n";
+    }
+    out += "=== Alerts ===\n";
+    for (const auto& s : g_alerts) {
+      out += s + "\n";
+      if (alertSnapshot.size() < 12) alertSnapshot.push_back(s);
+    }
+    out += "=== Session logs ===\n";
+    for (const auto& s : g_sessionLogs) {
+      out += s + "\n";
+      if (logSnapshot.size() < 40) logSnapshot.push_back(s);
+    }
+    alertCount = g_alerts.size();
+    logCount = g_sessionLogs.size();
   }
-  out += "=== Alerts ===\n";
-  for (const auto& s : g_alerts) out += s + "\n";
-  out += "=== Session logs ===\n";
-  for (const auto& s : g_sessionLogs) out += s + "\n";
-  // 同步输出一份精简摘要到 hilog，便于真机排查（不记录磁力 URI）
-  LOGI("DIAG alerts=%zu sessionLogs=%zu", g_alerts.size(), g_sessionLogs.size());
-  int shown = 0;
-  for (const auto& s : g_sessionLogs) {
-    if (shown++ >= 40) break;
-    LOGI("DIAG_LOG %{public}s", s.c_str());
-  }
-  shown = 0;
-  for (const auto& s : g_alerts) {
-    if (shown++ >= 12) break;
-    LOGI("DIAG_ALERT %{public}s", s.c_str());
-  }
-  int fd = ::open(path.c_str(), O_CREAT | O_WRONLY | O_TRUNC, 0644);
-  if (fd >= 0) {
-    (void)::write(fd, out.data(), out.size());
-    ::close(fd);
-  }
+  LOGI("DIAG alerts=%zu sessionLogs=%zu", alertCount, logCount);
+  for (const auto& s : logSnapshot) LOGI("DIAG_LOG %{public}s", s.c_str());
+  for (const auto& s : alertSnapshot) LOGI("DIAG_ALERT %{public}s", s.c_str());
+  std::vector<char> bytes(out.begin(), out.end());
+  writeFileAll(path, bytes);
   return retStr(env, out);
 }
 
@@ -1803,34 +2009,22 @@ napi_value NapiSetTrackers(napi_env env, napi_callback_info info) {
   return retInt(env, static_cast<int>(g_customTrackers.size()));
 }
 
-napi_value NapiShutdown(napi_env env, napi_callback_info info) {
-  (void)env; (void)info;
-  // 先请求落盘 fastresume 并给告警线程一点时间处理，再销毁会话
-  {
-    std::lock_guard<std::mutex> lk(g_mutex);
-    for (auto& kv : g_tasks) {
-      try { kv.second->handle.save_resume_data(lt::torrent_handle::save_info_dict); } catch (...) {}
-    }
+napi_value NapiSaveAllResume(napi_env env, napi_callback_info info) {
+  (void)info;
+  std::lock_guard<std::mutex> lk(g_mutex);
+  if (!g_session) return retInt(env, 0);
+  int requested = 0;
+  for (auto& kv : g_tasks) {
+    TaskInfo* t = kv.second.get();
+    if (!t || !t->hasMeta) continue;
+    if (t->pausedFlag) continue;
+    if (t->total > 0 && t->done >= t->total) continue;
+    try {
+      t->handle.save_resume_data(lt::torrent_handle::save_info_dict);
+      requested++;
+    } catch (...) {}
   }
-  for (int i = 0; i < 15 && g_running; ++i) {
-    std::this_thread::sleep_for(std::chrono::milliseconds(40));
-  }
-  {
-    std::lock_guard<std::mutex> lk(g_mutex);
-    g_running = false;
-    g_httpRunning = false;
-    if (g_httpFd >= 0) { ::shutdown(g_httpFd, SHUT_RDWR); ::close(g_httpFd); g_httpFd = -1; }
-    g_tasks.clear();
-    g_hashToTask.clear();
-    g_streams.clear();
-    g_tokenToStream.clear();
-    g_session.reset();
-  }
-  g_pieceCv.notify_all();
-  if (g_alertThread.joinable()) g_alertThread.join();
-  for (auto& th : g_httpThreads) if (th.joinable()) th.join();
-  g_httpThreads.clear();
-  return retBool(env, true);
+  return retInt(env, requested);
 }
 
 napi_value Init(napi_env env, napi_value exports) {
@@ -1853,7 +2047,7 @@ napi_value Init(napi_env env, napi_value exports) {
     {"poll", nullptr, NapiPoll, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"netCheck", nullptr, NapiNetCheck, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"exportLog", nullptr, NapiExportLog, nullptr, nullptr, nullptr, napi_default, nullptr},
-    {"shutdown", nullptr, NapiShutdown, nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"saveAllResume", nullptr, NapiSaveAllResume, nullptr, nullptr, nullptr, napi_default, nullptr},
   };
   napi_define_properties(env, exports, sizeof(desc) / sizeof(desc[0]), desc);
   return exports;

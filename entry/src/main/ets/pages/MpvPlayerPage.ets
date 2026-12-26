@@ -969,32 +969,45 @@ struct MpvPlayerPage {
   }
 
   private async openMedia(url: string, headers: Map<string, string>): Promise<void> {
-    // 磁力链不能进入 mpv openMedia，直接转交内置磁力引擎任务页
-    if (/^magnet:\?/i.test(url.trim())) {
-      promptAction.showToast({ message: '已转交磁力引擎解析' });
-      const id: number = await MagnetTaskManager.getInstance().addMagnet(url.trim());
-      if (id > 0) {
-        router.pushUrl({ url: 'pages/MagnetTasksPage' }).catch((): void => {});
-      } else {
-        this.showError('磁力引擎初始化失败');
+    let inputUrl: string = url;
+    let inputHeaders: Map<string, string> = headers;
+    // 磁力链不能进入 mpv openMedia：统一走内置磁力引擎解析元数据并打开本地 Range 流后直接起播；
+    // 解析失败/取消且无元数据时任务会自动从下载列表移除
+    if (/^magnet:\?/i.test(inputUrl.trim())) {
+      promptAction.showToast({ message: '正在解析磁力元数据…' });
+      const prepared = await MagnetTaskManager.getInstance().prepareForPlayback(
+        inputUrl.trim(),
+        undefined,
+        (): boolean => this.disposed
+      );
+      if (this.disposed) return;
+      if (!prepared.ok) {
+        const reason: string = prepared.reason === '已取消解析'
+          ? '已取消磁力解析'
+          : (prepared.reason === '未检测到种子元数据'
+            ? '无法解析种子元数据，任务已自动移除'
+            : ('磁力解析失败：' + prepared.reason));
+        this.showError(reason);
+        return;
       }
-      return;
+      inputUrl = prepared.streamUrl;
+      inputHeaders = new Map<string, string>();
     }
     // 统一入口防护：直传 URL（resolved=true、手输 URL、历史续播等）也可能携带
     // base64 网盘令牌或超长伪直链，必须在 mpv open 前换成真实 HTTP(S) 直链，
     // 否则 mpv 会当本地文件名打开并报 Filename too long。
     const seq: number = this.playRequestSeq;
-    if (url.startsWith('@lazyRule=') || url.startsWith('@rule=') ||
-        url.startsWith('hiker://') || url.startsWith('.js:') || url.startsWith('js:')) {
-      hilog.warn(0x0001, 'MpvPlayerPage', 'openMedia blocked unresolved hiker rule urlLen=%{public}d', url.length);
+    if (inputUrl.startsWith('@lazyRule=') || inputUrl.startsWith('@rule=') ||
+        inputUrl.startsWith('hiker://') || inputUrl.startsWith('.js:') || inputUrl.startsWith('js:')) {
+      hilog.warn(0x0001, 'MpvPlayerPage', 'openMedia blocked unresolved hiker rule urlLen=%{public}d', inputUrl.length);
       this.showError('播放地址未解析成功，请重试或切换线路');
       return;
     }
-    let safeUrl: string = url;
-    let safeHeaders: Map<string, string> = headers;
-    let mediaUrl: string = url;
+    let safeUrl: string = inputUrl;
+    let safeHeaders: Map<string, string> = inputHeaders;
+    let mediaUrl: string = inputUrl;
     try {
-      const resolved = await resolvePlaybackUrl(url, headers);
+      const resolved = await resolvePlaybackUrl(inputUrl, inputHeaders);
       safeUrl = resolved.url;
       safeHeaders = resolved.headers;
       mediaUrl = safeUrl;

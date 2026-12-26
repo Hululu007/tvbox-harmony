@@ -18,6 +18,7 @@ import { BP_WIDTH, BP_HEIGHT, BP_KEY, BP_IS_LAND, BP_ASPECT, getBreakpointByVp, 
 import { DataCache } from '../utils/DataCache';
 import { AudioFloatOverlay } from '../components/AudioFloatOverlay';
 import { AudioSessionHolder } from '../playback/AudioSession';
+import { MagnetTaskManager } from '../service/MagnetTaskManager';
 import qjs from 'libqjs_napi.so';
 
 interface PipFullParams {
@@ -224,6 +225,7 @@ export default class EntryAbility extends UIAbility {
       this.suspendTimer = -1;
     }
     try { PlaybackManager.setCallbacks(null, null); } catch (_eCb) {}
+    try { MagnetTaskManager.getInstance().saveAllResume(); } catch (_eMagnet) {}
     BackupService.backupOnExitIfEnabled().catch((_e: Object): void => {});
     try {
       if (this.mainWindow) {
@@ -438,6 +440,8 @@ export default class EntryAbility extends UIAbility {
     // 退出备份必须用主 Ability 的 context；mpv Ability 的 context 此时已失效
     setPreferencesContext(this.context);
     DataCache.flush();
+    // 切后台时请求磁力任务落盘 fastresume（非阻塞），避免进程被回收丢失最新进度
+    try { MagnetTaskManager.getInstance().saveAllResume(); } catch (_eMagnet) {}
     AppStorage.setOrCreate<boolean>('floatPipActive', true);
     AppStorage.setOrCreate<boolean>('appForeground', false);
     // 请求短时任务延迟挂起，确保 setVolume(0)/pause() 有时间生效
