@@ -4,9 +4,9 @@
 
 > 桌面显示名「鸿视」、包名 `com.wyf.tvbox`、仓库名 `TvBoxHarmony` 指的是同一个项目。
 
-本项目以 [yuppiesnotzhuhao/TvBoxHarmony](https://github.com/yuppiesnotzhuhao/TvBoxHarmony)（`3914aae`）为基线重写。截至 0.11.0 发布共 1086 个提交，代码规模约 174 个 `.ets` / 6.6 万行 ArkTS，另有 199 个 Rust 源文件（dexvm fork 与宿主 shim）。
+本项目以 [yuppiesnotzhuhao/TvBoxHarmony](https://github.com/yuppiesnotzhuhao/TvBoxHarmony)（`3914aae`）为基线重写。截至 0.12.0 发布共 1144 个提交，代码规模约 200 个 `.ets` / 7.9 万行 ArkTS，另有 201 个 Rust 源文件（dexvm fork 与宿主 shim）。
 
-一句话概括差异：**上游只能跑 JSON / XML / WebView JS 三类源；这里补上了 TVBox 生态里真正难跑的 Java `jar` 源、`csp_*` 源、加密 Guard 源和 drpy 源，并把 JS 引擎从 WebView 换成编译进 HAP 的 native QuickJS；后续又接入内嵌 Node.js / CPython 3.12 运行时、海阔（Hiker）规则引擎与冷启动内存压力提醒。**
+一句话概括差异：**上游只能跑 JSON / XML / WebView JS 三类源；这里补上了 TVBox 生态里真正难跑的 Java `jar` 源、`csp_*` 源、加密 Guard 源和 drpy 源，并把 JS 引擎从 WebView 换成编译进 HAP 的 native QuickJS；后续又接入内嵌 Node.js / CPython 3.12 运行时、海阔（Hiker）规则引擎、冷启动内存压力提醒与本地磁力引擎边下边播。**
 
 ---
 
@@ -27,6 +27,7 @@
 | 全源检测状态 | 无 | ✅ 逐源进度、耗时、错误、仅看成功 |
 | 播放代理 | 无 | ✅ `proxy://`、DASH→HLS、HLS 路径改写 |
 | UDF/ISO 蓝光原盘 | ❌ | ✅ 远端 Range 解析 UDF 镜像，自动提取最大 M2TS 轨道并转 TS 播放 |
+| 本地磁力引擎（BT 解析 / 边下边播） | ❌ | ✅ libtorrent 2.0.11 + 本地 HTTP Range 流式播放 |
 | 主题 / 首页 / 设置 UI | 旧版 | ✅ HarmonyOS 7 规范重构 |
 
 ---
@@ -292,6 +293,31 @@ bash scripts/hiker-verify/run_offline_regression.sh          # 海阔离线回�
 
 ## 版本历史
 
+### 0.12.0
+
+基线：`v0.11.0`（`808bb6c`）→ `v0.12.0`，共 56 个提交。
+
+**新增**
+
+- **本地磁力引擎**：OHOS arm64 交叉编译 `libtorrent-rasterbar 2.0.11` + Boost 1.86.0 + OpenSSL 3.0.15，新增 `torrent_napi.cpp` 与 ArkTS 任务管理、任务页、「设置 → 磁力引擎」顶级标签页；支持任务持久化、本地 HTTP Range 边下边播与外部播放器直连、Tracker 每日自动更新与订阅源管理，进详情页前预解析元数据并按视频文件展示播放线路，国内网络适配（DHT/Tracker 增强、监听端口优先 51413、btmh v2）；仅作为本地 BT 协议解析与播放工具，不内置任何资源索引、搜索或推荐；
+- **搜索页增强**：顶部展示规则内站点并支持按站分站加载，规则网关入口不计入结果与来源栏；新增关联度过滤与阈值设置、来源筛选修复、站点质量持久化与封面后补；通用支持海阔工具型搜索规则与磁力复制载荷；
+- **首页推荐与线路切换**：首页推荐新增百度热搜与猫眼榜单，开关文案统一为「百度热搜」「猫眼榜单」「豆瓣推荐」「TMDB热门」，默认仅开启猫眼榜单、开关变化自动刷新；首页新增线路切换面板并对齐设置页；
+- **HarmonyOS 7 UI/UX 规范化改造**：按 P0/P1/P2 重组设置页标签并随内容切换居中、统一分组标题与弹幕开关样式；修复深色品牌色对比度并补齐无障碍与标签居中；统一 AVPlayer / mpv 顶部信息栏样式与空间避让，未锁屏时锁屏按钮随播控显隐；
+- **海阔规则与生态**：对齐官方 8.83 P0/P1/P2 规格并修复云享4K 多线路，修复电影先生详情链路并内置聚合直播接入直播列表，新增独立听书播放器；适配磁力君.简等现代 JS 规则与 `LoadNiMa` 宿主纯 Java 替身；兼容 MINO 小程序式规则与咕噜咕噜云口令（首页/分类/搜索/详情/播放全链路）。
+
+**优化**
+
+- **网盘与播放**：`PanBoostProxy` 上游限流时自适应降并发并逐步恢复、集成 UDF/ISO 蓝光原盘解析自动提取 M2TS 并转 TS 播放；播放令牌换链增加 singleflight 并发去重；mpv 编解码探测失败时定向放宽 lavf 探测窗口并自动重试一次；
+- **工程与验证**：新增 HAP 产物级符号断言与海阔离线回归校验；云口令测试表校准为仅本地测试口径；
+- **直播页改版**（配色沿用现有深/浅主题）：竖屏改为顶栏频道信息 + 投屏/信息，16:9 播放区悬浮控件（画面比例、全屏、播放/暂停、截图、设置）5 秒无操作自动隐藏、单击画面切换显隐，分组/频道/节目/线路四段标签，频道列表展示台标与 EPG 当前节目/结束时间，EPG 接入 51zmt（DIYP 接口，额度用尽自动切 XMLTV 整包兜底），支持节目单、线路切换与直播设置/信息弹窗；横屏改为全屏悬浮控制层（左上频道名、右上投屏、左侧频道列表与退出全屏、中央播放暂停、右侧旋转锁与截图、左下线路、右下画面比例与设置），同样自动隐藏，频道菜单为分组/频道/节目三栏联动，锁定后仅保留解锁按钮；与点播一致，返回桌面自动进入系统画中画（PiP）并持续播放，返回应用自动收起小窗；状态栏透明并按方向切换图标颜色。
+
+**修复**
+
+- **磁力链路**：恢复完整 HTTP Range 区间流式响应，修复边下边播响应超时与缓存灌满、多文件种子流偏移、连接线程即时退出、元数据解析失败自动移除任务与任务卡片刷新、详情扩展信息与封面匹配；复制磁力链条目归一化为单条「磁力播放 / 复制」，跳过磁力多字幕默认选中；
+- **搜索与播放**：修复来源筛选点击无响应、结果封面后补不生效；修复网盘源本机代理长播放地址被误判为非法直链、mpv 独立进程后台停播兜底与 AVPlayer 起播状态判断；
+- **海阔兼容**：修复小程序式规则存储默认值、EC 私钥参数、gzip 请求、超长按钮动作与数值型 `extra` 的 `.0` 后缀（分类列表进入详情失败）；补齐咕噜咕噜所需的 Java 互操作（`Deflater`/`Inflater`、`BigInteger`、UTF-8、HTTP body 缓存与 keep-alive）、详情逐集预解析超时与电影多线路按钮解析、`@rule=` 播放解析为空、`lazyRule` 冷启动 10s 超时与播放直链尾部 `@` 后缀清洗；
+- **直播页横竖屏**：修复横竖屏切换后画面丢失、竖屏偶发无画面与横屏画面未居中（Surface 重建后重新绑定播放器，mpv 渲染区域按 `XComponent` 实际尺寸同步）。
+
 ### 0.11.0
 
 基线：`v0.10.1` → `v0.11.0`，共 123 个提交。
@@ -503,9 +529,10 @@ bash scripts/hiker-verify/run_offline_regression.sh          # 海阔离线回�
 | libaki_jsbind.so / libmpv_wrapper.so | MIT | © 2026 ErBW_s（随 mpv-arkts） |
 | 光鸭 / 115 / UC TV 接口 | 依据公开接口协议自研 | 未复制 AGPL / CC 项目源码 |
 | 联通云盘接口协议 | MIT | © 2026 Lumjiel（参考 `Lumjiel/wocloud`） |
+| AMNS / awdm 私有 native 资源（`aowunnn.amns`、`libawdm-v8.so`） | 许可未声明（上游私有资源） | 版权归原权利人所有，见 `THIRD-PARTY-NOTICES.md §14` |
 
 新增部分的版权声明与修改说明见 `LICENSE` 末尾；MIT / BSD-3-Clause / BSL-1.0 / JSON License / PSF-2.0 / OpenSSL / zlib / MPL-2.0 正文见 `licenses/`。
-完整第三方许可清单见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)（含 §13 磁力引擎依赖署名与合规边界），应用内也可在「设置 → 关于 → 版权与许可」查看。
+完整第三方许可清单见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)（含 §13 磁力引擎依赖署名与合规边界、§14 AMNS/awdm 许可状态说明），应用内也可在「设置 → 关于 → 版权与许可」查看。
 
 > **磁力引擎合规说明**：磁力引擎仅作为本地 BT 协议解析与播放工具，不内置任何资源索引、搜索、排行榜或推荐；
 > 诊断日志仅记录 `info_hash`，不记录完整磁力 URI（避免 tracker passkey 泄露）。请仅对已获合法授权的内容使用，

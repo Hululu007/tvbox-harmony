@@ -218,3 +218,15 @@
   诊断日志仅记录 `info_hash`，不记录完整磁力 URI（避免 tracker passkey 泄露）。
   未引入 GPL-2.0 的 aria2 / qBittorrent 等实现。请仅对已获合法授权的内容使用本功能，
   并遵守所在地区版权与网络法律法规。
+## 14. 许可未声明的上游私有 native 资源（AMNS / awdm）
+
+为兼容 TVBox 生态中的 `amns` 类源，HAP 随包内置以下上游 AMNS 私有 native 资源（见 `HANDOFF-STATE.md §2「打包依赖清单」`）：
+
+| 文件 | 位置 | 许可状态 | 用途 |
+|---|---|---|---|
+| `aowunnn.amns` | `entry/libs/arm64-v8a/` | 许可未声明，版权归原权利人 | `SpiderRunner` 读取，兼容 amns 类源 |
+| `libawdm-v8.so` | `entry/libs/arm64-v8a/` | 许可未声明，版权归原权利人 | `jvm_napi.cpp` 与 `com.tvbox.System` 加载，供 `NativeAmns` 使用 |
+
+- 上述二进制为上游私有资源，仓库内无源码与重建脚本，仅随包内置；本项目未修改其内容，仅提供加载路径兼容 shim（`tools/jvm-host/src-amns/`、`tools/jvm-host/src/com/tvbox/System.java`）。
+- 与 §4 中未附许可文件的随附 jar 一致：版权归各自权利人所有；若权利人认为需要调整，请联系仓库作者处理。
+- 分发前请自行评估是否需要移除该组二进制；移除后 `amns` 类源将不可用，其余源解析与播放不受影响。

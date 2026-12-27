@@ -4221,7 +4221,8 @@ struct SettingsPage {
           '· requests 2.34.2 — Apache-2.0 — © Kenneth Reitz & contributors；urllib3 / charset_normalizer — MIT；certifi — MPL-2.0；idna — BSD-3-Clause\n' +
           '· libtorrent-rasterbar 2.0.11（磁力引擎 BT 会话 / 元数据解析）— BSD-3-Clause — © 2003-2026 Arvid Norberg and contributors\n' +
           '· Boost 1.86.0（仅头文件，libtorrent 编译期依赖）— BSL-1.0 — © Boost contributors\n' +
-          '· OpenSSL 3.0.15（静态 libssl.a / libcrypto.a，磁力引擎 MSE/PE 加密传输）— Apache-2.0 — © The OpenSSL Project Authors')
+          '· OpenSSL 3.0.15（静态 libssl.a / libcrypto.a，磁力引擎 MSE/PE 加密传输）— Apache-2.0 — © The OpenSSL Project Authors\n' +
+          '· AMNS / awdm 私有 native 资源（aowunnn.amns、libawdm-v8.so）— 许可未声明（上游私有资源，版权归原权利人所有；详见 THIRD-PARTY-NOTICES.md §14）')
           .fontSize(DS.smallFont(this.bp))
           .fontColor(Palette.textTertiary(this.isDark))
           .width('100%')
