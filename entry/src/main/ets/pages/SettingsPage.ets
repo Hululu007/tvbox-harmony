@@ -77,6 +77,10 @@ import {
   KEY_META_FETCH, KEY_SRC_DOUBANINFO, KEY_SRC_TMDB,
   KEY_SRC_OMDB, KEY_SRC_BANGUMI, clearRichMetaCache, checkMetaKey
 } from '../utils/RichMediaMeta';
+import {
+  KEY_RELEVANCE_FILTER, KEY_RELEVANCE_SCORE, DEFAULT_MIN_SCORE,
+  RELEVANCE_SCORE_PRESETS, clampMinScore
+} from '../utils/SearchRelevance';
 interface LineSwitchTabItem {
   key: string;
   label: string;
@@ -312,6 +316,8 @@ struct SettingsPage {
   @State omdbKey: string = '';
   @State bangumiToken: string = '';
   @State metaFetchEnabled: boolean = false;
+  @State relevanceFilterEnabled: boolean = true;
+  @State relevanceMinScore: number = DEFAULT_MIN_SCORE;
   @State srcDoubaninfoEnabled: boolean = false;
   @State srcTmdbEnabled: boolean = false;
   @State srcOmdbEnabled: boolean = false;
@@ -563,6 +569,8 @@ struct SettingsPage {
     PreferencesUtil.get(KEY_OMDB, '').then((v: string): void => { this.omdbKey = v; }).catch((): void => {});
     PreferencesUtil.get(KEY_BANGUMI, '').then((v: string): void => { this.bangumiToken = v; }).catch((): void => {});
     PreferencesUtil.getBool(KEY_META_FETCH, false).then((v: boolean): void => { this.metaFetchEnabled = v; }).catch((): void => {});
+    PreferencesUtil.getBool(KEY_RELEVANCE_FILTER, true).then((v: boolean): void => { this.relevanceFilterEnabled = v; }).catch((): void => {});
+    PreferencesUtil.getInt(KEY_RELEVANCE_SCORE, DEFAULT_MIN_SCORE).then((v: number): void => { this.relevanceMinScore = clampMinScore(v); }).catch((): void => {});
     PreferencesUtil.getBool(KEY_SRC_DOUBANINFO, false).then((v: boolean): void => { this.srcDoubaninfoEnabled = v; }).catch((): void => {});
     PreferencesUtil.getBool(KEY_SRC_TMDB, false).then((v: boolean): void => { this.srcTmdbEnabled = v; }).catch((): void => {});
     PreferencesUtil.getBool(KEY_SRC_OMDB, false).then((v: boolean): void => { this.srcOmdbEnabled = v; }).catch((): void => {});
@@ -4297,6 +4305,18 @@ struct SettingsPage {
     .shadow({ radius: 16, color: $r('app.color.shadow_medium'), offsetX: 0, offsetY: 4 })
   }
 
+  private relevanceScoreOptions(): string[] {
+    return ['宽松 35 分', '标准 52 分', '严格 68 分', '极严 80 分'];
+  }
+
+  private relevanceScoreLabel(): string {
+    const opts: string[] = this.relevanceScoreOptions();
+    for (let i: number = 0; i < RELEVANCE_SCORE_PRESETS.length; i++) {
+      if (RELEVANCE_SCORE_PRESETS[i] === this.relevanceMinScore) return opts[i];
+    }
+    return this.relevanceMinScore.toString() + ' 分';
+  }
+
   private buildMenuElements(options: string[], current: string, onSelect: (index: number) => void): MenuElement[] {
     const list: MenuElement[] = [];
     for (let i = 0; i < options.length; i++) {
@@ -4744,6 +4764,23 @@ struct SettingsPage {
                 Column() {
                   this.SettingRow({ label: '磁力任务管理', subtitle: '查看下载进度、暂停 / 继续、删除任务、选择文件与边下边播', value: '进入', isPill: false,
                     action: (): void => { router.pushUrl({ url: 'pages/MagnetTasksPage' }).catch((): void => {}); } })
+                }
+                .backgroundColor(Palette.surface(this.isDark))
+                .borderRadius(16)
+                .margin({ left: 20, right: 20, bottom: 10 })
+
+                  this.GroupTitle('搜索过滤')
+                Column() {
+                  this.SettingToggleRow({ label: '关联度过滤', subtitle: '过滤与关键词弱相关的广告/长句结果；关闭后显示全部原始结果', isOn: this.relevanceFilterEnabled,
+                    onChange: (v: boolean): void => { this.relevanceFilterEnabled = v; PreferencesUtil.putBool(KEY_RELEVANCE_FILTER, v).catch((): void => {}); } })
+                  this.RowDivider()
+                  this.SettingSelectRow({ label: '关联度阈值', subtitle: '低于阈值的搜索结果会被过滤，分数越高过滤越严格', value: this.relevanceScoreLabel(), options: this.relevanceScoreOptions(),
+                    onSelect: (index: number): void => {
+                      if (index < 0 || index >= RELEVANCE_SCORE_PRESETS.length) return;
+                      const score: number = RELEVANCE_SCORE_PRESETS[index];
+                      this.relevanceMinScore = score;
+                      PreferencesUtil.putInt(KEY_RELEVANCE_SCORE, score).catch((): void => {});
+                    } })
                 }
                 .backgroundColor(Palette.surface(this.isDark))
                 .borderRadius(16)

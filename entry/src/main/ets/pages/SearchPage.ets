@@ -25,7 +25,7 @@ import { PreferencesUtil } from '../utils/PreferencesUtil';
 import { HotSearchHelper } from '../utils/HotSearchHelper';
 import { PageNav } from '../components/PageNav';
 import { enrichSearchCovers, extractCoverQuery } from '../utils/SearchCoverEnricher';
-import { isRelevantResult } from '../utils/SearchRelevance';
+import { isRelevantWithConfig, KEY_RELEVANCE_FILTER, KEY_RELEVANCE_SCORE, DEFAULT_MIN_SCORE, clampMinScore } from '../utils/SearchRelevance';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 
 const ALL_SOURCE_KEY: string = '__ALL__';
@@ -73,6 +73,11 @@ struct SearchPage {
   private pendingRuleEntry: PendingRuleEntry | null = null;
   private coverEnrichGen: number = -1;
   private coverTimer: number = -1;
+  /** 本轮搜索已尝试补封面的结果名：规则站点结果分批到达时只对新增条目再补，避免重复请求 */
+  private coverEnrichAttempted: Set<string> = new Set<string>();
+  /** 设置页「磁力引擎 - 搜索过滤」配置：是否开启关联度过滤与阈值（每次搜索前重新读取） */
+  private relevanceFilterEnabled: boolean = true;
+  private relevanceMinScore: number = DEFAULT_MIN_SCORE;
   /** 站点历史命中时间戳：同一规则反复搜索时优先扫描近期出结果的站点，降低上游抖动带来的空结果 */
   private siteGoodAt: Map<string, number> = new Map();
   /** 站点连续空结果冷却：死站 60s 内不再每轮重复耗时探测 */
@@ -294,6 +299,7 @@ struct SearchPage {
     const kw = this.keyword.trim();
     if (kw.length === 0) return;
     try { this.getUIContext().getFocusController().clearFocus(); } catch (e) {}
+    await this.loadRelevanceConfig();
     if (this.sourceKeys.length === 0) {
       this.saveSearchHistory(kw).then((): void => {}).catch((): void => {});
       this.errorMsg = '暂无可用的搜索源';
@@ -319,6 +325,7 @@ struct SearchPage {
     this.ruleSiteMeta.clear();
     this.pendingRuleEntry = null;
     this.coverEnrichGen = -1;
+    this.coverEnrichAttempted = new Set<string>();
     this.ruleSiteGen++;
     this.syncVisibleSourceKeys();
     this.saveSearchHistory(kw).then((): void => {}).catch((): void => {});
@@ -372,7 +379,7 @@ struct SearchPage {
             continue;
           }
           // 其余结果一律过通用关联度算法，滤掉广告引流与长句埋词。
-          if (!isRelevantResult(nm, kw)) {
+          if (!this.isKeptResult(nm, kw)) {
             pendingDropped++;
             continue;
           }
@@ -486,7 +493,7 @@ struct SearchPage {
         const items: VodItem[] = [];
         let dropped: number = 0;
         for (const v of rawItems) {
-          if (isRelevantResult(v.name, kw)) items.push(v);
+          if (this.isKeptResult(v.name, kw)) items.push(v);
           else dropped++;
         }
         hilog.info(0x0001, 'SearchPage', 'rule site load done label=%{public}s count=%{public}d dropped=%{public}d',
@@ -530,14 +537,43 @@ struct SearchPage {
     this.scheduleCoverEnrich(gen);
   }
 
-  /** 异步后补结果封面：受设置页「联网获取扩展信息」开关控制，不阻塞搜索 */
+  /** 读取设置页「磁力引擎 - 搜索过滤」的开关与阈值；读取失败按默认（开启、标准阈值）处理 */
+  private async loadRelevanceConfig(): Promise<void> {
+    try {
+      this.relevanceFilterEnabled = await PreferencesUtil.getBool(KEY_RELEVANCE_FILTER, true);
+      this.relevanceMinScore = clampMinScore(
+        await PreferencesUtil.getInt(KEY_RELEVANCE_SCORE, DEFAULT_MIN_SCORE));
+    } catch (_e) {
+      this.relevanceFilterEnabled = true;
+      this.relevanceMinScore = DEFAULT_MIN_SCORE;
+    }
+  }
+
+  /** 是否保留该结果：关闭关联度过滤时全部保留，开启时按用户阈值过滤 */
+  private isKeptResult(rawTitle: string, kw: string): boolean {
+    return isRelevantWithConfig(rawTitle, kw, this.relevanceFilterEnabled, this.relevanceMinScore);
+  }
+
+  /** 异步后补结果封面：受设置页「联网获取扩展信息」开关控制，不阻塞搜索。
+   *  规则站点结果是分批串行追加的，不能每个 searchGen 只补一次：
+   *  每次有新结果都重新防抖触发，并对本轮已尝试过的结果名去重，只补新增条目。 */
   private scheduleCoverEnrich(gen: number): void {
-    if (gen !== this.searchGen || this.coverEnrichGen === gen) return;
-    this.coverEnrichGen = gen;
+    if (gen !== this.searchGen) return;
+    if (this.coverEnrichGen !== gen) {
+      this.coverEnrichGen = gen;
+      this.coverEnrichAttempted = new Set<string>();
+    }
     if (this.coverTimer !== -1) clearTimeout(this.coverTimer);
     this.coverTimer = setTimeout((): void => {
       this.coverTimer = -1;
-      void enrichSearchCovers(gen, this.searchResults.slice(), this.keyword.trim(),
+      if (gen !== this.searchGen) return;
+      const pending: VodItem[] = this.searchResults.filter((v: VodItem): boolean => {
+        if (v.pic.length > 0) return false;
+        return !this.coverEnrichAttempted.has(v.name);
+      });
+      if (pending.length === 0) return;
+      for (const v of pending) this.coverEnrichAttempted.add(v.name);
+      void enrichSearchCovers(gen, pending, this.keyword.trim(),
         (g: number): boolean => g === this.searchGen,
         (g: number, map: Map<string, string>): void => { this.applyCoverMap(g, map); });
     }, 600);
@@ -608,7 +644,7 @@ struct SearchPage {
       const items: VodItem[] = [];
       let dropped: number = 0;
       for (const v of rawItems) {
-        if (isRelevantResult(v.name, kw)) items.push(v);
+        if (this.isKeptResult(v.name, kw)) items.push(v);
         else dropped++;
       }
       this.countDropped(key, dropped);
@@ -887,7 +923,7 @@ struct SearchPage {
                         GridCol({ span: 1 }) {
                           VodCard({ item: item, pic: item.pic, note: item.note, title: item.name, bp: this.bp, onItemClick: (vod: VodItem): void => { this.goDetail(vod) } })
                         }
-                      }, (item: VodItem, index: number): string => item.sourceKey + '_' + item.id + '_' + index)
+                      }, (item: VodItem, index: number): string => item.sourceKey + '_' + item.id + '_' + index + '_' + item.pic.length)
                     }
                     .padding(12)
                     .width('100%')

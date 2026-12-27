@@ -15,7 +15,19 @@
  *   - 保留：庆余年14.mp4 / 庆余年(第2季).Joy.of.Life...2160p / 🔍 庆余年（入口由页面单独放行）
  *   - 滤除：(同城美女真实裸聊 yuu22.com)...看着庆余年花样多样... / 全站最新资源列表顺带提及
  */
-const MIN_SCORE: number = 52;
+export const DEFAULT_MIN_SCORE: number = 52;
+const MIN_SCORE: number = DEFAULT_MIN_SCORE;
+/** 设置页「搜索过滤」偏好键：关联度过滤开关与阈值 */
+export const KEY_RELEVANCE_FILTER: string = 'magnet_relevance_filter_enabled';
+export const KEY_RELEVANCE_SCORE: string = 'magnet_relevance_min_score';
+/** 设置页可选阈值档位（分数越高过滤越严格） */
+export const RELEVANCE_SCORE_PRESETS: number[] = [35, 52, 68, 80];
+
+/** 把阈值收敛到 0~100，非法值回退默认值 */
+export function clampMinScore(v: number): number {
+  if (isNaN(v)) return DEFAULT_MIN_SCORE;
+  return Math.max(0, Math.min(100, Math.round(v)));
+}
 const AD_PATTERN: RegExp = /(同城|约炮|约跑|裸聊|少妇|人妻|诱惑|做爱|无套|啪啪|色情|福利姬|加\s*[Vv微]|加\s*Q|微信公众号|公众号|扫码|优惠券|刷单|代理|推广|全文阅读|免费看|在线看|加群|联系\s*QQ|手机\s*号|\d{6,})/;
 const TECH_PATTERN: RegExp = /(\b(1080P|720P|2160P|4K|WEB[\s.-]?DL|WEBRIP|BLURAY|BD|HDR|H\.?264|H\.?265|X265|HEVC|DD[+]?5\.?1|DDP|AC3|AAC|10BIT|REMUX|DV)\b|国语|中字|双语|全集|全\d+集|已完结|完结|无广告|无水印|高清|超清|蓝光|抢先版|枪版)/gi;
 
@@ -148,7 +160,15 @@ export function relevanceScore(rawTitle: string, rawKeyword: string): number {
   return sim >= 0.62 ? Math.round(40 + sim * 30) : 0;
 }
 
-/** 是否展示该搜索结果 */
-export function isRelevantResult(rawTitle: string, rawKeyword: string): boolean {
-  return relevanceScore(rawTitle, rawKeyword) >= MIN_SCORE;
+/** 是否展示该搜索结果（默认阈值；传入 minScore 时按用户设置阈值） */
+export function isRelevantResult(rawTitle: string, rawKeyword: string,
+  minScore: number = MIN_SCORE): boolean {
+  return relevanceScore(rawTitle, rawKeyword) >= clampMinScore(minScore);
+}
+
+/** 按设置页开关与阈值过滤：关闭时全部保留 */
+export function isRelevantWithConfig(rawTitle: string, rawKeyword: string,
+  enabled: boolean, minScore: number): boolean {
+  if (!enabled) return true;
+  return isRelevantResult(rawTitle, rawKeyword, minScore);
 }
