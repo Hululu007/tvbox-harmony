@@ -1,6 +1,5 @@
 /**
  * 设置页 * 单列可滚动设置项列表，每行：左侧标签 + 右侧 ">" 箭头，点击弹出对话框或切换设置 */
-import qjs from 'libqjs_napi.so';
 import { launchMpvPlayer } from '../utils/MpvLaunchHelper';
 import { MpvPlayerHolder } from '../utils/MpvPlayerHolder';
 import { router, promptAction } from '@kit.ArkUI';
@@ -19,7 +18,6 @@ import { HomeResult } from '../model/Movie';
 import { ParseBean } from '../model/ParseBean';
 import { formatError } from '../utils/HttpUtil';
 import { findFastestGhProxies, GhProxyResult } from '../utils/GhProxySpeedTest';
-import { saveSourceScanCosts, replaceSourceScanCosts } from '../utils/SourceScanCost';
 import { probeMetaNetworks, MetaProbeResult, META_DOH } from '../utils/MetaNetworkProbe';
 import { clearEngineCaches, collectEngineDiagnostics } from '../utils/EngineCacheUtil';
 import { DataCache, CACHE_TIER_OFF, CACHE_TIER_LIGHT, CACHE_TIER_STANDARD, CACHE_TIER_WIDE, DataCacheStats } from '../utils/DataCache';
@@ -42,15 +40,14 @@ import { display } from '@kit.ArkUI';
 import { common, bundleManager, Want } from '@kit.AbilityKit';
 import { window } from '@kit.ArkUI';
 import { pasteboard } from '@kit.BasicServicesKit';
-import { ParseRecord, getSourceRecords, summarize, kindLabel, clearRecords, recordFail, decideHiddenKeys, restoreRecords } from '../api/ParseDiagnostic';
-import { deviceScanCapacity, engineWeightForApi, weightedSortKeys, WeightedSlotPool } from '../utils/SearchCapacity';
-import { setDetectMode, resetHostBreakers, policySummary } from '../utils/SourceNetPolicy';
+import { ParseRecord, getSourceRecords, summarize, kindLabel, clearRecords } from '../api/ParseDiagnostic';
+import { resetHostBreakers } from '../utils/SourceNetPolicy';
 import {
   ConfigLine, LineScanRecord, loadConfigLines, saveConfigLines, defaultLineName, createConfigLine,
   detectConfigLineKind, normalizeConfigAddress, getActiveHikerKey, getActiveLineKind, lineKindLabel, setActiveLine,
   LINE_KIND_AUTO, LINE_KIND_CATVOD, LINE_KIND_HIKER, LINE_KIND_TVBOX,
-  loadLineScanRecords, getLineScanRecord, putLineScanRecord, deleteLineScanRecord,
-  loadSiteCooldowns, saveSiteCooldowns, formatScanTime, formatScanAge
+  loadLineScanRecords, getLineScanRecord, deleteLineScanRecord,
+  formatScanTime, formatScanAge
 } from '../utils/ConfigLineStore';
 import { SourceStage } from '../api/SourceStage';
 import { LanConfigServer, getLanIp } from '../utils/LanConfigServer';
@@ -74,6 +71,7 @@ import { MagnetEntryCard } from '../components/MagnetEntryCard';
 import { MagnetTrackerService } from '../service/MagnetTrackerService';
 import { FloatingTabBar } from '../components/FloatingTabBar';
 import { BottomSheet } from '../components/BottomSheet';
+import { LineScanService, askLineRescanDecision } from '../service/LineScanService';
 import {
   KEY_DOUBANINFO, KEY_TMDB, KEY_OMDB, KEY_BANGUMI,
   KEY_META_FETCH, KEY_SRC_DOUBANINFO, KEY_SRC_TMDB,
@@ -91,11 +89,6 @@ interface LineSwitchGroup {
   lines: ConfigLine[];
   /** 列表版本签名：线路增删改名后变化，驱动外层 ForEach 重建分组内容 */
   sig: string;
-}
-
-interface SiteBreakerState {
-  timeouts: number;
-  openUntil: number;
 }
 
 interface SourceStatusItem {
@@ -377,7 +370,6 @@ struct SettingsPage {
   /** 本轮加载最近一次失败原因（用于失败时给出可操作提示） */
   private lastLoadErr: string = '';
   /** 慢站熔断：连续超时 2 次冷却 3 分钟，避免死站反复占满扫描 worker */
-  private siteBreakerState: Map<string, SiteBreakerState> = new Map();
 
   // 弹窗显隐控制
   @State showConfigUrlDialog: boolean = false;
@@ -469,6 +461,29 @@ struct SettingsPage {
 
 
   aboutToAppear(): void {
+    // 与首页线路切换面板共用同一套源检测服务；设置页注入状态同步与诊断列表回调
+    const scanSvc: LineScanService = LineScanService.getInstance();
+    scanSvc.configUrl = this.configUrl;
+    scanSvc.pendingLineUrl = this.pendingLineUrl;
+    scanSvc.setUiHooks({
+      syncState: (svc: LineScanService): void => {
+        this.statusBusy = svc.statusBusy;
+        this.statusStage = svc.statusStage;
+        this.statusTotal = svc.statusTotal;
+        this.statusDone = svc.statusDone;
+        this.statusOk = svc.statusOk;
+        this.statusFail = svc.statusFail;
+        this.scanGeneration = svc.scanGeneration;
+        this.historyScanTimeText = svc.historyScanTimeText;
+        this.currentSourceKey = svc.currentSourceKey;
+      },
+      refreshStatusListNow: (): void => { this.refreshStatusListNow(); },
+      refreshOneStatus: (key: string, forceOk: boolean | null): void => {
+        this.refreshOneStatus(key, forceOk);
+      },
+      onReplayDone: (): void => { this.openStatus(); },
+      onScanDone: (): void => { this.refreshLineRecordMap(); }
+    });
     // 真机自动化入口：--ps poc ghproxy 启动后自动跑一次最佳节点测速
     if (AppStorage.get<boolean>('poc_auto_ghproxy') === true) {
       AppStorage.setOrCreate('poc_auto_ghproxy', false);
@@ -578,7 +593,9 @@ struct SettingsPage {
     this.responsiveObserver.detach();
     // 退页立即取消全源扫描：递增代际让 worker 退出，并清掉待触发的延时扫描，
     // 避免后台继续 12 路请求 + 对已销毁页面写 @State。
-    this.scanGeneration++;
+    LineScanService.getInstance().scanGeneration++;
+    this.scanGeneration = LineScanService.getInstance().scanGeneration;
+    LineScanService.getInstance().setUiHooks(null);
     if (this.scanTimerId >= 0) { clearTimeout(this.scanTimerId); this.scanTimerId = -1; }
     if (this.statusRefreshTimer >= 0) { clearTimeout(this.statusRefreshTimer); this.statusRefreshTimer = -1; }
     this.stopLoadTicker();
@@ -1573,36 +1590,14 @@ struct SettingsPage {
     if (line !== undefined) {
       await setActiveLine(line.kind, '');
     }
-    const record: LineScanRecord | null = getLineScanRecord(url);
-    if (record === null) {
-      await deleteLineScanRecord(url);
+    const decision: 'rescan' | 'replay' | 'cancel' = await askLineRescanDecision(url);
+    if (decision === 'cancel') return;
+    const kind: string = line !== undefined ? line.kind : '';
+    if (decision === 'replay') {
+      await this.loadLineWithScanDecision(url, false, getLineScanRecord(url), kind);
+    } else {
       this.refreshLineRecordMap();
-      await this.loadLineWithScanDecision(url, true, null, line !== undefined ? line.kind : '');
-      return;
-    }
-    const ageText: string = formatScanAge(record.scannedAt);
-    const stale: boolean = Date.now() - record.scannedAt > 3 * 86400000;
-    let msg: string = '上次检测：' + formatScanTime(record.scannedAt) + '（' + ageText + '）\n' +
-      '结果：共 ' + record.total + ' 个源，成功 ' + record.ok + ' 个，失败 ' + record.fail + ' 个。';
-    if (stale) {
-      msg += '\n\n已超过 3 天，建议重新检测以便优选线路。';
-    }
-    msg += '\n\n选择「不检测」将显示上次检测结果；选择「重新检测」将清除历史记录并重新检测。';
-    const choice = await this.getUIContext().getPromptAction().showDialog({
-      title: '是否重新检测该线路',
-      message: msg,
-      alignment: DialogAlignment.Center,
-      buttons: [
-        { text: '不检测', color: $r('app.color.font_secondary') },
-        { text: '重新检测', color: $r('app.color.brand') }
-      ]
-    }).catch((): undefined => undefined);
-    if (choice !== undefined && choice.index === 0) {
-      await this.loadLineWithScanDecision(url, false, record, line !== undefined ? line.kind : '');
-    } else if (choice !== undefined && choice.index === 1) {
-      await deleteLineScanRecord(url);
-      this.refreshLineRecordMap();
-      await this.loadLineWithScanDecision(url, true, null, line !== undefined ? line.kind : '');
+      await this.loadLineWithScanDecision(url, true, null, kind);
     }
   }
 
@@ -1612,6 +1607,9 @@ struct SettingsPage {
     this.inputConfigUrl = url;
     this.pendingAutoScan = doScan;
     this.pendingLineUrl = url;
+    const scanSvc: LineScanService = LineScanService.getInstance();
+    scanSvc.configUrl = url;
+    scanSvc.pendingLineUrl = url;
     this.historyScanTimeText = record !== null ? ('历史检测结果 · ' + formatScanTime(record.scannedAt)) : '';
     this.pendingNaming = false;
     this.namingDone = true;
@@ -1620,29 +1618,7 @@ struct SettingsPage {
 
   /** 回放某线路上次检测结果：恢复逐源诊断、耗时表与白名单，并打开展示 */
   private async replayLineScanRecord(record: LineScanRecord): Promise<void> {
-    restoreRecords(record.records);
-    await replaceSourceScanCosts(record.costMap);
-    const cfg = getApiConfig();
-    // 无条件恢复白名单：上次全失败时 whitelist 为空，也必须清掉上一条线路残留的白名单
-    await cfg.setSourceWhitelist(record.whitelist);
-    if (record.homeSourceKey.length > 0 && !cfg.isHomeSourceUserPicked()) {
-      await cfg.setHomeSource(record.homeSourceKey, false);
-      this.currentSourceKey = record.homeSourceKey;
-    } else {
-      this.currentSourceKey = cfg.getHomeSourceKey();
-    }
-    this.sourceList = cfg.getSources();
-    this.filterNonVideo = cfg.isFilterNonVideo();
-    this.filterNonVideoCategories = cfg.isFilterNonVideoCategories();
-    this.statusTotal = record.total;
-    this.statusDone = record.total;
-    this.statusOk = record.ok;
-    this.statusFail = record.fail;
-    this.statusStage = '历史检测结果';
-    this.historyScanTimeText = '历史检测结果 · ' + formatScanTime(record.scannedAt) + '（' + formatScanAge(record.scannedAt) + '）';
-    this.openStatus();
-    hilog.info(0x0001, 'YSC', 'replayLineScanRecord at=%{public}d total=%{public}d ok=%{public}d',
-      record.scannedAt, record.total, record.ok);
+    await LineScanService.getInstance().replayLineScanRecord(record);
   }
 
     async toggleFilterNonVideo(): Promise<void> {
@@ -1923,7 +1899,8 @@ struct SettingsPage {
   /** 加载配置（内部实现，允许递归调用） */
   private async _loadConfigInner(explicitUrl?: string): Promise<void> {
     const tPageStart: number = Date.now();
-    this.scanGeneration++; // 换配置：让正在跑的旧扫描 worker 退出，不写回覆盖新配置
+    LineScanService.getInstance().scanGeneration++; // 换配置：让正在跑的旧扫描 worker 退出，不写回覆盖新配置
+    this.scanGeneration = LineScanService.getInstance().scanGeneration;
     if (this.scanTimerId >= 0) { clearTimeout(this.scanTimerId); this.scanTimerId = -1; }
     const rawInput: string = (explicitUrl !== undefined ? explicitUrl : this.inputConfigUrl);
     const raw: string = normalizeConfigAddress(rawInput);
@@ -2129,6 +2106,10 @@ struct SettingsPage {
         const doScan: boolean = this.pendingAutoScan;
         const replayKey: string = this.pendingLineUrl.length > 0 ? this.pendingLineUrl : successUrl;
         const replay: LineScanRecord | null = doScan ? null : getLineScanRecord(replayKey);
+        const scanSvc: LineScanService = LineScanService.getInstance();
+        scanSvc.configUrl = successUrl;
+        scanSvc.pendingLineUrl = replayKey;
+        scanSvc.currentSourceKey = this.currentSourceKey;
         this.pendingAutoScan = true;
         this.pendingLineUrl = '';
         holdDialog = true;
@@ -3313,7 +3294,7 @@ struct SettingsPage {
         hilog.info(0x0001, 'YSC', 'Guard 规则准备结束, 有新规则=%{public}s', generated ? 'true' : 'false');
         if (generated) {
           // 规则就绪，补测这些源
-          await this.scanKeys(guardKeys, true);
+          await LineScanService.getInstance().scanSupplement(guardKeys);
         }
       } catch (e) {
         this.guardPrepareText = '';
@@ -3333,458 +3314,13 @@ struct SettingsPage {
    * 旧实现先测普通源、后台补规则再补测 Guard 源，导致「满屏红→补测变绿」
    * 的状态跳变，且两批结果互相覆盖 emptySourceKeys，用户体感就是"没生效"。
    */
-  private isSiteCooling(key: string): boolean {
-    const st = this.siteBreakerState.get(key);
-    return st !== undefined && st.openUntil > Date.now();
-  }
-
-  private recordSiteSuccess(key: string): void {
-    this.siteBreakerState.delete(key);
-  }
-
-  private recordSiteTimeout(key: string): void {
-    const prev = this.siteBreakerState.get(key);
-    const count: number = (prev?.timeouts ?? 0) + 1;
-    const st: SiteBreakerState = { timeouts: count, openUntil: count >= 2 ? Date.now() + 180000 : 0 };
-    this.siteBreakerState.set(key, st);
-  }
-
-  private cooldownMap(): Map<string, number> {
-    const out: Map<string, number> = new Map<string, number>();
-    const now: number = Date.now();
-    this.siteBreakerState.forEach((st: SiteBreakerState, k: string): void => {
-      if (st.openUntil > now) out.set(k, st.openUntil);
-    });
-    return out;
-  }
-
-  /** force=true 为用户主动点「检测全部源」：清空熔断强制重试 */
+  /** force=true 为用户主动点「检测全部源」：清空熔断强制重试；实现委托给共享 LineScanService */
   private async scanAllSources(force: boolean = false): Promise<void> {
-    if (force) {
-      await saveSiteCooldowns(new Map<string, number>());
-      resetHostBreakers();
-    }
-    // 整轮检测最外层兜底：任何未预期异常都只结束检测，绝不让 app 崩溃。
-    try {
-      return await this.scanAllSourcesInner();
-    } catch (e) {
-      this.statusBusy = false;
-      this.statusStage = '检测异常，已跳过';
-      hilog.error(0x0001, 'YSC', 'scanAllSources fatal: %{public}s', String(e));
-      appendCrashLog('scan', String(e));
-      try { promptAction.showToast({ message: '检测出现异常，已跳过' } as ToastOptions); } catch (_e) {}
-    }
-  }
-
-  private async scanAllSourcesInner(): Promise<void> {
-    if (this.statusBusy) { return; }
-    this.statusBusy = true;
-    this.historyScanTimeText = '';
-    this.statusDone = 0;
-    this.statusTotal = 0;
-    this.statusOk = 0;
-    this.statusFail = 0;
-    this.siteBreakerState.clear();
-    // 恢复仍有效的超时熔断：冷启动/切线路后不重复打满慢源 15s×N；用户主动重新检测会清空
-    loadSiteCooldowns().forEach((until: number, k: string): void => {
-      this.siteBreakerState.set(k, { timeouts: 2, openUntil: until });
-    });
-    // 重新检测即清除当前线路的历史检测结果，避免下次切换时误用旧数据
-    if (this.configUrl.length > 0) {
-      await deleteLineScanRecord(this.configUrl).catch((_e: Object): void => {});
-      this.refreshLineRecordMap();
-    }
-    this.scanGeneration++;
-    const keys: string[] = getApiConfig().getSourceKeys();
-    if (keys.length === 0) {
-      this.statusBusy = false;
-      this.statusTotal = 0;
-      return;
-    }
-
-    // ── 直接检测所有源（参考 TVBox：不再生成规则）──────────────────
-    // 旧版有"阶段0准备Guard规则"（下载jar+解密+探测，几十秒），那是鸿蒙端
-    // 没有 DexClassLoader 时的降级方案。现在内嵌 JVM 优先跑真正的 Java spider，
-    // 跑不了的加壳源 JVM 返回空→判空源隐藏，不再耗几十秒生成规则。
-    this.statusStage = '正在检测源';
-    this.refreshSourceStatus();
-    // 同步 QuickJS 调用（drpy/JS 源的 eval/call + 桥内 HTTP）跑在 ArkTS 主线程，
-    // 单次超过 3s 会触发系统 THREAD_BLOCK_3S 直接杀进程。检测期把上限收紧到 2.5s，
-    // 结束后恢复播放/搜索用的长超时；宁可把慢源判失败，也不让整机检测闪退。
-    try { qjs.setTimeouts(2500, 2500); } catch (_e) {}
-    setDetectMode(true);
-    try {
-      await this.scanKeys(keys, false);
-    } finally {
-      setDetectMode(false);
-      try { qjs.setTimeouts(15000, 12000); } catch (_e) {}
-      hilog.info(0x0001, 'SettingsPage', 'source net policy: %{public}s', policySummary());
-    }
-  }
-
-  /**
-   * 检测一批源。
-   * @param isSupplement true = Guard 规则就绪后的补测：只刷新状态，
-   *        不改首页源、不重写空源集合（避免补测结果覆盖已有的正确判定）
-   */
-  private async scanKeys(keys: string[], isSupplement: boolean): Promise<void> {
-    if (keys.length === 0) {
-      // 全 Guard 配置时 normalKeys 为空：必须清掉 busy 并落一次空源结果，
-      // 否则界面卡在"检测中"、空源集合不写入，首页看到全部失败源。
-      if (!isSupplement) {
-        this.statusBusy = false;
-        promptAction.showToast({ message: '检测完成：本配置均为 Guard 源，正在后台准备规则' } as ToastOptions);
-      }
-      return;
-    }
-    this.statusTotal = keys.length;
-    const scanStartTs: number = Date.now();
-    // 按机型性能等级 + 设备类型自动定并发（低配机降并发减少卡顿，高配机最多 14），
-    // 仍保留 WeightedSlotPool 加权槽与 ApiConfig.withSpider 同源锁，不放宽 native 安全边界。
-    const capacity = deviceScanCapacity();
-    const CONCURRENCY: number = capacity.concurrency;
-    hilog.info(0x0001, 'SettingsPage', 'scanKeys capacity: %{public}s', capacity.reason);
-    const generation: number = this.scanGeneration; // 本轮扫描代际，重载后旧 worker 退出
-    // P1：按引擎权重 + 历史耗时/可用性排序，快源先出结果；重引擎源占 2 个槽位
-    const cfgForWeight = getApiConfig();
-    const weightOf = (key: string): number => {
-      try {
-        const sb = cfgForWeight.getSource(key);
-        return sb !== null ? engineWeightForApi(sb.api) : 1;
-      } catch (_e) { return 1; }
-    };
-    const scoreOf = (key: string): number => {
-      const w: number = weightOf(key);
-      const heavyPenalty: number = (w - 1) * 8000;
-      try {
-        const recs: ParseRecord[] = getSourceRecords(key, 1);
-        if (recs.length > 0) {
-          const r: ParseRecord = recs[0];
-          return (r.ok ? r.costMs : 60000 + r.costMs) + heavyPenalty;
-        }
-      } catch (_e) {}
-      return 8000 + heavyPenalty;
-    };
-    const orderedKeys: string[] = weightedSortKeys(keys, scoreOf);
-    // P0-2：快慢两轮隔离——90s csp_ / 75s py 长尾源延后到第二轮，
-    // 避免少数长尾源长期霸占加权槽；第一轮结束即把可用源与最快源落盘。
-    const isLongTail = (key: string): boolean => {
-      try {
-        const sb: SourceBean | null = getApiConfig().getSource(key);
-        return sb !== null && (sb.api.startsWith('csp_') || isPyApi(sb.api));
-      } catch (_e) { return false; }
-    };
-    const fastKeys: string[] = [];
-    const longTailKeys: string[] = [];
-    for (const k of orderedKeys) {
-      if (isLongTail(k)) { longTailKeys.push(k); } else { fastKeys.push(k); }
-    }
-    let activeKeys: string[] = orderedKeys;
-    let cursor: number = 0;
-    const slots: WeightedSlotPool = new WeightedSlotPool(CONCURRENCY);
-    // 记录正确的源：成功的 key 与失败的 key 分开统计
-    const okKeys: string[] = [];
-    // 源 -> 首页检测耗时(ms)，用于检测完成后挑最快的设为默认源。
-    const sourceCostMs: Map<string, number> = new Map<string, number>();
-    const badKeys: string[] = [];
-    // 搜索型源（home/category 都不出列表，但支持搜索）不应当被当"空源"隐藏
-    const unverifiableKeys: string[] = [];
-    // 明确死站（HTTP 4xx / DNS 失败 / 连接拒绝）——与「超时」区分：
-    // 网络整体故障时全部源都超时，不能因为一轮失败就把所有源隐藏。
-    const definiteDeadKeys: string[] = [];
-    const worker = async (): Promise<void> => {
-      while (true) {
-        if (this.scanGeneration !== generation) { break; } // 配置已重载，旧扫描退出
-        const i: number = cursor++;
-        if (i >= activeKeys.length) { break; }
-        const key: string = activeKeys[i];
-        let acquiredWeight: number = 0;
-        if (this.isSiteCooling(key)) {
-          // 熔断中的站点直接跳过，不再占 worker；白名单会保住它之前已验证的状态
-          this.statusDone++;
-          this.statusFail++;
-          SourceStage.clear(key);
-          this.refreshOneStatus(key, false);
-          continue;
-        }
-        acquiredWeight = weightOf(key);
-        await slots.acquire(acquiredWeight);
-        try {
-          const t0: number = Date.now();
-        SourceStage.set(key, '排队…');
-        let videoCount: number = 0;
-        let timedOut: boolean = false;
-        let unverifiable: boolean = false;
-        let homeP: Promise<HomeResult> | null = null;
-        // py 源首次检测要下载脚本+初始化 CPython，超时多因脚本加载慢而非站点失效，
-        // 提到 try 外供超时判定与失败判定共用。
-        let isPySource: boolean = false;
-        try {
-          // 单源硬超时：底层 HttpUtil 单次 20s×2 重试 + homeVideoContent 串行，
-          // 全部 worker 被卡死源占满时 Promise.all 永不返回、statusBusy 永真。
-          // csp_ 源走内嵌 JVM，dex2jar 首选纯 Go 原生转换（毫秒级），
-          // 90s 足够覆盖 Java 回退 + 下载；过长会导致切换配置时 drain 久等（P1-3）。
-          // py 源首次要下载脚本 + 初始化 CPython + 走 GitHub 镜像回退（直连→镜像1→镜像2，
-          // 串行最多 3×20s），15s 远不够镜像切换完成就被判失败，故单独放宽到 75s。
-          let TIMEOUT_MS: number = 15000;
-          try {
-            const sb = getApiConfig().getSource(key);
-            if (sb !== null) {
-              isPySource = isPyApi(sb.api);
-              if (sb.api.startsWith('csp_')) { TIMEOUT_MS = 90000; }
-              else if (isPySource) { TIMEOUT_MS = 75000; }
-            }
-          } catch (_e) {}
-          let timerId: number = -1;
-          const timeoutP: Promise<HomeResult> = new Promise<HomeResult>(
-            (_resolve: (v: HomeResult) => void, reject: (e: Object) => void): void => {
-              timerId = setTimeout((): void => {
-                timedOut = true;
-                reject(new Error('检测超时(' + TIMEOUT_MS / 1000 + 's)'));
-              }, TIMEOUT_MS);
-            });
-          // 全源检测必须绕过业务缓存写入：否则一次检测 100+ 源会把磁盘缓存打满并挤掉用户常用源
-          homeP = SourceViewModel.getHomeContent(key, 10000, 0, false, HomeRecommendMode.DETECT);
-          // 超时后底层仍在跑：挂 catch 防止 unhandled rejection，等它 settle 后再释放上下文
-          homeP.then((): void => {}, (): void => {});
-          let home: HomeResult | null = null;
-          try {
-            home = await Promise.race<HomeResult>([homeP, timeoutP]);
-            videoCount = home && home.list ? home.list.videoList.length : 0;
-          } finally {
-            if (timerId >= 0) { clearTimeout(timerId); }
-          }
-          // 首页只返回分类、没有推荐列表的源：最多试 2 个分类（很多源第一个分类为空，
-          // 后续分类才有视频），并收紧每分类超时与总预算，避免慢源拖垮整轮检测。
-          // 注：同源请求由 ApiConfig.withSpider 串行化，无法在同源代码层并发分类请求。
-          if (videoCount === 0 && home !== null && home.sort !== null &&
-              home.sort.sortList.length > 0) {
-            const cats: SortData[] = home.sort.sortList.slice(0, 2);
-            const catBudgetMs: number = isPySource ? 12000 : 6000;
-            const perCatTimeoutMs: number = isPySource ? 6000 : 3500;
-            for (const sort of cats) {
-              if (videoCount > 0 || Date.now() - t0 > catBudgetMs) break;
-              try {
-                const cat = await SourceViewModel.getCategoryContent(key, sort.id, 1,
-                  new Map<string, string>(), perCatTimeoutMs, 0, false);
-                videoCount = cat.videoList.length;
-              } catch (_ce) {
-                // 当前分类失败：继续下一个分类
-              }
-            }
-          }
-          // 没有首页列表、也没有任何分类，但配置标记为可搜索：属于搜索型源，
-          // 不能用"空源"判死刑（典型：网盘/磁力/直播聚合源）。
-          if (videoCount === 0 && unverifiable === false) {
-            const hasCategory: boolean = home !== null && home.sort !== null && home.sort.sortList.length > 0;
-            if (!hasCategory) {
-              try {
-                const sb = getApiConfig().getSource(key);
-                if (sb !== null && sb.searchable === 1) unverifiable = true;
-              } catch (_se) {}
-            }
-          }
-        } catch (e) {
-          // getSpider()/getSource() 在 try 外抛错时 SourceViewModel 不会记录，这里补上
-          recordFail(key, 'home', formatError(e as Object), t0, 0);
-          // py 源超时多是首次脚本下载/CPython 初始化慢，不是站点失效；
-          // 计入熔断会让下次检测直接跳过，白名单里的可用源被误隐藏，故不计。
-          if (timedOut && !isPySource) this.recordSiteTimeout(key);
-          // py 源超时属于"待验证"：脚本本地缓存已逐步就绪，下轮通常能成功，
-          // 本轮不判空源隐藏，避免把可用 py 源打入冷宫。
-          if (timedOut && isPySource) unverifiable = true;
-        }
-        // 判定可用源：home 解析出实际视频（>0）才算成功；只有分类/空列表不算
-        const hasOk: boolean = videoCount > 0;
-        if (hasOk) {
-          this.recordSiteSuccess(key);
-          okKeys.push(key);
-          // 检测成功 1 个就立刻入白名单并落盘：中途退出/后续失败不会让已验证源失效。
-          try { await getApiConfig().addSourceWhitelist(key); } catch (_w) {}
-          // 记录本源首页解析耗时，检测完成后据此选最快的源作默认。
-          let cost: number = Date.now() - t0;
-          try {
-            const recs: ParseRecord[] = getSourceRecords(key, 1);
-            if (recs.length > 0 && recs[0].ok && recs[0].method === 'home') cost = recs[0].costMs;
-          } catch (_ce) {}
-          sourceCostMs.set(key, cost);
-        } else {
-          if (unverifiable) {
-            unverifiableKeys.push(key);
-          } else {
-            badKeys.push(key);
-          }
-          // 明确死站判定：取最近一条诊断记录，HTTP 4xx / DNS / 连接拒绝算确定失败；
-          // timeout / 未知错误不算，避免网络抖动时误隐藏全部源。
-          const recs: ParseRecord[] = getSourceRecords(key, 1);
-          const last: ParseRecord | null = recs.length > 0 ? recs[0] : null;
-          if (last !== null && !last.ok && (last.kind === 'http' || last.kind === 'format')) {
-            definiteDeadKeys.push(key);
-          }
-        }
-        this.statusDone++;
-        if (hasOk) { this.statusOk++; } else { this.statusFail++; }
-        SourceStage.clear(key);
-        this.refreshOneStatus(key, hasOk);
-        // 释放该源的 JS/QuickJS 上下文：151 个源各持有一个 VM 会导致内存暴涨、界面卡死。
-        // 超时的源底层请求仍在跑，必须等它 settle 再释放，否则 native 上下文可能被提前销毁。
-        const releaseSpider = (): void => { try { getApiConfig().clearSpider(key); } catch (_ce) {} };
-        if (timedOut && homeP !== null) {
-          homeP.then(releaseSpider, releaseSpider);
-        } else {
-          releaseSpider();
-        }
-        } finally {
-          if (acquiredWeight > 0) slots.release(acquiredWeight);
-        }
-      }
-    };
-    // 每个 worker 包一层：任何未预期异常都记录为失败并吞掉，
-    // 绝不让它把 Promise.all 打成 reject 中断整轮检测 / 触发 app 崩溃。
-    const safeWorker = async (): Promise<void> => {
-      try { await worker(); } catch (e) {
-        try {
-          this.statusDone++;
-          this.statusFail++;
-          SourceStage.clear(activeKeys[Math.max(0, cursor - 1)] ?? '');
-        } catch (_e2) {}
-      }
-    };
-    const runBatch = async (batchKeys: string[]): Promise<void> => {
-      if (batchKeys.length === 0) { return; }
-      activeKeys = batchKeys;
-      cursor = 0;
-      const workers: Promise<void>[] = [];
-      const count: number = Math.min(CONCURRENCY, batchKeys.length);
-      for (let i: number = 0; i < count; i++) { workers.push(safeWorker()); }
-      await Promise.all(workers);
-    };
-    // 第一轮：常规源（15s 超时上限），不碰 75s/90s 长尾
-    await runBatch(fastKeys);
-    if (this.scanGeneration !== generation) { return; }
-    // 第一轮已拿到可用源时先落白名单与最快源，用户不必等长尾第二轮结束即可使用
-    if (!isSupplement && longTailKeys.length > 0 && okKeys.length > 0) {
-      const interimCfg = getApiConfig();
-      const interimValid: string[] = okKeys.slice();
-      for (const wk of interimCfg.getSourceWhitelist()) {
-        if (interimValid.indexOf(wk) < 0) { interimValid.push(wk); }
-      }
-      await interimCfg.setSourceWhitelist(interimValid);
-      let fastest: string = okKeys[0];
-      let fastestMs: number = sourceCostMs.get(fastest) ?? Number.MAX_SAFE_INTEGER;
-      for (const k of okKeys) {
-        const c: number = sourceCostMs.get(k) ?? Number.MAX_SAFE_INTEGER;
-        if (c < fastestMs) { fastest = k; fastestMs = c; }
-      }
-      if (!interimCfg.isHomeSourceUserPicked()) {
-        await interimCfg.setHomeSource(fastest, false);
-        this.currentSourceKey = fastest;
-      } else {
-        this.currentSourceKey = interimCfg.getHomeSourceKey();
-      }
-      this.sourceList = interimCfg.getSources();
-      this.refreshStatusListNow();
-      this.statusStage = '正在检测重引擎源';
-      hilog.info(0x0001, 'YSC', 'scanKeys: fast batch done ok=%{public}d, pending long-tail=%{public}d',
-        okKeys.length, longTailKeys.length);
-    }
-    // 第二轮：csp_ / py 长尾源，独占全部加权槽
-    await runBatch(longTailKeys);
-    if (this.scanGeneration !== generation) { return; } // 配置已重载，丢弃旧扫描结果
-    if (!isSupplement) {
-      this.statusBusy = false;
-      this.statusTotal = keys.length;
-      // 写入检测结果：失败的源标记为"空源"（开启空源过滤后自动隐藏），
-      // 首个成功的源设为首页，保证加载配置后直接看到可用内容。
-      const cfg = getApiConfig();
-      // 白名单里的源是之前检测成功的，即使本轮未跑完/失败也保持可用。
-      const whiteKeys: string[] = cfg.getSourceWhitelist();
-      const validKeys: string[] = okKeys.slice();
-      for (const wk of whiteKeys) { if (validKeys.indexOf(wk) < 0) validKeys.push(wk); }
-      const hiddenKeys: string[] = decideHiddenKeys(okKeys, badKeys, definiteDeadKeys, unverifiableKeys)
-        .filter((k: string): boolean => cfg.isSourceWhitelisted(k) === false);
-      if (validKeys.length > 0) {
-        // 白名单就是首页可选择的源；本轮成功的 + 之前成功的合并后一次性落盘
-        await cfg.setSourceWhitelist(validKeys);
-        // 选耗时最短的可用源设为默认（而不是遍历顺序第一个）。
-        // 但用户手动选过源时以用户选择为准，检测不覆盖。
-        let fastest: string = validKeys[0];
-        let fastestMs: number = sourceCostMs.get(fastest) ?? Number.MAX_SAFE_INTEGER;
-        for (const k of validKeys) {
-          const c: number = sourceCostMs.get(k) ?? Number.MAX_SAFE_INTEGER;
-          if (c < fastestMs) { fastest = k; fastestMs = c; }
-        }
-        hilog.info(0x0001, 'YSC', 'scanAllSources: fastest source %{public}s costMs=%{public}d of %{public}d ok, userPicked=%{public}s',
-          fastest, fastestMs, validKeys.length, cfg.isHomeSourceUserPicked() ? 'true' : 'false');
-        if (!cfg.isHomeSourceUserPicked()) {
-          await cfg.setHomeSource(fastest, false);
-          this.currentSourceKey = fastest;
-        } else {
-          // 用户已手选：只把源列表刷新，保留其选择
-          this.currentSourceKey = cfg.getHomeSourceKey();
-        }
-      } else {
-        // 一轮下来一个都没成功：只把明确死站排除出白名单，其余保留，避免网络抖动导致首页空白
-        const kept: string[] = cfg.getSourceKeys().filter((k: string): boolean => definiteDeadKeys.indexOf(k) < 0);
-        await cfg.setSourceWhitelist(kept);
-      }
-      // 立即刷新列表：首页/设置页用过滤后的源，不再等用户手动切换
-      this.sourceList = cfg.getSources();
-      this.refreshStatusListNow();
-      this.statusStage = '检测完成';
-      // 持久化本轮检测耗时：首页源选择列表据此显示耗时并按从快到慢排序
-      await saveSourceScanCosts(sourceCostMs);
-      // 持久化超时熔断，跨轮检测/重启生效
-      await saveSiteCooldowns(this.cooldownMap());
-      // 按线路持久化本次检测结果，供下次切换线路时提示上次检测时间与回放
-      try {
-        const recs: ParseRecord[] = [];
-        for (const k of keys) {
-          const one: ParseRecord[] = getSourceRecords(k, 1);
-          if (one.length > 0) { recs.push(one[0]); }
-        }
-        const costObj: Record<string, number> = {};
-        sourceCostMs.forEach((v: number, k: string): void => { costObj[k] = v; });
-        const lineRec: LineScanRecord = {
-          scannedAt: Date.now(),
-          total: keys.length,
-          ok: okKeys.length,
-          fail: keys.length - okKeys.length,
-          homeSourceKey: cfg.getHomeSourceKey(),
-          whitelist: cfg.getSourceWhitelist(),
-          costMap: costObj,
-          records: recs
-        };
-        const recKey: string = this.pendingLineUrl.length > 0 ? this.pendingLineUrl : this.configUrl;
-        if (recKey.length > 0) {
-          await putLineScanRecord(recKey, lineRec);
-          this.refreshLineRecordMap();
-        }
-      } catch (eRec) {
-        hilog.warn(0x0001, 'YSC', 'putLineScanRecord failed: %{public}s', String(eRec));
-      }
-      const hiddenN: number = hiddenKeys.length;
-      hilog.info(0x0001, 'YSC', 'scanKeys: done in %{public}dms total=%{public}d ok=%{public}d fail=%{public}d',
-        Date.now() - scanStartTs, keys.length, okKeys.length, keys.length - okKeys.length);
-      // 用模态对话框停留展示结果，避免 toast 一闪而过用户不知道什么情况
-      try {
-        this.getUIContext().getPromptAction().showDialog({
-          title: '源检测完成',
-          message: this.statusSummaryText() + '。已隐藏失败源' +
-            (okKeys.length > 0 && !cfg.isHomeSourceUserPicked() ? '，并打开最快可用源' : '') + '。',
-          buttons: [{ text: '知道了', color: $r('app.color.brand') }]
-        }).catch((_e: Error): void => {});
-      } catch (_e) {
-        promptAction.showToast({ message: '检测完成：' + this.statusSummaryText() } as ToastOptions);
-      }
-    } else if (okKeys.length > 0) {
-      // 补测：规则就绪后这些源能用了，直接并入白名单
-      const cfg = getApiConfig();
-      for (const k of okKeys) { await cfg.addSourceWhitelist(k); }
-      promptAction.showToast({
-        message: `Guard 规则就绪：${okKeys.length} 个源现已可用`
-      } as ToastOptions);
-    }
+    const svc: LineScanService = LineScanService.getInstance();
+    svc.configUrl = this.configUrl;
+    svc.pendingLineUrl = this.pendingLineUrl.length > 0 ? this.pendingLineUrl : this.configUrl;
+    svc.currentSourceKey = this.currentSourceKey;
+    await svc.scanAllSources(force);
   }
 
   /** 对当前源跑一遍 home → category → detail → search，结果自动写入诊断记录 */
@@ -4665,13 +4201,22 @@ struct SettingsPage {
           '· @fellow99/node-bridge（NAPI 引导 / 宿主桥）— MIT — © 2026 fellow99\n' +
           '· CPython 3.12.15（libpython3.12.so / 标准库 / C 扩展）— PSF-2.0 — © Python Software Foundation\n' +
           '· OpenSSL 3.0.15 / zlib（libssl.so.3 / libcrypto.so.3 / libz.so）— OpenSSL License / zlib License — © OpenSSL Project / Jean-loup Gailly & Mark Adler\n' +
-          '· requests 2.34.2 — Apache-2.0 — © Kenneth Reitz & contributors；urllib3 / charset_normalizer — MIT；certifi — MPL-2.0；idna — BSD-3-Clause')
+          '· requests 2.34.2 — Apache-2.0 — © Kenneth Reitz & contributors；urllib3 / charset_normalizer — MIT；certifi — MPL-2.0；idna — BSD-3-Clause\n' +
+          '· libtorrent-rasterbar 2.0.11（磁力引擎 BT 会话 / 元数据解析）— BSD-3-Clause — © 2003-2026 Arvid Norberg and contributors\n' +
+          '· Boost 1.86.0（仅头文件，libtorrent 编译期依赖）— BSL-1.0 — © Boost contributors\n' +
+          '· OpenSSL 3.0.15（静态 libssl.a / libcrypto.a，磁力引擎 MSE/PE 加密传输）— Apache-2.0 — © The OpenSSL Project Authors')
           .fontSize(DS.smallFont(this.bp))
           .fontColor(Palette.textTertiary(this.isDark))
           .width('100%')
           .lineHeight(20)
 
-        Text('Apache-2.0 全文见仓库 LICENSE；MIT / BSD-3-Clause / JSON License / MPL-2.0 / libffi / Node.js / CPython(PSF-2.0) / OpenSSL / zlib 许可见 licenses/；OpenJDK 各模块许可见 jre/legal；dexlib2 许可见对应 jar 的 META-INF。完整清单见仓库 THIRD-PARTY-NOTICES.md。')
+        Text('磁力引擎仅作为本地 BT 协议解析与播放工具，不内置资源索引、搜索或推荐，日志仅记录 info_hash；请仅对已获合法授权的内容使用，并遵守所在地区版权法律法规。')
+          .fontSize(DS.smallFont(this.bp))
+          .fontColor(Palette.textTertiary(this.isDark))
+          .width('100%')
+          .lineHeight(20)
+
+        Text('Apache-2.0 全文见仓库 LICENSE；MIT / BSD-3-Clause / BSL-1.0 / JSON License / MPL-2.0 / libffi / Node.js / CPython(PSF-2.0) / OpenSSL / zlib 许可见 licenses/；OpenJDK 各模块许可见 jre/legal；dexlib2 许可见对应 jar 的 META-INF。完整清单见仓库 THIRD-PARTY-NOTICES.md。')
           .fontSize(DS.smallFont(this.bp))
           .fontColor(Palette.textTertiary(this.isDark))
           .width('100%')

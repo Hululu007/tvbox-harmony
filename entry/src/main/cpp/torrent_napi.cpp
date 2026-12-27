@@ -728,8 +728,32 @@ int computeWaitTimeoutMs(const TaskInfo* t) {
   return static_cast<int>(ms);
 }
 
-// 返回值：1=分片就绪，0=超时，-1=已中止（流被关闭/任务被移除/引擎退出）
-int waitPiecesReady(TaskInfo* t, StreamInfo* st, SeekWindow* win, int64_t fileBase, int64_t fileOff,
+#ifndef POLLRDHUP
+#define POLLRDHUP 0x2000
+#endif
+
+/** 非阻塞探测 HTTP 客户端是否已断开（或已发来下一个请求）。
+ *  播放器/页面退出时通常只关闭 socket，不会调用 closeStream；
+ *  仅监听 g_pieceCv 会让连接线程多等到分片超时（30~120s）。
+ */
+bool isClientDisconnected(int fd) {
+  if (fd < 0) return false;
+  pollfd pfd{};
+  pfd.fd = fd;
+  pfd.events = POLLIN | POLLHUP | POLLERR | POLLRDHUP;
+  int r = ::poll(&pfd, 1, 0);
+  if (r <= 0) return false;
+  if (pfd.revents & (POLLHUP | POLLERR | POLLNVAL | POLLRDHUP)) return true;
+  if (pfd.revents & POLLIN) {
+    char peek = 0;
+    ssize_t n = ::recv(fd, &peek, 1, MSG_PEEK | MSG_DONTWAIT);
+    if (n <= 0) return true;  // EOF 或错误：客户端已关闭
+  }
+  return false;
+}
+
+// 返回值：1=分片就绪，0=超时，-1=已中止（流被关闭/任务被移除/客户端断开/引擎退出）
+int waitPiecesReady(int clientFd, TaskInfo* t, StreamInfo* st, SeekWindow* win, int64_t fileBase, int64_t fileOff,
                     int64_t len, int timeoutMs) {
   if (!t || !t->hasMeta || t->pieceLength <= 0 || t->numPieces <= 0 || len <= 0) return -1;
   int64_t globalStart = fileBase + fileOff;
@@ -744,6 +768,7 @@ int waitPiecesReady(TaskInfo* t, StreamInfo* st, SeekWindow* win, int64_t fileBa
   auto rearm = now;
   while (g_running.load()) {
     if (t->removed.load() || (st != nullptr && !st->active.load())) return -1;
+    if (isClientDisconnected(clientFd)) return -1;
     bool ready = true;
     for (int p = first; p <= last; ++p) {
       try {
@@ -760,7 +785,11 @@ int waitPiecesReady(TaskInfo* t, StreamInfo* st, SeekWindow* win, int64_t fileBa
       scheduleWindow(t, win, globalStart);
       rearm = tick + std::chrono::milliseconds(1000);
     }
-    g_pieceCv.wait_until(lk, std::min(deadline, rearm));
+    // 分片通知与客户端断开任一发生即唤醒；分片通知用条件变量，
+    // 断开检测以 200ms 为上限分片等待，避免持锁期间做阻塞式 socket 等待
+    auto wake = std::min(deadline, rearm);
+    auto slice = tick + std::chrono::milliseconds(200);
+    g_pieceCv.wait_until(lk, std::min(wake, slice));
   }
   return -1;
 }
@@ -917,7 +946,7 @@ void handleHttpConn(int fd) {
          task->id, stream->fileIdx, static_cast<long long>(fileBase), static_cast<long long>(start),
          static_cast<long long>(end), static_cast<long long>(length));
     // 首段就绪后再发响应头，否则返回 503 + Retry-After 让客户端稍后重试
-    const int firstWait = waitPiecesReady(task.get(), stream.get(), &connWin, fileBase, start,
+    const int firstWait = waitPiecesReady(fd, task.get(), stream.get(), &connWin, fileBase, start,
                                           std::min(MAX_SEND, end - start + 1), waitMs);
     if (firstWait != 1) {
       if (firstWait == 0) {
@@ -935,10 +964,10 @@ void handleHttpConn(int fd) {
     bool ok = true;
     // 无 Range 时按总长度逐步等待分片并发送；有 Range 时仅发送受限区间
     while (cur <= end && ok) {
-      // 流被关闭或任务被移除时立即中断连接，不再抢占分片窗口与带宽
-      if (!stream->active.load() || task->removed.load()) { ok = false; break; }
+      // 流被关闭、任务被移除或客户端断开时立即中断连接，不再抢占分片窗口与带宽
+      if (!stream->active.load() || task->removed.load() || isClientDisconnected(fd)) { ok = false; break; }
       int64_t want = std::min(MAX_SEND, end - cur + 1);
-      const int wr = waitPiecesReady(task.get(), stream.get(), &connWin, fileBase, cur, want, waitMs);
+      const int wr = waitPiecesReady(fd, task.get(), stream.get(), &connWin, fileBase, cur, want, waitMs);
       if (wr != 1) {
         if (wr == 0) {
           LOGW("HTTP wait timeout start=%{public}lld len=%{public}lld",

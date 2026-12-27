@@ -16,11 +16,12 @@ import {
   ConfigLine, LineScanRecord, loadConfigLines, saveConfigLines, createConfigLine, defaultLineName,
   getActiveHikerKey, getActiveLineKind, lineKindLabel, setActiveLine,
   LINE_KIND_CATVOD, LINE_KIND_HIKER, LINE_KIND_TVBOX,
-  loadLineScanRecords, deleteLineScanRecord, formatScanTime, formatScanAge
+  loadLineScanRecords, getLineScanRecord, deleteLineScanRecord, formatScanTime, formatScanAge
 } from '../utils/ConfigLineStore';
 import {
   HikerIndexEntry, deleteHikerRule, loadSupportedHikerEntries, isHikerRuleKeySupported
 } from '../utils/HikerRuleStore';
+import { LineScanService, askLineRescanDecision } from '../service/LineScanService';
 import { BottomSheet } from './BottomSheet';
 
 interface LineSwitchTabItem {
@@ -164,7 +165,7 @@ export struct LineSwitchSheet {
     this.configUrl = PreferencesUtil.getSync(PREF_KEY_CONFIG_URL, '');
   }
 
-  /** 点击线路：直接切换（海阔激活规则；TVBox/猫源重新加载配置） */
+  /** 点击线路：与设置页切换行为一致（海阔激活规则；TVBox/猫源询问是否重新检测后再加载并检测/回放） */
   private async selectLine(item: ConfigLine): Promise<void> {
     if (this.switching) return;
     if (this.isLineActive(item)) {
@@ -178,6 +179,7 @@ export struct LineSwitchSheet {
         return;
       }
       this.switching = true;
+      AppStorage.setOrCreate<boolean>('hiker_line_switching', true);
       try {
         this.onSwitchStart();
         const ok: boolean = await getApiConfig().loadHikerLine(item.url);
@@ -188,6 +190,7 @@ export struct LineSwitchSheet {
         }
         await setActiveLine(LINE_KIND_HIKER, item.url);
         this.refreshActiveState();
+        AppStorage.setOrCreate<number>('runtime_version', Date.now());
         hilog.info(0x0001, 'HomePage', 'switch line to hiker key=%{public}s name=%{public}s',
           item.url, item.name);
         this.onSwitched();
@@ -195,10 +198,16 @@ export struct LineSwitchSheet {
         promptAction.showToast({ message: '线路切换失败：' + formatError(e as Object) });
         this.onSwitched();
       } finally {
+        AppStorage.setOrCreate<boolean>('hiker_line_switching', false);
         this.switching = false;
       }
       return;
     }
+    // 与设置页 selectHistoryUrl 相同：按历史检测记录弹「是否重新检测该线路」
+    const decision: 'rescan' | 'replay' | 'cancel' = await askLineRescanDecision(item.url);
+    if (decision === 'cancel') return;
+    const replayRecord: LineScanRecord | null = decision === 'replay'
+      ? getLineScanRecord(item.url) : null;
     this.switching = true;
     try {
       this.onSwitchStart();
@@ -225,12 +234,27 @@ export struct LineSwitchSheet {
         this.onSwitched();
         return;
       }
-      await setActiveLine(item.kind === LINE_KIND_CATVOD ? LINE_KIND_CATVOD : LINE_KIND_TVBOX, '');
+      const activeKind: string = item.kind === LINE_KIND_CATVOD ? LINE_KIND_CATVOD : LINE_KIND_TVBOX;
+      await setActiveLine(activeKind, '');
       this.refreshActiveState();
-      hilog.info(0x0001, 'HomePage', 'switch line done kind=%{public}s name=%{public}s',
-        item.kind, item.name);
-      promptAction.showToast({ message: '已切换至线路：' + item.name });
+      AppStorage.setOrCreate<number>('runtime_version', Date.now());
+      const scanSvc: LineScanService = LineScanService.getInstance();
+      scanSvc.configUrl = item.url;
+      scanSvc.pendingLineUrl = item.url;
+      scanSvc.currentSourceKey = cfg.getHomeSourceKey();
+      hilog.info(0x0001, 'HomePage', 'switch line done kind=%{public}s name=%{public}s autoScan=%{public}s',
+        item.kind, item.name, decision);
       this.onSwitched();
+      // 与设置页一致：配置加载完成后执行全源检测，或回放历史检测结果
+      setTimeout((): void => {
+        if (decision === 'rescan') {
+          promptAction.showToast({ message: '配置加载成功，正在检测可用源' });
+          scanSvc.scanAllSources(false).catch((_e: Object): void => {});
+        } else if (replayRecord !== null) {
+          promptAction.showToast({ message: '已加载配置，显示上次检测结果' });
+          scanSvc.replayLineScanRecord(replayRecord).catch((_e: Object): void => {});
+        }
+      }, 16);
     } catch (e) {
       promptAction.showToast({ message: '线路切换失败：' + formatError(e as Object) });
       this.onSwitched();
@@ -307,7 +331,7 @@ export struct LineSwitchSheet {
       }
       .alignItems(HorizontalAlign.Start)
     } else {
-      Text('点击直接切换线路')
+      Text('点击切换线路（可按需重新检测或回放上次结果）')
         .fontSize(11)
         .fontColor(Palette.textTertiary(this.isDark))
         .margin({ top: 4 })
@@ -477,7 +501,7 @@ export struct LineSwitchSheet {
         }
 
         Text('共 ' + this.configLines.length + ' 条线路（海阔独立线路 ' + this.hikerLines.length
-          + ' 条），点击线路直接切换；可编辑或删除')
+          + ' 条），点击线路切换并按需检测；可编辑或删除')
           .fontSize(11)
           .fontColor(Palette.textTertiary(this.isDark))
           .width('100%')

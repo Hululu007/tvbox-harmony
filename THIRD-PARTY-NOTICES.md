@@ -147,6 +147,8 @@
 - ohos-zero 补丁（Apache-2.0）：仓库根 `LICENSE` 同正文
 - CPython 3.12（PSF-2.0）：`licenses/Python-PSF-2.0.txt`
 - OpenSSL 3.0.15 / zlib：`licenses/OpenSSL-zlib-LICENSE.txt`
+- Boost Software License 1.0（Boost 头文件）：`licenses/BSL-1.0.txt`
+- libtorrent-rasterbar 2.0.11（BSD-3-Clause）：`licenses/BSD-3-Clause.txt` 与本文 §13
 - requests：Apache-2.0（仓库根 `LICENSE`）；urllib3 / charset_normalizer：MIT（`licenses/MIT.txt`）；idna：BSD-3-Clause（`licenses/BSD-3-Clause.txt`）
 
 
@@ -191,3 +193,28 @@
 - 用途：仅在用户订阅包含 py 类源（`.py` 脚本，TVBox `type:3`）时按需懒加载解释器；不加载时不影响现有 TVBox / JS / JVM / 猫源。
 - `base.spider.Spider` 为本项目按 TVBox 公开协议自研的最小兼容基类（空 `init`），未复制任何第三方 py 源代码；用户提供的 py 源在运行时下载到应用私有目录执行。
 - PSF-2.0 与 Apache-2.0 兼容；分发时保留上述许可文本与本说明。
+
+## 13. 磁力引擎（libtorrent native 模块）
+
+「设置 → 磁力引擎」及本地 HTTP Range 边下边播能力由 `entry/src/main/cpp/torrent_napi.cpp`
+与静态链接的以下上游开源库实现，全部为宽松许可，无 copyleft 传染：
+
+| 组件 | 版本 | 许可 | 版权 / 来源 | 用途 |
+|---|---|---|---|---|
+| libtorrent-rasterbar | 2.0.11 | BSD-3-Clause | © 2003-2026 Arvid Norberg and contributors · https://github.com/arvidn/libtorrent/releases/tag/v2.0.11 | BT 会话、DHT、Tracker、元数据解析与分片调度 |
+| Boost（仅头文件） | 1.86.0 | BSL-1.0 | © Boost contributors · https://archives.boost.io/release/1.86.0/source/boost_1_86_0.tar.gz | libtorrent 编译期依赖 |
+| OpenSSL（静态 `libssl.a` / `libcrypto.a`） | 3.0.15 | Apache-2.0 | © 1998-2024 The OpenSSL Project Authors · https://www.openssl.org/source/openssl-3.0.15.tar.gz | libtorrent 加密传输（MSE/PE），与 §12 CPython 运行时使用的 `libssl.so.3` / `libcrypto.so.3` 为不同构建产物 |
+
+- OHOS arm64-v8a 静态库由 `scripts/build-libtorrent-ohos.sh` 从上述官方源码独立交叉编译，
+  产物位于 `entry/src/main/cpp/third_party/libtorrent/arm64-v8a/`（不纳入版本库），
+  `libtorrent/Boost/OpenSSL` 版权与许可正文分别见 `licenses/BSD-3-Clause.txt`、
+  `licenses/BSL-1.0.txt`、仓库根 `LICENSE`（Apache-2.0）与 `licenses/OpenSSL-zlib-LICENSE.txt`。
+- libtorrent BSD-3-Clause 版权声明：Copyright (c) 2003-2026, Arvid Norberg and contributors.
+  All rights reserved. 许可全文：<https://opensource.org/licenses/BSD-3-Clause>
+- Boost Software License 1.0 全文见 `licenses/BSL-1.0.txt` 与 <https://www.boost.org/LICENSE_1_0.txt>。
+- OpenSSL 3.0.15 按 Apache License 2.0 使用，许可全文：<https://www.openssl.org/source/license.html>
+  与 <https://www.apache.org/licenses/LICENSE-2.0>。
+- **合规边界**：磁力引擎仅为本地 BT 协议解析与播放工具，不内置任何资源索引、搜索、排行榜或推荐；
+  诊断日志仅记录 `info_hash`，不记录完整磁力 URI（避免 tracker passkey 泄露）。
+  未引入 GPL-2.0 的 aria2 / qBittorrent 等实现。请仅对已获合法授权的内容使用本功能，
+  并遵守所在地区版权与网络法律法规。

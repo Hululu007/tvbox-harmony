@@ -482,6 +482,9 @@ bash scripts/hiker-verify/run_offline_regression.sh          # 海阔离线回�
 | mpv-arkts（`@mpv-ohos/mpv-arkts`，可选依赖） | MIT | © 2026 ErBW_s |
 | Node.js 运行时（`@fellow99/node-runtime`，`libnode.so`，仅猫源按需启动） | MIT | © Node.js contributors |
 | `@fellow99/node-bridge`（NAPI 引导/宿主桥） | MIT | © 2026 fellow99 |
+| libtorrent-rasterbar 2.0.11（磁力引擎 BT 会话 / DHT / 元数据解析，静态库） | BSD-3-Clause | © 2003-2026 Arvid Norberg and contributors |
+| Boost 1.86.0（仅头文件，libtorrent 编译期依赖） | BSL-1.0 | © Boost contributors |
+| OpenSSL 3.0.15（静态 `libssl.a` / `libcrypto.a`，磁力引擎 MSE/PE 加密传输） | Apache-2.0 | © The OpenSSL Project Authors |
 | CPython 3.12.15（`libpython3.12.so` / 标准库 / C 扩展，仅 py 源按需启动） | PSF-2.0 | © Python Software Foundation |
 | OpenSSL 3.0.15 / zlib（`libssl.so.3` / `libcrypto.so.3` / `libz.so`） | OpenSSL License / zlib License | © OpenSSL Project / Jean-loup Gailly & Mark Adler |
 | requests / urllib3 / certifi / charset_normalizer / idna（py 源依赖） | Apache-2.0 / MIT / MPL-2.0 / MIT / BSD-3-Clause | © 各库贡献者 |
@@ -501,5 +504,9 @@ bash scripts/hiker-verify/run_offline_regression.sh          # 海阔离线回�
 | 光鸭 / 115 / UC TV 接口 | 依据公开接口协议自研 | 未复制 AGPL / CC 项目源码 |
 | 联通云盘接口协议 | MIT | © 2026 Lumjiel（参考 `Lumjiel/wocloud`） |
 
-新增部分的版权声明与修改说明见 `LICENSE` 末尾；MIT / BSD-3-Clause / JSON License / PSF-2.0 / OpenSSL / zlib / MPL-2.0 正文见 `licenses/`。
-完整第三方许可清单见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)，应用内也可在「设置 → 关于 → 版权与许可」查看。
+新增部分的版权声明与修改说明见 `LICENSE` 末尾；MIT / BSD-3-Clause / BSL-1.0 / JSON License / PSF-2.0 / OpenSSL / zlib / MPL-2.0 正文见 `licenses/`。
+完整第三方许可清单见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)（含 §13 磁力引擎依赖署名与合规边界），应用内也可在「设置 → 关于 → 版权与许可」查看。
+
+> **磁力引擎合规说明**：磁力引擎仅作为本地 BT 协议解析与播放工具，不内置任何资源索引、搜索、排行榜或推荐；
+> 诊断日志仅记录 `info_hash`，不记录完整磁力 URI（避免 tracker passkey 泄露）。请仅对已获合法授权的内容使用，
+> 并遵守所在地区版权与网络法律法规。

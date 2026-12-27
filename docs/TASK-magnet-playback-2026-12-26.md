@@ -81,7 +81,7 @@ Native 层  libtorrent_napi.so  (C++17, 静态链接 libtorrent-rasterbar.a + li
 | R4 | 入口打通    | 源返回磁力、手动粘贴磁力、`.torrent` 文件三种入口都能进入                                                                                      |
 | R5 | 不阻断现有功能 | 非磁力地址的播放/下载/解析链路行为与改前完全一致                                                                                               |
 | R6 | 诊断可观测   | hilog tag `MagnetNapi` / `MagnetTask`；可导出最近告警与会话状态                                                                      |
-| R7 | 合规      | 不内置索引/资源/搜索；日志不记完整磁力 URI（只记 info_hash，避免 tracker passkey 泄露）；`THIRD_PARTY_NOTICES.md` 补 BSD-3 / BSL-1.0 / Apache-2.0 署名 |
+| R7 | 合规      | 不内置索引/资源/搜索；日志不记完整磁力 URI（只记 info_hash，避免 tracker passkey 泄露）；`THIRD-PARTY-NOTICES.md` 补 BSD-3 / BSL-1.0 / Apache-2.0 署名 |
 
 **非目标（v1 不做）**：资源搜索与 DHT 爬虫、做种与分享率、PT 站认证、MKV 内嵌多音轨/字幕转封装、x86_64 模拟器、外部 `magnet:` Intent 拉起（列 M4 可选）。
 
@@ -216,7 +216,7 @@ NAPI 约定：所有 C++ 异常在边界内 catch，失败返回 `-1`/`false`；
 | **M1 流服务** | 本地 HTTP Range + 顺序调度 | 先把一个本地静态 mp4 放进沙箱，用该 HTTP 服务供 AVPlayer 播放，起播 ≤8s、seek ≤2s、206/416/503 行为正确；再接真实 BT 分片验证 `pread` 偏移 |
 | **M2 业务接入** | 三个入口 + 任务页 + 播放页 | 从源详情点磁力能进任务页并播放；mpv 内核下点磁力不报错；下载按钮遇到磁力不再静默丢集；非磁力播放/下载回归通过 |
 | **M3 体验与持久化** | fastresume / RDB / DATA_TRANSFER / 诊断导出 | 杀进程重启任务与进度保留、暂停态不自动恢复；息屏 5 分钟不断流（如系统策略允许，否则明确提示）；`exportLog` 可导出告警 |
-| **M4 合规收口** | 三方署名 + 免责声明 + 基线 | `THIRD_PARTY_NOTICES.md` 补 libtorrent(BSD-3)/Boost(BSL-1.0)/OpenSSL(Apache-2.0)；`hvigorw assembleHap` 通过；冷启动 3 次无异常；包体增量 ≤25MB |
+| **M4 合规收口** | 三方署名 + 免责声明 + 基线 | `THIRD-PARTY-NOTICES.md` 补 libtorrent(BSD-3)/Boost(BSL-1.0)/OpenSSL(Apache-2.0)；`hvigorw assembleHap` 通过；冷启动 3 次无异常；包体增量 ≤25MB |
 
 **构建与安装命令**（按 `AGENTS.md`：后台执行 + `--no-daemon`）：
 
@@ -242,7 +242,7 @@ hdc shell "hilog -x | grep -E 'MagnetNapi|MagnetTask'"
 | `AVPlayer` 本地点播「禁止 file path」 | 一律传 `http://127.0.0.1:...`，不要传 `file://` 或裸路径 |
 | 文件存储布局与 `pread` 偏移不一致 | M1 用多文件种子实测；必要时改用 `torrent_handle::read_piece` |
 | 后台保活与做种 | v1 前台播放为主，不做种；`DATA_TRANSFER` 长时任务作为 M3 增强，失败降级为回前台续播提示 |
-| **代码许可风险：低（可控）** | 仅链接 BSD-3-Clause（libtorrent）、BSL-1.0（Boost）、Apache-2.0（OpenSSL）三个宽松许可库，无 copyleft 传染；**不要**引入 GPL 的 aria2 / qBittorrent。**代码许可纪律**：`ches2010/ohos-magnet` 与 `MrLauZeo/magnetdown` 均未声明 LICENSE，GitHub 默认「保留所有权利」，**只可看思路、不可复制其 `.cpp`/`.sh` 源码**；所有 NAPI、HTTP Range、构建脚本必须自行编写。上游三方库需在 `THIRD_PARTY_NOTICES.md` 保留版权声明、许可全文/链接与 OpenSSL 源码获取说明。 |
+| **代码许可风险：低（可控）** | 仅链接 BSD-3-Clause（libtorrent）、BSL-1.0（Boost）、Apache-2.0（OpenSSL）三个宽松许可库，无 copyleft 传染；**不要**引入 GPL 的 aria2 / qBittorrent。**代码许可纪律**：`ches2010/ohos-magnet` 与 `MrLauZeo/magnetdown` 均未声明 LICENSE，GitHub 默认「保留所有权利」，**只可看思路、不可复制其 `.cpp`/`.sh` 源码**；所有 NAPI、HTTP Range、构建脚本必须自行编写。上游三方库需在 `THIRD-PARTY-NOTICES.md` 保留版权声明、许可全文/链接与 OpenSSL 源码获取说明。 |
 | **内容版权/法律责任风险：中高（取决于产品形态，不可归零）** | 技术中立有法律依据：《最高人民法院关于审理侵害信息网络传播权民事纠纷案件适用法律若干问题的规定》第四条明确「仅提供……文件分享技术等网络服务」可主张不构成共同侵权，第六条要求无过错。但同一解释第七条（教唆/帮助侵权）、第九条（明知/应知）划出红线：**MIUI 论坛 BT 种子案**中平台虽非上传者，却因设影视版块、加精推荐被判帮助侵权赔偿；**「BT 天堂」案**中站长以营利为目的发布磁力/种子链接牟利 140 万，构成侵犯著作权罪判 3 年、罚金 80 万。因此只要**不内置索引、不搜索、不整理/推荐/排行磁力、不营利、不主动选择内容、收到权利通知能及时屏蔽**，可落在「中立工具」区间；但本 App 本身已有影视聚合/解析能力，再加「一键磁力播放」会提高「应知」认定风险，务必避免把磁力包装成影视资源入口。 |
 | **应用市场上架风险：高** | 华为应用市场《应用审核指南》（<https://developer.huawei.com/consumer/cn/doc/app/50104>）审核维度含「版权和知识产权」「内容合规」，并明确禁止「内容聚合或罗列链接」（4.1）与「提交时隐藏、上架后开启违规功能」（4.1）。影视聚合 + BT 磁力基本无法通过公测/上架；**本任务验收以开发者签名 HAP 真机侧载为准，不把 AGC 上架作为目标**，也不要在提交审核的版本里夹带本功能。 |
 | 合规产品约束（必须落实） | 不内置任何资源索引/搜索/排行榜；UI 与 README 保留「仅供合法授权内容、不提供任何资源」免责声明；日志不记完整磁力 URI（只记 `info_hash`，避免 tracker passkey 泄露）；建议提供侵权反馈入口或明确的停止使用说明；不采集、不上传用户播放/下载内容信息 |
@@ -280,6 +280,6 @@ hdc shell "hilog -x | grep -E 'MagnetNapi|MagnetTask'"
 | `entry/src/main/ets/pages/DetailPage.ets` | `resolveDownloadEpisode` 磁力分流 |
 | `entry/src/main/ets/pages/SettingsPage.ets` | 增加磁力引擎入口 |
 | `entry/src/main/resources/base/profile/main_pages.json` | 注册 `pages/MagnetTasksPage` |
-| `THIRD_PARTY_NOTICES.md` | 补 libtorrent / Boost / OpenSSL 署名与许可 |
+| `THIRD-PARTY-NOTICES.md` | 补 libtorrent / Boost / OpenSSL 署名与许可 |
 
 **禁止改动**：`build-profile.json5`、`AppScope/app.json5`（含签名配置）、`JvmBoot.ets`、`jvm_napi.cpp`、`EntryAbility.bootstrapNativeAfterConfig`、`MemoryGuard.ets`。
