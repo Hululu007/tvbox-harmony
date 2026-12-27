@@ -594,9 +594,9 @@ struct HomePage {
 
   /** 首页推荐来源开关快照（百度热搜 / 猫眼榜单 / 豆瓣 / TMDB），顺序固定 */
   private recoSignature(): string {
-    const doubanOn: boolean = PreferencesUtil.getBoolSync(PREF_HOME_DOUBAN, true);
+    const doubanOn: boolean = PreferencesUtil.getBoolSync(PREF_HOME_DOUBAN, false);
     const tmdbOn: boolean = PreferencesUtil.getBoolSync(PREF_HOME_TMDB, false) && DoubanRecommend.isTmdbConfigured();
-    const baiduOn: boolean = PreferencesUtil.getBoolSync(PREF_HOME_BAIDU, true);
+    const baiduOn: boolean = PreferencesUtil.getBoolSync(PREF_HOME_BAIDU, false);
     const maoyanOn: boolean = PreferencesUtil.getBoolSync(PREF_HOME_MAOYAN, true);
     return (doubanOn ? '1' : '0') + (tmdbOn ? '1' : '0') + (baiduOn ? '1' : '0') + (maoyanOn ? '1' : '0');
   }
@@ -1106,9 +1106,9 @@ struct HomePage {
       // 海阔独立线路展示规则自身首页（小程序式规则通常无 TVBox class 分类），
       // 不套用全局豆瓣热门覆盖，避免首页被豆瓣数据取代或被误判无数据。
       const hikerOnly: boolean = getActiveLineKind() === LINE_KIND_HIKER && isHikerRulesEnabledSync();
-      const doubanOn: boolean = PreferencesUtil.getBoolSync(PREF_HOME_DOUBAN, true);
+      const doubanOn: boolean = PreferencesUtil.getBoolSync(PREF_HOME_DOUBAN, false);
       const tmdbOn: boolean = PreferencesUtil.getBoolSync(PREF_HOME_TMDB, false) && DoubanRecommend.isTmdbConfigured();
-      const baiduOn: boolean = PreferencesUtil.getBoolSync(PREF_HOME_BAIDU, true);
+      const baiduOn: boolean = PreferencesUtil.getBoolSync(PREF_HOME_BAIDU, false);
       const maoyanOn: boolean = PreferencesUtil.getBoolSync(PREF_HOME_MAOYAN, true);
       this.lastRecoSignature = this.recoSignature();
       const useRecommend: boolean = !hikerOnly && (doubanOn || tmdbOn || baiduOn || maoyanOn);

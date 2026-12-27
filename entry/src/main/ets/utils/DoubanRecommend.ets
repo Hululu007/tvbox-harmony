@@ -13,14 +13,14 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { VodItem } from '../model/Movie';
 
 export const DOUBAN_SOURCE_KEY: string = '__DOUBAN__';
-/** 首页推荐来源开关：关闭豆瓣后回退显示当前源自身的推荐内容 */
-export const PREF_HOME_DOUBAN: string = 'home_douban_recommend';
-/** 是否叠加 TMDB 热门推荐（需已配置 TMDB API Key） */
-export const PREF_HOME_TMDB: string = 'home_tmdb_recommend';
-/** 是否使用百度热搜电影 / 电视剧作为首页推荐（默认开启） */
-export const PREF_HOME_BAIDU: string = 'home_baidu_recommend';
+/** 首页推荐来源开关：关闭豆瓣后回退显示当前源自身的推荐内容（默认关闭） */
+export const PREF_HOME_DOUBAN: string = 'home_reco_douban_v2';
+/** 是否叠加 TMDB 热门推荐（需已配置 TMDB API Key，默认关闭） */
+export const PREF_HOME_TMDB: string = 'home_reco_tmdb_v2';
+/** 是否使用百度热搜电影 / 电视剧作为首页推荐（默认关闭） */
+export const PREF_HOME_BAIDU: string = 'home_reco_baidu_v2';
 /** 是否使用猫眼榜单（电影 / 电视剧）作为首页推荐（默认开启） */
-export const PREF_HOME_MAOYAN: string = 'home_maoyan_recommend';
+export const PREF_HOME_MAOYAN: string = 'home_reco_maoyan_v2';
 /** 设置页修改首页推荐开关后写入，首页 onPageShow 检测到即自动刷新推荐内容 */
 export const PREF_HOME_RECO_DIRTY: string = 'home_recommend_dirty';
 
@@ -622,9 +622,9 @@ export class DoubanRecommend {
     return [];
   }
 
-  /** 按开关聚合首页推荐来源：百度热搜 + 猫眼榜单（默认）+ 豆瓣 + 可选 TMDB，任一启用且有数据即返回 */
+  /** 按开关聚合首页推荐来源：猫眼榜单（默认）+ 百度热搜 + 豆瓣 + 可选 TMDB，任一启用且有数据即返回 */
   static async getHomeCategories(doubanOn: boolean, tmdbOn: boolean,
-    baiduOn: boolean = true, maoyanOn: boolean = true): Promise<DoubanCategory[]> {
+    baiduOn: boolean = false, maoyanOn: boolean = true): Promise<DoubanCategory[]> {
     const wantTmdb: boolean = tmdbOn && DoubanRecommend.isTmdbConfigured();
     if (!doubanOn && !wantTmdb && !baiduOn && !maoyanOn) return [];
     const jobs: Array<Promise<DoubanCategory[]>> = [];

@@ -566,9 +566,9 @@ struct SettingsPage {
     PreferencesUtil.get('danmaku_area', '0.75').then((v: string): void => { this.danmakuArea = Number(v) || 0.75; }).catch((): void => {});
     PreferencesUtil.get(KEY_DOUBANINFO, '').then((v: string): void => { this.doubaninfoKey = v; }).catch((): void => {});
     PreferencesUtil.get(KEY_TMDB, '').then((v: string): void => { this.tmdbKey = v; }).catch((): void => {});
-    this.homeDoubanRecommend = PreferencesUtil.getBoolSync(PREF_HOME_DOUBAN, true);
+    this.homeDoubanRecommend = PreferencesUtil.getBoolSync(PREF_HOME_DOUBAN, false);
     this.homeTmdbRecommend = PreferencesUtil.getBoolSync(PREF_HOME_TMDB, false);
-    this.homeBaiduRecommend = PreferencesUtil.getBoolSync(PREF_HOME_BAIDU, true);
+    this.homeBaiduRecommend = PreferencesUtil.getBoolSync(PREF_HOME_BAIDU, false);
     this.homeMaoyanRecommend = PreferencesUtil.getBoolSync(PREF_HOME_MAOYAN, true);
     PreferencesUtil.get(KEY_OMDB, '').then((v: string): void => { this.omdbKey = v; }).catch((): void => {});
     PreferencesUtil.get(KEY_BANGUMI, '').then((v: string): void => { this.bangumiToken = v; }).catch((): void => {});
@@ -4622,17 +4622,17 @@ struct SettingsPage {
                 } else if (this.settingsTab === 3) {
                   this.GroupTitle('首页推荐')
                 Column() {
-                  this.SettingToggleRow({ label: '百度热搜推荐', subtitle: '百度热搜电影 / 电视剧，首页推荐默认来源', isOn: this.homeBaiduRecommend,
+                  this.SettingToggleRow({ label: '百度热搜', subtitle: '百度热搜电影 / 电视剧', isOn: this.homeBaiduRecommend,
                     onChange: (v: boolean): void => { this.homeBaiduRecommend = v; PreferencesUtil.putBool(PREF_HOME_BAIDU, v).catch((): void => {}); this.markRecommendDirty(); } })
                   this.RowDivider()
-                  this.SettingToggleRow({ label: '猫眼榜单', subtitle: '猫眼周票房榜 / 华语剧集高分榜，首页推荐默认来源', isOn: this.homeMaoyanRecommend,
+                  this.SettingToggleRow({ label: '猫眼榜单', subtitle: '猫眼周票房榜 / 华语剧集高分榜（默认开启）', isOn: this.homeMaoyanRecommend,
                     onChange: (v: boolean): void => { this.homeMaoyanRecommend = v; PreferencesUtil.putBool(PREF_HOME_MAOYAN, v).catch((): void => {}); this.markRecommendDirty(); } })
                   this.RowDivider()
-                  this.SettingToggleRow({ label: '首页豆瓣推荐', subtitle: '豆瓣热门电影 / 电视剧等 6 组推荐', isOn: this.homeDoubanRecommend,
+                  this.SettingToggleRow({ label: '豆瓣推荐', subtitle: '豆瓣热门电影 / 电视剧等 6 组推荐', isOn: this.homeDoubanRecommend,
                     onChange: (v: boolean): void => { this.homeDoubanRecommend = v; PreferencesUtil.putBool(PREF_HOME_DOUBAN, v).catch((): void => {}); this.markRecommendDirty(); } })
                   this.RowDivider()
-                  this.SettingToggleRow({ label: 'TMDB 热门推荐', subtitle: DoubanRecommend.isTmdbConfigured()
-                    ? '与豆瓣、百度热搜、猫眼榜单共同丰富首页推荐，复用已配置的 TMDB API Key'
+                  this.SettingToggleRow({ label: 'TMDB热门', subtitle: DoubanRecommend.isTmdbConfigured()
+                    ? '与猫眼榜单、百度热搜、豆瓣共同丰富首页推荐，复用已配置的 TMDB API Key'
                     : '需先在下方「影片信息」中配置 TMDB API Key', isOn: this.homeTmdbRecommend,
                     onChange: (v: boolean): void => { this.homeTmdbRecommend = v; PreferencesUtil.putBool(PREF_HOME_TMDB, v).catch((): void => {}); this.markRecommendDirty(); } })
                 }
