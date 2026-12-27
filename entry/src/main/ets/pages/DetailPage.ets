@@ -12,7 +12,8 @@ import { window } from '@kit.ArkUI';
 import { common, Want } from '@kit.AbilityKit';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { dispatchDownloads, DownloadItem } from '../utils/DownloadDispatcher';
-import { MagnetTaskManager, MagnetPrepareProgress } from '../service/MagnetTaskManager';
+import { MagnetTaskManager, MagnetPrepareProgress, MagnetVideoItem, MagnetMetadataResult } from '../service/MagnetTaskManager';
+import { MagnetOpenStreamResult } from '../api/MagnetEngine';
 import { parseMagnet } from '../api/MagnetEngine';
 import { SourceViewModel } from '../viewmodel/SourceViewModel';
 import { VodInfo, VodSeries, VodSeriesFlag, VodItem, AbsXml } from '../model/Movie';
@@ -89,6 +90,28 @@ interface ResolvedPlaybackEntry {
   resolved: boolean;
 }
 
+/** 预解析后详情页「播放线路」中单个视频文件条目对应的种子任务与文件下标 */
+interface MagnetDetailFileRef {
+  taskId: number;
+  magnet: string;
+  fileIdx: number;
+  size: number;
+  fileName: string;
+}
+
+interface MagnetFlagGroup {
+  flagName: string;
+  magnets: string[];
+}
+
+function formatMagnetFileSize(bytes: number): string {
+  if (bytes <= 0) return '';
+  if (bytes < 1024) return String(bytes) + ' B';
+  if (bytes < 1048576) return (bytes / 1024).toFixed(1) + ' KB';
+  if (bytes < 1073741824) return (bytes / 1048576).toFixed(1) + ' MB';
+  return (bytes / 1073741824).toFixed(2) + ' GB';
+}
+
 @Entry
 @Component
 struct DetailPage {
@@ -136,6 +159,14 @@ struct DetailPage {
   @State private magnetParsePeers: number = 0;
   @State private magnetParseHint: string = '';
   private magnetCanceled: boolean = false;
+  /** 进入详情页展示前的种子元数据预解析状态（解析失败直接提示并返回列表，不展示详情） */
+  @State private magnetPreDetail: boolean = false;
+  @State private magnetParseIndex: number = 0;
+  @State private magnetParseTotal: number = 0;
+  @State private magnetVideoFlags: string[] = [];
+  /** 视频文件 VodSeries 对象引用 → 种子 taskId + fileIdx（点击哪个文件播哪个） */
+  private magnetFileRefs: Map<VodSeries, MagnetDetailFileRef> = new Map<VodSeries, MagnetDetailFileRef>();
+  private pageDestroyed: boolean = false;
   private pendingDownloadFlag: VodSeriesFlag | null = null;
   private pendingDownloadSeries: VodSeries[] = [];
   private pendingDownloadTargetIndex: number = 0;
@@ -188,6 +219,7 @@ struct DetailPage {
 
 
   aboutToAppear() {
+    this.pageDestroyed = false;
     try { this.responsiveObserver.attach(this.getUIContext().getHostContext() as common.UIAbilityContext); } catch (_eResp) {}
     const params = router.getParams() as DetailParams;
     if (params) {
@@ -299,6 +331,7 @@ struct DetailPage {
   }
 
   aboutToDisappear() {
+    this.pageDestroyed = true;
     this.magnetCanceled = true; // 离开详情页时中止后台磁力解析回调
     this.responsiveObserver.detach();
     this.aggregateGen++; // 丢弃仍在进行的聚合搜索回调（worker 内部自行结束，不再写已销毁页面）
@@ -371,34 +404,160 @@ struct DetailPage {
     }
   }
 
+  private isMagnetVideoFlag(flagName: string): boolean {
+    return this.magnetVideoFlags.indexOf(flagName) >= 0;
+  }
+
+  private isCurrentMagnetVideoFlag(): boolean {
+    const info: VodInfo | null = this.vodInfo;
+    if (info === null || info.seriesFlags.length === 0) return false;
+    const flag: VodSeriesFlag | undefined = info.seriesFlags[this.currentFlagIndex];
+    return flag !== undefined && this.isMagnetVideoFlag(flag.name);
+  }
+
   /**
-   * 规则（如 MagnetSearch）详情把同一个磁力链接渲染成「Copy Magnet」「Open Magnet」两个按钮条目
-   * （载荷分别是 copy://magnet:?xt=... 与 magnet:?xt=...）。内置磁力引擎可直接边下边播，
-   * 同时保留复制磁力链给外部工具：整条线路都是磁力载荷时按 info_hash 去重，
-   * 归一化为「播放」+「复制」两个按钮（复制条目用 copy:// 前缀标记，只写剪贴板不播放）。
+   * 进入详情页展示前先解析磁力元数据：
+   * - 纯磁力线路（含 copy://magnet 与裸 magnet 混合去重）先逐个 prepareMetadata 解析种子元数据；
+   * - 解析成功：把该线路的 seriesMap 替换为种子内全部视频文件（自然路径排序），
+   *   VodSeries.url 保留真实 magnet URI（下载/复制兼容），点击时通过 magnetFileRefs 精确播对应文件；
+   * - 解析失败/超时：prepareMetadata 内部已把无元数据任务自动移除，这里直接提示
+   *   「没有可用种子，无法播放」并 router.back() 退回列表，不渲染详情内容；
+   * - 若 vodId 本身就是磁力且源详情无线路，则合成一条磁力线路后走同一预解析流程。
    */
-  private normalizeMagnetSeries(info: VodInfo): void {
+  private async preparseMagnetFlags(info: VodInfo): Promise<boolean> {
+    this.magnetFileRefs.clear();
+    this.magnetVideoFlags = [];
+    const groups: MagnetFlagGroup[] = [];
     for (const flag of info.seriesFlags) {
       const list: VodSeries[] | undefined = info.seriesMap.get(flag.name);
       if (list === undefined || list.length === 0) { continue; }
-      const merged: VodSeries[] = [];
+      const magnets: string[] = [];
       const seen: Set<string> = new Set<string>();
       let hasNonMagnet: boolean = false;
       for (const ep of list) {
-        const magnet: string = magnetTargetOf(ep.url);
-        if (magnet.length === 0) { hasNonMagnet = true; break; }
-        const parsed = parseMagnet(magnet);
-        const key: string = parsed !== null ? parsed.infoHash : magnet;
+        const m: string = magnetTargetOf(ep.url);
+        if (m.length === 0) { hasNonMagnet = true; break; }
+        const parsed = parseMagnet(m);
+        const key: string = parsed !== null ? parsed.infoHash : m;
         if (seen.has(key)) { continue; }
         seen.add(key);
-        merged.push({ name: '播放', url: magnet, selected: ep.selected });
-        merged.push({ name: '复制', url: 'copy://' + magnet, selected: false });
+        magnets.push(m);
       }
-      // 仅整条线路都是磁力载荷时替换，避免误伤「普通选集 + 磁力」混合线路
-      if (!hasNonMagnet && merged.length > 0) {
-        info.seriesMap.set(flag.name, merged);
+      if (!hasNonMagnet && magnets.length > 0) {
+        groups.push({ flagName: flag.name, magnets: magnets });
       }
     }
+    const directMagnet: string = magnetTargetOf(this.vodId);
+    if (groups.length === 0 && directMagnet.length > 0) {
+      groups.push({ flagName: '视频文件', magnets: [directMagnet] });
+    }
+    if (groups.length === 0) return true;
+
+    let totalMagnets: number = 0;
+    for (const g of groups) totalMagnets += g.magnets.length;
+    this.magnetPreDetail = true;
+    this.magnetParsing = true;
+    this.magnetCanceled = false;
+    this.magnetParseSeconds = 0;
+    this.magnetParsePeers = 0;
+    this.magnetParseIndex = 1;
+    this.magnetParseTotal = totalMagnets;
+    this.magnetParseHint = '正在连接种子节点并获取元数据…';
+    const mgr: MagnetTaskManager = MagnetTaskManager.getInstance();
+    const newVideoFlags: string[] = [];
+    try {
+      let doneMagnets: number = 0;
+      for (const g of groups) {
+        const fileSeries: VodSeries[] = [];
+        for (let mi: number = 0; mi < g.magnets.length; mi++) {
+          const magnet: string = g.magnets[mi];
+          this.magnetParseIndex = doneMagnets + 1;
+          this.magnetParseSeconds = 0;
+          this.magnetParsePeers = 0;
+          this.magnetParseHint = '正在通过 DHT / Tracker 获取种子元数据…';
+          const meta: MagnetMetadataResult = await mgr.prepareMetadata(
+            magnet,
+            (p: MagnetPrepareProgress): void => {
+              this.magnetParseSeconds = p.waitedSec;
+              this.magnetParsePeers = p.peers;
+              this.magnetParseHint = p.hasMeta
+                ? '元数据已就绪，正在整理视频文件列表…'
+                : (p.peers > 0
+                  ? '已连接 ' + String(p.peers) + ' 个节点，正在交换元数据…'
+                  : '正在通过 DHT / Tracker 寻找种子节点（冷启动可能需要 1~2 分钟）…');
+            },
+            (): boolean => this.magnetCanceled
+          );
+          doneMagnets++;
+          if (!meta.ok) {
+            this.magnetParsing = false;
+            this.magnetPreDetail = false;
+            // 页面已被用户手动退出（aboutToDisappear）：不再弹提示或重复返回
+            if (this.pageDestroyed) return false;
+            if (meta.reason !== '已取消解析') {
+              let msg: string = '没有可用种子，无法播放';
+              if (meta.reason === '磁力引擎初始化失败') {
+                msg = '磁力引擎初始化失败';
+              } else if (meta.reason === '未找到可播放的种子文件') {
+                msg = '种子内没有可播放的视频文件';
+              }
+              promptAction.showToast({ message: msg, duration: 2200 });
+            }
+            router.back();
+            return false;
+          }
+          for (const v of meta.videos) {
+            const label: string = g.magnets.length > 1 ? ('磁力' + String(mi + 1) + ' · ' + v.name) : v.name;
+            const item: VodSeries = { name: label, url: meta.magnet, selected: fileSeries.length === 0 };
+            this.magnetFileRefs.set(item, {
+              taskId: meta.taskId, magnet: meta.magnet, fileIdx: v.fileIdx, size: v.size, fileName: v.name
+            });
+            fileSeries.push(item);
+          }
+        }
+        if (fileSeries.length > 0) {
+          if (info.seriesMap.get(g.flagName) === undefined) {
+            info.seriesFlags.push({ name: g.flagName, selected: info.seriesFlags.length === 0 });
+          }
+          info.seriesMap.set(g.flagName, fileSeries);
+          newVideoFlags.push(g.flagName);
+        }
+      }
+      if (info.seriesFlags.length === 0) {
+        this.magnetParsing = false;
+        this.magnetPreDetail = false;
+        if (!this.pageDestroyed) {
+          promptAction.showToast({ message: '没有可用种子，无法播放', duration: 2200 });
+          router.back();
+        }
+        return false;
+      }
+      this.magnetVideoFlags = newVideoFlags;
+      this.magnetParsing = false;
+      this.magnetPreDetail = false;
+      return true;
+    } catch (_e) {
+      this.magnetParsing = false;
+      this.magnetPreDetail = false;
+      if (this.pageDestroyed || this.magnetCanceled) {
+        if (!this.pageDestroyed && this.magnetCanceled) router.back();
+        return false;
+      }
+      promptAction.showToast({ message: '没有可用种子，无法播放', duration: 2200 });
+      router.back();
+      return false;
+    }
+  }
+
+  /** 当前磁力线路对应的源磁力（供「复制磁力」按钮使用） */
+  private currentMagnetUri(): string {
+    const list: VodSeries[] = this.getCurrentSeries();
+    for (const ep of list) {
+      const ref: MagnetDetailFileRef | undefined = this.magnetFileRefs.get(ep);
+      if (ref !== undefined) return ref.magnet;
+    }
+    if (list.length > 0) return magnetTargetOf(list[0].url);
+    return '';
   }
 
   /** 复制磁力链接到系统剪贴板 */
@@ -448,9 +607,24 @@ struct DetailPage {
     this.loading = true;
     this.hasError = false;
     this.richMeta = null;
+    this.magnetCanceled = false;
+    this.seriesCacheKey = '';
+    this.magnetFileRefs.clear();
+    this.magnetVideoFlags = [];
     let startMeta: VodInfo | null = null;
     try {
-      const info = await SourceViewModel.getDetailContent(this.sourceKey, [this.vodId]);
+      let info = await SourceViewModel.getDetailContent(this.sourceKey, [this.vodId]);
+      // 直接以 magnet URI 作为 vodId 打开而源详情为空时，合成最小详情交给预解析流程
+      if (info === null && magnetTargetOf(this.vodId).length > 0) {
+        info = {
+          last: '', id: this.vodId, tid: 0,
+          name: this.name.length > 0 ? this.name : '磁力详情', type: '', dt: '',
+          pic: this.pic, lang: '', area: '', year: 0, state: '', note: '',
+          actor: '', director: '', des: '',
+          seriesFlags: [], seriesMap: new Map<string, VodSeries[]>(), playFlag: '', playIndex: 0,
+          playNote: '', sourceKey: this.sourceKey, playerCfg: '', reverseSort: false
+        };
+      }
       if (info) {
         // 部分源（XBPQ / Guard / 工具型磁力规则）详情解析不到标题、返回空白或只返回
         // "Size: ..." / "Hash: ..." 状态行：用列表页带来的 name/pic 兜底，保证标题是片名。
@@ -461,8 +635,11 @@ struct DetailPage {
           info.pic = this.pic;
         }
       }
-      if (info && info.seriesFlags.length > 0) {
-        this.normalizeMagnetSeries(info);
+      if (info && (info.seriesFlags.length > 0 || magnetTargetOf(this.vodId).length > 0)) {
+        // 进入详情页展示前先解析磁力元数据并把视频文件写入播放线路；失败已提示并返回列表
+        const magnetOk: boolean = await this.preparseMagnetFlags(info);
+        if (!magnetOk) { return; }
+        this.seriesCacheKey = '';
         this.rankFlags(info);
         this.vodInfo = info;
         this.currentFlagIndex = 0;
@@ -1000,6 +1177,25 @@ struct DetailPage {
     targetIndex: number): Promise<void> {
     const info = this.vodInfo;
     if (!info) { return; }
+    // 预解析的磁力视频文件线路：直接按选中的文件下标设置种子优先级并跳转磁力任务页
+    if (this.isMagnetVideoFlag(flag.name)) {
+      const byTask: Map<number, number[]> = new Map<number, number[]>();
+      for (let i: number = 0; i < series.length; i++) {
+        if (!all && i !== targetIndex) continue;
+        const r: MagnetDetailFileRef | undefined = this.magnetFileRefs.get(series[i]);
+        if (r === undefined) continue;
+        const arr: number[] = byTask.get(r.taskId) ?? [];
+        arr.push(r.fileIdx);
+        byTask.set(r.taskId, arr);
+      }
+      const mgr: MagnetTaskManager = MagnetTaskManager.getInstance();
+      byTask.forEach((idxs: number[], tid: number): void => {
+        mgr.setFilePriority(tid, idxs, 4);
+      });
+      promptAction.showToast({ message: all ? '已设置全部视频文件下载优先级' : '已设置该视频文件下载优先级' });
+      router.pushUrl({ url: 'pages/MagnetTasksPage' }).catch((): void => {});
+      return;
+    }
     this.magnetHandledCount = 0;
     const resolvedList: (ResolvedDownload | null)[] = [];
     for (let i: number = 0; i < series.length; i++) { resolvedList.push(null); }
@@ -1182,28 +1378,151 @@ struct DetailPage {
     }
   }
 
-  async goPlayer(epIndex: number, resumeMs: number = 0) {
+  /** 统一拉起磁力本地 Range 流播放器（mpv 或系统 AVPlayer 边下边播） */
+  private launchMagnetPlayer(streamUrl: string, taskId: number, epName: string, flagName: string,
+    epIndex: number, resumeMs: number): void {
     const info = this.vodInfo;
     if (!info) return;
+    const magnetEngine: string = PreferencesUtil.getSync('player_engine', 'mpv 内核');
+    if (magnetEngine === 'mpv 内核') {
+      launchMpvPlayer(getContext(this) as common.UIAbilityContext, buildMpvWant(
+        getContext(this) as common.UIAbilityContext, {
+          bundleName: 'com.wyf.tvbox',
+          abilityName: 'MpvPlayerAbility',
+          parameters: {
+            returnToApp: true,
+            url: streamUrl,
+            title: info.name + ' · ' + epName,
+            headers: EMPTY_HEADERS,
+            resolved: true,
+            epIndex: 0,
+            resumeMs: resumeMs,
+            episodes: [],
+            pic: info.pic,
+            speed: Number(PreferencesUtil.getSync('default_play_speed', '1')) || 1
+          }
+        }
+      )).then((launched: boolean): void => {
+        if (launched) return;
+        promptAction.showToast({ message: '启动 mpv 失败，已改用系统播放器' });
+        this.pushSystemPlayerWithMagnet(streamUrl, taskId, epName, flagName, epIndex, resumeMs);
+      }).catch((_eMpv: Object): void => {
+        promptAction.showToast({ message: '启动 mpv 失败，已改用系统播放器' });
+        this.pushSystemPlayerWithMagnet(streamUrl, taskId, epName, flagName, epIndex, resumeMs);
+      });
+      return;
+    }
+    this.pushSystemPlayerWithMagnet(streamUrl, taskId, epName, flagName, epIndex, resumeMs);
+  }
+
+  private pushSystemPlayerWithMagnet(streamUrl: string, taskId: number, epName: string, flagName: string,
+    epIndex: number, resumeMs: number): void {
+    const info = this.vodInfo;
+    if (!info) return;
+    router.pushUrl({
+      url: 'pages/PlayerPage',
+      params: {
+        vodId: this.vodId,
+        sourceKey: this.sourceKey,
+        name: info.name,
+        flag: flagName,
+        epIndex: epIndex,
+        epName: epName,
+        epUrl: '',
+        pic: info.pic,
+        resumeMs: resumeMs,
+        directUrl: streamUrl,
+        directHeaders: EMPTY_HEADERS,
+        forceSystemEngine: true
+      }
+    }).catch((e: Object): void => {
+      // 播放器未拉起：清理本次磁力播放任务（尚未下载数据则自动移除，不留在下载列表）
+      MagnetTaskManager.getInstance().discardPlaybackTask(taskId);
+      promptAction.showToast({ message: '打开播放器失败：' + formatError(e) });
+    });
+  }
+
+  /** 播放预解析好的种子内指定视频文件：任务已有元数据时零等待直接开流；异常丢失时按 fileIdx 自动重解析恢复 */
+  private async playMagnetFileRef(ref: MagnetDetailFileRef, epName: string, flagName: string,
+    epIndex: number, resumeMs: number): Promise<void> {
+    if (this.magnetParsing) return;
+    const mgr: MagnetTaskManager = MagnetTaskManager.getInstance();
+    const st = mgr.getTask(ref.taskId);
+    if (st !== null && st.hasMeta) {
+      const opened: MagnetOpenStreamResult = mgr.openVideoStream(ref.taskId, ref.fileIdx);
+      if (opened.ok && opened.url !== undefined && opened.url.length > 0) {
+        this.launchMagnetPlayer(opened.url, ref.taskId, epName, flagName, epIndex, resumeMs);
+        return;
+      }
+    }
+    // 兜底：详情页停留期间任务被外部移除时，重新拉元数据并精确打开用户点击的那个文件
+    this.magnetPreDetail = false;
+    this.magnetParsing = true;
+    this.magnetCanceled = false;
+    this.magnetParseSeconds = 0;
+    this.magnetParsePeers = 0;
+    this.magnetParseIndex = 1;
+    this.magnetParseTotal = 1;
+    this.magnetParseHint = '正在重新获取种子元数据…';
+    const meta: MagnetMetadataResult = await mgr.prepareMetadata(
+      ref.magnet,
+      (p: MagnetPrepareProgress): void => {
+        this.magnetParseSeconds = p.waitedSec;
+        this.magnetParsePeers = p.peers;
+        this.magnetParseHint = p.hasMeta ? '元数据已就绪，正在打开播放流…' : '正在重新连接种子节点…';
+      },
+      (): boolean => this.magnetCanceled
+    );
+    this.magnetParsing = false;
+    if (this.pageDestroyed || !meta.ok) {
+      if (!this.pageDestroyed && meta.reason !== '已取消解析') {
+        promptAction.showToast({
+          message: meta.reason === '未检测到种子元数据' ? '没有可用种子，无法播放' : meta.reason,
+          duration: 2200
+        });
+      }
+      return;
+    }
+    const found: MagnetVideoItem | undefined = meta.videos.find((v: MagnetVideoItem): boolean => v.fileIdx === ref.fileIdx);
+    const targetIdx: number = found !== undefined ? found.fileIdx : meta.videos[0].fileIdx;
+    const targetName: string = found !== undefined ? found.name : meta.videos[0].name;
+    const opened: MagnetOpenStreamResult = mgr.openVideoStream(meta.taskId, targetIdx);
+    if (opened.ok && opened.url !== undefined && opened.url.length > 0) {
+      this.launchMagnetPlayer(opened.url, meta.taskId, targetName, flagName, epIndex, resumeMs);
+    } else {
+      promptAction.showToast({ message: '无法打开本地播放流', duration: 2200 });
+    }
+  }
+
+  async goPlayer(epIndex: number, resumeMs: number = 0) {
+    const info = this.vodInfo;
+    if (!info || this.magnetParsing) return;
     const flag = info.seriesFlags[this.currentFlagIndex];
     if (!flag) return;
     const series = info.seriesMap.get(flag.name);
-    if (!series || epIndex >= series.length) return;
+    if (!series || epIndex < 0 || epIndex >= series.length) return;
     const ep: VodSeries = series[epIndex];
+    const fileRef: MagnetDetailFileRef | undefined = this.magnetFileRefs.get(ep);
+    if (fileRef !== undefined) {
+      await this.playMagnetFileRef(fileRef, fileRef.fileName, flag.name, epIndex, resumeMs);
+      return;
+    }
     if (isMagnetCopyAction(ep.url)) {
       this.copyMagnetLink(magnetTargetOf(ep.url));
       return;
     }
 
-    // 详情页统一解析播放链路：命中磁力链时弹出解析加载层，后台等待元数据，
-    // 成功后直接弹出播放器；无种子文件则提示并留在详情页，不跳转磁力任务页
+    // 兜底：混合线路里非直链的磁力条目仍走 prepareForPlayback（默认从第一个视频文件播起）
     const resolvedEntry: ResolvedPlaybackEntry = await this.resolvePlaybackEntry(flag.name, ep.url);
     if (resolvedEntry.magnet.length > 0) {
       if (this.magnetParsing) return;
+      this.magnetPreDetail = false;
       this.magnetParsing = true;
       this.magnetCanceled = false;
       this.magnetParseSeconds = 0;
       this.magnetParsePeers = 0;
+      this.magnetParseIndex = 1;
+      this.magnetParseTotal = 1;
       this.magnetParseHint = '正在连接种子节点并获取元数据…';
       const prepare = await MagnetTaskManager.getInstance().prepareForPlayback(
         resolvedEntry.magnet,
@@ -1220,10 +1539,11 @@ struct DetailPage {
       );
       this.magnetParsing = false;
       if (!prepare.ok) {
+        if (this.pageDestroyed) return;
         if (prepare.reason !== '已取消解析') {
           let msg: string = prepare.reason + '，已返回详情页';
           if (prepare.reason === '未检测到种子元数据') {
-            msg = '无法解析种子元数据，任务已自动移除';
+            msg = '没有可用种子，无法播放';
           } else if (prepare.reason === '未找到可播放的种子文件') {
             msg = '种子内未找到可播放的视频文件';
           }
@@ -1231,55 +1551,8 @@ struct DetailPage {
         }
         return;
       }
-      // 按播放设置的引擎选择：mpv 内核直接拉起 mpv 打开本地 Range 流；
-      // 系统内核走 PlayerPage 的 AVPlayer 边下边播。磁力流已是本地直链，不再二次解析。
-      const magnetEngine: string = PreferencesUtil.getSync('player_engine', 'mpv 内核');
-      if (magnetEngine === 'mpv 内核') {
-        try {
-          const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
-          const launched: boolean = await launchMpvPlayer(ctx, buildMpvWant(ctx, {
-            bundleName: 'com.wyf.tvbox',
-            abilityName: 'MpvPlayerAbility',
-            parameters: {
-              returnToApp: true,
-              url: prepare.streamUrl,
-              title: info.name + ' · ' + series[epIndex].name,
-              headers: EMPTY_HEADERS,
-              resolved: true,
-              epIndex: 0,
-              resumeMs: resumeMs,
-              episodes: [],
-              pic: info.pic,
-              speed: Number(PreferencesUtil.getSync('default_play_speed', '1')) || 1
-            }
-          }));
-          if (launched) return;
-          promptAction.showToast({ message: '启动 mpv 失败，已改用系统播放器' });
-        } catch (_eMpv) {
-          promptAction.showToast({ message: '启动 mpv 失败，已改用系统播放器' });
-        }
-      }
-      router.pushUrl({
-        url: 'pages/PlayerPage',
-        params: {
-          vodId: this.vodId,
-          sourceKey: this.sourceKey,
-          name: info.name,
-          flag: flag.name,
-          epIndex: epIndex,
-          epName: series[epIndex].name,
-          epUrl: '',
-          pic: info.pic,
-          resumeMs: resumeMs,
-          directUrl: prepare.streamUrl,
-          directHeaders: EMPTY_HEADERS,
-          forceSystemEngine: true
-        }
-      }).catch((e: Object): void => {
-        // 播放器未拉起：清理本次磁力播放任务（尚未下载数据则自动移除，不留在下载列表）
-        MagnetTaskManager.getInstance().discardPlaybackTask(prepare.taskId);
-        promptAction.showToast({ message: '打开播放器失败：' + formatError(e) });
-      });
+      this.launchMagnetPlayer(prepare.streamUrl, prepare.taskId, prepare.title.length > 0 ? prepare.title : series[epIndex].name,
+        flag.name, epIndex, resumeMs);
       return;
     }
 
@@ -1493,7 +1766,21 @@ struct DetailPage {
   }
 
   private canResume(): boolean {
+    if (this.isCurrentMagnetVideoFlag()) return false;
     return this.watchedCurrentEpIndex >= 0 && this.seriesResumeMs > 0;
+  }
+
+  /** 主「播放/立即播放」按钮默认播放真实列表里的第一个条目（磁力线路即第一个视频文件） */
+  private defaultFirstRealEpIndex(): number {
+    const info: VodInfo | null = this.vodInfo;
+    if (!info) return -1;
+    const flag: VodSeriesFlag | undefined = info.seriesFlags[this.currentFlagIndex];
+    if (!flag) return -1;
+    const list: VodSeries[] = info.seriesMap.get(flag.name) ?? [];
+    for (let i: number = 0; i < list.length; i++) {
+      if (!isMagnetCopyAction(list[i].url)) return i;
+    }
+    return -1;
   }
 
   /** 把当前页数据交给 LazyForEach；页数越界时自动收敛 */
@@ -1550,7 +1837,7 @@ struct DetailPage {
     if (count === 0) return 0;
     const cols: number = this.getGridColumns();
     const rows: number = Math.ceil(count / cols);
-    const cellH: number = 50;
+    const cellH: number = this.isCurrentMagnetVideoFlag() ? 64 : 50;
     const gap: number = 10;
     // 分页模式下必须让当前页所有行都完整显示，不能再按旧上限截断，
     // 否则最后一两行会压到翻页栏上。
@@ -1876,9 +2163,8 @@ struct DetailPage {
           disabled: { opacity: 0.4 }
         })
         .onClick(() => {
-          const seriesList = this.getCurrentSeries();
-          const idx: number = this.firstPlayableEpIndex();
-          if (seriesList.length > 0 && idx >= 0) {
+          const idx: number = this.defaultFirstRealEpIndex();
+          if (idx >= 0) {
             this.goPlayer(idx);
           }
         })
@@ -1928,6 +2214,11 @@ struct DetailPage {
   }
 
   onBackPress(): boolean {
+    if (this.magnetPreDetail) {
+      // 预解析阶段按返回键：中止元数据等待（内部自动清理无元数据任务）并立即退回列表
+      this.magnetCanceled = true;
+      return false;
+    }
     if (this.downloading) {
       promptAction.showToast({ message: '正在解析播放地址，请稍候' });
       return true;
@@ -1988,18 +2279,21 @@ struct DetailPage {
           .width(42)
           .height(42)
           .color(Palette.accent())
-        Text('正在解析磁力链接')
+        Text(this.magnetPreDetail ? '正在解析种子元数据' : '正在解析磁力链接')
           .fontSize(18)
           .fontWeight(FontWeight.Bold)
           .fontColor(Palette.textPrimary(this.isDark))
-        Text('已等待 ' + String(this.magnetParseSeconds) + ' 秒 · 连接 Peers ' + String(this.magnetParsePeers))
+        Text((this.magnetParseTotal > 1 ? ('第 ' + String(this.magnetParseIndex) + '/' + String(this.magnetParseTotal) + ' 个 · ') : '')
+          + '已等待 ' + String(this.magnetParseSeconds) + ' 秒 · Peers ' + String(this.magnetParsePeers))
           .fontSize(13)
           .fontColor(Palette.accent())
         Text(this.magnetParseHint)
           .fontSize(14)
           .fontColor(Palette.textSecondary(this.isDark))
           .textAlign(TextAlign.Center)
-        Text('解析出种子文件后直接打开播放器；未检测到种子文件将返回详情页')
+        Text(this.magnetPreDetail
+          ? '解析成功后展示全部视频文件；无法解析将提示没有可用种子并返回'
+          : '元数据就绪后直接打开播放器；无可用种子将提示并返回')
           .fontSize(12)
           .fontColor(Palette.textSecondary(this.isDark))
           .textAlign(TextAlign.Center)
@@ -2341,12 +2635,13 @@ struct DetailPage {
       .borderRadius(21)
       .stateStyles({ pressed: { opacity: 0.7 } })
       .onClick(() => {
-        const idx: number = this.firstPlayableEpIndex();
+        const idx: number = this.defaultFirstRealEpIndex();
         if (idx >= 0) {
-          const ep: number = this.watchedCurrentEpIndex >= 0 && this.watchedCurrentEpIndex < this.getCurrentSeries().length
-            && !isMagnetCopyAction(this.getCurrentSeries()[this.watchedCurrentEpIndex].url)
-            ? this.watchedCurrentEpIndex : idx;
-          this.goPlayer(ep, ep === this.watchedCurrentEpIndex ? this.seriesResumeMs : 0);
+          const isMagFlag: boolean = this.isCurrentMagnetVideoFlag();
+          const ep: number = (!isMagFlag && this.watchedCurrentEpIndex >= 0 && this.watchedCurrentEpIndex < this.getCurrentSeries().length)
+            ? this.epSortedIndexToReal(this.watchedCurrentEpIndex) : idx;
+          const resume: number = (!isMagFlag && ep === this.epSortedIndexToReal(this.watchedCurrentEpIndex)) ? this.seriesResumeMs : 0;
+          this.goPlayer(ep, resume);
         } else {
           this.startAggregateSearch();
         }
@@ -2795,16 +3090,30 @@ struct DetailPage {
           .scrollBar(BarState.Off)
           .layoutWeight(1)
 
-          Text(this.reverseSort ? '倒序' : '正序')
-            .fontSize(DS.bodyFont(this.breakpoint))
-            .fontColor(Palette.textPrimary(this.isDark))
-            .backgroundColor($r('app.color.comp_background_chip'))
-            .borderRadius(8)
-            .height(36)
-            .textAlign(TextAlign.Center)
-            .padding({ left: 14, right: 14 })
-            .margin({ left: 8 })
-            .onClick(() => this.toggleReverse())
+          if (this.isCurrentMagnetVideoFlag()) {
+            Text('复制磁力')
+              .fontSize(DS.bodyFont(this.breakpoint))
+              .fontColor(Palette.accent())
+              .backgroundColor($r('app.color.comp_background_chip'))
+              .borderRadius(8)
+              .height(36)
+              .textAlign(TextAlign.Center)
+              .padding({ left: 14, right: 14 })
+              .margin({ left: 8 })
+              .responseRegion({ x: 0, y: -4, width: '100%', height: 44 })
+              .onClick(() => { this.copyMagnetLink(this.currentMagnetUri()); })
+          } else {
+            Text(this.reverseSort ? '倒序' : '正序')
+              .fontSize(DS.bodyFont(this.breakpoint))
+              .fontColor(Palette.textPrimary(this.isDark))
+              .backgroundColor($r('app.color.comp_background_chip'))
+              .borderRadius(8)
+              .height(36)
+              .textAlign(TextAlign.Center)
+              .padding({ left: 14, right: 14 })
+              .margin({ left: 8 })
+              .onClick(() => this.toggleReverse())
+          }
         }
         .width('100%')
         .alignItems(VerticalAlign.Center)
@@ -2835,17 +3144,37 @@ struct DetailPage {
                   .height('100%')
                   .justifyContent(FlexAlign.Start)
                 }
-                Text(series.name)
-                  .fontSize(DS.smallFont(this.breakpoint))
-                  .fontColor(this.isWatchedEp(this.epSortedIndexToReal(this.epPageStart() + index)) ? Palette.accent() : Palette.textPrimary(this.isDark))
-                  .textAlign(TextAlign.Center)
-                  .maxLines(2)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                if (this.isCurrentMagnetVideoFlag()) {
+                  Column({ space: 3 }) {
+                    Text(series.name)
+                      .fontSize(DS.smallFont(this.breakpoint))
+                      .fontColor(Palette.textPrimary(this.isDark))
+                      .textAlign(TextAlign.Center)
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      .width('100%')
+                    Text(formatMagnetFileSize(this.magnetFileRefs.get(series)?.size ?? 0))
+                      .fontSize(11)
+                      .fontColor(Palette.textSecondary(this.isDark))
+                      .textAlign(TextAlign.Center)
+                      .maxLines(1)
+                      .width('100%')
+                  }
                   .width('100%')
-                  .padding({ left: 4, right: 4 })
+                  .padding({ left: 8, right: 8 })
+                } else {
+                  Text(series.name)
+                    .fontSize(DS.smallFont(this.breakpoint))
+                    .fontColor(this.isWatchedEp(this.epSortedIndexToReal(this.epPageStart() + index)) ? Palette.accent() : Palette.textPrimary(this.isDark))
+                    .textAlign(TextAlign.Center)
+                    .maxLines(2)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    .width('100%')
+                    .padding({ left: 4, right: 4 })
+                }
               }
               .width('100%')
-              .height(50)
+              .height(this.isCurrentMagnetVideoFlag() ? 64 : 50)
               .borderRadius(8)
               .border(this.epPageStart() + index === this.watchedCurrentEpIndex
                 ? { width: 2, color: Palette.accent() }

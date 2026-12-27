@@ -217,6 +217,8 @@ struct TaskInfo {
   int id = 0;
   lt::torrent_handle handle;
   std::string infoHash;
+  /** 本任务所有哈希别名（含主键 infoHash 排第一），用于删除时清理所有对应持久化文件 */
+  std::vector<std::string> aliasHashes;
   std::string savePath;
   std::string name;
   bool hasMeta = false;
@@ -418,6 +420,22 @@ std::string canonicalHashParams(const lt::add_torrent_params& atp) {
   if (!h.empty()) return h;
   if (!atp.info_hash.is_all_zeros()) return toHexHash(atp.info_hash);
   return std::string();
+}
+
+void appendUniqueHashKey(std::vector<std::string>& out, const std::string& k) {
+  if (k.size() != 40) return;
+  if (std::find(out.begin(), out.end(), k) == out.end()) out.push_back(k);
+}
+
+/** 收集同一内容的所有哈希别名（v1、v2 sha256 前 20 字节、get_best、旧 info_hash），供跨格式查重与清理 */
+std::vector<std::string> collectHashAliasKeys(const lt::info_hash_t& ih, const lt::sha1_hash& legacy) {
+  std::vector<std::string> out;
+  if (ih.has_v1()) appendUniqueHashKey(out, toHexHash(ih.get(lt::protocol_version::V1)));
+  if (ih.has_v2()) appendUniqueHashKey(out, toHexHash(ih.get(lt::protocol_version::V2)));
+  if (ih.has_v1() || ih.has_v2()) appendUniqueHashKey(out, toHexHash(ih.get_best()));
+  if (!legacy.is_all_zeros()) appendUniqueHashKey(out, toHexHash(legacy));
+  appendUniqueHashKey(out, canonicalHashHex(ih));
+  return out;
 }
 
 std::string contentTypeFor(const std::string& path) {
@@ -1554,18 +1572,24 @@ bool argIntArray(napi_env env, napi_callback_info info, size_t idx, std::vector<
 int addParamsLocked(lt::add_torrent_params atp, const std::string& savePath, bool startPaused = false) {
   atp.save_path = savePath;
   // 收集全部可能的哈希键（v1、v2 截断、get_best、旧 info_hash），任一命中已有任务即复用
-  std::vector<std::string> keys;
-  auto addKey = [&keys](const std::string& k) {
-    if (k.size() == 40 && std::find(keys.begin(), keys.end(), k) == keys.end()) keys.push_back(k);
-  };
-  addKey(canonicalHashParams(atp));
-  if (atp.info_hashes.has_v1() || atp.info_hashes.has_v2()) addKey(toHexHash(atp.info_hashes.get_best()));
-  if (!atp.info_hash.is_all_zeros()) addKey(toHexHash(atp.info_hash));
+  std::vector<std::string> keys = collectHashAliasKeys(atp.info_hashes, atp.info_hash);
+  appendUniqueHashKey(keys, canonicalHashParams(atp));
   for (const auto& k : keys) {
     auto existing = g_hashToTask.find(k);
     if (existing != g_hashToTask.end()) {
-      LOGI("duplicate task info_hash=%{public}s existingId=%{public}d", k.c_str(), existing->second);
-      return existing->second;
+      const int existId = existing->second;
+      // 去重命中时把本次带来的新别名并入原任务：否则后续按别名查找或清理文件会漏掉该别名
+      auto tit = g_tasks.find(existId);
+      if (tit != g_tasks.end()) {
+        TaskInfo* et = tit->second.get();
+        if (et->aliasHashes.empty() && !et->infoHash.empty()) et->aliasHashes.push_back(et->infoHash);
+        for (const auto& ak : keys) {
+          appendUniqueHashKey(et->aliasHashes, ak);
+          g_hashToTask[ak] = existId;
+        }
+      }
+      LOGI("duplicate task info_hash=%{public}s existingId=%{public}d", k.c_str(), existId);
+      return existId;
     }
   }
   if (startPaused) {
@@ -1597,20 +1621,24 @@ int addParamsLocked(lt::add_torrent_params atp, const std::string& savePath, boo
   }
   std::string hash = canonicalHashHex(h.info_hashes());
   if (hash.size() != 40) hash = toHexHash(h.info_hash());
+  // 若 add_torrent 合并后拿到了更完整的 info_hashes（含 v1），主键仍以 v1 优先，避免与 ArkTS 侧不一致
+  if (h.info_hashes().has_v1()) hash = toHexHash(h.info_hashes().get(lt::protocol_version::V1));
+  std::vector<std::string> allAliases;
+  appendUniqueHashKey(allAliases, hash);
+  for (const auto& k : keys) appendUniqueHashKey(allAliases, k);
+  const std::vector<std::string> handleAliases = collectHashAliasKeys(h.info_hashes(), lt::sha1_hash());
+  for (const auto& k : handleAliases) appendUniqueHashKey(allAliases, k);
   int id = g_nextTaskId++;
   auto t = std::make_unique<TaskInfo>();
   t->id = id;
   t->handle = h;
   t->infoHash = hash;
+  t->aliasHashes = allAliases;
   t->savePath = savePath;
   t->originalTrackers = originals;
   t->lastForceReannounce = std::chrono::steady_clock::now() - std::chrono::seconds(20);
   g_tasks[id] = std::move(t);
-  for (const auto& k : keys) g_hashToTask[k] = id;
-  g_hashToTask[hash] = id;
-  if (h.info_hashes().has_v1() || h.info_hashes().has_v2()) {
-    g_hashToTask[toHexHash(h.info_hashes().get_best())] = id;
-  }
+  for (const auto& k : allAliases) g_hashToTask[k] = id;
   LOGI("add task id=%{public}d info_hash=%{public}s keys=%{public}zu", id, hash.c_str(), keys.size());
   pushAlert("add task id=" + std::to_string(id) + " hash=" + hash);
   return id;
@@ -1643,12 +1671,17 @@ napi_value NapiAddMagnet(napi_env env, napi_callback_info info) {
   if (!g_session) return retInt(env, -1);
   const int id = addParamsLocked(atp, g_saveDir);
   if (id > 0) {
-    std::string hash = canonicalHashParams(atp);
-    if (hash.size() != 40) {
-      auto it = g_tasks.find(id);
-      if (it != g_tasks.end()) hash = it->second->infoHash;
+    auto it = g_tasks.find(id);
+    if (it != g_tasks.end()) {
+      // .magnet 只按任务主键（v1 优先）落盘一份，避免纯 btmh 去重命中混合链时额外写入别名 .magnet
+      persistMagnetSourceLocked(it->second->infoHash, uri);
+      // 顺带清理历史版本遗留的非主键 .magnet 文件，防止重启后复活为重复任务
+      for (const auto& ah : it->second->aliasHashes) {
+        if (ah.size() == 40 && ah != it->second->infoHash) {
+          ::unlink((g_saveDir + "/meta/" + ah + ".magnet").c_str());
+        }
+      }
     }
-    persistMagnetSourceLocked(hash, uri);
   }
   return retInt(env, id);
 }
@@ -1918,18 +1951,26 @@ napi_value NapiRemove(napi_env env, napi_callback_info info) {
     if (it == g_tasks.end()) return retBool(env, false);
     try {
       lt::remove_flags_t f = deleteFiles ? lt::session_handle::delete_files : lt::remove_flags_t(0);
-      std::string hash = it->second->infoHash;
+      std::vector<std::string> hashes = it->second->aliasHashes;
+      if (!it->second->infoHash.empty()) {
+        if (std::find(hashes.begin(), hashes.end(), it->second->infoHash) == hashes.end()) {
+          hashes.push_back(it->second->infoHash);
+        }
+      }
       it->second->removed.store(true);
       g_session->remove_torrent(it->second->handle, f);
       for (auto kit = g_hashToTask.begin(); kit != g_hashToTask.end();) {
         if (kit->second == taskId) kit = g_hashToTask.erase(kit);
         else ++kit;
       }
-      // 移除任务时清理持久化的元数据、来源标记与 fastresume，避免重启后“复活”
-      if (!g_saveDir.empty() && hash.size() == 40) {
-        ::unlink((g_saveDir + "/meta/" + hash + ".torrent").c_str());
-        ::unlink((g_saveDir + "/meta/" + hash + ".magnet").c_str());
-        ::unlink((g_saveDir + "/resume/" + hash + ".resume").c_str());
+      // 移除任务时清理全部别名对应的 .torrent/.magnet/.resume，避免重启后从残留别名文件“复活”
+      if (!g_saveDir.empty()) {
+        for (const auto& h : hashes) {
+          if (h.size() != 40) continue;
+          ::unlink((g_saveDir + "/meta/" + h + ".torrent").c_str());
+          ::unlink((g_saveDir + "/meta/" + h + ".magnet").c_str());
+          ::unlink((g_saveDir + "/resume/" + h + ".resume").c_str());
+        }
       }
       for (auto sit = g_streams.begin(); sit != g_streams.end();) {
         if (sit->second->taskId == taskId) {
@@ -2073,11 +2114,23 @@ napi_value NapiRestoreTasks(napi_env env, napi_callback_info info) {
         atp.resume_data = resumeBuf;
       }
       // 启动恢复一律暂停：不自动下载，等用户进入磁力页点击播放/开始后再恢复传输
+      size_t beforeCount = g_tasks.size();
       const int id = addParamsLocked(atp, g_saveDir, true);
       if (id > 0) {
         try { g_tasks[id]->handle.unset_flags(lt::torrent_flags::auto_managed); } catch (...) {}
         try { g_tasks[id]->handle.pause(); } catch (...) {}
-        restored++;
+        if (g_tasks.size() > beforeCount) restored++;
+        // 若本次来源文件哈希与任务主键不同（历史别名残留），清掉非主键的重复来源文件
+        auto tit = g_tasks.find(id);
+        if (tit != g_tasks.end() && hash != tit->second->infoHash) {
+          const bool isAlias = std::find(tit->second->aliasHashes.begin(),
+                                         tit->second->aliasHashes.end(), hash) != tit->second->aliasHashes.end();
+          if (isAlias) {
+            if (!kv.second.first.empty()) ::unlink((metaDir + "/" + kv.second.first).c_str());
+            if (!kv.second.second.empty()) ::unlink((metaDir + "/" + kv.second.second).c_str());
+            ::unlink((resumeDir + "/" + hash + ".resume").c_str());
+          }
+        }
       }
     } catch (...) {}
   }

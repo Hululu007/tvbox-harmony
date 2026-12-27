@@ -47,6 +47,26 @@ export interface MagnetPrepareResult {
   reason: string;
 }
 
+/** 种子内单个视频文件（fileIdx 为种子文件表下标，可直接传给 openVideoStream） */
+export interface MagnetVideoItem {
+  fileIdx: number;
+  name: string;
+  path: string;
+  size: number;
+}
+
+/** 仅解析元数据的结果：不预先打开播放流，供详情页展示全部视频文件后再按用户点击开流 */
+export interface MagnetMetadataResult {
+  ok: boolean;
+  taskId: number;
+  magnet: string;
+  name: string;
+  videos: MagnetVideoItem[];
+  reason: string;
+  /** 本次调用新建的任务（区别于引擎里已存在/复用的任务） */
+  createdHere: boolean;
+}
+
 export class MagnetTaskManager {
   private static instance: MagnetTaskManager | null = null;
   private initialized: boolean = false;
@@ -445,25 +465,73 @@ export class MagnetTaskManager {
     return MagnetEngine.saveResume(taskId);
   }
 
+  /** 自然顺序比较（第2集 < 第10集，S01E2 < S01E10），纯字符串下标比较避免 locale 差异 */
+  private compareNaturalPath(a: string, b: string): number {
+    const sa: string = a.toLowerCase();
+    const sb: string = b.toLowerCase();
+    let i: number = 0;
+    let j: number = 0;
+    while (i < sa.length && j < sb.length) {
+      const ca: number = sa.charCodeAt(i);
+      const cb: number = sb.charCodeAt(j);
+      const da: boolean = ca >= 48 && ca <= 57;
+      const db: boolean = cb >= 48 && cb <= 57;
+      if (da && db) {
+        let ie: number = i;
+        let je: number = j;
+        while (ie < sa.length && sa.charCodeAt(ie) >= 48 && sa.charCodeAt(ie) <= 57) ie++;
+        while (je < sb.length && sb.charCodeAt(je) >= 48 && sb.charCodeAt(je) <= 57) je++;
+        const na: number = Number(sa.substring(i, ie));
+        const nb: number = Number(sb.substring(j, je));
+        if (na !== nb) return na - nb;
+        i = ie;
+        j = je;
+      } else {
+        if (ca !== cb) return ca - cb;
+        i++;
+        j++;
+      }
+    }
+    return sa.length - sb.length;
+  }
+
+  /** 提取种子内全部视频文件并按自然路径排序，文件下标仍保留原始 torrent index */
+  listVideoFiles(taskId: number): MagnetVideoItem[] {
+    const list: MagnetListFilesResult = this.listFiles(taskId);
+    if (!list.ok || !list.hasMeta) return [];
+    const out: MagnetVideoItem[] = [];
+    for (const f of list.files) {
+      const lower: string = f.path.toLowerCase();
+      if (VIDEO_EXT.some((ext: string): boolean => lower.endsWith(ext))) {
+        const parts: string[] = f.path.split('/');
+        const base: string = parts[parts.length - 1];
+        out.push({ fileIdx: f.index, name: base.length > 0 ? base : f.path, path: f.path, size: f.size });
+      }
+    }
+    out.sort((a: MagnetVideoItem, b: MagnetVideoItem): number => {
+      const c: number = this.compareNaturalPath(a.path, b.path);
+      return c !== 0 ? c : (a.fileIdx - b.fileIdx);
+    });
+    return out;
+  }
+
   /**
-   * 后台等待磁力元数据并打开本地 HTTP Range 流，供详情页/播放器解析加载层直接转交播放器。
+   * 仅解析磁力元数据并返回全部视频文件列表（不预先打开播放流、不选定文件）。
    * - 同 infoHash 已存在时复用任务（已暂停则先恢复下载），不重复 add_torrent；
-   * - 元数据就绪后挑最大视频文件并开流；无元数据/无可播文件/超时返回 ok=false；
-   * - 元数据解析失败（超时/取消）且任务尚无元数据时，自动从下载列表移除该任务；
-   * - 调用方通过 isCanceled 提前中止，中止后不跳转播放器。
+   * - 元数据超时（基础 120s，有 peer 活跃宽限至 240s）或取消且任务无元数据时自动从下载列表移除；
+   * - 供「进入详情页前先解析元数据，成功后在播放线路展示所有视频文件」流程使用。
    */
-  async prepareForPlayback(
+  async prepareMetadata(
     uri: string,
     onProgress?: (p: MagnetPrepareProgress) => void,
     isCanceled?: () => boolean,
     timeoutMs: number = MAGNET_META_TIMEOUT_MS
-  ): Promise<MagnetPrepareResult> {
+  ): Promise<MagnetMetadataResult> {
     const startAt: number = Date.now();
     let taskId: number = -1;
     let createdHere: boolean = false;
-    // 先确保引擎已初始化并恢复持久化任务，再按 infoHash 匹配，避免误把已有任务当成新建任务
     if (!(await this.ensureInit())) {
-      return { ok: false, streamUrl: '', taskId: -1, fileIdx: -1, title: '', reason: '磁力引擎初始化失败' };
+      return { ok: false, taskId: -1, magnet: uri, name: '', videos: [], reason: '磁力引擎初始化失败', createdHere: false };
     }
     this.tick();
     const knownIds: Set<number> = new Set<number>();
@@ -483,11 +551,10 @@ export class MagnetTaskManager {
       }
     }
     if (taskId <= 0) {
-      return { ok: false, streamUrl: '', taskId: -1, fileIdx: -1, title: '', reason: '磁力引擎初始化失败' };
+      return { ok: false, taskId: -1, magnet: uri, name: '', videos: [], reason: '磁力引擎初始化失败', createdHere: false };
     }
     this.preparingTasks.add(taskId);
     try {
-      // 复用持久化恢复的暂停任务时先恢复下载，否则元数据与分片永远不会推进
       this.tick();
       const initial: MagnetTaskState | null = this.getTask(taskId);
       if (initial !== null && initial.paused) {
@@ -498,32 +565,23 @@ export class MagnetTaskManager {
         this.tick();
         const task: MagnetTaskState | null = this.getTask(taskId);
         if (task === null) {
-          return { ok: false, streamUrl: '', taskId: taskId, fileIdx: -1, title: '', reason: '磁力任务已丢失' };
+          return { ok: false, taskId: taskId, magnet: uri, name: '', videos: [], reason: '磁力任务已丢失', createdHere: createdHere };
         }
         if (isCanceled !== undefined && isCanceled()) {
-          // 本次播放链路新建的任务未起播即取消：自动从下载列表移除；已有任务仅清理无元数据的残留
           if (createdHere || !task.hasMeta) this.dropTaskAndBroadcast(taskId, task.name);
-          return { ok: false, streamUrl: '', taskId: taskId, fileIdx: -1, title: '', reason: '已取消解析' };
+          return { ok: false, taskId: taskId, magnet: uri, name: task.name, videos: [], reason: '已取消解析', createdHere: createdHere };
         }
         const waitedSec: number = Math.floor((Date.now() - startAt) / 1000);
         if (onProgress !== undefined) {
           onProgress({ waitedSec: waitedSec, peers: task.peers, seeds: task.seeds, hasMeta: task.hasMeta });
         }
         if (task.hasMeta) {
-          const list: MagnetListFilesResult = this.listFiles(taskId);
-          const fileIdx: number = this.pickBestMediaFile(list.files);
-          if (fileIdx < 0) {
+          const videos: MagnetVideoItem[] = this.listVideoFiles(taskId);
+          if (videos.length === 0) {
             if (createdHere) this.dropTaskAndBroadcast(taskId, task.name);
-            return { ok: false, streamUrl: '', taskId: taskId, fileIdx: -1, title: '', reason: '未找到可播放的种子文件' };
+            return { ok: false, taskId: taskId, magnet: uri, name: task.name, videos: [], reason: '未找到可播放的种子文件', createdHere: createdHere };
           }
-          const res: MagnetOpenStreamResult = this.openVideoStream(taskId, fileIdx);
-          if (!res.ok || res.url === undefined || res.url.length === 0) {
-            if (createdHere || !task.hasMeta) this.dropTaskAndBroadcast(taskId, task.name);
-            return { ok: false, streamUrl: '', taskId: taskId, fileIdx: -1, title: '', reason: '无法打开本地播放流' };
-          }
-          const file: MagnetFileItem | undefined = list.files.find((x: MagnetFileItem): boolean => x.index === fileIdx);
-          const title: string = file !== undefined ? (file.path.split('/').pop() ?? task.name) : task.name;
-          return { ok: true, streamUrl: res.url, taskId: taskId, fileIdx: fileIdx, title: title, reason: '' };
+          return { ok: true, taskId: taskId, magnet: uri, name: task.name, videos: videos, reason: '', createdHere: createdHere };
         }
         const elapsedMs: number = Date.now() - startAt;
         const hasActivePeers: boolean = task.peers > 0 || task.seeds > 0;
@@ -532,7 +590,7 @@ export class MagnetTaskManager {
         if (elapsedMs >= effectiveTimeout) {
           // 仅在元数据始终未解析成功时移除该任务；已有元数据不会走到这里
           if (!task.hasMeta) this.dropTaskAndBroadcast(taskId, task.name);
-          return { ok: false, streamUrl: '', taskId: taskId, fileIdx: -1, title: '', reason: '未检测到种子元数据' };
+          return { ok: false, taskId: taskId, magnet: uri, name: task.name, videos: [], reason: '未检测到种子元数据', createdHere: createdHere };
         }
         await new Promise<void>((resolve: () => void): void => {
           setTimeout(resolve, MAGNET_PREPARE_POLL_MS);
@@ -541,5 +599,29 @@ export class MagnetTaskManager {
     } finally {
       this.preparingTasks.delete(taskId);
     }
+  }
+
+  /**
+   * 后台等待磁力元数据并打开本地 HTTP Range 流，供播放器内部磁力解析兜底。
+   * - 元数据就绪后默认打开第一个视频文件（自然顺序），与「未选择时默认从第一个播放」一致；
+   * - 元数据解析失败（超时/取消）且任务尚无元数据时，自动从下载列表移除该任务。
+   */
+  async prepareForPlayback(
+    uri: string,
+    onProgress?: (p: MagnetPrepareProgress) => void,
+    isCanceled?: () => boolean,
+    timeoutMs: number = MAGNET_META_TIMEOUT_MS
+  ): Promise<MagnetPrepareResult> {
+    const meta: MagnetMetadataResult = await this.prepareMetadata(uri, onProgress, isCanceled, timeoutMs);
+    if (!meta.ok || meta.videos.length === 0) {
+      return { ok: false, streamUrl: '', taskId: meta.taskId, fileIdx: -1, title: '', reason: meta.reason };
+    }
+    const fileIdx: number = meta.videos[0].fileIdx;
+    const res: MagnetOpenStreamResult = this.openVideoStream(meta.taskId, fileIdx);
+    if (!res.ok || res.url === undefined || res.url.length === 0) {
+      if (meta.createdHere) this.dropTaskAndBroadcast(meta.taskId, meta.name);
+      return { ok: false, streamUrl: '', taskId: meta.taskId, fileIdx: -1, title: '', reason: '无法打开本地播放流' };
+    }
+    return { ok: true, streamUrl: res.url, taskId: meta.taskId, fileIdx: fileIdx, title: meta.videos[0].name, reason: '' };
   }
 }
