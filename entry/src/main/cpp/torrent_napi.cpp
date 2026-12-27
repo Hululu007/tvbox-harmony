@@ -613,17 +613,20 @@ const char* trackerList() {
 }
 
 const char* dhtBootstrap() {
+  // 国内网络实测（qBittorrent #23928 / 社区反馈）：dht.libtorrent.org 与 router.bittorrent.com
+  // 的 DNS 已被污染（解析到 facebook/twitter/ntt 等无关 IP），且 router.bittorrent.com:6881 已下线。
+  // 因此这里只保留「DNS 仍正确」的域名，污染域名改由 JS 侧用国内 DoH 解析出真实 IP 后
+  // 通过 addDhtNodes 运行时注入；裸 IP 引导节点不依赖 DNS，排在最前作为兜底。
   return
-    "router.bittorrent.com:6881,"
-    "router.utorrent.com:6881,"
-    "dht.transmissionbt.com:6881,"
-    "dht.libtorrent.org:25401,"
-    "dht.aelitis.com:6881,"
-    "dht.btseeders.com:6881,"
     "82.221.103.244:6881,"
     "67.215.242.196:6881,"
     "130.239.18.172:6881,"
-    "194.109.206.212:6881";
+    "194.109.206.212:6881,"
+    "dht.transmissionbt.com:6881,"
+    "router.utorrent.com:6881,"
+    "dht.aelitis.com:6881,"
+    "dht.btseeders.com:6881,"
+    "router.bt.ouinet.work:6881";
 }
 
 // 合并并分层生成单个种子使用的 tracker 列表：
@@ -1295,6 +1298,22 @@ bool initSession(const std::string& saveDir) {
   pack.set_int(lt::settings_pack::max_metadata_size, 4 * 1024 * 1024);
   pack.set_bool(lt::settings_pack::enable_outgoing_utp, true);
   pack.set_bool(lt::settings_pack::enable_incoming_utp, true);
+  // ---- 国内网络适配（Tracker / DHT 弱网与污染环境）----
+  // 公共 tracker 多为境外服务器，跨境链路抖动大：默认 10s/30s 收包超时会大量误判为 tracker 宕机，
+  // 放宽后能多拿到几批 peer（配合分层宣告，不会造成宣告风暴）。
+  pack.set_int(lt::settings_pack::tracker_receive_timeout, 20);
+  pack.set_int(lt::settings_pack::tracker_completion_timeout, 45);
+  // DHT 响应配额默认 8000 B/s 偏低：国内节点少、被限速时更容易被对端当作"小气节点"，
+  // 提高上传配额并放宽封禁阈值/缩短封禁时长，避免误封正常节点导致路由表越用越空。
+  pack.set_int(lt::settings_pack::dht_upload_rate_limit, 24000);
+  pack.set_int(lt::settings_pack::dht_block_ratelimit, 12);
+  pack.set_int(lt::settings_pack::dht_block_timeout, 120);
+  // 国内大量节点集中在少数运营商网段，restrict_search_ips（禁止 CIDR 过近的节点入表）
+  // 会明显减少可用节点；关闭后路由表更容易填满（restrict_routing_ips 仍保留以防节点 ID 欺骗）。
+  pack.set_bool(lt::settings_pack::dht_restrict_search_ips, false);
+  pack.set_bool(lt::settings_pack::dht_extended_routing_table, true);
+  // 上传槽位 8 → 16：BT 是"以传换传"，多放几个 unchoke 槽位能换来更多对端给数据。
+  pack.set_int(lt::settings_pack::unchoke_slots_limit, 16);
   pack.set_str(lt::settings_pack::listen_interfaces, ifaces);
   // 不强绑 outgoing_interfaces： cellular 网络下由系统默认路由选择出口，
   // 强制绑定单一本地 IP 会降低 uTP/TCP 到 peer 的建连成功率。
@@ -1684,6 +1703,114 @@ napi_value NapiAddMagnet(napi_env env, napi_callback_info info) {
     }
   }
   return retInt(env, id);
+}
+
+// 运行期追加 DHT 引导节点（"host:port" 列表，逗号/空白分隔）。
+// 国内 DNS 污染会让 dht_bootstrap_nodes 里的域名解析到无关 IP，JS 侧用 DoH 拿到真实 IP 后
+// 通过这里注入（add_dht_node 不做域名解析，直接按给定端点发包）。
+napi_value NapiAddDhtNodes(napi_env env, napi_callback_info info) {
+  std::string raw;
+  if (!argString(env, info, 0, raw) || raw.empty()) return retInt(env, 0);
+  std::lock_guard<std::mutex> lk(g_mutex);
+  if (!g_session) return retInt(env, 0);
+  int added = 0;
+  size_t p = 0;
+  while (p < raw.size() && added < 64) {
+    size_t e = raw.find_first_of("\r\n,; \t", p);
+    if (e == std::string::npos) e = raw.size();
+    std::string item = raw.substr(p, e - p);
+    p = e + 1;
+    if (item.size() < 3 || item.size() > 300) continue;
+    size_t colon = item.rfind(':');
+    if (colon == std::string::npos || colon == 0 || colon + 1 >= item.size()) continue;
+    std::string host = item.substr(0, colon);
+    // 只接受字面量 IPv4/IPv6，避免再次走被污染的 DNS
+    bool isIp = true;
+    for (char c : host) {
+      if (!(std::isdigit(static_cast<unsigned char>(c)) || c == '.' || c == ':' || c == '[' || c == ']')) {
+        isIp = false;
+        break;
+      }
+    }
+    if (!isIp) continue;
+    int port = std::atoi(item.c_str() + colon + 1);
+    if (port <= 0 || port > 65535) continue;
+    try {
+      g_session->add_dht_node(std::make_pair(host, port));
+      added++;
+    } catch (...) {}
+  }
+  LOGI("addDhtNodes accepted=%{public}d", added);
+  return retInt(env, added);
+}
+
+// 把外部拿到的 .torrent 内容注入已存在的磁力任务：
+// - 解析 buffer 取出 info section，交给 set_metadata（libtorrent 会用 info-hash 校验，天然防投毒）；
+// - 顺带把 .torrent 自带的 web seed 与 tracker 挂到任务上（缓存站拿到的种子常带原始 tracker/webseed）。
+// 返回 1=注入成功，0=失败（哈希不匹配/任务已有元数据/解析失败）。
+napi_value NapiInjectTorrent(napi_env env, napi_callback_info info) {
+  size_t argc = 2;
+  napi_value argv[2] = {nullptr};
+  if (napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr) != napi_ok || argc < 2) {
+    return retInt(env, 0);
+  }
+  int32_t taskId = 0;
+  if (napi_get_value_int32(env, argv[0], &taskId) != napi_ok || taskId <= 0) return retInt(env, 0);
+  void* data = nullptr;
+  size_t len = 0;
+  napi_typedarray_type type;
+  if (napi_get_typedarray_info(env, argv[1], &type, &len, &data, nullptr, nullptr) != napi_ok ||
+      type != napi_uint8_array || !data || len <= 20 || len > 16 * 1024 * 1024) {
+    return retInt(env, 0);
+  }
+  lt::error_code ec;
+  std::unique_ptr<lt::torrent_info> ti;
+  try {
+    ti = std::make_unique<lt::torrent_info>(
+        lt::span<char const>(static_cast<char const*>(data), len), ec, lt::from_span);
+  } catch (...) {
+    return retInt(env, 0);
+  }
+  if (!ti || ec) return retInt(env, 0);
+  std::lock_guard<std::mutex> lk(g_mutex);
+  auto it = g_tasks.find(taskId);
+  if (it == g_tasks.end()) return retInt(env, 0);
+  TaskInfo* t = it->second.get();
+  if (t->hasMeta) return retInt(env, 0);
+  // 先比对哈希：缓存站可能返回同名不同内容，set_metadata 虽会校验，这里提前失败可省一次往返
+  const lt::info_hash_t want = t->handle.info_hashes();
+  const lt::info_hash_t got = ti->info_hashes();
+  const bool match = (want.has_v1() && got.has_v1() && want.v1 == got.v1) ||
+                     (want.has_v2() && got.has_v2() && want.v2 == got.v2);
+  if (!match) {
+    LOGW("injectTorrent hash mismatch task=%{public}d", taskId);
+    return retInt(env, 0);
+  }
+  bool ok = false;
+  try {
+    ok = t->handle.set_metadata(ti->info_section());
+  } catch (...) {}
+  if (!ok) return retInt(env, 0);
+  int seeds = 0;
+  int trks = 0;
+  try {
+    for (const auto& ws : ti->web_seeds()) {
+      if (ws.url.empty()) continue;
+      t->handle.add_url_seed(ws.url);
+      seeds++;
+    }
+  } catch (...) {}
+  try {
+    std::vector<lt::announce_entry> entries;
+    for (const auto& ae : ti->trackers()) {
+      if (ae.url.empty()) continue;
+      entries.push_back(ae);
+      trks++;
+    }
+    if (!entries.empty()) t->handle.add_tracker(entries.front());
+  } catch (...) {}
+  LOGI("injectTorrent ok task=%{public}d webseeds=%{public}d trackers=%{public}d", taskId, seeds, trks);
+  return retInt(env, 1);
 }
 
 napi_value NapiAddTorrentBuffer(napi_env env, napi_callback_info info) {
@@ -2358,6 +2485,8 @@ napi_value Init(napi_env env, napi_value exports) {
     {"init", nullptr, NapiInit, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"addMagnet", nullptr, NapiAddMagnet, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"addTorrentBuffer", nullptr, NapiAddTorrentBuffer, nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"addDhtNodes", nullptr, NapiAddDhtNodes, nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"injectTorrent", nullptr, NapiInjectTorrent, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"listFiles", nullptr, NapiListFiles, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"setFilePriority", nullptr, NapiSetFilePriority, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"setSequential", nullptr, NapiSetSequential, nullptr, nullptr, nullptr, napi_default, nullptr},

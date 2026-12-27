@@ -14,6 +14,18 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import * as MagnetEngine from '../api/MagnetEngine';
 
 export const TRACKER_SOURCE_URL: string = 'https://tracker.adysec.com/trackers_best.txt';
+/**
+ * 默认订阅源（多镜像并发，任一可访问即可完成更新）。
+ * 国内网络下 GitHub raw / 境外 CDN 常不可达，因此优先放国内可直连的镜像：
+ * - XIU2 每日精选 best.txt（国内维护、按可用性筛选）的 gitee / gitcode 镜像与官方 CDN
+ * - adysec 列表作为兜底
+ */
+export const TRACKER_DEFAULT_SOURCES: string[] = [
+  'https://gitee.com/bitcomet-post-bar/XIU2sTrackersList/raw/main/trackerlist/best.txt',
+  'https://raw.gitcode.com/bitcomet-post-bar/XIU2sTrackersList/raw/main/trackerlist/best.txt',
+  'https://cf.trackerslist.com/best.txt',
+  TRACKER_SOURCE_URL
+];
 const PREF_LAST_SYNC: string = 'magnet_tracker_last_sync';
 const PREF_COUNT: string = 'magnet_tracker_count';
 const PREF_URLS: string = 'magnet_tracker_urls';
@@ -205,21 +217,22 @@ export class MagnetTrackerService {
     return { urls: urls, invalid: invalid };
   }
 
-  /** 当前生效的订阅源列表；未配置或留空时使用默认 adysec 订阅源 */
+  /** 当前生效的订阅源列表；未配置或留空时使用默认多镜像订阅源 */
   getSubscriptionUrls(): string[] {
     try {
       const raw: string = PreferencesUtil.getSync(PREF_URLS, '');
       const parsed: TrackerSubscriptionParse = this.parseSubscriptionInput(raw);
       if (parsed.urls.length > 0) return parsed.urls;
     } catch (_e) {}
-    return [TRACKER_SOURCE_URL];
+    return TRACKER_DEFAULT_SOURCES.slice();
   }
 
-  /** 保存订阅源；传入空数组或仅默认地址时恢复为默认订阅源 */
+  /** 保存订阅源；传入空数组或与默认源完全一致时恢复为默认订阅源 */
   async setSubscriptionUrls(urls: string[]): Promise<boolean> {
     try {
       const isDefault: boolean = urls.length === 0 ||
-        (urls.length === 1 && urls[0] === TRACKER_SOURCE_URL);
+        (urls.length === TRACKER_DEFAULT_SOURCES.length &&
+          urls.every((u: string, i: number): boolean => u === TRACKER_DEFAULT_SOURCES[i]));
       return await PreferencesUtil.put(PREF_URLS, isDefault ? '' : urls.join('\n'));
     } catch (_e) {
       return false;

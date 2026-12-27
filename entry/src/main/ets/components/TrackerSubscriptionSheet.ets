@@ -9,7 +9,8 @@ import { promptAction } from '@kit.ArkUI';
 import { Palette } from '../utils/ThemeManager';
 import { BottomSheet } from './BottomSheet';
 import {
-  MagnetTrackerService, TrackerSubscriptionParse, MagnetTrackerUpdateResult, TRACKER_SOURCE_URL
+  MagnetTrackerService, TrackerSubscriptionParse, MagnetTrackerUpdateResult,
+  TRACKER_SOURCE_URL, TRACKER_DEFAULT_SOURCES
 } from '../service/MagnetTrackerService';
 
 @Component
@@ -31,7 +32,7 @@ export struct TrackerSubscriptionSheet {
     let urls: string[] = [];
     if (reset) {
       urls = [];
-      this.urlsText = TRACKER_SOURCE_URL;
+      this.urlsText = TRACKER_DEFAULT_SOURCES.join('\n');
     } else {
       const parsed: TrackerSubscriptionParse = service.parseSubscriptionInput(this.urlsText);
       if (parsed.invalid.length > 0) {
@@ -107,7 +108,7 @@ export struct TrackerSubscriptionSheet {
             .margin({ top: 8 })
         }
 
-        Text('默认订阅源：' + TRACKER_SOURCE_URL)
+        Text('默认订阅源（多镜像并发，任一可访问即可更新）：\n' + TRACKER_DEFAULT_SOURCES.join('\n'))
           .fontSize(11)
           .fontColor(Palette.textTertiary(this.isDark))
           .width('100%')

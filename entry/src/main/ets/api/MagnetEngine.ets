@@ -179,6 +179,30 @@ export function addTorrentBuffer(data: Uint8Array): number {
   }
 }
 
+/**
+ * 运行期追加 DHT 引导节点（"ip:port" 列表，逗号/空白分隔）。
+ * 供 DoH 解析出真实 IP 后绕过被污染的 DNS 注入；native 只接受字面量 IP。
+ */
+export function addDhtNodes(nodes: string): number {
+  try {
+    return Number(torrent.addDhtNodes(nodes));
+  } catch (_e) {
+    return 0;
+  }
+}
+
+/**
+ * 把外部（如公共种子缓存站）拿到的 .torrent 内容注入已存在的磁力任务。
+ * native 会用 info-hash 校验，不匹配直接丢弃；返回 true 表示元数据注入成功。
+ */
+export function injectTorrent(taskId: number, data: Uint8Array): boolean {
+  try {
+    return Number(torrent.injectTorrent(taskId, data)) === 1;
+  } catch (_e) {
+    return false;
+  }
+}
+
 export function listFiles(taskId: number): MagnetListFilesResult {
   const empty: MagnetListFilesResult = { ok: false, hasMeta: false, count: 0, files: [] };
   try {

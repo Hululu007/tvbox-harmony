@@ -12,6 +12,8 @@ import { fileIo } from '@kit.CoreFileKit';
 import * as MagnetEngine from '../api/MagnetEngine';
 import { MagnetFileItem, MagnetListFilesResult, MagnetOpenStreamResult, MagnetParseResult, MagnetTaskState } from '../api/MagnetEngine';
 import { MagnetTrackerService } from './MagnetTrackerService';
+import { MagnetMetaCacheService } from './MagnetMetaCacheService';
+import { MagnetDhtBootstrapService } from './MagnetDhtBootstrapService';
 
 const POLL_INTERVAL_MS: number = 500;
 const APP_STORAGE_KEY: string = 'magnetTasksTick';
@@ -140,6 +142,8 @@ export class MagnetTaskManager {
       try { MagnetTrackerService.getInstance().applySavedToEngine(context); } catch (_eTrackers) {}
       MagnetEngine.restoreTasks();
       this.startPolling();
+      // 用国内可达 DoH 解析 DHT 引导域名并注入真实 IP（绕过明文 DNS 污染）；失败不影响既有引导
+      MagnetDhtBootstrapService.getInstance().bootstrap().catch((): void => {});
       // 每天自动更新一次 tracker（不阻塞启动，失败下次再试）
       MagnetTrackerService.getInstance().maybeAutoUpdate(context).catch((): void => {});
       return true;
@@ -227,6 +231,7 @@ export class MagnetTaskManager {
     } catch (_e) {}
     this.noMetaSince.delete(taskId);
     this.preparingTasks.delete(taskId);
+    try { MagnetMetaCacheService.getInstance().forgetTask(taskId); } catch (_eCache) {}
     const label: string = name !== undefined && name.length > 0 ? name : ('任务 #' + taskId);
     this.droppedLabels.push(label);
     if (this.droppedLabels.length > 8) this.droppedLabels.shift();
@@ -252,7 +257,13 @@ export class MagnetTaskManager {
     if (!MagnetEngine.isMagnetUri(uri)) return -1;
     if (!(await this.ensureInit(ctx))) return -1;
     const id: number = MagnetEngine.addMagnet(uri);
-    if (id > 0) this.tick();
+    if (id > 0) {
+      this.tick();
+      // 任务页直接添加的磁力同样受 DHT 污染/弱网影响：并发走一次缓存站竞速，命中即注入元数据
+      const parsed: MagnetParseResult | null = MagnetEngine.parseMagnet(uri);
+      const hash: string = parsed !== null ? parsed.infoHash : (this.getTask(id)?.infoHash ?? '');
+      MagnetMetaCacheService.getInstance().tryInject(id, hash).catch((): void => {});
+    }
     return id;
   }
 
@@ -554,6 +565,11 @@ export class MagnetTaskManager {
       return { ok: false, taskId: -1, magnet: uri, name: '', videos: [], reason: '磁力引擎初始化失败', createdHere: false };
     }
     this.preparingTasks.add(taskId);
+    // 元数据双路竞速：一边继续走 DHT/Tracker 找 peer，一边并发向公共种子缓存站按 info-hash 要 .torrent。
+    // 命中即由 native 注入（会校验 info-hash），国内弱网/死链场景下常能把解析从几十秒压到几秒。
+    // 不 await：缓存站慢或全失败都不影响原有路径。
+    const cacheHash: string = parsed !== null ? parsed.infoHash : (this.getTask(taskId)?.infoHash ?? '');
+    MagnetMetaCacheService.getInstance().tryInject(taskId, cacheHash).catch((): void => {});
     try {
       this.tick();
       const initial: MagnetTaskState | null = this.getTask(taskId);
