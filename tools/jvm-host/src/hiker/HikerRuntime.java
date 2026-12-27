@@ -786,7 +786,7 @@ public class HikerRuntime {
         "};\n" +
         "var __S0_MISS = '__hiker_s0_missing_7f3a__';\n" +
         "function __s0Get(raw, def) {\n" +
-        "  if (raw === __S0_MISS || raw === undefined || raw === null || raw === '') return def;\n" +
+        "  if (raw === __S0_MISS || raw === undefined || raw === null || raw === '') return def === undefined ? '' : def;\n" +
         "  if (typeof raw !== 'string') return raw;\n" +
         "  try { return JSON.parse(raw); } catch (e) { return raw; }\n" +
         "}\n" +

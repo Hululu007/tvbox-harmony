@@ -14,7 +14,7 @@ public final class HikerUrl {
         "#ignoreMusic=true#", "#autoPage#", "#autoReader#", "#pre#", "#noPre#", "#fullTheme#",
         "#readTheme#", "#gameTheme#", "#noRefresh#", "#background#", "#autoCache#",
         "#cacheOnly#", "#ignoreM3U8#", "#originalSize#", "#memoryPage#",
-        "#fastPlayMode#", "#checkMetadata=false#", "#noCookie#", "#m3u8#", "#isM3u8#"
+        "#fastPlayMode#", "#checkMetadata=false#", "#noCookie#", "#noCache#", "#m3u8#", "#isM3u8#"
     };
     /** 手册 §21：#concat# 是分段视频分隔符，不是可删除的页面标识 */
     public static final String CONCAT_DELIM = "#concat#";

@@ -709,7 +709,7 @@
             initialize: function (spec) {},
             generateKeyPair: function () {
               var o = jc('ecGen', {});
-              var priv = { _priv: o.priv };
+              var priv = { _priv: o.priv, getParams: function () { return new JECParameterSpec(); } };
               var pub = {
                 getW: function () {
                   return {

@@ -906,10 +906,12 @@ public class HikerRule extends Spider {
         Map<String, String> out = new LinkedHashMap<String, String>();
         Matcher fm = UI_FN_PARAMS.matcher(js);
         boolean hasFn = fm.find();
-        Matcher om = UI_CALL_OBJ_ARG.matcher(js);
-        if (om.find()) {
+        String tailArgs = extractTrailingCallArgs(js);
+        if (tailArgs == null) return out;
+        String trimmedArgs = tailArgs.trim();
+        if (trimmedArgs.startsWith("{") && trimmedArgs.endsWith("}")) {
             try {
-                Map<?, ?> obj = GSON.fromJson(om.group(1), Map.class);
+                Map<?, ?> obj = GSON.fromJson(trimmedArgs, Map.class);
                 if (obj != null && hasFn) {
                     List<String> params = splitUiArgs(fm.group(1));
                     String p = params.isEmpty() ? "item" : params.get(0).trim();
@@ -922,15 +924,58 @@ public class HikerRule extends Spider {
             }
             return out;
         }
-        Matcher cm = UI_CALL_ARGS.matcher(js);
-        if (!hasFn || !cm.find()) return out;
+        if (!hasFn) return out;
         List<String> params = splitUiArgs(fm.group(1));
-        List<String> values = splitUiArgs(cm.group(1));
+        List<String> values = splitUiArgs(tailArgs);
         for (int i = 0; i < params.size() && i < values.size(); i++) {
             String lit = uiStringLiteral(values.get(i));
             if (lit != null) out.put(params.get(i).trim(), lit);
         }
         return out;
+    }
+
+    /**
+     * 提取动作尾部 IIFE 调用 `)(...)` 的括号内实参文本。
+     * 手写括号匹配替代易回溯的正则，避免详情页内嵌大段 lazyRule 脚本导致 StackOverflow。
+     */
+    private static String extractTrailingCallArgs(String js) {
+        if (js == null) return null;
+        String s = js.trim();
+        if (s.length() < 3 || !s.endsWith(")")) return null;
+        // 从末尾向前匹配最后一个右括号对应的左括号（跳过字符串内的引号内容，从后往前按未转义引号近似处理）
+        int depth = 0;
+        int open = -1;
+        boolean inSingle = false, inDouble = false;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (inSingle) {
+                if (c == '\\' && i + 1 < s.length()) { i++; continue; }
+                if (c == '\'') inSingle = false;
+                continue;
+            }
+            if (inDouble) {
+                if (c == '\\' && i + 1 < s.length()) { i++; continue; }
+                if (c == '"') inDouble = false;
+                continue;
+            }
+            if (c == '\'') { inSingle = true; continue; }
+            if (c == '"') { inDouble = true; continue; }
+            if (c == '(') {
+                depth++;
+                if (open < 0) open = i;
+            } else if (c == ')') {
+                depth--;
+                if (depth == 0) {
+                    if (i != s.length() - 1) { open = -1; }
+                    else break;
+                }
+            }
+        }
+        if (open < 0 || depth != 0) return null;
+        int p = open - 1;
+        while (p >= 0 && Character.isWhitespace(s.charAt(p))) p--;
+        if (p < 0 || s.charAt(p) != ')') return null;
+        return s.substring(open + 1, s.length() - 1);
     }
 
     /** 按顶层逗号拆分实参/形参列表，忽略引号内的逗号 */
@@ -3085,7 +3130,9 @@ public class HikerRule extends Spider {
      * TVBox 只传 vod_id，故把 extra.url 等编入子页 query（parsePage 已优先取 url= 作为子页 MY_URL）。
      */
     private static String encodePageExtraId(String id, HikerItem it) {
-        if (id == null || !id.startsWith("hiker://page/")) return id;
+        if (id == null) return id;
+        if (id.startsWith("hiker://empty")) return appendEmptyExtraParams(id, it);
+        if (!id.startsWith("hiker://page/")) return id;
         Map<String, Object> extra = it == null ? null : HikerSession.asExtraMap(it.extra);
         if (extra == null) return id;
         String extraUrl = strOf(extra.get("url"));
@@ -3124,6 +3171,37 @@ public class HikerRule extends Spider {
             if (at > 0) pic = pic.substring(0, at);
             if (!pic.isEmpty()) sb.append("&pic=").append(encodeQueryValue(pic));
         }
+        if (!tag.isEmpty()) sb.append(tag);
+        return sb.toString();
+    }
+
+    /**
+     * hiker://empty... 列表项的 extra 是海阔打开详情页时的 MY_PARAMS（如 extra.vid）。
+     * TVBox 只回传 vod_id，这里把标量 extra 并入 URL query，详情脚本即可从 MY_PARAMS/getParam 读取。
+     */
+    private static String appendEmptyExtraParams(String id, HikerItem it) {
+        Map<String, Object> extra = it == null ? null : HikerSession.asExtraMap(it.extra);
+        if (extra == null || extra.isEmpty()) return id;
+        String head = id, tag = "";
+        int hash = id.indexOf('#');
+        if (hash >= 0) { head = id.substring(0, hash); tag = id.substring(hash); }
+        int q = head.indexOf('?');
+        String existQuery = q >= 0 ? head.substring(q + 1) : "";
+        StringBuilder sb = new StringBuilder(head);
+        boolean changed = false;
+        for (Map.Entry<String, Object> e : extra.entrySet()) {
+            String k = e.getKey();
+            if (k == null || k.isEmpty()) continue;
+            if (k.equals("lineVisible") || k.equals("background") || k.equals("nativeView")) continue;
+            Object v = e.getValue();
+            if (v == null || v instanceof Map || v instanceof List || v.getClass().isArray()) continue;
+            String sv = String.valueOf(v);
+            if (sv.isEmpty()) continue;
+            if (existQuery.matches("(^|.*&)" + java.util.regex.Pattern.quote(k) + "=.*")) continue;
+            sb.append(sb.indexOf("?") >= 0 ? "&" : "?").append(k).append("=").append(encodeQueryValue(sv));
+            changed = true;
+        }
+        if (!changed) return id;
         if (!tag.isEmpty()) sb.append(tag);
         return sb.toString();
     }

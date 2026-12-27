@@ -532,6 +532,10 @@ public final class HikerHttp {
         if (defaultMobileUa && !hasHeader(headers, "user-agent")) {
             headers.put("User-Agent", HikerRuntime.MOBILE_UA);
         }
+        // 对齐 OkHttp 默认行为：未显式指定时声明 gzip，服务端据此返回压缩响应（宿主已自动解压）
+        if (!hasHeader(headers, "accept-encoding")) {
+            headers.put("Accept-Encoding", "gzip");
+        }
         String cookie = noCookie ? null : HikerCookieJar.get().getCookieHeader(targetUrl);
         if (cookie != null && !hasHeader(headers, "cookie")) {
             headers.put("Cookie", cookie);
