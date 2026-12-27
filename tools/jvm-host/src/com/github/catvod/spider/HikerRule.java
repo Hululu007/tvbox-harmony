@@ -3195,7 +3195,7 @@ public class HikerRule extends Spider {
             if (k.equals("lineVisible") || k.equals("background") || k.equals("nativeView")) continue;
             Object v = e.getValue();
             if (v == null || v instanceof Map || v instanceof List || v.getClass().isArray()) continue;
-            String sv = String.valueOf(v);
+            String sv = scalarText(v);
             if (sv.isEmpty()) continue;
             if (existQuery.matches("(^|.*&)" + java.util.regex.Pattern.quote(k) + "=.*")) continue;
             sb.append(sb.indexOf("?") >= 0 ? "&" : "?").append(k).append("=").append(encodeQueryValue(sv));
@@ -3204,6 +3204,19 @@ public class HikerRule extends Spider {
         if (!changed) return id;
         if (!tag.isEmpty()) sb.append(tag);
         return sb.toString();
+    }
+
+    /** 标量 extra 转文本：JSON 数值经 GSON 解析成 Double，整数不能带出 ".0"（规则按正整数校验 vid） */
+    private static String scalarText(Object v) {
+        if (v == null) return "";
+        if (v instanceof Double || v instanceof Float || v instanceof java.math.BigDecimal) {
+            double d = ((Number) v).doubleValue();
+            if (d == Math.rint(d) && !Double.isInfinite(d) && Math.abs(d) < 9.0e15) {
+                return String.valueOf((long) d);
+            }
+            return String.valueOf(d);
+        }
+        return String.valueOf(v);
     }
 
     /** 子页 query 值转义：避免 ? & ; , # + 空格 破坏 hiker 链接解析，parsePage 取 url= 时还原 */
