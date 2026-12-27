@@ -49,6 +49,7 @@ import { SeriesDataSource } from '../components/SeriesDataSource';
 import { EpisodeSidePanel } from '../components/EpisodeSidePanel';
 import { OrientationToggle } from '../components/OrientationToggle';
 import { DanmakuToggle } from '../components/DanmakuToggle';
+import { PlayerTopBar } from '../components/PlayerTopBar';
 import { PlayerErrorState } from '../components/PlayerErrorState';
 import { appendCrashLog } from '../utils/CrashLog';
 import { PreferencesUtil } from '../utils/PreferencesUtil';
@@ -3746,109 +3747,37 @@ struct PlayerPage {
           }
 
           Column() {
-              // 顶部栏
-              Row() {
-                Row() {
-                  SymbolGlyph($r('sys.symbol.chevron_left'))
-                    .fontSize(24)
-                    .fontColor([$r('app.color.media_text')])
-                    .renderingStrategy(SymbolRenderingStrategy.SINGLE)
-                }
-                .width(48)
-                .height(48)
-                .borderRadius(24)
-                .backgroundColor($r('app.color.media_overlay'))
-                .justifyContent(FlexAlign.Center)
-                .alignItems(VerticalAlign.Center)
-                .responseRegion({ x: 0, y: -2, width: '100%', height: 48 })
-                .accessibilityDescription('返回上一页')
-                .accessibilityRole(AccessibilityRoleType.BUTTON)
-                .stateStyles({
-                  pressed: { opacity: 0.6 },
-                  disabled: { opacity: 0.4 }
-                })
-                .onClick(() => this.goBack())
-
-                Column() {
-                  Text(this.name)
-                    .fontSize(16)
-                    .fontColor($r('app.color.media_text'))
-                    .fontWeight(FontWeight.Medium)
-                    .maxLines(1)
-                    .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  Row() {
-                    Text(this.epName)
-                      .fontSize(14)
-                      .fontColor($r('app.color.media_text_secondary'))
-                      .maxLines(1)
-                      .textOverflow({ overflow: TextOverflow.Ellipsis })
-                    if (this.videoWidth > 0 && this.videoHeight > 0) {
-                      Text('[' + this.videoWidth + ' X ' + this.videoHeight + ']')
-                        .fontSize(12)
-                        .fontColor(Palette.accent())
-                        .margin({ left: 8 })
-                    }
-                  }
-                  .margin({ top: 2 })
-                }
-                .layoutWeight(1)
-                .margin({ left: 8 })
-                .alignItems(HorizontalAlign.Start)
-
-                if (!this.isNarrowScreen() && this.showNetSpeed) {
-                  Text(this.netSpeed)
-                    .fontSize(14)
-                    .fontColor($r('app.color.media_text_secondary'))
-                    .margin({ right: 12 })
-                }
-                DanmakuToggle({
-                  isOn: this.danmakuEnabled,
-                  onToggle: (): void => { this.toggleDanmaku(); }
-                })
-
-                // 横竖屏切换：与投屏按钮放在一起
-                OrientationToggle({
-                  mode: this.orientationMode,
-                  onToggle: (): void => { this.toggleOrientation(); }
-                })
-                // 投屏按钮（AVCastPicker）：系统默认投播图标，支持 DLNA / Cast+
-                AVCastPicker({
-                  normalColor: ColorHex.white,
-                  activeColor: this.isDark ? ColorHex.brandDark : ColorHex.brand,
-                  sessionType: 'video',
-                  onStateChange: (state: AVCastPickerState): void => {
-                    if (state === AVCastPickerState.STATE_APPEARING) {
-                      this.getUIContext()?.animateTo({ duration: 200, curve: Curve.EaseOut }, () => { this.closeOtherPopups(''); });
-                      this.castPickerOpen = true;
-                      this.showControls = true;
-                      if (this.hideTimerId !== -1) { clearTimeout(this.hideTimerId); this.hideTimerId = -1; }
-                    } else if (state === AVCastPickerState.STATE_DISAPPEARING) {
-                      this.castPickerOpen = false;
-                      this.showControlsAutoHide();
-                    }
-                  }
-                })
-                  .width(24)
-                  .height(24)
-                  .responseRegion({ x: -12, y: -12, width: 48, height: 48 })
-                  .accessibilityDescription('投屏')
-                  .accessibilityRole(AccessibilityRoleType.BUTTON)
-                  .margin({ right: 8 })
-                  .onTouch((e: TouchEvent): void => { if (e.type === TouchType.Down) { this.showControlsAutoHide(); } })
-                if (!this.isNarrowScreen()) {
-                  Text(this.sysTime)
-                    .fontSize(14)
-                    .fontColor($r('app.color.media_text'))
-                    .margin({ right: 12 })
-                }
-              }
-              .width('100%')
-              .height(56 + this.topSafe)
-              .padding({ left: 12 + this.leftSafe, right: 16 + this.rightSafe, top: this.topSafe })
-              .alignItems(VerticalAlign.Center)
-              .linearGradient({
-                direction: GradientDirection.Bottom,
-                colors: [[$r('app.color.media_scrim'), 0.0], [$r('app.color.media_overlay'), 0.55], [$r('app.color.transparent'), 1.0]]
+              // 顶部栏：与 mpv 内核共用 PlayerTopBar，信息综合并按宽窄屏避让
+              PlayerTopBar({
+                title: this.name,
+                subtitle: this.epName,
+                videoWidth: this.videoWidth,
+                videoHeight: this.videoHeight,
+                engineTag: 'AVPlayer',
+                wide: !this.isNarrowScreen(),
+                showNetSpeed: this.showNetSpeed,
+                netSpeed: this.netSpeed,
+                sysTime: this.sysTime,
+                danmakuOn: this.danmakuEnabled,
+                orientationMode: this.orientationMode,
+                isDark: this.isDark,
+                leftInset: this.leftSafe,
+                rightInset: this.rightSafe,
+                topInset: this.topSafe,
+                onBack: (): void => { this.goBack(); },
+                onToggleDanmaku: (): void => { this.toggleDanmaku(); },
+                onToggleOrientation: (): void => { this.toggleOrientation(); },
+                onCastAppear: (): void => {
+                  this.getUIContext()?.animateTo({ duration: 200, curve: Curve.EaseOut }, () => { this.closeOtherPopups(''); });
+                  this.castPickerOpen = true;
+                  this.showControls = true;
+                  if (this.hideTimerId !== -1) { clearTimeout(this.hideTimerId); this.hideTimerId = -1; }
+                },
+                onCastDisappear: (): void => {
+                  this.castPickerOpen = false;
+                  this.showControlsAutoHide();
+                },
+                onCastTouch: (): void => { if (this.showControls) { this.showControlsAutoHide(); } }
               })
 
               Blank()

@@ -29,6 +29,7 @@ import { VerticalBreakpoint, Breakpoint, BP_SM, getBreakpoint, isLandscape, isWi
 import { EpisodeSidePanel } from '../components/EpisodeSidePanel';
 import { OrientationToggle } from '../components/OrientationToggle';
 import { DanmakuToggle } from '../components/DanmakuToggle';
+import { PlayerTopBar } from '../components/PlayerTopBar';
 import { PlayerErrorState } from '../components/PlayerErrorState';
 import { ArrayDataSource } from '../components/ListDataSource';
 import { ResponsiveWindowObserver } from '../utils/ResponsiveWindowObserver';
@@ -206,6 +207,9 @@ struct MpvPlayerPage {
   @Local seekBuffering: boolean = false;
   @Local netSpeed: string = '0KB/s';
   @Local showNetSpeed: boolean = true;
+  @Local sysTime: string = '';
+  @Local videoWidth: number = 0;
+  @Local videoHeight: number = 0;
   @Local episodes: MpvEpisode[] = [];
   private episodeDS: ArrayDataSource<MpvEpisode> = new ArrayDataSource<MpvEpisode>((): MpvEpisode => ({ name: '', url: '' }));
   @Local epIndex: number = 0;
@@ -1795,6 +1799,15 @@ struct MpvPlayerPage {
   /** 从 mpv 单例状态读取内嵌音轨/字幕，并同步选中态。 */
   private refreshTracks(): void {
     try {
+      // 读取解码视频宽高供顶栏显示 [W X H]，与系统 AVPlayer 顶栏信息对齐
+      try {
+        const w: number = Math.round(this.player.native.getProperty('video-params/w'));
+        const h: number = Math.round(this.player.native.getProperty('video-params/h'));
+        if (w > 0 && h > 0 && (w !== this.videoWidth || h !== this.videoHeight)) {
+          this.videoWidth = w;
+          this.videoHeight = h;
+        }
+      } catch (_e) {}
       const all: Tracks = this.player.state.tracks;
       // 选中态以 mpv 原生 aid/sid 数值为准：state.track.id 首帧是 'auto'/'no' 字面值，
       // 约 300ms 后才变成数字，直接用它匹配会匹配不到任何轨道 -> 默认全不选中。
@@ -2704,15 +2717,26 @@ struct MpvPlayerPage {
     return await statistics.getAllRxBytes();
   }
 
+  private updateSysTime(): void {
+    const now: Date = new Date();
+    const h: number = now.getHours();
+    const m: number = now.getMinutes();
+    const hStr: string = h < 10 ? '0' + h.toString() : h.toString();
+    const mStr: string = m < 10 ? '0' + m.toString() : m.toString();
+    this.sysTime = hStr + ':' + mStr;
+  }
+
   private startNetSpeedTimer(): void {
     this.stopNetSpeedTimer();
     this.lastRxBytes = -1;
     this.lastNetReadAt = 0;
     this.netReadInFlight = false;
     this.resolveAppUid();
+    this.updateSysTime();
     this.netTimerId = setInterval((): void => {
       if (this.disposed || this.netReadInFlight) { return; }
       this.netReadInFlight = true;
+      this.updateSysTime();
       const now: number = Date.now();
       this.readRxBytes().then((total: number): void => {
         const elapsed: number = this.lastNetReadAt > 0 ? Math.max(0.2, (now - this.lastNetReadAt) / 1000) : 1;
@@ -3097,13 +3121,18 @@ struct MpvPlayerPage {
       .onClick(action)
   }
 
-  /** 顶栏副标题：承载播放内核与实时网速，避免长标题独占一行被截断 */
-  private subtitleForTopBar(): string {
-    const parts: string[] = ['mpv'];
-    if (this.showNetSpeed && !isWide(this.bp)) {
-      parts.push(this.netSpeed);
+  /** 顶栏主标题只取片名，分集名放到副标题行，与系统 AVPlayer 顶栏结构一致 */
+  private topBarTitle(): string {
+    return this.baseTitle.length > 0 ? this.baseTitle : this.title;
+  }
+
+  /** 顶栏副标题：提取 this.title 中追加的 " · 分集名"，避免与主标题重复 */
+  private topBarSubtitle(): string {
+    const prefix: string = this.baseTitle + ' · ';
+    if (this.baseTitle.length > 0 && this.title.startsWith(prefix)) {
+      return this.title.substring(prefix.length);
     }
-    return parts.join(' · ');
+    return '';
   }
 
   // 统一页面转场：淡入淡出替代系统默认滑动，消除大屏切换跳切感
@@ -3247,81 +3276,31 @@ struct MpvPlayerPage {
 
           if (this.showControls && !this.screenLocked && !this.showSpeedMenu && !this.showSubtitleMenu && !this.showAudioMenu && !this.showAudioEffectMenu && !this.showDelayMenu && !this.showInfoPanel && !this.showAbLoopMenu && !this.showLoopMenu && !this.showSkipSettings && !(this.useSidePanel() && this.showEpisodes) && this.url.length > 0 && this.error.length === 0) {
             Column() {
-              Row() {
-                Row() {
-                SymbolGlyph($r('sys.symbol.chevron_left'))
-                  .fontSize(24)
-                  .fontColor([$r('app.color.media_text')])
-                  .renderingStrategy(SymbolRenderingStrategy.SINGLE)
-              }
-              .width(48)
-              .height(48)
-              .borderRadius(24)
-              .justifyContent(FlexAlign.Center)
-              .backgroundColor($r('app.color.media_overlay'))
-              .accessibilityDescription('返回上一页')
-              .accessibilityRole(AccessibilityRoleType.BUTTON)
-              .onClick(() => this.exitWithFloat())
-              Column() {
-                Text(this.title)
-                  .fontSize(16)
-                  .fontColor($r('app.color.media_text'))
-                  .fontWeight(FontWeight.Medium)
-                  .maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-                Text(this.subtitleForTopBar())
-                  .fontSize(12)
-                  .fontColor($r('app.color.media_text_secondary'))
-                  .maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  .margin({ top: 2 })
-              }
-              .layoutWeight(1)
-              .margin({ left: 8 })
-              .alignItems(HorizontalAlign.Start)
-                if (isWide(this.bp) && this.showNetSpeed) {
-                  Text(this.netSpeed)
-                    .fontSize(14)
-                    .fontColor($r('app.color.media_text_secondary'))
-                    .margin({ right: 10 })
-                }
-                DanmakuToggle({
-                  isOn: this.danmakuEnabled,
-                  marginLeft: true,
-                  onToggle: (): void => { this.toggleDanmaku(); }
-                })
-                OrientationToggle({
-                  mode: this.orientationMode,
-                  marginLeft: true,
-                  onToggle: (): void => { this.toggleOrientation(); }
-                })
-              // 投屏按钮（AVCastPicker）：与 AVPlayer 同款，支持 DLNA / Cast+
-              AVCastPicker({
-                normalColor: ColorHex.white,
-                activeColor: this.isDark ? ColorHex.brandDark : ColorHex.brand,
-                sessionType: 'video',
-                onStateChange: (state: AVCastPickerState): void => {
-                  if (state === AVCastPickerState.STATE_APPEARING) {
-                    this.castPickerOpen = true;
-                    this.showControls = true;
-                  } else if (state === AVCastPickerState.STATE_DISAPPEARING) {
-                    this.castPickerOpen = false;
-                  }
-                }
-              })
-                .width(24)
-                .height(24)
-                .responseRegion({ x: -12, y: -12, width: 48, height: 48 })
-                .accessibilityDescription('投屏')
-                .accessibilityRole(AccessibilityRoleType.BUTTON)
-                .margin({ left: 8 })
-              }
-              .width('100%')
-              .padding({ left: 8 + this.leftInset, right: 12 + this.rightInset, top: 10 + this.topInset, bottom: 8 })
-              // 沉浸光感：顶栏渐变蒙层（顶部压暗 -> 向下渐隐透明），内容可读
-              .linearGradient({
-                direction: GradientDirection.Bottom,
-                colors: [[$r('app.color.media_scrim'), 0.0], [$r('app.color.media_overlay'), 0.5], [$r('app.color.transparent'), 1.0]]
+              // 顶部栏：与系统 AVPlayer 共用 PlayerTopBar，信息综合并按宽窄屏避让
+              PlayerTopBar({
+                title: this.topBarTitle(),
+                subtitle: this.topBarSubtitle(),
+                videoWidth: this.videoWidth,
+                videoHeight: this.videoHeight,
+                engineTag: 'mpv',
+                wide: isWide(this.bp),
+                showNetSpeed: this.showNetSpeed,
+                netSpeed: this.netSpeed,
+                sysTime: this.sysTime,
+                danmakuOn: this.danmakuEnabled,
+                orientationMode: this.orientationMode,
+                isDark: this.isDark,
+                leftInset: this.leftInset,
+                rightInset: this.rightInset,
+                topInset: this.topInset,
+                onBack: (): void => { this.exitWithFloat(); },
+                onToggleDanmaku: (): void => { this.toggleDanmaku(); },
+                onToggleOrientation: (): void => { this.toggleOrientation(); },
+                onCastAppear: (): void => {
+                  this.castPickerOpen = true;
+                  this.showControls = true;
+                },
+                onCastDisappear: (): void => { this.castPickerOpen = false; }
               })
 
               Blank()
