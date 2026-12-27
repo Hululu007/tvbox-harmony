@@ -1212,7 +1212,9 @@ struct DetailPage {
           this.magnetParsePeers = p.peers;
           this.magnetParseHint = p.hasMeta
             ? '元数据已就绪，正在打开播放流…'
-            : '正在连接种子节点并获取元数据…';
+            : (p.peers > 0
+              ? '已连接 ' + String(p.peers) + ' 个节点，正在交换元数据…'
+              : '正在通过 DHT / Tracker 寻找种子节点（冷启动可能需要 1~2 分钟）…');
         },
         (): boolean => this.magnetCanceled
       );

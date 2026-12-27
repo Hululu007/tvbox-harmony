@@ -57,7 +57,7 @@ export interface MagnetPollResult {
 
 const B32_ALPHABET: string = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 
-/** 识别 magnet:?xt=urn:btih:<40hex|32base32> */
+/** 识别 magnet:?xt=urn:btih:<40hex|32base32> 或 xt=urn:btmh:1220<64hex> */
 export function isMagnetUri(input: string): boolean {
   const s: string = (input ?? '').trim();
   if (!/^magnet:\?/i.test(s)) return false;
@@ -73,14 +73,21 @@ function safeDecode(s: string): string {
   }
 }
 
-/** 解析磁力 URI，返回规范化 40 位小写 hex infoHash、显示名与 tracker 列表 */
+/**
+ * 解析磁力 URI，返回规范化 40 位小写 hex infoHash、显示名与 tracker 列表。
+ * - v1（btih）：40 位 hex 或 32 位 base32；
+ * - v2（btmh，含多 xt 的混合链）：支持 urn:btmh:1220<64hex> 及 64 位裸 sha256 hex；
+ * - 统一优先使用 btih 作为任务主键；纯 v2 取 sha256 前 20 字节 hex（与 native info_hashes.get(V2) 一致）。
+ */
 export function parseMagnet(uri: string): MagnetParseResult | null {
   try {
-    const s: string = (uri ?? '').trim();
+    let s: string = (uri ?? '').trim();
+    if (/^copy:\/\//i.test(s)) s = s.substring('copy://'.length);
     if (!/^magnet:\?/i.test(s)) return null;
     const query: string = s.slice(s.indexOf('?') + 1);
     const params: string[] = query.split('&');
-    let hash: string = '';
+    let hashV1: string = '';
+    let hashV2: string = '';
     let name: string = '';
     const trackers: string[] = [];
     for (const p of params) {
@@ -88,27 +95,33 @@ export function parseMagnet(uri: string): MagnetParseResult | null {
       if (eq < 0) continue;
       const key: string = safeDecode(p.slice(0, eq)).toLowerCase();
       const rawVal: string = p.slice(eq + 1);
-      if (key === 'tr') {
+      // 磁力 URI 规范允许同类型参数带 .1/.2 编号后缀（如 tr.1、xt.1）
+      if (/^tr(\.\d+)?$/i.test(key)) {
         // tracker URL 里的 '+' 是字面字符，不能替换为空格
         const tr: string = safeDecode(rawVal).trim();
-        if (tr.length > 0) trackers.push(tr);
+        if (tr.length > 0 && trackers.indexOf(tr) < 0) trackers.push(tr);
         continue;
       }
-      const val: string = safeDecode(rawVal.replace(/\+/g, ' '));
-      if (key === 'xt' && hash.length === 0) {
+      const val: string = safeDecode(rawVal.replace(/\+/g, ' ')).trim();
+      if (/^xt(\.\d+)?$/i.test(key)) {
         const m: RegExpMatchArray | null = val.match(/^urn:btih:([0-9a-zA-Z]{32,40})$/i);
-        if (m) {
+        if (m && hashV1.length === 0) {
           const raw: string = m[1];
           if (raw.length === 40 && /^[0-9a-fA-F]{40}$/.test(raw)) {
-            hash = raw.toLowerCase();
+            hashV1 = raw.toLowerCase();
           } else if (raw.length === 32 && /^[A-Z2-7]{32}$/i.test(raw)) {
-            hash = base32ToHex(raw.toUpperCase());
+            const h: string = base32ToHex(raw.toUpperCase());
+            if (h.length === 40) hashV1 = h;
           }
+        } else if (!/^urn:btih:/i.test(val) && hashV2.length === 0) {
+          const m2: RegExpMatchArray | null = val.match(/^urn:btmh:(?:1220)?([0-9a-fA-F]{64})$/i);
+          if (m2) hashV2 = m2[1].slice(0, 40).toLowerCase();
         }
       } else if (key === 'dn' && name.length === 0) {
         name = val;
       }
     }
+    const hash: string = hashV1.length === 40 ? hashV1 : hashV2;
     if (hash.length !== 40) return null;
     return { infoHash: hash, name: name, trackers: trackers };
   } catch (_e) {
@@ -151,7 +164,8 @@ export function init(saveDir: string): boolean {
 
 export function addMagnet(uri: string): number {
   try {
-    return Number(torrent.addMagnet(uri));
+    const s: string = (uri ?? '').trim();
+    return Number(torrent.addMagnet(/^copy:\/\//i.test(s) ? s.substring('copy://'.length) : s));
   } catch (_e) {
     return -1;
   }

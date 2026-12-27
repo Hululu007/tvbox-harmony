@@ -88,8 +88,15 @@ export class MagnetTrackerService {
     return dir.length === 0 ? '' : dir + '/' + TRACKER_FILE_NAME;
   }
 
+  /**
+   * 按协议/域名类型分层抽样，避免源文件把 http 排在前面导致前 200 条全是裸 IP HTTP、完全没有 UDP/HTTPS。
+   * 四个桶（https、域名 http、udp、裸 IP http）每轮各取 1 条轮询合并，保持 200 条总数上限。
+   */
   private parseTrackers(text: string): string[] {
-    const out: string[] = [];
+    const https: string[] = [];
+    const httpDomain: string[] = [];
+    const udp: string[] = [];
+    const httpIp: string[] = [];
     const seen: Set<string> = new Set<string>();
     const tokens: string[] = (text ?? '').replace(/\r/g, '\n').split(/[\n,;\t ]+/);
     for (const raw of tokens) {
@@ -98,8 +105,25 @@ export class MagnetTrackerService {
       if (!/^(udp|https?):\/\/\S+$/i.test(line)) continue;
       if (seen.has(line)) continue;
       seen.add(line);
-      out.push(line);
-      if (out.length >= MAX_TRACKERS) break;
+      if (/^https:\/\//i.test(line)) https.push(line);
+      else if (/^udp:\/\//i.test(line)) udp.push(line);
+      else if (/^http:\/\/\d+\.\d+\.\d+\.\d+/i.test(line)) httpIp.push(line);
+      else httpDomain.push(line);
+    }
+    const buckets: string[][] = [https, httpDomain, udp, httpIp];
+    const idx: number[] = [0, 0, 0, 0];
+    const out: string[] = [];
+    let anyProgress: boolean = true;
+    while (anyProgress && out.length < MAX_TRACKERS) {
+      anyProgress = false;
+      for (let b: number = 0; b < buckets.length && out.length < MAX_TRACKERS; b++) {
+        const list: string[] = buckets[b];
+        if (idx[b] < list.length) {
+          out.push(list[idx[b]]);
+          idx[b]++;
+          anyProgress = true;
+        }
+      }
     }
     return out;
   }

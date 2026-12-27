@@ -871,7 +871,7 @@ struct MagnetTasksPage {
   AddCard() {
     Column({ space: 10 }) {
       Row({ space: 8 }) {
-        TextInput({ text: this.magnetInput, placeholder: '粘贴磁力链接 magnet:?xt=urn:btih:…' })
+        TextInput({ text: this.magnetInput, placeholder: '粘贴磁力链接（支持 btih / btmh v2）' })
           .layoutWeight(1)
           .height(42)
           .fontSize(13)

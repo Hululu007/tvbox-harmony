@@ -16,11 +16,18 @@ import { MagnetTrackerService } from './MagnetTrackerService';
 const POLL_INTERVAL_MS: number = 500;
 const APP_STORAGE_KEY: string = 'magnetTasksTick';
 const DROPPED_STORAGE_KEY: string = 'magnetDroppedRev';
-/** 播放链路等待 BT 元数据上限：超时即判定无可用种子文件，不进入播放器 */
-const MAGNET_META_TIMEOUT_MS: number = 30000;
+/**
+ * 播放链路等待 BT 元数据基础窗口：冷启动 DHT 引导与罕见种子首节点通常需 20~90 秒，
+ * 原 30s 会把仍在推进的慢解析误判失败；放宽到 120s，有 peer 活跃时最多延至 240s。
+ */
+const MAGNET_META_TIMEOUT_MS: number = 120000;
+/** 有 peer/seed 活跃连接但元数据尚未完成时的最长宽限上限 */
+const MAGNET_META_HARD_TIMEOUT_MS: number = 240000;
 const MAGNET_PREPARE_POLL_MS: number = 500;
-/** 下载列表中正在获取元数据的任务超过该时长仍无元数据，自动从列表移除 */
-const META_DROP_TIMEOUT_MS: number = 45000;
+/** 下载列表中无 peer 且一直未拿到元数据的任务超过该时长自动移除（保留自动清理规则） */
+const META_DROP_TIMEOUT_MS: number = 120000;
+/** 有 peer 连接但长期拉不到元数据（如 peer 无分片/假做种）的兜底清理上限 */
+const META_DROP_ACTIVE_TIMEOUT_MS: number = 240000;
 
 const VIDEO_EXT: string[] = ['.mp4', '.mkv', '.avi', '.ts', '.m4v', '.webm', '.mov', '.flv', '.rmvb', '.wmv'];
 
@@ -149,7 +156,9 @@ export class MagnetTaskManager {
         this.noMetaSince.set(t.id, now);
         continue;
       }
-      if (now - since >= META_DROP_TIMEOUT_MS) {
+      // 有 peer/seed 的活跃任务给更长窗口（元数据分片仍在交换），0 peer 停滞任务按基础窗口清理
+      const limitMs: number = (t.peers > 0 || t.seeds > 0) ? META_DROP_ACTIVE_TIMEOUT_MS : META_DROP_TIMEOUT_MS;
+      if (now - since >= limitMs) {
         this.dropTaskInternal(t.id, t.name);
         dropped = true;
       }
@@ -290,8 +299,10 @@ export class MagnetTaskManager {
       MagnetEngine.closeStream(previous);
       this.streamByTask.delete(taskId);
     }
-    MagnetEngine.setSequential(taskId, true);
-    MagnetEngine.setFilePriority(taskId, [fileIdx], 2);
+    // libtorrent 官方说明：sequential_download 按低索引优先挑片，不适合流媒体；
+    // 改用 set_piece_deadline（由 openStream 设置分片窗口）实现精确流式调度。
+    MagnetEngine.setSequential(taskId, false);
+    MagnetEngine.setFilePriority(taskId, [fileIdx], 4);
     const res: MagnetOpenStreamResult = MagnetEngine.openStream(taskId, fileIdx);
     if (res.ok && res.streamId !== undefined) {
       this.streamByTask.set(taskId, res.streamId);
@@ -455,17 +466,20 @@ export class MagnetTaskManager {
       return { ok: false, streamUrl: '', taskId: -1, fileIdx: -1, title: '', reason: '磁力引擎初始化失败' };
     }
     this.tick();
+    const knownIds: Set<number> = new Set<number>();
+    for (const t of this.states) knownIds.add(t.id);
     const parsed: MagnetParseResult | null = MagnetEngine.parseMagnet(uri);
     if (parsed !== null) {
       for (const t of this.states) {
-        if (t.infoHash === parsed.infoHash) { taskId = t.id; break; }
+        if (t.infoHash.toLowerCase() === parsed.infoHash.toLowerCase()) { taskId = t.id; break; }
       }
     }
     if (taskId <= 0) {
       const newId: number = await this.addMagnet(uri);
       if (newId > 0) {
         taskId = newId;
-        createdHere = true;
+        // native 对相同 infoHash 会去重复用已有任务，只有确实不在旧列表里的才算本次新建
+        createdHere = !knownIds.has(newId);
       }
     }
     if (taskId <= 0) {
@@ -511,8 +525,13 @@ export class MagnetTaskManager {
           const title: string = file !== undefined ? (file.path.split('/').pop() ?? task.name) : task.name;
           return { ok: true, streamUrl: res.url, taskId: taskId, fileIdx: fileIdx, title: title, reason: '' };
         }
-        if (Date.now() - startAt >= timeoutMs) {
-          this.dropTaskAndBroadcast(taskId, task.name);
+        const elapsedMs: number = Date.now() - startAt;
+        const hasActivePeers: boolean = task.peers > 0 || task.seeds > 0;
+        const effectiveTimeout: number = hasActivePeers
+          ? Math.max(timeoutMs, MAGNET_META_HARD_TIMEOUT_MS) : timeoutMs;
+        if (elapsedMs >= effectiveTimeout) {
+          // 仅在元数据始终未解析成功时移除该任务；已有元数据不会走到这里
+          if (!task.hasMeta) this.dropTaskAndBroadcast(taskId, task.name);
           return { ok: false, streamUrl: '', taskId: taskId, fileIdx: -1, title: '', reason: '未检测到种子元数据' };
         }
         await new Promise<void>((resolve: () => void): void => {

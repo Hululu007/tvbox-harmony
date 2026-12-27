@@ -24,6 +24,8 @@
 #include <libtorrent/load_torrent.hpp>
 #include <libtorrent/magnet_uri.hpp>
 #include <libtorrent/session.hpp>
+#include <libtorrent/session_params.hpp>
+#include <libtorrent/span.hpp>
 #include <libtorrent/settings_pack.hpp>
 #include <libtorrent/torrent_handle.hpp>
 #include <libtorrent/torrent_info.hpp>
@@ -233,6 +235,9 @@ struct TaskInfo {
   int reannounceStep = 0;          // 无 peer 重宣告指数退避步数
   int ltState = 0;                 // 缓存的 torrent_status.state，供 NapiPoll 直接输出
   bool pausedFlag = false;         // 缓存的 paused 标志，供 NapiPoll / 自动保存直接使用
+  int globalWinFirst = -1;         // 全局（非连接级）分片 deadline 窗口，用于切换/seek 时清理旧窗口
+  int globalWinLast = -1;
+  std::vector<std::string> originalTrackers;  // 磁力/.torrent 自带 tracker，合并订阅列表时保留优先级
   std::atomic<bool> removed{false};
   std::chrono::steady_clock::time_point lastForceReannounce;
   std::chrono::steady_clock::time_point lastResumeSaveReq;
@@ -399,6 +404,22 @@ std::string toHexHash(const lt::sha1_hash& h) {
   return lt::aux::to_hex(h.to_string());
 }
 
+// 统一任务主键：优先 v1(btih) 40 位 hex，保证与 parseMagnet / urn:btih 一致；
+// 纯 v2 取 v2 sha256 的前 20 字节（与 info_hashes.get(V2) 一致）。
+// 避免混合种子使用 get_best() 返回截断 v2 哈希导致任务匹配/持久化文件名错位。
+std::string canonicalHashHex(const lt::info_hash_t& ih) {
+  if (ih.has_v1()) return toHexHash(ih.v1);
+  if (ih.has_v2()) return toHexHash(ih.get(lt::protocol_version::V2));
+  return std::string();
+}
+
+std::string canonicalHashParams(const lt::add_torrent_params& atp) {
+  std::string h = canonicalHashHex(atp.info_hashes);
+  if (!h.empty()) return h;
+  if (!atp.info_hash.is_all_zeros()) return toHexHash(atp.info_hash);
+  return std::string();
+}
+
 std::string contentTypeFor(const std::string& path) {
   std::string lower = path;
   std::transform(lower.begin(), lower.end(), lower.begin(),
@@ -500,7 +521,8 @@ bool readFileAll(const std::string& path, std::vector<char>& bytes) {
 void persistResumeDataLocked(const lt::add_torrent_params& params) {
   if (g_saveDir.empty()) return;
   try {
-    std::string hash = toHexHash(params.info_hash);
+    std::string hash = canonicalHashParams(params);
+    if (hash.size() != 40) return;
     std::string resumeDir = g_saveDir + "/resume";
     std::string metaDir = g_saveDir + "/meta";
     ::mkdir(resumeDir.c_str(), 0755);
@@ -586,6 +608,67 @@ const char* dhtBootstrap() {
     "194.109.206.212:6881";
 }
 
+// 合并并分层生成单个种子使用的 tracker 列表：
+// - 磁力自带 tracker 优先（通常是该资源的源头 tracker），其后补内置精选与每日订阅活跃 tracker；
+// - 总数封顶 40 个，每 2 个同层（tier 内按序容错，跨 tier 并发 1 个/层），避免 200+ tracker 同时轰炸。
+void buildTrackerPlan(const std::vector<std::string>& originals,
+                      std::vector<std::string>& outUrls,
+                      std::vector<int>& outTiers) {
+  outUrls.clear();
+  outTiers.clear();
+  std::set<std::string> seen;
+  int tier = 0;
+  int inGroup = 0;
+  auto addUrl = [&](const std::string& raw, size_t groupLimit) {
+    if (outUrls.size() >= groupLimit) return;
+    size_t a = raw.find_first_not_of(" \t\r\n");
+    if (a == std::string::npos) return;
+    size_t b = raw.find_last_not_of(" \t\r\n");
+    const std::string u = raw.substr(a, b - a + 1);
+    if (u.size() < 10 || u.size() > 512 || seen.count(u) > 0) return;
+    if (u.rfind("udp://", 0) != 0 && u.rfind("http://", 0) != 0 && u.rfind("https://", 0) != 0) return;
+    seen.insert(u);
+    outUrls.push_back(u);
+    outTiers.push_back(tier);
+    if (++inGroup >= 3) { tier++; inGroup = 0; }
+  };
+  // 1) 磁力/.torrent 自带 tracker：最多 14 条
+  for (const auto& u : originals) {
+    if (outUrls.size() >= 14) break;
+    addUrl(u, 14);
+  }
+  // 2) 内置精选 tracker：最多再补 12 条（混合 http/https/udp）
+  const size_t builtinLimit = std::min<size_t>(40, outUrls.size() + 12);
+  std::string builtin = trackerList();
+  size_t p = 0;
+  while (p < builtin.size() && outUrls.size() < builtinLimit) {
+    size_t comma = builtin.find(',', p);
+    if (comma == std::string::npos) comma = builtin.size();
+    addUrl(builtin.substr(p, comma - p), builtinLimit);
+    p = comma + 1;
+  }
+  // 3) 每日订阅的活跃 tracker：优先 HTTPS，其次域名型 HTTP，再补其余（UDP / 裸 IP HTTP），避免全选到易失效裸 IP
+  auto isHttp = [](const std::string& u) { return u.rfind("http://", 0) == 0; };
+  auto isHttps = [](const std::string& u) { return u.rfind("https://", 0) == 0; };
+  auto isRawIpHttp = [](const std::string& u) {
+    if (u.rfind("http://", 0) != 0) return false;
+    const char c = u.size() > 7 ? u[7] : 0;
+    return c >= '0' && c <= '9';
+  };
+  for (const auto& u : g_customTrackers) {
+    if (outUrls.size() >= 32) break;
+    if (isHttps(u)) addUrl(u, 32);
+  }
+  for (const auto& u : g_customTrackers) {
+    if (outUrls.size() >= 36) break;
+    if (isHttp(u) && !isRawIpHttp(u)) addUrl(u, 36);
+  }
+  for (const auto& u : g_customTrackers) {
+    if (outUrls.size() >= 40) break;
+    addUrl(u, 40);
+  }
+}
+
 // ---------------- 本地 HTTP Range 服务 ----------------
 
 bool sendAll(int fd, const void* buf, size_t len) {
@@ -656,17 +739,24 @@ void scheduleWindow(TaskInfo* t, SeekWindow* w, int64_t globalByteOffset) {
     int k = static_cast<int>((16 * 1024 * 1024) / t->pieceLength);
     k = std::max(2, std::min(32, k));
     int limit = std::min(t->numPieces, p + k);
-    if (w != nullptr) {
-      if (w->first >= 0) {
-        for (int i = w->first; i < w->last; ++i) {
-          if (i < p || i >= limit) t->handle.reset_piece_deadline(lt::piece_index_t(i));
-        }
+    // w == nullptr 表示全局（开流/seek）窗口：必须同步清理上一次全局窗口的 deadline，
+    // 否则多次 seek 后旧位置分片残留 0ms deadline，持续抢占当前播放位置的带宽。
+    SeekWindow localW{t->globalWinFirst, t->globalWinLast};
+    SeekWindow* effW = (w != nullptr) ? w : &localW;
+    if (effW->first >= 0) {
+      for (int i = effW->first; i < effW->last; ++i) {
+        if (i >= t->globalWinFirst && i < t->globalWinLast) continue;
+        if (i < p || i >= limit) t->handle.reset_piece_deadline(lt::piece_index_t(i));
       }
-      w->first = p;
-      w->last = limit;
+    }
+    effW->first = p;
+    effW->last = limit;
+    if (w == nullptr) {
+      t->globalWinFirst = effW->first;
+      t->globalWinLast = effW->last;
     }
     for (int i = p; i < limit; ++i) {
-      t->handle.set_piece_deadline(lt::piece_index_t(i), 100 * (i - p));
+      t->handle.set_piece_deadline(lt::piece_index_t(i), 80 * (i - p));
     }
     if (t->lastLoggedPiece != p) {
       t->lastLoggedPiece = p;
@@ -680,11 +770,43 @@ void resetWindow(TaskInfo* t, SeekWindow* w) {
   if (!t || !w || w->first < 0) return;
   try {
     for (int i = w->first; i < w->last; ++i) {
+      // 不清理全局流窗口仍在使用的分片，避免多连接并发时互相清掉预取窗口
+      if (i >= t->globalWinFirst && i < t->globalWinLast) continue;
       t->handle.reset_piece_deadline(lt::piece_index_t(i));
     }
   } catch (...) {}
   w->first = -1;
   w->last = -1;
+}
+
+// 流媒体头/尾小窗口提权：MP4 moov 或 MKV 头在文件起始、MKV Cues 索引常在尾部，
+// 提权到 6 级优先拉取（不占 deadline 窗口），减少播放器初始化/打开时的索引等待。
+void boostHeaderTailPiecesLocked(TaskInfo* t, int fileIdx) {
+  if (!t || !t->hasMeta || t->pieceLength <= 0 || t->numPieces <= 0) return;
+  try {
+    std::shared_ptr<const lt::torrent_info> ti = t->handle.torrent_file();
+    if (!ti || fileIdx < 0 || fileIdx >= ti->files().num_files()) return;
+    int64_t base = (fileIdx < static_cast<int>(t->fileOffsets.size()))
+        ? t->fileOffsets[fileIdx] : 0;
+    int64_t fsize = ti->files().file_size(lt::file_index_t(fileIdx));
+    if (fsize <= 0) return;
+    int64_t plen = t->pieceLength;
+    int pHeadFirst = static_cast<int>(base / plen);
+    int pHeadEnd = static_cast<int>((base + std::min<int64_t>(fsize, 12 * 1024 * 1024)) / plen) + 1;
+    int pTailFirst = static_cast<int>((base + std::max<int64_t>(0, fsize - 6 * 1024 * 1024)) / plen);
+    int pTailEnd = static_cast<int>((base + fsize - 1) / plen) + 1;
+    pHeadFirst = std::max(0, std::min(t->numPieces, pHeadFirst));
+    pHeadEnd = std::max(pHeadFirst, std::min(t->numPieces, pHeadEnd));
+    pTailFirst = std::max(0, std::min(t->numPieces, pTailFirst));
+    pTailEnd = std::max(pTailFirst, std::min(t->numPieces, pTailEnd));
+    const lt::download_priority_t prio = static_cast<lt::download_priority_t>(6);
+    for (int i = pHeadFirst; i < pHeadEnd; ++i) {
+      if (!t->handle.have_piece(lt::piece_index_t(i))) t->handle.piece_priority(lt::piece_index_t(i), prio);
+    }
+    for (int i = pTailFirst; i < pTailEnd; ++i) {
+      if (!t->handle.have_piece(lt::piece_index_t(i))) t->handle.piece_priority(lt::piece_index_t(i), prio);
+    }
+  } catch (...) {}
 }
 
 void logWaitTimeoutLocked(TaskInfo* t, int64_t fileBase, int64_t start, int64_t len, int first, int last) {
@@ -1089,6 +1211,29 @@ int pickListenPort() {
   return 0;  // 临时端口
 }
 
+// 保存 DHT 路由表与节点 ID 到磁盘（下次冷启动直接复用，省去从零 bootstrap 的 20~90 秒）。
+// 在 g_mutex 外执行 session_state 网络线程往返，避免与告警线程互相等待。
+void saveDhtStateNow() {
+  lt::session* ses = nullptr;
+  {
+    std::lock_guard<std::mutex> lk(g_mutex);
+    ses = g_session.get();
+  }
+  if (ses == nullptr || g_saveDir.empty()) return;
+  try {
+    lt::session_params st = ses->session_state(lt::session_handle::save_dht_state);
+    std::vector<char> buf = lt::write_session_params_buf(st, lt::session_handle::save_dht_state);
+    if (buf.empty()) return;
+    static std::mutex s_dhtWriteMutex;
+    std::lock_guard<std::mutex> wlk(s_dhtWriteMutex);
+    if (writeFileAll(g_saveDir + "/session_state.dat", buf)) {
+      LOGI("dht state saved bytes=%{public}zu nodes=%{public}zu", buf.size(), st.dht_state.nodes.size());
+    }
+  } catch (const std::exception& e) {
+    LOGW("dht state save failed: %{public}s", e.what());
+  } catch (...) {}
+}
+
 bool initSession(const std::string& saveDir) {
   std::lock_guard<std::mutex> lk(g_mutex);
   if (g_session) return true;
@@ -1102,15 +1247,34 @@ bool initSession(const std::string& saveDir) {
   lt::settings_pack pack;
   pack.set_bool(lt::settings_pack::enable_ip_notifier, false);
   pack.set_bool(lt::settings_pack::enable_dht, true);
-  pack.set_bool(lt::settings_pack::enable_lsd, false);
-  pack.set_bool(lt::settings_pack::enable_upnp, false);
-  pack.set_bool(lt::settings_pack::enable_natpmp, false);
-  pack.set_bool(lt::settings_pack::announce_to_all_trackers, true);
+  // 开启局域网发现与路由器端口映射（UPnP/NAT-PMP），提高可入站连接数；失败由 libtorrent 内部降级
+  pack.set_bool(lt::settings_pack::enable_lsd, true);
+  pack.set_bool(lt::settings_pack::enable_upnp, true);
+  pack.set_bool(lt::settings_pack::enable_natpmp, true);
+  // 配合 addParamsLocked 的分层 tracker_tiers：每层选 1 个最优 tracker 并发宣告，
+  // 不再对 200+ tracker 同时广播（避免触发公共 tracker 限流/封禁与连接抖动）。
+  pack.set_bool(lt::settings_pack::announce_to_all_trackers, false);
   pack.set_bool(lt::settings_pack::announce_to_all_tiers, true);
-  pack.set_int(lt::settings_pack::active_downloads, 4);
+  // 原 active_downloads=4 会把第 5 个磁力任务排进队列导致永远不拉元数据
+  pack.set_int(lt::settings_pack::active_downloads, 12);
+  pack.set_int(lt::settings_pack::active_limit, 100);
+  pack.set_int(lt::settings_pack::active_dht_limit, 200);
+  pack.set_int(lt::settings_pack::active_tracker_limit, 500);
+  pack.set_int(lt::settings_pack::active_lsd_limit, 100);
+  pack.set_int(lt::settings_pack::active_checking, 4);
   pack.set_int(lt::settings_pack::alert_queue_size, 2000);
-  pack.set_int(lt::settings_pack::peer_connect_timeout, 5);
-  pack.set_int(lt::settings_pack::connection_speed, 40);
+  // 连接发现与淘汰参数：更快建连（120/s）、给跨境/弱网握手留出 8s（原 5s 过早放弃），
+  // 16KiB 块 15s 未回即换 peer 重请求，空闲无兴趣连接 60s 回收腾出连接名额。
+  pack.set_int(lt::settings_pack::peer_connect_timeout, 8);
+  pack.set_int(lt::settings_pack::connection_speed, 120);
+  pack.set_int(lt::settings_pack::connections_limit, 600);
+  pack.set_int(lt::settings_pack::request_timeout, 15);
+  pack.set_int(lt::settings_pack::piece_timeout, 30);
+  pack.set_int(lt::settings_pack::peer_timeout, 90);
+  pack.set_int(lt::settings_pack::inactivity_timeout, 60);
+  pack.set_int(lt::settings_pack::min_reconnect_time, 15);
+  pack.set_int(lt::settings_pack::max_peerlist_size, 5000);
+  pack.set_int(lt::settings_pack::max_metadata_size, 4 * 1024 * 1024);
   pack.set_bool(lt::settings_pack::enable_outgoing_utp, true);
   pack.set_bool(lt::settings_pack::enable_incoming_utp, true);
   pack.set_str(lt::settings_pack::listen_interfaces, ifaces);
@@ -1125,11 +1289,29 @@ bool initSession(const std::string& saveDir) {
       lt::alert_category::piece_progress)));
 
   try {
-    g_session = std::make_unique<lt::session>(pack);
+    lt::session_params sp(pack);
+    int restoredDhtNodes = 0;
+    std::vector<char> stateBuf;
+    if (readFileAll(g_saveDir + "/session_state.dat", stateBuf) &&
+        stateBuf.size() > 0 && stateBuf.size() < 4 * 1024 * 1024) {
+      try {
+        lt::session_params saved = lt::read_session_params(
+            lt::span<char const>(stateBuf.data(), stateBuf.size()),
+            lt::session_handle::save_dht_state);
+        if (!saved.dht_state.nodes.empty() || !saved.dht_state.nids.empty()) {
+          sp.dht_state = saved.dht_state;
+          restoredDhtNodes = static_cast<int>(saved.dht_state.nodes.size());
+        }
+      } catch (const std::exception& e) {
+        LOGW("dht state load failed: %{public}s", e.what());
+      }
+    }
+    g_session = std::make_unique<lt::session>(std::move(sp));
     g_sandboxHealed = false;
     g_running.store(true);
     g_alertThread = std::thread([]() {
       auto nextAutoSave = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+      auto nextDhtSave = std::chrono::steady_clock::now() + std::chrono::seconds(60);
       while (g_running.load()) {
         std::vector<lt::alert*> alerts;
         lt::session* ses = g_session.get();
@@ -1227,10 +1409,14 @@ bool initSession(const std::string& saveDir) {
             requestSaveResumeLocked(t);
           }
         }
+        if (now >= nextDhtSave) {
+          nextDhtSave = now + std::chrono::seconds(60);
+          saveDhtStateNow();
+        }
       }
     });
-    LOGI("session init ok, ip=%{public}s, port=%{public}d, ifaces=%{public}s",
-         g_localIp.c_str(), port, ifaces.c_str());
+    LOGI("session init ok, ip=%{public}s, port=%{public}d, ifaces=%{public}s, restoredDhtNodes=%{public}d",
+         g_localIp.c_str(), port, ifaces.c_str(), restoredDhtNodes);
     return true;
   } catch (const std::exception& e) {
     LOGE("session init failed: %{public}s", e.what());
@@ -1274,8 +1460,8 @@ void refreshTaskStatusLocked(TaskInfo* t) {
       return;
     }
     if (t->pausedFlag) return;
-    // 仅未完成、非暂停且当前 0 个对端的任务重新宣告，按 15s→300s 指数退避，避免持续耗电/流量
-    static const int kBackoffSec[6] = {15, 30, 60, 120, 240, 300};
+    // 仅未完成、非暂停且当前 0 个对端的任务重新宣告，按 30s→300s 指数退避，避免频繁强制宣告被公共 tracker 封禁
+    static const int kBackoffSec[6] = {30, 60, 120, 180, 240, 300};
     const int step = std::min(t->reannounceStep, 5);
     const int interval = kBackoffSec[step];
     const auto now = std::chrono::steady_clock::now();
@@ -1367,12 +1553,18 @@ bool argIntArray(napi_env env, napi_callback_info info, size_t idx, std::vector<
 
 int addParamsLocked(lt::add_torrent_params atp, const std::string& savePath, bool startPaused = false) {
   atp.save_path = savePath;
-  // 同 info_hash 已存在时直接复用，避免 libtorrent 重复添加报错/重建任务
-  const std::string pendingHash = toHexHash(atp.info_hashes.get_best());
-  if (pendingHash.size() == 40) {
-    auto existing = g_hashToTask.find(pendingHash);
+  // 收集全部可能的哈希键（v1、v2 截断、get_best、旧 info_hash），任一命中已有任务即复用
+  std::vector<std::string> keys;
+  auto addKey = [&keys](const std::string& k) {
+    if (k.size() == 40 && std::find(keys.begin(), keys.end(), k) == keys.end()) keys.push_back(k);
+  };
+  addKey(canonicalHashParams(atp));
+  if (atp.info_hashes.has_v1() || atp.info_hashes.has_v2()) addKey(toHexHash(atp.info_hashes.get_best()));
+  if (!atp.info_hash.is_all_zeros()) addKey(toHexHash(atp.info_hash));
+  for (const auto& k : keys) {
+    auto existing = g_hashToTask.find(k);
     if (existing != g_hashToTask.end()) {
-      LOGI("duplicate task info_hash=%{public}s", pendingHash.c_str());
+      LOGI("duplicate task info_hash=%{public}s existingId=%{public}d", k.c_str(), existing->second);
       return existing->second;
     }
   }
@@ -1385,47 +1577,42 @@ int addParamsLocked(lt::add_torrent_params atp, const std::string& savePath, boo
     atp.flags |= lt::torrent_flags::auto_managed;
     atp.flags &= ~lt::torrent_flags::paused;
   }
-  // 合并且去重：优先使用每日更新的活跃 tracker，再补内置公共 tracker；
-  // 磁力自带 tracker 往往已失效或全是 UDP，这里始终并入可用入口。
-  {
-    auto appendTracker = [&atp](const std::string& url) {
-      if (!url.empty() && std::find(atp.trackers.begin(), atp.trackers.end(), url) == atp.trackers.end()) {
-        atp.trackers.push_back(url);
-      }
-    };
-    for (const auto& url : g_customTrackers) {
-      appendTracker(url);
-    }
-    std::string t = trackerList();
-    size_t p = 0;
-    while (p < t.size()) {
-      size_t comma = t.find(',', p);
-      if (comma == std::string::npos) comma = t.size();
-      appendTracker(t.substr(p, comma - p));
-      p = comma + 1;
-    }
-  }
+  // 分层 tracker 计划：保留磁力自带 tracker 优先权，合并内置与订阅源并封顶 40 个；
+  // 用 override_trackers 防止 fastresume 里旧的 200 条僵尸 tracker 重新合并进来。
+  const std::vector<std::string> originals(atp.trackers.begin(), atp.trackers.end());
+  std::vector<std::string> planUrls;
+  std::vector<int> planTiers;
+  buildTrackerPlan(originals, planUrls, planTiers);
+  atp.trackers = planUrls;
+  atp.tracker_tiers = planTiers;
+  atp.flags |= lt::torrent_flags::override_trackers;
+
   lt::error_code ec;
-  LOGI("addParamsLocked: calling add_torrent savePath=%{public}s", savePath.c_str());
+  LOGI("addParamsLocked: calling add_torrent savePath=%{public}s trackers=%{public}zu",
+       savePath.c_str(), planUrls.size());
   lt::torrent_handle h = g_session->add_torrent(atp, ec);
   if (ec || !h.is_valid()) {
     LOGE("add_torrent failed: %{public}s", ec.message().c_str());
     return -1;
   }
-  LOGI("addParamsLocked: add_torrent ok, computing hash");
-  std::string hash = toHexHash(h.info_hash());
+  std::string hash = canonicalHashHex(h.info_hashes());
+  if (hash.size() != 40) hash = toHexHash(h.info_hash());
   int id = g_nextTaskId++;
   auto t = std::make_unique<TaskInfo>();
   t->id = id;
   t->handle = h;
   t->infoHash = hash;
   t->savePath = savePath;
-  t->lastForceReannounce = std::chrono::steady_clock::now() - std::chrono::seconds(15);
+  t->originalTrackers = originals;
+  t->lastForceReannounce = std::chrono::steady_clock::now() - std::chrono::seconds(20);
   g_tasks[id] = std::move(t);
+  for (const auto& k : keys) g_hashToTask[k] = id;
   g_hashToTask[hash] = id;
-  LOGI("add task id=%{public}d info_hash=%{public}s", id, hash.c_str());
+  if (h.info_hashes().has_v1() || h.info_hashes().has_v2()) {
+    g_hashToTask[toHexHash(h.info_hashes().get_best())] = id;
+  }
+  LOGI("add task id=%{public}d info_hash=%{public}s keys=%{public}zu", id, hash.c_str(), keys.size());
   pushAlert("add task id=" + std::to_string(id) + " hash=" + hash);
-  LOGI("addParamsLocked: done id=%{public}d", id);
   return id;
 }
 
@@ -1456,7 +1643,11 @@ napi_value NapiAddMagnet(napi_env env, napi_callback_info info) {
   if (!g_session) return retInt(env, -1);
   const int id = addParamsLocked(atp, g_saveDir);
   if (id > 0) {
-    const std::string hash = toHexHash(atp.info_hashes.get_best());
+    std::string hash = canonicalHashParams(atp);
+    if (hash.size() != 40) {
+      auto it = g_tasks.find(id);
+      if (it != g_tasks.end()) hash = it->second->infoHash;
+    }
     persistMagnetSourceLocked(hash, uri);
   }
   return retInt(env, id);
@@ -1488,7 +1679,11 @@ napi_value NapiAddTorrentBuffer(napi_env env, napi_callback_info info) {
   const int id = addParamsLocked(atp, g_saveDir);
   if (id > 0 && !g_saveDir.empty()) {
     try {
-      const std::string hash = toHexHash(atp.info_hashes.get_best());
+      std::string hash = canonicalHashParams(atp);
+      if (hash.size() != 40) {
+        auto it = g_tasks.find(id);
+        if (it != g_tasks.end()) hash = it->second->infoHash;
+      }
       if (hash.size() == 40) {
         std::string metaDir = g_saveDir + "/meta";
         ::mkdir(metaDir.c_str(), 0755);
@@ -1560,6 +1755,10 @@ napi_value NapiSetFilePriority(napi_env env, napi_callback_info info) {
     for (int i = 0; i < static_cast<int>(all.size()); ++i) {
       it->second->handle.file_priority(lt::file_index_t(i), all[i]);
     }
+    // 头尾索引提权放在 file_priority 之后（后者会重置该片文件分片优先级）
+    if (prio > 0) {
+      for (int idx : idxs) boostHeaderTailPiecesLocked(it->second.get(), idx);
+    }
     LOGI("setFilePriority id=%{public}d prio=%{public}d nFiles=%{public}d idx0=%{public}d",
          taskId, prio, static_cast<int>(all.size()), idxs.empty() ? -1 : idxs[0]);
     requestSaveResumeLocked(it->second.get());
@@ -1613,7 +1812,13 @@ napi_value NapiOpenStream(napi_env env, napi_callback_info info) {
     s->fileGlobalOffset = baseOff;
     g_streams[sid] = s;
     g_tokenToStream[token] = sid;
-    t->handle.set_flags(lt::torrent_flags::sequential_download);
+    // 关闭 sequential_download（官方不推荐用于流媒体），统一用分片 deadline 窗口精确调度
+    t->handle.unset_flags(lt::torrent_flags::sequential_download);
+    if (ti->files().file_size(lt::file_index_t(fileIdx)) > 0) {
+      t->handle.file_priority(lt::file_index_t(fileIdx),
+          static_cast<lt::download_priority_t>(4));
+    }
+    boostHeaderTailPiecesLocked(t, fileIdx);
     scheduleWindow(t, nullptr, s->fileGlobalOffset);
     requestSaveResumeLocked(t);
     std::string url = "http://127.0.0.1:" + std::to_string(g_httpPort) +
@@ -1716,7 +1921,10 @@ napi_value NapiRemove(napi_env env, napi_callback_info info) {
       std::string hash = it->second->infoHash;
       it->second->removed.store(true);
       g_session->remove_torrent(it->second->handle, f);
-      g_hashToTask.erase(hash);
+      for (auto kit = g_hashToTask.begin(); kit != g_hashToTask.end();) {
+        if (kit->second == taskId) kit = g_hashToTask.erase(kit);
+        else ++kit;
+      }
       // 移除任务时清理持久化的元数据、来源标记与 fastresume，避免重启后“复活”
       if (!g_saveDir.empty() && hash.size() == 40) {
         ::unlink((g_saveDir + "/meta/" + hash + ".torrent").c_str());
@@ -2044,13 +2252,26 @@ napi_value NapiSetTrackers(napi_env env, napi_callback_info info) {
   size_t applied = 0;
   if (g_session) {
     for (auto& kv : g_tasks) {
-      for (const auto& url : g_customTrackers) {
-        try {
-          kv.second->handle.add_tracker(lt::announce_entry(url));
-          applied++;
-        } catch (...) {}
+      TaskInfo* t = kv.second.get();
+      std::vector<std::string> urls;
+      std::vector<int> tiers;
+      buildTrackerPlan(t->originalTrackers, urls, tiers);
+      std::vector<lt::announce_entry> entries;
+      entries.reserve(urls.size());
+      for (size_t i = 0; i < urls.size(); ++i) {
+        lt::announce_entry ae(urls[i]);
+        ae.tier = static_cast<std::uint8_t>(std::min(255, std::max(0, tiers[i])));
+        entries.push_back(ae);
       }
-      try { kv.second->handle.force_reannounce(0, -1); } catch (...) {}
+      try {
+        // 整体替换，避免旧实现只增不删导致每个任务累积数百个失效 tracker
+        t->handle.replace_trackers(entries);
+        applied += entries.size();
+        t->reannounceStep = 0;
+        t->lastForceReannounce = std::chrono::steady_clock::now() - std::chrono::seconds(10);
+        t->handle.force_reannounce(0, -1);
+        if (!t->hasMeta) t->handle.force_dht_announce();
+      } catch (...) {}
     }
   }
   LOGI("setTrackers custom=%{public}zu tasksApplied=%{public}zu", g_customTrackers.size(), applied);
@@ -2059,19 +2280,23 @@ napi_value NapiSetTrackers(napi_env env, napi_callback_info info) {
 
 napi_value NapiSaveAllResume(napi_env env, napi_callback_info info) {
   (void)info;
-  std::lock_guard<std::mutex> lk(g_mutex);
-  if (!g_session) return retInt(env, 0);
   int requested = 0;
-  for (auto& kv : g_tasks) {
-    TaskInfo* t = kv.second.get();
-    if (!t || !t->hasMeta) continue;
-    if (t->pausedFlag) continue;
-    if (t->total > 0 && t->done >= t->total) continue;
-    try {
-      t->handle.save_resume_data(lt::torrent_handle::save_info_dict);
-      requested++;
-    } catch (...) {}
+  {
+    std::lock_guard<std::mutex> lk(g_mutex);
+    if (!g_session) return retInt(env, 0);
+    for (auto& kv : g_tasks) {
+      TaskInfo* t = kv.second.get();
+      if (!t || !t->hasMeta) continue;
+      if (t->pausedFlag) continue;
+      if (t->total > 0 && t->done >= t->total) continue;
+      try {
+        t->handle.save_resume_data(lt::torrent_handle::save_info_dict);
+        requested++;
+      } catch (...) {}
+    }
   }
+  // 退到后台时同时保存 DHT 路由表（锁外执行，避免阻塞会话网络线程）
+  saveDhtStateNow();
   return retInt(env, requested);
 }
 
