@@ -10,6 +10,7 @@ import { promptAction } from '@kit.ArkUI';
 import { display } from '@kit.ArkUI';
 import { window } from '@kit.ArkUI';
 import { common, Want } from '@kit.AbilityKit';
+import { pasteboard } from '@kit.BasicServicesKit';
 import { dispatchDownloads, DownloadItem } from '../utils/DownloadDispatcher';
 import { MagnetTaskManager, MagnetPrepareProgress } from '../service/MagnetTaskManager';
 import { parseMagnet } from '../api/MagnetEngine';
@@ -54,6 +55,11 @@ function magnetTargetOf(raw: string): string {
   if (/^magnet:\?/i.test(s)) { return s; }
   if (/^copy:\/\/magnet:\?/i.test(s)) { return s.substring('copy://'.length); }
   return '';
+}
+
+/** 归一化后的「复制磁力链」按钮动作标记：只复制，不进入播放/下载链路 */
+function isMagnetCopyAction(raw: string): boolean {
+  return /^copy:\/\/magnet:\?/i.test((raw ?? '').trim());
 }
 
 interface DetailParams {
@@ -368,7 +374,8 @@ struct DetailPage {
   /**
    * 规则（如 MagnetSearch）详情把同一个磁力链接渲染成「Copy Magnet」「Open Magnet」两个按钮条目
    * （载荷分别是 copy://magnet:?xt=... 与 magnet:?xt=...）。内置磁力引擎可直接边下边播，
-   * 「复制到外部工具」的语义已无必要：整条线路都是磁力载荷时归一化为单条「磁力播放」。
+   * 同时保留复制磁力链给外部工具：整条线路都是磁力载荷时按 info_hash 去重，
+   * 归一化为「播放」+「复制」两个按钮（复制条目用 copy:// 前缀标记，只写剪贴板不播放）。
    */
   private normalizeMagnetSeries(info: VodInfo): void {
     for (const flag of info.seriesFlags) {
@@ -384,19 +391,35 @@ struct DetailPage {
         const key: string = parsed !== null ? parsed.infoHash : magnet;
         if (seen.has(key)) { continue; }
         seen.add(key);
-        const isRuleMagnetLabel: boolean = /^(copy\s*magnet|open\s*magnet)$/i.test(ep.name.trim());
-        const item: VodSeries = {
-          name: isRuleMagnetLabel ? '磁力播放' : ep.name,
-          url: magnet,
-          selected: ep.selected
-        };
-        merged.push(item);
+        merged.push({ name: '播放', url: magnet, selected: ep.selected });
+        merged.push({ name: '复制', url: 'copy://' + magnet, selected: false });
       }
       // 仅整条线路都是磁力载荷时替换，避免误伤「普通选集 + 磁力」混合线路
       if (!hasNonMagnet && merged.length > 0) {
         info.seriesMap.set(flag.name, merged);
       }
     }
+  }
+
+  /** 复制磁力链接到系统剪贴板 */
+  private copyMagnetLink(magnet: string): void {
+    if (magnet.length === 0) { return; }
+    try {
+      const data: pasteboard.PasteData = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, magnet);
+      pasteboard.getSystemPasteboard().setDataSync(data);
+      promptAction.showToast({ message: '磁力链接已复制' });
+    } catch (e) {
+      promptAction.showToast({ message: '复制失败：' + formatError(e as Object) });
+    }
+  }
+
+  /** 首个可播放条目下标（跳过「复制磁力链」动作条目） */
+  private firstPlayableEpIndex(): number {
+    const list: VodSeries[] = this.getCurrentSeries();
+    for (let i: number = 0; i < list.length; i++) {
+      if (!isMagnetCopyAction(list[i].url)) { return i; }
+    }
+    return -1;
   }
 
   /** 线路排序：直链优先、集数多的优先；播放失败过的靠后（PlayerPage 会记录到 AppStorage） */
@@ -940,6 +963,8 @@ struct DetailPage {
   }
 
   private async resolveDownloadEpisode(flagName: string, ep: VodSeries): Promise<ResolvedDownload | null> {
+    // 「复制磁力链」按钮只写剪贴板，不参与播放/下载解析
+    if (isMagnetCopyAction(ep.url)) { return null; }
     try {
       const playInfo = await SourceViewModel.getPlayContentWithPrefetch(this.sourceKey, flagName, ep.url);
       let targetUrl: string = ep.url;
@@ -1091,8 +1116,14 @@ struct DetailPage {
       promptAction.showToast({ message: '当前没有可下载的视频' });
       return;
     }
-    let targetIndex: number = 0;
-    if (this.watchedCurrentEpIndex >= 0 && this.watchedCurrentEpIndex < series.length) {
+    const firstPlayable: number = this.firstPlayableEpIndex();
+    if (firstPlayable < 0) {
+      promptAction.showToast({ message: '当前没有可下载的视频' });
+      return;
+    }
+    let targetIndex: number = firstPlayable;
+    if (this.watchedCurrentEpIndex >= 0 && this.watchedCurrentEpIndex < series.length
+      && !isMagnetCopyAction(series[this.watchedCurrentEpIndex].url)) {
       targetIndex = this.watchedCurrentEpIndex;
     }
     if (series.length > 1) {
@@ -1159,6 +1190,10 @@ struct DetailPage {
     const series = info.seriesMap.get(flag.name);
     if (!series || epIndex >= series.length) return;
     const ep: VodSeries = series[epIndex];
+    if (isMagnetCopyAction(ep.url)) {
+      this.copyMagnetLink(magnetTargetOf(ep.url));
+      return;
+    }
 
     // 详情页统一解析播放链路：命中磁力链时弹出解析加载层，后台等待元数据，
     // 成功后直接弹出播放器；无种子文件则提示并留在详情页，不跳转磁力任务页
@@ -1840,8 +1875,9 @@ struct DetailPage {
         })
         .onClick(() => {
           const seriesList = this.getCurrentSeries();
-          if (seriesList.length > 0) {
-            this.goPlayer(0);
+          const idx: number = this.firstPlayableEpIndex();
+          if (seriesList.length > 0 && idx >= 0) {
+            this.goPlayer(idx);
           }
         })
 
@@ -2303,9 +2339,11 @@ struct DetailPage {
       .borderRadius(21)
       .stateStyles({ pressed: { opacity: 0.7 } })
       .onClick(() => {
-        if (this.getCurrentSeries().length > 0) {
+        const idx: number = this.firstPlayableEpIndex();
+        if (idx >= 0) {
           const ep: number = this.watchedCurrentEpIndex >= 0 && this.watchedCurrentEpIndex < this.getCurrentSeries().length
-            ? this.watchedCurrentEpIndex : 0;
+            && !isMagnetCopyAction(this.getCurrentSeries()[this.watchedCurrentEpIndex].url)
+            ? this.watchedCurrentEpIndex : idx;
           this.goPlayer(ep, ep === this.watchedCurrentEpIndex ? this.seriesResumeMs : 0);
         } else {
           this.startAggregateSearch();
@@ -2813,6 +2851,11 @@ struct DetailPage {
               .clip(true)
               .onClick(() => {
                 const realIndex = this.epSortedIndexToReal(this.epPageStart() + index);
+                const target: VodSeries | undefined = this.getCurrentSeries()[realIndex];
+                if (target !== undefined && isMagnetCopyAction(target.url)) {
+                  this.copyMagnetLink(magnetTargetOf(target.url));
+                  return;
+                }
                 this.goPlayer(realIndex, realIndex === this.watchedRealEpIndex() ? this.seriesResumeMs : 0);
               })
             }
