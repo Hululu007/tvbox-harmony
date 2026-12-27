@@ -180,10 +180,9 @@ void installMagnetCrashTracer() {
 const int MAX_ALERTS = 40;
 const int MAX_SESSION_LOGS = 300;
 const int PIECE_WAIT_TIMEOUT_MS = 30000;
-// 单次 HTTP Range 响应上限：AVPlayer/HiStreamer 的 HTTP 缓存仅 4MB，
-// 一次返回 2MB 会瞬间灌满缓存，与解复用器暂停消费形成死锁。
-constexpr int64_t HTTP_MAX_RANGE_CHUNK = 256 * 1024;
-// 单连接发送节奏（约 3MB/s），给解复用器留出消费窗口
+// 单连接发送节奏（约 3MB/s），给解复用器留出消费窗口，避免瞬间灌满 HiStreamer 缓存；
+// 注意：不能截断 Content-Length/Content-Range 的区间长度，否则 ffmpeg/mpv 对
+// 开放式 Range（bytes=N-）会判 "Stream ends prematurely"，MKV 尾部 Cues 解析失败。
 constexpr int64_t HTTP_PACE_BPS = 3 * 1024 * 1024;
 
 std::mutex g_mutex;
@@ -653,10 +652,9 @@ void scheduleWindow(TaskInfo* t, SeekWindow* w, int64_t globalByteOffset) {
     int p = static_cast<int>(globalByteOffset / t->pieceLength);
     if (p < 0) p = 0;
     if (p >= t->numPieces) p = t->numPieces - 1;
-    // 8MB 预取窗口，按分片数封顶 8 个：既保证时间关键分片优先，又避免一次性
-    // 预取过深导致 HiStreamer 4MB 缓存被瞬间灌满（CacheMediaBuffer full）
-    int k = static_cast<int>((8 * 1024 * 1024) / t->pieceLength);
-    k = std::max(2, std::min(8, k));
+    // 16MB 预取窗口（分片数 2~32）：兼顾 mpv 顺序读取/尾部索引拉取的吞吐与窗口收敛
+    int k = static_cast<int>((16 * 1024 * 1024) / t->pieceLength);
+    k = std::max(2, std::min(32, k));
     int limit = std::min(t->numPieces, p + k);
     if (w != nullptr) {
       if (w->first >= 0) {
@@ -919,13 +917,11 @@ void handleHttpConn(int fd) {
       break;
     }
     bool hasRange = !rangeHeader.empty();
-    // 限制单次 Range 响应长度，但仍严格保证 Content-Length / Content-Range 与实际发出的
-    // 字节一致（RFC 7233 允许返回比请求更短的区间），这样 ffmpeg/mpv 会把剩余部分作为
-    // 下一次 Range 请求继续读取，不会误判 "Stream ends prematurely"。
-    // 若响应头声明完整 2MB 而只发 256KB，则属于截断，会导致播放失败。
-    if (hasRange) {
-      end = std::min(end, start + HTTP_MAX_RANGE_CHUNK - 1);
-    }
+    // 必须按客户端请求的完整区间返回 Content-Length / Content-Range：
+    // ffmpeg/mpv 用开放式 Range（bytes=N-）探测文件尾部 Cues 或顺序流式读取时，
+    // 若截断为固定 256KB 再挂起 keep-alive，约 20s 后关闭 socket 会被 ffmpeg 判为
+    // "Stream ends prematurely"，直接破坏 MKV 头/索引解析。防缓存灌满靠发送限速，
+    // 不靠截断响应长度。AVPlayer/HiStreamer 的 2s 首包超时则由「先发响应头再等分片」解决。
     int64_t chunk = end - start + 1;
     char hdr[512];
     int hn = std::snprintf(hdr, sizeof(hdr),
