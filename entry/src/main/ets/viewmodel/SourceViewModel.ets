@@ -264,13 +264,17 @@ export class SourceViewModel {
     });
   }
 
-  static async getDetailContent(sourceKey: string, ids: string[], timeoutMs: number = 12000,
+  static async getDetailContent(sourceKey: string, ids: string[], timeoutMs: number = 0,
     forceRefresh: boolean = false): Promise<VodInfo | null> {
     const config = getApiConfig();
     return await config.withSpider(sourceKey, async (): Promise<VodInfo | null> => {
     const spider = config.getSpider(sourceKey);
     const bean = config.getSource(sourceKey);
     if (!bean) throw new Error('源不存在');
+    // 海阔规则详情可能要现场握手/boot（如咕噜咕噜单次 8~15s），默认 12s 会稳定判超时；
+    // 其它源保持 12s 上限，避免死站长时间白屏。
+    const detailTimeoutMs: number = timeoutMs > 0 ? timeoutMs : (sourceKey.startsWith('hiker:') ? 20000 : 12000);
+    timeoutMs = detailTimeoutMs;
 
     const t0: number = Date.now();
     let content: string = '';

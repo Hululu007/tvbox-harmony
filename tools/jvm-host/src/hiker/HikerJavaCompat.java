@@ -31,7 +31,9 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.zip.Deflater;
 import java.util.zip.GZIPInputStream;
+import java.util.zip.Inflater;
 import java.util.zip.GZIPOutputStream;
 
 import javax.crypto.Cipher;
@@ -290,6 +292,47 @@ public final class HikerJavaCompat {
                     }
                     return bytesToJs(bos.toByteArray());
                 }
+                case "deflateBytes": {
+                    byte[] in = jsBytes(p.get("data"));
+                    if (in.length > HikerHttp.MAX_RESPONSE_BYTES) throw new IllegalArgumentException("deflate 输入超限");
+                    int level = intOf(p.get("level"), Deflater.DEFAULT_COMPRESSION);
+                    boolean raw = intOf(p.get("raw"), 0) != 0;
+                    Deflater def = new Deflater(level, raw);
+                    def.setInput(in);
+                    def.finish();
+                    ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                    byte[] buf = new byte[8192];
+                    int guard = 0;
+                    while (!def.finished() && guard++ < 1000000) {
+                        int n = def.deflate(buf);
+                        if (n > 0) bos.write(buf, 0, n);
+                        else if (def.needsInput()) break;
+                    }
+                    def.end();
+                    return bytesToJs(bos.toByteArray());
+                }
+                case "inflateBytes": {
+                    byte[] in = jsBytes(p.get("data"));
+                    if (in.length > HikerHttp.MAX_RESPONSE_BYTES) throw new IllegalArgumentException("inflate 输入超限");
+                    boolean raw = intOf(p.get("raw"), 0) != 0;
+                    Inflater inf = new Inflater(raw);
+                    inf.setInput(in);
+                    ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                    byte[] buf = new byte[8192];
+                    int guard = 0;
+                    try {
+                        while (!inf.finished() && guard++ < 1000000) {
+                            int n = inf.inflate(buf);
+                            if (n > 0) {
+                                if (bos.size() + n > HikerHttp.MAX_RESPONSE_BYTES) throw new IllegalArgumentException("inflate 输出超限");
+                                bos.write(buf, 0, n);
+                            } else if (inf.needsInput() || inf.needsDictionary()) break;
+                        }
+                    } finally {
+                        inf.end();
+                    }
+                    return bytesToJs(bos.toByteArray());
+                }
                 case "cipher": {
                     String alg = str(p.get("alg"));
                     int mode = intOf(p.get("mode"), Cipher.DECRYPT_MODE);
@@ -384,8 +427,9 @@ public final class HikerJavaCompat {
                         out.put("bodyHex", toHex(bos.toByteArray()));
                         out.put("headers", conn.getHeaderFields());
                         return out;
-                    } finally {
+                    } catch (Exception e) {
                         conn.disconnect();
+                        throw e;
                     }
                 }
                 case "randomBytes":
@@ -495,6 +539,15 @@ public final class HikerJavaCompat {
                     if ("fromHex".equals(mode)) {
                         return new java.math.BigInteger(str(p.get("hex")), 16).toString(16);
                     }
+                    if ("fromDec".equals(mode)) {
+                        String dec = str(p.get("dec"));
+                        if (dec.isEmpty()) dec = "0";
+                        return new java.math.BigInteger(dec, 10).toString(16);
+                    }
+                    if ("testBit".equals(mode)) {
+                        return Boolean.valueOf(new java.math.BigInteger(str(p.get("a")), 16)
+                            .testBit(intOf(p.get("n"), 0)));
+                    }
                     if ("toBytes".equals(mode)) {
                         return bytesToJs(new java.math.BigInteger(str(p.get("a")), 16).toByteArray());
                     }
@@ -502,7 +555,7 @@ public final class HikerJavaCompat {
                         return new java.math.BigInteger(str(p.get("a")), 16).toString(10);
                     }
                     if ("add".equals(mode) || "subtract".equals(mode) || "multiply".equals(mode)
-                        || "mod".equals(mode) || "modPow".equals(mode)) {
+                        || "mod".equals(mode) || "modPow".equals(mode) || "divide".equals(mode)) {
                         java.math.BigInteger a = new java.math.BigInteger(str(p.get("a")), 16);
                         java.math.BigInteger b = new java.math.BigInteger(str(p.get("b")), 16);
                         java.math.BigInteger r;
@@ -510,6 +563,7 @@ public final class HikerJavaCompat {
                         else if ("subtract".equals(mode)) r = a.subtract(b);
                         else if ("multiply".equals(mode)) r = a.multiply(b);
                         else if ("mod".equals(mode)) r = a.mod(b.abs());
+                        else if ("divide".equals(mode)) r = a.divide(b);
                         else {
                             java.math.BigInteger m = new java.math.BigInteger(str(p.get("m")), 16);
                             r = a.modPow(b, m);

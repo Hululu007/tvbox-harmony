@@ -677,7 +677,21 @@ public class HikerApi {
     private static String pageRuleCode(String r) {
         if (r == null || r.isEmpty()) return "";
         if (r.startsWith("js:")) r = r.substring(3);
-        return HikerJsCompat.transform(r);
+        return patchDetailPreResolve(HikerJsCompat.transform(r));
+    }
+
+    /**
+     * 详情页选集预解析降级：部分规则（如咕噜咕噜）详情脚本会把当前线路每一集都同步请求一次
+     * play 接口换成直链，24 集剧集 × 单次 0.5~1s 直接顶穿详情脚本超时，且线路重放时成倍放大。
+     * 选集本身已带 @rule=js:...play() 懒解析地址，播放时解析即可（宿主播放链路已支持），
+     * 这里跳过这段「选集直链预解析」循环，保留懒解析 URL。
+     */
+    private static String patchDetailPreResolve(String code) {
+        if (code == null || !code.contains("_resolveEp(cl.parser_id, epR.id)")
+            || !code.contains("epR.url = uR ?")) return code;
+        return code.replaceAll(
+            "for\\s*\\(\\s*var\\s+ri\\s*=\\s*0\\s*;\\s*ri\\s*<\\s*cl\\.episodes\\.length\\s*;\\s*ri\\+\\+\\s*\\)",
+            "for (var ri = 0; ri < 0; ri++)");
     }
 
     /** $.require 取子页面代码：去掉 js: 前缀后返回给 JS eval */

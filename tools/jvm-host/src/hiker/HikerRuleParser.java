@@ -30,10 +30,15 @@ public final class HikerRuleParser {
 
     // ---------- runtime helpers ----------
 
+    /** 规则脚本默认预算：与 HikerRule.DEFAULT_RULE_JS_TIMEOUT_MS 对齐（低于宿主调用超时） */
+    private static final int RULE_JS_TIMEOUT_MS =
+        Integer.getInteger("hiker.ruleTimeoutMs", 20000).intValue();
+
     public static HikerRuntime runtime(String ruleJson, String url, String type, String page, String keyword,
                                        String className, String classUrl, String paramsJson, String input) {
         HikerRuntime rt = new HikerRuntime()
             .setRuleJson(ruleJson)
+            .setTimeoutMs(RULE_JS_TIMEOUT_MS)
             .setUrl(url == null ? "" : url)
             .setType(type == null ? "" : type)
             .setPage(page == null ? "" : page)
@@ -69,6 +74,7 @@ public final class HikerRuleParser {
             public String eval(String js, String input) {
                 HikerRuntime rt = new HikerRuntime()
                     .setRuleJson(ruleJson)
+                    .setTimeoutMs(RULE_JS_TIMEOUT_MS)
                     .setUrl(pageUrl == null ? "" : pageUrl)
                     .setType("eval")
                     .setInput(input == null ? "" : input);
@@ -268,6 +274,7 @@ public final class HikerRuleParser {
             if (jsIdx <= 0) return picked;
             HikerRuntime rt = new HikerRuntime()
                 .setRuleJson(ruleJson)
+                .setTimeoutMs(RULE_JS_TIMEOUT_MS)
                 .setUrl(realUrl == null ? "" : realUrl)
                 .setType("eval")
                 .setInput(picked == null ? "" : picked);
@@ -276,6 +283,7 @@ public final class HikerRuleParser {
         }
         HikerRuntime rt = new HikerRuntime()
             .setRuleJson(ruleJson)
+            .setTimeoutMs(RULE_JS_TIMEOUT_MS)
             .setUrl(realUrl == null ? "" : realUrl)
             .setType("eval")
             .setInput(realUrl == null ? "" : realUrl);

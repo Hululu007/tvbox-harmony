@@ -57,18 +57,68 @@
   }
   var BYTE_TYPE = '__hiker_byte__';
 
+  function utf8Decode(bytes) {
+    var s = '', i = 0, n = bytes.length, units = [];
+    while (i < n) {
+      var b = bytes[i++] & 0xff, cp;
+      if (b < 0x80) cp = b;
+      else if (b >= 0xc0 && b < 0xe0) { cp = ((b & 0x1f) << 6) | (bytes[i++] & 0x3f); }
+      else if (b >= 0xe0 && b < 0xf0) { cp = ((b & 0x0f) << 12) | ((bytes[i++] & 0x3f) << 6) | (bytes[i++] & 0x3f); }
+      else if (b >= 0xf0) { cp = ((b & 0x07) << 18) | ((bytes[i++] & 0x3f) << 12) | ((bytes[i++] & 0x3f) << 6) | (bytes[i++] & 0x3f); }
+      else cp = 0xfffd;
+      if (cp > 0xffff) { cp -= 0x10000; units.push(0xd800 + (cp >> 10), 0xdc00 + (cp & 0x3ff)); }
+      else units.push(cp);
+      if (units.length >= 2048) { s += String.fromCharCode.apply(null, units); units.length = 0; }
+    }
+    if (units.length) s += String.fromCharCode.apply(null, units);
+    return s;
+  }
+  function utf8Encode(str) {
+    var out = [], i, n = str.length;
+    for (i = 0; i < n; i++) {
+      var c = str.charCodeAt(i);
+      if (c >= 0xd800 && c <= 0xdbff && i + 1 < n) {
+        var c2 = str.charCodeAt(i + 1);
+        if (c2 >= 0xdc00 && c2 <= 0xdfff) { c = 0x10000 + ((c - 0xd800) << 10) + (c2 - 0xdc00); i++; }
+      }
+      if (c < 0x80) out.push(c);
+      else if (c < 0x800) out.push(0xc0 | (c >> 6), 0x80 | (c & 0x3f));
+      else if (c < 0x10000) out.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 0x3f), 0x80 | (c & 0x3f));
+      else out.push(0xf0 | (c >> 18), 0x80 | ((c >> 12) & 0x3f), 0x80 | ((c >> 6) & 0x3f), 0x80 | (c & 0x3f));
+    }
+    return out;
+  }
+  function charsetName(enc) {
+    var e = String(enc || 'UTF-8').toUpperCase().replace(/_/g, '-');
+    if (e === 'UTF8') e = 'UTF-8';
+    return e;
+  }
   var JString = function (s, enc) {
     if (typeof s === 'string') {
       this._s = s;
     } else {
-      this._s = jc('utf8String', { b: asBytes(s) });
+      var b = asBytes(s), e = charsetName(enc);
+      if (e === 'UTF-8') this._s = utf8Decode(b);
+      else if (e === 'ISO-8859-1' || e === 'US-ASCII' || e === 'ASCII') {
+        var a = '';
+        for (var i = 0; i < b.length; i++) a += String.fromCharCode(b[i] & 0xff);
+        this._s = a;
+      } else this._s = jc('utf8String', { b: b });
     }
     this.length = this._s.length;
   };
   JString.prototype.toString = function () { return this._s; };
   JString.prototype.valueOf = function () { return this._s; };
   JString.prototype.toJSON = function () { return this._s; };
-  JString.prototype.getBytes = function (enc) { return jc('utf8Bytes', { s: this._s }); };
+  JString.prototype.getBytes = function (enc) {
+    var e = charsetName(enc);
+    if (e === 'ISO-8859-1' || e === 'US-ASCII' || e === 'ASCII') {
+      var out = [];
+      for (var i = 0; i < this._s.length; i++) out.push(this._s.charCodeAt(i) & 0xff);
+      return out;
+    }
+    return utf8Encode(this._s);
+  };
 
   var JInteger = function (v) { this._v = Number(v) | 0; };
   JInteger.prototype.byteValue = function () { return (this._v << 24) >> 24; };
@@ -87,9 +137,29 @@
       this._hex = jc('bigint', { mode: 'fromBytes', signum: a, b: asBytes(b) });
     } else if (typeof a === 'string' && typeof b === 'number') {
       this._hex = jc('bigint', { mode: 'fromHex', hex: a });
+    } else if (typeof a === 'string') {
+      // BigInteger(String) 默认十进制；"0x"/"-" 前缀按 Java 语义处理
+      var sv = String(a).trim(), neg = false;
+      if (sv.charAt(0) === '-') { neg = true; sv = sv.slice(1); }
+      var dec = /^[0-9]+$/.test(sv);
+      var hex = dec ? jc('bigint', { mode: 'fromDec', dec: sv }) : sv;
+      if (neg && hex !== '0') hex = '-' + hex;
+      this._hex = hex;
+    } else if (typeof a === 'number') {
+      this._hex = jc('bigint', { mode: 'fromDec', dec: String(Math.trunc(a)) });
     } else {
       this._hex = '0';
     }
+  };
+  JBigInteger.ONE = new JBigInteger('1');
+  JBigInteger.ZERO = new JBigInteger('0');
+  JBigInteger.TEN = new JBigInteger('10');
+  JBigInteger.prototype.intValue = function () { return Number(jc('bigint', { mode: 'toDec', a: this._hex })) | 0; };
+  JBigInteger.prototype.testBit = function (n) {
+    return !!jc('bigint', { mode: 'testBit', a: this._hex, n: Number(n) });
+  };
+  JBigInteger.prototype.divide = function (o) {
+    return new JBigInteger(jc('bigint', { mode: 'divide', a: this._hex, b: o._hex }), 16);
   };
   JBigInteger.prototype.toString = function (radix) {
     return radix === 16 ? this._hex : String(jc('bigint', { mode: 'toDec', a: this._hex }));
@@ -360,6 +430,8 @@
     this._body = [];
     this._status = 0;
     this._resp = null;
+    this._bodyBytes = null;
+    this._fetched = false;
   }
   JHttpURLConnection.prototype.setRequestMethod = function (m) { this._method = String(m || 'GET').toUpperCase(); };
   JHttpURLConnection.prototype.setConnectTimeout = function (t) { this._connectTimeout = Number(t) || 10000; };
@@ -389,9 +461,13 @@
     });
     this._resp = (r && typeof r === 'object' && r.bodyHex !== undefined) ? r : { status: 0, bodyHex: '', headers: {} };
     this._status = Number(this._resp.status) || 0;
+    this._bodyBytes = hexBytes(this._resp.bodyHex);
+    this._fetched = true;
     return this._status;
   };
   JHttpURLConnection.prototype.getInputStream = function () {
+    // 已经通过 getResponseCode 读到完整响应体时直接复用，避免同一请求重发第二次
+    if (this._fetched && this._bodyBytes !== null) return new JInputStream(this._bodyBytes);
     if (!this._sid) {
       var r = jc('streamOpen', {
         url: this._url,
@@ -407,7 +483,10 @@
     }
     return new JInputStream(this._sid);
   };
-  JHttpURLConnection.prototype.getErrorStream = function () { return this.getInputStream(); };
+  JHttpURLConnection.prototype.getErrorStream = function () {
+    if (this._fetched && this._bodyBytes !== null) return new JInputStream(this._bodyBytes);
+    return this.getInputStream();
+  };
   JHttpURLConnection.prototype.getContentLength = function () {
     var v = this.getHeaderField('Content-Length');
     return v === null ? -1 : (Number(v) || -1);
@@ -427,7 +506,12 @@
     this.getResponseCode();
     if (k == null) return httpReason(this._status) + ' (' + this._status + ')';
     var h = this._resp.headers || {}, lk = String(k).toLowerCase();
-    for (var key in h) if (String(key).toLowerCase() === lk) return String(h[key]);
+    for (var key in h) {
+      if (String(key).toLowerCase() !== lk) continue;
+      var hv = h[key];
+      if (Object.prototype.toString.call(hv) === '[object Array]') return hv.join(', ');
+      return String(hv);
+    }
     return null;
   };
   JHttpURLConnection.prototype.getHeaderFields = function () {
@@ -563,6 +647,61 @@
     }
   };
 
+  // java.util.zip.Deflater / Inflater：按 Java 流式语义包装原生原语
+  function JDeflater(level, nowrap) {
+    this._level = (level === undefined || level === null) ? -1 : Number(level);
+    this._nowrap = !!nowrap;
+    this._in = [];
+    this._out = null;
+    this._pos = 0;
+  }
+  JDeflater.prototype.setInput = function (b, off, len) {
+    var src = asBytes(b), o = off === undefined ? 0 : Number(off);
+    var n = len === undefined ? src.length - o : Number(len);
+    for (var i = 0; i < n; i++) this._in.push(src[o + i] & 0xff);
+  };
+  JDeflater.prototype.finish = function () {};
+  JDeflater.prototype.deflate = function (buf, off, len) {
+    if (this._out === null) this._out = jc('deflateBytes', { data: this._in, level: this._level < 0 ? -1 : this._level, raw: this._nowrap ? 1 : 0 });
+    var o = off === undefined ? 0 : Number(off);
+    var max = len === undefined ? (Math.min(Number(buf.length) || 0, 8192) - o) : Number(len);
+    var remain = this._out.length - this._pos;
+    var n = Math.max(0, Math.min(remain, max));
+    for (var i = 0; i < n; i++) buf[o + i] = this._out[this._pos + i];
+    this._pos += n;
+    return n;
+  };
+  JDeflater.prototype.finished = function () { return this._out !== null && this._pos >= this._out.length; };
+  JDeflater.prototype.end = function () {};
+  JDeflater.prototype.reset = function () { this._in = []; this._out = null; this._pos = 0; };
+
+  function JInflater(nowrap) {
+    this._nowrap = !!nowrap;
+    this._in = [];
+    this._out = null;
+    this._pos = 0;
+  }
+  JInflater.prototype.setInput = function (b, off, len) {
+    var src = asBytes(b), o = off === undefined ? 0 : Number(off);
+    var n = len === undefined ? src.length - o : Number(len);
+    for (var i = 0; i < n; i++) this._in.push(src[o + i] & 0xff);
+  };
+  JInflater.prototype.inflate = function (buf, off, len) {
+    if (this._out === null) this._out = jc('inflateBytes', { data: this._in, raw: this._nowrap ? 1 : 0 });
+    var o = off === undefined ? 0 : Number(off);
+    var max = len === undefined ? (Math.min(Number(buf.length) || 0, 8192) - o) : Number(len);
+    var remain = this._out.length - this._pos;
+    var n = Math.max(0, Math.min(remain, max));
+    for (var i = 0; i < n; i++) buf[o + i] = this._out[this._pos + i];
+    this._pos += n;
+    return n;
+  };
+  JInflater.prototype.finished = function () { return this._out !== null && this._pos >= this._out.length; };
+  JInflater.prototype.needsInput = function () { return this._out === null || this._pos >= this._out.length; };
+  JInflater.prototype.needsDictionary = function () { return false; };
+  JInflater.prototype.end = function () {};
+  JInflater.prototype.reset = function () { this._in = []; this._out = null; this._pos = 0; };
+
   var J = {
     lang: {
       Byte: { TYPE: BYTE_TYPE },
@@ -657,7 +796,7 @@
             + '-a' + h.slice(17, 20) + '-' + h.slice(20, 32);
         }
       },
-      zip: { GZIPInputStream: JGzipInputStream, GZIPOutputStream: JGzipOutputStream },
+      zip: { GZIPInputStream: JGzipInputStream, GZIPOutputStream: JGzipOutputStream, Deflater: JDeflater, Inflater: JInflater },
       concurrent: {
         CountDownLatch: function (n) {
           this._n = Number(n) || 0;

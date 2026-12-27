@@ -837,8 +837,10 @@ public class HikerRule extends Spider {
             .trim();
     }
 
+    private static final Pattern WRAP_CALL_EXPR = Pattern.compile(
+        "^[A-Za-z_$][A-Za-z0-9_$.]*\\s*\\((.*)\\)$", java.util.regex.Pattern.DOTALL);
     private static final Pattern UI_PUT_VAR = Pattern.compile(
-        "(?:putMyVar|setMyVar)\\s*\\(\\s*((?:['\"][^'\"]*['\"]|[A-Za-z_$][A-Za-z0-9_$.]*|\\s*\\+\\s*)+)\\s*,\\s*([^);]+)\\)");
+        "(?:putMyVar|setMyVar)\\s*\\(\\s*((?:['\"][^'\"]*['\"]|[A-Za-z_$][A-Za-z0-9_$.]*|\\s*\\+\\s*)+)\\s*,\\s*((?:[^();]|\\([^()]*\\))+)\\)");
     private static final Pattern UI_CALL_ARG = Pattern.compile(
         "\\)\\s*\\(\\s*(?:\"((?:[^\"\\\\]|\\\\.)*)\"|'([^']*)'|([^)]*?))\\s*\\)\\s*$");
     /** 按钮动作尾部的 IIFE 实参列表，如 )("vod/detail?vodId=1", 2) */
@@ -1025,6 +1027,18 @@ public class HikerRule extends Spider {
         if (t.matches("[A-Za-z_$][A-Za-z0-9_$]*")) return args.get(t);
         // 对象实参的形如 item.id 的属性访问，已由 uiCallArgs 折叠为字面量
         if (t.matches("[A-Za-z_$][A-Za-z0-9_$]*\\.[A-Za-z_$][A-Za-z0-9_$]*")) return args.get(t);
+        // 包裹调用：String(idx) / Number(idx) / parseInt(idx, 10) / String((idx)) 等
+        java.util.regex.Matcher call = WRAP_CALL_EXPR.matcher(t);
+        if (call.matches()) {
+            String inner = call.group(1).trim();
+            List<String> parts = splitUiArgs(inner);
+            if (!parts.isEmpty()) {
+                String v = simplifyUiExpr(parts.get(0), args);
+                if (v != null) return v;
+            }
+            return simplifyUiExpr(inner, args);
+        }
+        if (t.startsWith("(") && t.endsWith(")") && t.length() > 2) return simplifyUiExpr(t.substring(1, t.length() - 1), args);
         if (t.indexOf(',') >= 0) return null;
         List<String> terms = splitUiPlus(t);
         if (terms.size() < 2) return null;
@@ -1549,6 +1563,7 @@ public class HikerRule extends Spider {
         try {
             String raw = ids.get(0) == null ? "" : ids.get(0).trim();
             if (raw.isEmpty()) return emptyDetail();
+            long detailStartMs = System.currentTimeMillis();
             // 站点清单快通道：前端搜索页只需 __sites，跳过状态按钮探测/多线路展开/详情标题拼装，
             // 避免一次 getRuleSites 触发 3 次状态重绘 + 22s JVM 硬超时。
             boolean sitesOnly = raw.contains("#__sitesonly=1");
@@ -1675,7 +1690,12 @@ public class HikerRule extends Spider {
             }
             DetailLines detailLines = null;
             if (detailMode > 0) {
-                detailLines = expandDetailLines(items, base, paramsJson, detailMode, detailCode, detailRunUrl, detailInput, raw);
+                // 首轮详情本身已经很慢（如需要握手/boot 的规则），不再串行重放其它线路，
+                // 否则多线路展开会把详情拖出前端 12s 超时；当前线路已可正常选集播放。
+                long firstCost = System.currentTimeMillis() - detailStartMs;
+                if (firstCost < 4000L) {
+                    detailLines = expandDetailLines(items, base, paramsJson, detailMode, detailCode, detailRunUrl, detailInput, raw);
+                }
             }
             Map<String, Object> vod = toDetailVod(items, base, raw, detailLines);
             Map<String, Object> out = new LinkedHashMap<String, Object>();
@@ -1736,7 +1756,8 @@ public class HikerRule extends Spider {
                 String code = stripJsPrefix(r);
                 if (code.isEmpty()) return errorPlay("不支持的播放规则: " + r);
                 jsCode = code;
-                resolved = HikerRuleParser.resolveLazyRule(code, base, ruleJson, paramsJson);
+                // resolveLazyRule 自身识别 js:/.js: 前缀，这里必须传原始动作，否则会被当成选择器规则抓网页
+                resolved = HikerRuleParser.resolveLazyRule(r, base, ruleJson, paramsJson);
                 if (resolved == null) resolved = "";
                 if (resolved.startsWith("error:")) return errorPlay(resolved);
                 resolved = resolved.trim();
@@ -1985,6 +2006,18 @@ public class HikerRule extends Spider {
         CATEGORY_SCHEMAS.remove(navActionKey());
     }
 
+    /** 部分规则的选集 token 是「直链@parser_id@片名@集号」，play() 对已是直链的 token 会整串返回；
+     *  这里剥离尾部 @数字@...@数字 后缀，还原真正的可播直链，避免把 @12@片名@1 拼进播放地址。 */
+    private static final java.util.regex.Pattern RULE_DIRECT_URL_AT_SUFFIX =
+        java.util.regex.Pattern.compile("^(https?://[^@]+?\\.(?:m3u8|mp4|mkv|flv|ts))@\\d+@[^@]*@\\d+$",
+            java.util.regex.Pattern.CASE_INSENSITIVE);
+
+    private static String sanitizeRuleDirectUrl(String url) {
+        if (url == null || url.indexOf('@') < 0) return url;
+        java.util.regex.Matcher m = RULE_DIRECT_URL_AT_SUFFIX.matcher(url);
+        return m.matches() ? m.group(1) : url;
+    }
+
     /** 把 lazyRule 的最终结果（直链 / ;{headers} / toast:// / JSON 多线路 / #concat# 分段）转为 playerContent JSON */
     private String playJson(String resolved) {
         String s = HikerUrl.clearTag(resolved.trim());
@@ -2022,6 +2055,7 @@ public class HikerRule extends Spider {
         if (s.contains(HikerUrl.CONCAT_DELIM)) return playConcat(s, jsonHeaders);
         HikerHttp.UrlSpec spec = HikerHttp.parseUrl(s);
         String url = HikerUrl.clearTag(spec.url);
+        url = sanitizeRuleDirectUrl(url);
         if (url.startsWith("x5Play://")) url = url.substring("x5Play://".length());
         if (url.startsWith("hiker://files/")) {
             String local = HikerStore.getPath(url);
@@ -2949,13 +2983,18 @@ public class HikerRule extends Spider {
                     if (System.currentTimeMillis() - t0 > DETAIL_LINES_BUDGET_MS) break;
                     HikerSession.restoreProcessVars(savedVars);
                     HikerSession.putProcessVar(ns + opt.key, opt.value);
+                    long replayStart = System.currentTimeMillis();
+                    boolean slowReplay = false;
                     try {
                         List<HikerItem> rendered = rerunDetailItems(mode, code, runUrl, base, paramsJson, input);
-                        if (selectDetailPlayItems(rendered, base).isEmpty()) continue;
+                        slowReplay = System.currentTimeMillis() - replayStart > 2500L;
+                        if (selectDetailPlayItems(rendered, base).isEmpty()) { if (slowReplay) break; continue; }
                         out.names.add(opt.label);
                         out.itemsList.add(rendered);
                     } catch (Exception ignored) {
                     }
+                    // 单条线路重放就很慢的规则（重放需重新握手/boot）只多展开一条，避免相乘超时
+                    if (slowReplay) break;
                 }
             }
         } finally {
