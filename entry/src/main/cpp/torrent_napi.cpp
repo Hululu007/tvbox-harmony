@@ -397,7 +397,8 @@ int probeDns() {
   hints.ai_family = AF_INET;
   hints.ai_socktype = SOCK_DGRAM;
   addrinfo* res = nullptr;
-  int r = ::getaddrinfo("router.bittorrent.com", "6881", &hints, &res);
+  // router.bittorrent.com 已下线，改用仍在服务的 router.utorrent.com 做域名解析探测
+  int r = ::getaddrinfo("router.utorrent.com", "6881", &hints, &res);
   if (r == 0) freeaddrinfo(res);
   return r == 0 ? 1 : 0;
 }
@@ -1216,18 +1217,24 @@ bool startHttpServer() {
 
 // ---------------- 会话与告警 ----------------
 
+bool canBindPort(int port, int sockType) {
+  int fd = ::socket(AF_INET, sockType, 0);
+  if (fd < 0) return false;
+  sockaddr_in addr{};
+  addr.sin_family = AF_INET;
+  addr.sin_addr.s_addr = htonl(INADDR_ANY);
+  addr.sin_port = htons(static_cast<uint16_t>(port));
+  int r = ::bind(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr));
+  ::close(fd);
+  return r == 0;
+}
+
+// 监听端口选择：部分国内 ISP 会封 BT 默认端口 6881，因此首选 51413（Transmission 常用端口），
+// 6881 降为回退，再退 16881 与 40000。libtorrent 同时监听 TCP 与 UDP，两者都可绑定才采用该端口。
 int pickListenPort() {
-  static const int ports[] = {6881, 51413, 16881, 40000};
+  static const int ports[] = {51413, 6881, 16881, 40000};
   for (int p : ports) {
-    int fd = ::socket(AF_INET, SOCK_DGRAM, 0);
-    if (fd < 0) continue;
-    sockaddr_in addr{};
-    addr.sin_family = AF_INET;
-    addr.sin_addr.s_addr = htonl(INADDR_ANY);
-    addr.sin_port = htons(static_cast<uint16_t>(p));
-    int r = ::bind(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr));
-    ::close(fd);
-    if (r == 0) return p;
+    if (canBindPort(p, SOCK_DGRAM) && canBindPort(p, SOCK_STREAM)) return p;
   }
   return 0;  // 临时端口
 }
