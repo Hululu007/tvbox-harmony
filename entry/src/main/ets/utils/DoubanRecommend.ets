@@ -17,6 +17,12 @@ export const DOUBAN_SOURCE_KEY: string = '__DOUBAN__';
 export const PREF_HOME_DOUBAN: string = 'home_douban_recommend';
 /** 是否叠加 TMDB 热门推荐（需已配置 TMDB API Key） */
 export const PREF_HOME_TMDB: string = 'home_tmdb_recommend';
+/** 是否使用百度热搜电影 / 电视剧作为首页推荐（默认开启） */
+export const PREF_HOME_BAIDU: string = 'home_baidu_recommend';
+/** 是否使用猫眼榜单（电影 / 电视剧）作为首页推荐（默认开启） */
+export const PREF_HOME_MAOYAN: string = 'home_maoyan_recommend';
+/** 设置页修改首页推荐开关后写入，首页 onPageShow 检测到即自动刷新推荐内容 */
+export const PREF_HOME_RECO_DIRTY: string = 'home_recommend_dirty';
 
 export interface DoubanCategory {
   name: string;
@@ -27,6 +33,15 @@ const CACHE_KEY: string = 'douban_recommend_categories_v2_cache';
 const CACHE_TS_KEY: string = 'douban_recommend_cache_ts';
 const TMDB_CACHE_KEY: string = 'tmdb_recommend_categories_v1_cache';
 const TMDB_CACHE_TS_KEY: string = 'tmdb_recommend_cache_ts';
+const BAIDU_CACHE_KEY: string = 'baidu_hot_recommend_categories_v1_cache';
+const BAIDU_CACHE_TS_KEY: string = 'baidu_hot_recommend_cache_ts';
+const BAIDU_BOARD_BASE: string = 'https://top.baidu.com/api/board?platform=wise&tab=';
+const MAOYAN_CACHE_KEY: string = 'maoyan_recommend_categories_v1_cache';
+const MAOYAN_CACHE_TS_KEY: string = 'maoyan_recommend_cache_ts';
+const MAOYAN_DETAIL_BASE: string = 'https://m.maoyan.com/asgard/asgardapi/mmdb/movieboard/moviedetail/fixedboard/';
+/** 猫眼固定榜单 id：本周中国大陆票房榜 / 华语剧集综合评分榜 */
+const MAOYAN_MOVIE_BOARD_ID: string = '56';
+const MAOYAN_TV_BOARD_ID: string = '81';
 const TTL_MS: number = 6 * 60 * 60 * 1000;
 const TMDB_IMAGE_BASE: string = 'https://image.tmdb.org/t/p/w500';
 const DOMAIN: number = 0x0001;
@@ -59,6 +74,167 @@ interface TmdbCategoryDef {
   name: string;
   path: string;
   isMovie: boolean;
+}
+
+interface BaiduHotScore {
+  value?: string;
+  desc?: string;
+}
+
+interface BaiduImgInfo {
+  src?: string;
+}
+
+interface BaiduHotItem {
+  title?: string;
+  url?: string;
+  desc?: string[];
+  imgInfo?: BaiduImgInfo;
+  hotScore?: BaiduHotScore;
+  Sa?: string;
+}
+
+interface BaiduHotGroup {
+  content?: BaiduHotItem[];
+}
+
+interface BaiduHotCard {
+  component?: string;
+  content?: BaiduHotGroup[];
+}
+
+interface BaiduBoardData {
+  cards?: BaiduHotCard[];
+}
+
+interface BaiduBoardResp {
+  success?: boolean;
+  data?: BaiduBoardData;
+}
+
+interface MaoyanLabel {
+  number?: string;
+  text?: string;
+}
+
+interface MaoyanMovie {
+  id?: number;
+  nm?: string;
+  img?: string;
+  cat?: string;
+  pubDesc?: string;
+  rt?: string;
+  label?: MaoyanLabel;
+}
+
+interface MaoyanBoardDetail {
+  title?: string;
+  content?: string;
+  movies?: MaoyanMovie[];
+}
+
+interface MaoyanBoardResp {
+  success?: boolean;
+  data?: MaoyanBoardDetail;
+}
+
+/** 从 "2026-12-16 09:00中国大陆上映" / "2015-09-19 00:00:00" 提取年份 */
+function parseYearOf(text: string): number {
+  const m: RegExpMatchArray | null = text.match(/(19|20)\d{2}/);
+  if (m === null) return 0;
+  const y: number = parseInt(m[0], 10);
+  return isNaN(y) ? 0 : y;
+}
+
+function parseMaoyanBoard(body: string, isMovie: boolean): VodItem[] {
+  const resp: MaoyanBoardResp = JSON.parse(body) as MaoyanBoardResp;
+  const detail: MaoyanBoardDetail | undefined = resp && resp.data ? resp.data : undefined;
+  const movies: MaoyanMovie[] = detail && detail.movies ? detail.movies : [];
+  const out: VodItem[] = [];
+  const seen: Set<string> = new Set<string>();
+  for (const m of movies) {
+    const title: string = (m && m.nm ? m.nm : '').trim();
+    if (title.length === 0 || seen.has(title)) continue;
+    seen.add(title);
+    const labelText: string = m && m.label
+      ? ((m.label.number ?? '') + (m.label.text ?? '')).trim() : '';
+    const year: number = parseYearOf((m && m.pubDesc) ?? (m && m.rt) ?? '');
+    const extras: string[] = [];
+    if (m && m.cat && m.cat.trim().length > 0) extras.push(m.cat.trim());
+    if (m && m.pubDesc && m.pubDesc.trim().length > 0) extras.push(m.pubDesc.trim());
+    out.push({
+      id: 'maoyan_' + (isMovie ? 'mv_' : 'tv_') + (m && m.id !== undefined ? String(m.id) : out.length) + '_' + title,
+      tid: isMovie ? 1 : 2,
+      name: title,
+      type: isMovie ? '电影' : '电视剧',
+      pic: m && m.img ? m.img : '',
+      lang: '',
+      area: '',
+      year: year,
+      state: '',
+      note: labelText.length > 0 ? labelText : '猫眼榜单',
+      actor: '',
+      director: '',
+      des: extras.join(' / '),
+      sourceKey: DOUBAN_SOURCE_KEY,
+      tag: '',
+      action: '',
+      last: ''
+    });
+    if (out.length >= 10) break;
+  }
+  return out;
+}
+
+/** 把热搜指数格式化为简短文案（10.6万 / 9548），避免卡片角标过长 */
+function formatHotValue(raw: string): string {
+  const n: number = Number(raw);
+  if (!Number.isFinite(n) || n <= 0) return '';
+  if (n >= 10000) return (n / 10000).toFixed(1).replace(/\.0$/, '') + '万';
+  return String(Math.round(n));
+}
+
+function parseBaiduHot(body: string, isMovie: boolean): VodItem[] {
+  const resp: BaiduBoardResp = JSON.parse(body) as BaiduBoardResp;
+  const cards: BaiduHotCard[] = resp && resp.data && resp.data.cards ? resp.data.cards : [];
+  const out: VodItem[] = [];
+  const seen: Set<string> = new Set<string>();
+  for (const card of cards) {
+    const groups: BaiduHotGroup[] = card && card.content ? card.content : [];
+    for (const group of groups) {
+      const items: BaiduHotItem[] = group && group.content ? group.content : [];
+      for (const it of items) {
+        const title: string = (it && it.title ? it.title : '').trim();
+        if (title.length === 0 || seen.has(title)) continue;
+        seen.add(title);
+        const descs: string[] = it && it.desc ? it.desc : [];
+        const hot: string = formatHotValue(
+          it && it.hotScore && it.hotScore.value ? String(it.hotScore.value) : '');
+        const cover: string = it && it.imgInfo && it.imgInfo.src ? it.imgInfo.src.trim() : '';
+        out.push({
+          id: 'baidu_' + (isMovie ? 'mv_' : 'tv_') + out.length + '_' + title,
+          tid: isMovie ? 1 : 2,
+          name: title,
+          type: isMovie ? '电影' : '电视剧',
+          pic: cover,
+          lang: '',
+          area: '',
+          year: 0,
+          state: '',
+          note: hot.length > 0 ? '热搜 ' + hot : '百度热搜',
+          actor: '',
+          director: '',
+          des: descs.join(' / '),
+          sourceKey: DOUBAN_SOURCE_KEY,
+          tag: '',
+          action: '',
+          last: ''
+        });
+        if (out.length >= 10) return out;
+      }
+    }
+  }
+  return out;
 }
 
 function toVodItem(s: DoubanSubject, isMovie: boolean): VodItem | null {
@@ -102,6 +278,10 @@ export class DoubanRecommend {
   // 之前会各自串行拉取 6 个豆瓣接口，既慢又浪费流量。
   private static memoryCache: DoubanCategory[] | null = null;
   private static inflight: Promise<DoubanCategory[]> | null = null;
+  private static baiduMemory: DoubanCategory[] | null = null;
+  private static baiduInflight: Promise<DoubanCategory[]> | null = null;
+  private static maoyanMemory: DoubanCategory[] | null = null;
+  private static maoyanInflight: Promise<DoubanCategory[]> | null = null;
 
   /** 推荐页分组：热门电影 / 热门剧集 / 高分电影 / 高分剧集，每组 10 条。6 小时缓存。 */
   static async getCategories(): Promise<DoubanCategory[]> {
@@ -289,11 +469,168 @@ export class DoubanRecommend {
     return cats;
   }
 
-  /** 按开关聚合首页推荐来源：豆瓣 + 可选 TMDB，任一启用且有数据即返回 */
-  static async getHomeCategories(doubanOn: boolean, tmdbOn: boolean): Promise<DoubanCategory[]> {
+  /** 百度热搜推荐缓存是否新鲜（供首页跳过无效的源 homeVideoContent 请求） */
+  static hasFreshBaiduCache(): boolean {
+    if (DoubanRecommend.baiduMemory !== null && DoubanRecommend.baiduMemory.length > 0) return true;
+    try {
+      const raw: string = PreferencesUtil.getSync(BAIDU_CACHE_KEY, '');
+      const ts: number = parseInt(PreferencesUtil.getSync(BAIDU_CACHE_TS_KEY, ''), 10);
+      return raw.length > 0 && !isNaN(ts) && Date.now() - ts < TTL_MS;
+    } catch (_e) {
+      return false;
+    }
+  }
+
+  /** 百度热搜电影 / 电视剧各 10 条，6 小时缓存；无需任何配置，默认来源 */
+  static async getBaiduHotCategories(): Promise<DoubanCategory[]> {
+    if (DoubanRecommend.baiduInflight !== null) return await DoubanRecommend.baiduInflight;
+    if (DoubanRecommend.baiduMemory !== null) return DoubanRecommend.baiduMemory;
+    const task: Promise<DoubanCategory[]> = DoubanRecommend.fetchBaiduHotCategories();
+    DoubanRecommend.baiduInflight = task;
+    try {
+      const cats: DoubanCategory[] = await task;
+      if (DoubanRecommend.baiduMemory === null && cats.length > 0) DoubanRecommend.baiduMemory = cats;
+      return cats;
+    } finally {
+      DoubanRecommend.baiduInflight = null;
+    }
+  }
+
+  private static async fetchBaiduHotCategories(): Promise<DoubanCategory[]> {
+    try {
+      const raw: string = PreferencesUtil.getSync(BAIDU_CACHE_KEY, '');
+      const tsStr: string = PreferencesUtil.getSync(BAIDU_CACHE_TS_KEY, '');
+      const ts: number = parseInt(tsStr, 10);
+      if (raw.length > 0 && !isNaN(ts) && Date.now() - ts < TTL_MS) {
+        const cached: DoubanCategory[] = JSON.parse(raw) as DoubanCategory[];
+        if (cached.length > 0) return cached;
+      }
+    } catch (_e) {}
+
+    const defs: Array<[string, string, boolean]> = [
+      ['百度热搜电影', 'movie', true],
+      ['百度热搜电视剧', 'teleplay', false]
+    ];
+    // 电影 / 电视剧两个榜单并发拉取
+    const fetched: Array<DoubanCategory | null> = await Promise.all(
+      defs.map(async (def: [string, string, boolean]): Promise<DoubanCategory | null> => {
+        try {
+          const headers: Map<string, string> = new Map();
+          headers.set('User-Agent', 'Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36');
+          headers.set('Referer', 'https://top.baidu.com/');
+          const body: string = await httpGet(BAIDU_BOARD_BASE + def[1], headers, 8000, 0);
+          const items: VodItem[] = parseBaiduHot(body, def[2]);
+          return items.length > 0 ? { name: def[0], items: items } : null;
+        } catch (e) {
+          hilog.warn(DOMAIN, TAG, 'fetch baidu %{public}s failed: %{public}s', def[0], JSON.stringify(e) ?? '');
+          return null;
+        }
+      }));
+    const cats: DoubanCategory[] = [];
+    for (const c of fetched) { if (c !== null) cats.push(c); }
+    if (cats.length > 0) {
+      try {
+        await PreferencesUtil.put(BAIDU_CACHE_KEY, JSON.stringify(cats));
+        await PreferencesUtil.put(BAIDU_CACHE_TS_KEY, String(Date.now()));
+      } catch (_e) {}
+      return cats;
+    }
+    // 网络失败：回退旧缓存（即便过期）
+    try {
+      const raw: string = PreferencesUtil.getSync(BAIDU_CACHE_KEY, '');
+      if (raw.length > 0) {
+        const old: DoubanCategory[] = JSON.parse(raw) as DoubanCategory[];
+        if (old.length > 0) return old;
+      }
+    } catch (_e) {}
+    return [];
+  }
+
+  /** 猫眼榜单缓存是否新鲜（供首页跳过无效的源 homeVideoContent 请求） */
+  static hasFreshMaoyanCache(): boolean {
+    if (DoubanRecommend.maoyanMemory !== null && DoubanRecommend.maoyanMemory.length > 0) return true;
+    try {
+      const raw: string = PreferencesUtil.getSync(MAOYAN_CACHE_KEY, '');
+      const ts: number = parseInt(PreferencesUtil.getSync(MAOYAN_CACHE_TS_KEY, ''), 10);
+      return raw.length > 0 && !isNaN(ts) && Date.now() - ts < TTL_MS;
+    } catch (_e) {
+      return false;
+    }
+  }
+
+  /** 猫眼榜单：周票房榜（电影）与华语剧集高分榜（电视剧），各 10 条，6 小时缓存 */
+  static async getMaoyanCategories(): Promise<DoubanCategory[]> {
+    if (DoubanRecommend.maoyanInflight !== null) return await DoubanRecommend.maoyanInflight;
+    if (DoubanRecommend.maoyanMemory !== null) return DoubanRecommend.maoyanMemory;
+    const task: Promise<DoubanCategory[]> = DoubanRecommend.fetchMaoyanCategories();
+    DoubanRecommend.maoyanInflight = task;
+    try {
+      const cats: DoubanCategory[] = await task;
+      if (DoubanRecommend.maoyanMemory === null && cats.length > 0) DoubanRecommend.maoyanMemory = cats;
+      return cats;
+    } finally {
+      DoubanRecommend.maoyanInflight = null;
+    }
+  }
+
+  private static async fetchMaoyanCategories(): Promise<DoubanCategory[]> {
+    try {
+      const raw: string = PreferencesUtil.getSync(MAOYAN_CACHE_KEY, '');
+      const tsStr: string = PreferencesUtil.getSync(MAOYAN_CACHE_TS_KEY, '');
+      const ts: number = parseInt(tsStr, 10);
+      if (raw.length > 0 && !isNaN(ts) && Date.now() - ts < TTL_MS) {
+        const cached: DoubanCategory[] = JSON.parse(raw) as DoubanCategory[];
+        if (cached.length > 0) return cached;
+      }
+    } catch (_e) {}
+
+    const defs: Array<[string, string, boolean]> = [
+      ['猫眼电影榜', MAOYAN_MOVIE_BOARD_ID, true],
+      ['猫眼电视剧榜', MAOYAN_TV_BOARD_ID, false]
+    ];
+    const fetched: Array<DoubanCategory | null> = await Promise.all(
+      defs.map(async (def: [string, string, boolean]): Promise<DoubanCategory | null> => {
+        try {
+          const headers: Map<string, string> = new Map();
+          headers.set('User-Agent', 'Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36');
+          headers.set('Referer', 'https://m.maoyan.com/asgard/board/aggregation');
+          const url: string = MAOYAN_DETAIL_BASE + def[1] + '.json?ci=1&limit=10&offset=0';
+          const body: string = await httpGet(url, headers, 8000, 0);
+          const items: VodItem[] = parseMaoyanBoard(body, def[2]);
+          return items.length > 0 ? { name: def[0], items: items } : null;
+        } catch (e) {
+          hilog.warn(DOMAIN, TAG, 'fetch maoyan %{public}s failed: %{public}s', def[0], JSON.stringify(e) ?? '');
+          return null;
+        }
+      }));
+    const cats: DoubanCategory[] = [];
+    for (const c of fetched) { if (c !== null) cats.push(c); }
+    if (cats.length > 0) {
+      try {
+        await PreferencesUtil.put(MAOYAN_CACHE_KEY, JSON.stringify(cats));
+        await PreferencesUtil.put(MAOYAN_CACHE_TS_KEY, String(Date.now()));
+      } catch (_e) {}
+      return cats;
+    }
+    try {
+      const raw: string = PreferencesUtil.getSync(MAOYAN_CACHE_KEY, '');
+      if (raw.length > 0) {
+        const old: DoubanCategory[] = JSON.parse(raw) as DoubanCategory[];
+        if (old.length > 0) return old;
+      }
+    } catch (_e) {}
+    return [];
+  }
+
+  /** 按开关聚合首页推荐来源：百度热搜 + 猫眼榜单（默认）+ 豆瓣 + 可选 TMDB，任一启用且有数据即返回 */
+  static async getHomeCategories(doubanOn: boolean, tmdbOn: boolean,
+    baiduOn: boolean = true, maoyanOn: boolean = true): Promise<DoubanCategory[]> {
     const wantTmdb: boolean = tmdbOn && DoubanRecommend.isTmdbConfigured();
-    if (!doubanOn && !wantTmdb) return [];
+    if (!doubanOn && !wantTmdb && !baiduOn && !maoyanOn) return [];
     const jobs: Array<Promise<DoubanCategory[]>> = [];
+    // 百度热搜、猫眼榜单排在最前，作为首页推荐的默认首选来源
+    if (baiduOn) jobs.push(DoubanRecommend.getBaiduHotCategories());
+    if (maoyanOn) jobs.push(DoubanRecommend.getMaoyanCategories());
     if (doubanOn) jobs.push(DoubanRecommend.getCategories());
     if (wantTmdb) jobs.push(DoubanRecommend.getTmdbCategories());
     const parts: DoubanCategory[][] = await Promise.all(jobs);

@@ -22,7 +22,7 @@ import { probeMetaNetworks, MetaProbeResult, META_DOH } from '../utils/MetaNetwo
 import { clearEngineCaches, collectEngineDiagnostics } from '../utils/EngineCacheUtil';
 import { DataCache, CACHE_TIER_OFF, CACHE_TIER_LIGHT, CACHE_TIER_STANDARD, CACHE_TIER_WIDE, DataCacheStats } from '../utils/DataCache';
 import { PreferencesUtil } from '../utils/PreferencesUtil';
-import { DoubanRecommend, PREF_HOME_DOUBAN, PREF_HOME_TMDB } from '../utils/DoubanRecommend';
+import { DoubanRecommend, PREF_HOME_DOUBAN, PREF_HOME_TMDB, PREF_HOME_BAIDU, PREF_HOME_MAOYAN, PREF_HOME_RECO_DIRTY } from '../utils/DoubanRecommend';
 import { DanmakuService, DEFAULT_DANMAKU_API } from '../utils/DanmakuService';
 import { BackupService, BackupStatus, BackupTarget } from '../utils/BackupService';
 import { BackupRestorePanel } from '../components/BackupRestorePanel';
@@ -313,6 +313,8 @@ struct SettingsPage {
   @State tmdbKey: string = '';
   @State homeDoubanRecommend: boolean = true;
   @State homeTmdbRecommend: boolean = false;
+  @State homeBaiduRecommend: boolean = true;
+  @State homeMaoyanRecommend: boolean = true;
   @State omdbKey: string = '';
   @State bangumiToken: string = '';
   @State metaFetchEnabled: boolean = false;
@@ -566,6 +568,8 @@ struct SettingsPage {
     PreferencesUtil.get(KEY_TMDB, '').then((v: string): void => { this.tmdbKey = v; }).catch((): void => {});
     this.homeDoubanRecommend = PreferencesUtil.getBoolSync(PREF_HOME_DOUBAN, true);
     this.homeTmdbRecommend = PreferencesUtil.getBoolSync(PREF_HOME_TMDB, false);
+    this.homeBaiduRecommend = PreferencesUtil.getBoolSync(PREF_HOME_BAIDU, true);
+    this.homeMaoyanRecommend = PreferencesUtil.getBoolSync(PREF_HOME_MAOYAN, true);
     PreferencesUtil.get(KEY_OMDB, '').then((v: string): void => { this.omdbKey = v; }).catch((): void => {});
     PreferencesUtil.get(KEY_BANGUMI, '').then((v: string): void => { this.bangumiToken = v; }).catch((): void => {});
     PreferencesUtil.getBool(KEY_META_FETCH, false).then((v: boolean): void => { this.metaFetchEnabled = v; }).catch((): void => {});
@@ -1783,6 +1787,11 @@ struct SettingsPage {
     await PreferencesUtil.put('home_sort_dirty_' + homeKey, '1');
     this.showSortDialog = false;
     promptAction.showToast({ message: '已保存，返回首页即生效' } as ToastOptions);
+  }
+
+  /** 首页推荐来源开关变更：写脏标记，返回首页时 onPageShow 自动刷新推荐内容 */
+  private markRecommendDirty(): void {
+    PreferencesUtil.put(PREF_HOME_RECO_DIRTY, '1').catch((): void => {});
   }
 
   /** 把底层错误翻译成用户能看懂、且知道下一步怎么做的话 */
@@ -4613,13 +4622,19 @@ struct SettingsPage {
                 } else if (this.settingsTab === 3) {
                   this.GroupTitle('首页推荐')
                 Column() {
-                  this.SettingToggleRow({ label: '首页豆瓣推荐', subtitle: '关闭后推荐页显示当前源自身的推荐内容', isOn: this.homeDoubanRecommend,
-                    onChange: (v: boolean): void => { this.homeDoubanRecommend = v; PreferencesUtil.putBool(PREF_HOME_DOUBAN, v).catch((): void => {}); } })
+                  this.SettingToggleRow({ label: '百度热搜推荐', subtitle: '百度热搜电影 / 电视剧，首页推荐默认来源', isOn: this.homeBaiduRecommend,
+                    onChange: (v: boolean): void => { this.homeBaiduRecommend = v; PreferencesUtil.putBool(PREF_HOME_BAIDU, v).catch((): void => {}); this.markRecommendDirty(); } })
+                  this.RowDivider()
+                  this.SettingToggleRow({ label: '猫眼榜单', subtitle: '猫眼周票房榜 / 华语剧集高分榜，首页推荐默认来源', isOn: this.homeMaoyanRecommend,
+                    onChange: (v: boolean): void => { this.homeMaoyanRecommend = v; PreferencesUtil.putBool(PREF_HOME_MAOYAN, v).catch((): void => {}); this.markRecommendDirty(); } })
+                  this.RowDivider()
+                  this.SettingToggleRow({ label: '首页豆瓣推荐', subtitle: '豆瓣热门电影 / 电视剧等 6 组推荐', isOn: this.homeDoubanRecommend,
+                    onChange: (v: boolean): void => { this.homeDoubanRecommend = v; PreferencesUtil.putBool(PREF_HOME_DOUBAN, v).catch((): void => {}); this.markRecommendDirty(); } })
                   this.RowDivider()
                   this.SettingToggleRow({ label: 'TMDB 热门推荐', subtitle: DoubanRecommend.isTmdbConfigured()
-                    ? '与豆瓣共同丰富首页推荐，复用已配置的 TMDB API Key'
+                    ? '与豆瓣、百度热搜、猫眼榜单共同丰富首页推荐，复用已配置的 TMDB API Key'
                     : '需先在下方「影片信息」中配置 TMDB API Key', isOn: this.homeTmdbRecommend,
-                    onChange: (v: boolean): void => { this.homeTmdbRecommend = v; PreferencesUtil.putBool(PREF_HOME_TMDB, v).catch((): void => {}); } })
+                    onChange: (v: boolean): void => { this.homeTmdbRecommend = v; PreferencesUtil.putBool(PREF_HOME_TMDB, v).catch((): void => {}); this.markRecommendDirty(); } })
                 }
                 .backgroundColor(Palette.surface(this.isDark))
                 .borderRadius(16)

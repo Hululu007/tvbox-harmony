@@ -9,7 +9,7 @@ import { getApiConfig, isPyApi } from '../api/ApiConfig';
 import { getPythonRuntime, isPythonNativeStarted } from '../api/PythonRuntime';
 import { waitJvmBoot, waitJvmBootWithTimeout, bootJvmAsync, isJvmBootDone, isJvmStarted, getRecordedJvmMode, startJvmWithChoice, getLastJvmError, isLastJitPending } from '../api/JvmBoot';
 import { isCatVodMd5Url, getCatVodNodeRuntime, saveNodeRunMode } from '../api/CatVodNodeRuntime';
-import { DoubanRecommend, DoubanCategory, DOUBAN_SOURCE_KEY, PREF_HOME_DOUBAN, PREF_HOME_TMDB } from '../utils/DoubanRecommend';
+import { DoubanRecommend, DoubanCategory, DOUBAN_SOURCE_KEY, PREF_HOME_DOUBAN, PREF_HOME_TMDB, PREF_HOME_BAIDU, PREF_HOME_MAOYAN, PREF_HOME_RECO_DIRTY } from '../utils/DoubanRecommend';
 import { SourceViewModel, HomeRecommendMode } from '../viewmodel/SourceViewModel';
 import { AbsXml, VodItem, emptyAbsXml, HomeResult } from '../model/Movie';
 import { MovieSort, SortData, SortFilter, applyCustomOrder, createSortData } from '../model/MovieSort';
@@ -113,6 +113,8 @@ struct HomePage {
   // 分类请求序号：快速连点多个分类时，只接受最后一次点击的结果，避免乱序覆盖
   private categoryReqSeq: number = 0;
   private homeLoadSeq: number = 0;
+  /** 上一次加载首页推荐时的来源开关快照，用于返回首页时检测开关变化并自动刷新 */
+  private lastRecoSignature: string = '';
   /** 运行环境门闩：避免 initApp / onPageShow 并发重复等待 */
   private runtimeGateRunning: boolean = false;
   private scroller: Scroller = new Scroller();
@@ -561,15 +563,26 @@ struct HomePage {
     // 设置页保存了首页分类排序：页面实例还在，onPageShow 原本不会重加载，导致排序不生效
     const sortDirty: boolean = PreferencesUtil.getSync('home_sort_dirty_' + currentKey, '') === '1';
     if (sortDirty) { PreferencesUtil.put('home_sort_dirty_' + currentKey, ''); }
+    // 设置页切换了首页推荐来源开关：返回首页时自动刷新推荐显示内容，无需手动下拉或重启
+    const recoDirty: boolean = PreferencesUtil.getSync(PREF_HOME_RECO_DIRTY, '') === '1';
+    if (recoDirty) { PreferencesUtil.put(PREF_HOME_RECO_DIRTY, ''); }
+    const recoChanged: boolean = this.lastRecoSignature.length > 0
+      && this.recoSignature() !== this.lastRecoSignature;
+    const recoRefresh: boolean = recoDirty || recoChanged;
     if (this.hikerLineSwitching && !this.lineSwitchPending) {
       this.onHikerLineSwitching();
     }
-    if (keyChanged || notLoaded || sortDirty) {
+    if (keyChanged || notLoaded || sortDirty || recoRefresh) {
       try {
         bootJvmAsync(this.getUIContext().getHostContext() as common.UIAbilityContext, 0);
       } catch (e) {}
       if (!this.lineSwitchPending) {
-        this.clearStaleHomeData(keyChanged ? '正在切换线路，请稍候…' : '正在加载数据，请稍候…');
+        if (keyChanged) {
+          this.clearStaleHomeData('正在切换线路，请稍候…');
+        } else if (notLoaded || sortDirty) {
+          this.clearStaleHomeData('正在加载数据，请稍候…');
+        }
+        // 仅推荐开关变化时不清空列表，由 loadHomeContent 在后台刷新，避免返回首页时白屏闪烁
       }
       this.configLoaded = true;
       this.hasHomeSource = true;
@@ -577,6 +590,15 @@ struct HomePage {
       this.sourceName = bean ? bean.name : '';
       this.loadHomeWithRuntimeGate();
     }
+  }
+
+  /** 首页推荐来源开关快照（百度热搜 / 猫眼榜单 / 豆瓣 / TMDB），顺序固定 */
+  private recoSignature(): string {
+    const doubanOn: boolean = PreferencesUtil.getBoolSync(PREF_HOME_DOUBAN, true);
+    const tmdbOn: boolean = PreferencesUtil.getBoolSync(PREF_HOME_TMDB, false) && DoubanRecommend.isTmdbConfigured();
+    const baiduOn: boolean = PreferencesUtil.getBoolSync(PREF_HOME_BAIDU, true);
+    const maoyanOn: boolean = PreferencesUtil.getBoolSync(PREF_HOME_MAOYAN, true);
+    return (doubanOn ? '1' : '0') + (tmdbOn ? '1' : '0') + (baiduOn ? '1' : '0') + (maoyanOn ? '1' : '0');
   }
 
   onPageHide(): void {
@@ -1086,9 +1108,14 @@ struct HomePage {
       const hikerOnly: boolean = getActiveLineKind() === LINE_KIND_HIKER && isHikerRulesEnabledSync();
       const doubanOn: boolean = PreferencesUtil.getBoolSync(PREF_HOME_DOUBAN, true);
       const tmdbOn: boolean = PreferencesUtil.getBoolSync(PREF_HOME_TMDB, false) && DoubanRecommend.isTmdbConfigured();
-      const useRecommend: boolean = !hikerOnly && (doubanOn || tmdbOn);
+      const baiduOn: boolean = PreferencesUtil.getBoolSync(PREF_HOME_BAIDU, true);
+      const maoyanOn: boolean = PreferencesUtil.getBoolSync(PREF_HOME_MAOYAN, true);
+      this.lastRecoSignature = this.recoSignature();
+      const useRecommend: boolean = !hikerOnly && (doubanOn || tmdbOn || baiduOn || maoyanOn);
       const recommendMode: HomeRecommendMode = !hikerOnly &&
-        ((doubanOn && DoubanRecommend.hasFreshCache()) || (tmdbOn && DoubanRecommend.hasFreshTmdbCache()))
+        ((doubanOn && DoubanRecommend.hasFreshCache()) || (tmdbOn && DoubanRecommend.hasFreshTmdbCache())
+          || (baiduOn && DoubanRecommend.hasFreshBaiduCache())
+          || (maoyanOn && DoubanRecommend.hasFreshMaoyanCache()))
         ? HomeRecommendMode.SKIP : HomeRecommendMode.DEFAULT;
       const result = await SourceViewModel.getHomeContent(sourceKey, undefined, undefined, true, recommendMode);
       if (sourceKey !== this.sourceKey || seq !== this.homeLoadSeq) return; // 旧请求已被新请求取代，丢弃结果
@@ -1144,10 +1171,10 @@ struct HomePage {
         // 关闭首页推荐来源开关后，推荐页直接显示当前源自身的推荐内容
         this.doubanCategories = [];
       } else {
-        // 推荐页按开关聚合豆瓣/TMDB 热门数据（与当前源无关），关闭全部开关则回退源推荐。
+        // 推荐页按开关聚合百度热搜/猫眼榜单/豆瓣/TMDB 热门数据（与当前源无关），关闭全部开关则回退源推荐。
         // 分类页仍走当前源的 categoryContent，不受影响。
         try {
-          const cats: DoubanCategory[] = await DoubanRecommend.getHomeCategories(doubanOn, tmdbOn);
+          const cats: DoubanCategory[] = await DoubanRecommend.getHomeCategories(doubanOn, tmdbOn, baiduOn, maoyanOn);
           if (sourceKey !== this.sourceKey || seq !== this.homeLoadSeq) return;
           const flat: VodItem[] = [];
           for (const cat of cats) { for (const v of cat.items) flat.push(v); }
@@ -1160,8 +1187,16 @@ struct HomePage {
               this.hasError = false;
               this.currentPage = 1;
               this.pagecount = 1;
-              // 预加载最终展示的豆瓣推荐封面（首屏 20 张），不再预加载会被覆盖的源列表
+              // 预加载最终展示的推荐封面（首屏 20 张），不再预加载会被覆盖的源列表
               preloadImages(flat.map((v: VodItem): string => v.pic));
+            }
+          } else {
+            // 启用中的推荐源全部拉取失败：清掉旧推荐分组，回退当前源列表，避免残留已关闭来源的内容
+            this.doubanCategories = [];
+            this.homeVideoList = result.list.videoList.length > 0 ? result.list.videoList : [];
+            if (this.isRecommendTab) {
+              this.videoList = this.homeVideoList;
+              this.refreshRows();
             }
           }
         } catch (_e) {}
