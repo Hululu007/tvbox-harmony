@@ -1381,6 +1381,8 @@ public class HikerRule extends Spider {
         // 工具型规则（如磁力搜索）的全局搜索结果常返回「🔍 + 实际关键词」作为进入规则内页的入口，
         // 它承载真实业务关键词，不能与纯「搜索 / 🔍」功能按钮一并过滤。
         if (isMeaningfulSearchEntryTitle(t)) return false;
+        // 聚合搜索入口「点我开始聚合搜索<关键词>」（磁力君.简等）同样承载真实关键词，需保留为可点击结果
+        if (t.contains("聚合搜索") && t.length() > 4) return false;
         return t.matches(".*(收藏|搜索|🔍|历史|歷史|播放记录|播放記錄|观看记录|下载|下載|设置|設置|关于|關於|反馈|反饋|诊断|診斷|切换|切換|更多|我的|个人中心|個人中心"
             + "|清除缓存|清理缓存|清空缓存|清缓存|清除数据|清理数据|清空数据|清除记录|清理记录|清空记录|缓存管理|网页搜|搜片|搜索片).*");
     }
@@ -2273,7 +2275,8 @@ public class HikerRule extends Spider {
     }
 
     /** 列表/分类/详情规则脚本默认预算：大型内置库规则解释执行可能超过 10s，低于宿主 22s 调用超时 */
-    private static final int DEFAULT_RULE_JS_TIMEOUT_MS = 20000;
+    private static final int DEFAULT_RULE_JS_TIMEOUT_MS =
+        Integer.getInteger("hiker.ruleTimeoutMs", 20000).intValue();
 
     private List<HikerItem> runJsRule(String js, String url, String type, int page, String keyword,
                                       String className, String classUrl, String paramsJson) {
@@ -2295,6 +2298,9 @@ public class HikerRule extends Spider {
         rt.setResCode(html);
         if (input != null && !input.isEmpty()) rt.setInput(input);
         HikerSession session = rt.runScript(js);
+        if (Boolean.getBoolean("hiker.debugLog")) {
+            for (String line : session.getLogs()) System.err.println("[hiker] " + line);
+        }
         if (session.hasError()) throw new IllegalStateException(session.getError());
         List<Map<String, Object>> raw = new ArrayList<Map<String, Object>>();
         List<Map<String, Object>> pre = HikerSession.normalizeItems(session.getPreResult(), "search".equals(type));
@@ -3083,17 +3089,35 @@ public class HikerRule extends Spider {
         Map<String, Object> extra = it == null ? null : HikerSession.asExtraMap(it.extra);
         if (extra == null) return id;
         String extraUrl = strOf(extra.get("url"));
-        if (extraUrl.isEmpty()) return id;
+        String searchTerms = strOf(extra.get("searchTerms"));
+        String hideSetting = strOf(extra.get("hideSetting"));
+        if (extraUrl.isEmpty() && searchTerms.isEmpty() && hideSetting.isEmpty()) return id;
         String head = id, tag = "";
         int hash = id.indexOf('#');
         if (hash >= 0) { head = id.substring(0, hash); tag = id.substring(hash); }
         if (head.contains("url=") || head.contains("url？") || head.contains("url＆")) return id;
         StringBuilder sb = new StringBuilder(head);
-        sb.append(head.contains("?") ? "&" : "?");
-        sb.append("url=").append(encodeQueryValue(extraUrl));
+        // 标签里可能藏着真正的 query（如 hiker://page/sou#noHistory#?p=fypage），先并入 head 的 query，
+        // 避免 clearTag 后出现两个 ? 把后续参数粘到上一个值上
+        if (!tag.isEmpty()) {
+            int qm = tag.indexOf('?');
+            if (qm >= 0) {
+                String tagQuery = tag.substring(qm + 1).trim();
+                tag = tag.substring(0, qm);
+                if (!tagQuery.isEmpty()) {
+                    sb.append(sb.indexOf("?") >= 0 ? "&" : "?").append(tagQuery);
+                }
+            }
+        }
+        if (!extraUrl.isEmpty()) {
+            sb.append(sb.indexOf("?") >= 0 ? "&" : "?").append("url=").append(encodeQueryValue(extraUrl));
+        }
         String title = strOf(extra.get("pageTitle"));
         if (title.isEmpty() && it != null) title = strOf(it.title);
         if (!title.isEmpty()) sb.append("&title=").append(encodeQueryValue(title));
+        // 工具型聚合搜索入口（如磁力君.简）：extra.searchTerms / hideSetting 需要透传给子页
+        if (!searchTerms.isEmpty()) sb.append("&searchTerms=").append(encodeQueryValue(searchTerms));
+        if (!hideSetting.isEmpty()) sb.append("&hideSetting=").append(encodeQueryValue(hideSetting));
         if (it != null && it.pic != null && !it.pic.trim().isEmpty() && !"*".equals(it.pic.trim())) {
             String pic = it.pic.trim();
             int at = pic.indexOf('@');

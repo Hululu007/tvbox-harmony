@@ -158,6 +158,8 @@ public final class HikerJsCompat {
 
     public static String transform(String js) {
         if (js == null || js.isEmpty()) return js == null ? "" : js;
+        // Rhino 1.7.13 不支持 for-of：先做下标循环改写，再做模板串/简写/eval 处理
+        if (js.indexOf("for") >= 0 && js.indexOf("of") >= 0) js = rewriteForOf(js);
         if (js.indexOf('`') < 0 && js.indexOf("eval") < 0 && js.indexOf("catch") < 0
             && !looksLikeShorthand(js)) return js;
         Scanner sc = new Scanner(js);
@@ -297,6 +299,226 @@ public final class HikerJsCompat {
 
     private static boolean looksLikeShorthand(String js) {
         return js.indexOf('{') >= 0 && (js.indexOf(',') >= 0 || js.indexOf('}') >= 0);
+    }
+
+    /**
+     * Rhino 1.7.13 不支持 for (x of iterable) / for (let [a, b] of iterable)，
+     * 改写为等价下标循环：
+     *   for (let __ofN = __hikerIter(expr), __oiN = 0, x;
+     *        __oiN < __ofN.length && ((x = __ofN[__oiN]), true); __oiN++)
+     * 仅处理简单标识符与扁平数组解构；其余复杂模式原样保留。
+     */
+    private static String rewriteForOf(String js) {
+        StringBuilder out = new StringBuilder(js.length() + 64);
+        int n = js.length();
+        int i = 0;
+        int seq = 0;
+        char prev = '\0';
+        while (i < n) {
+            char c = js.charAt(i);
+            if (c == '\'' || c == '"') {
+                int start = i;
+                i = skipQuoted(js, i);
+                out.append(js, start, i);
+                prev = '"';
+                continue;
+            }
+            if (c == '`') {
+                int start = i;
+                i = skipTemplateLiteral(js, i);
+                out.append(js, start, i);
+                prev = '`';
+                continue;
+            }
+            if (c == '/' && i + 1 < n && js.charAt(i + 1) == '/') {
+                int start = i;
+                while (i < n && js.charAt(i) != '\n') i++;
+                out.append(js, start, i);
+                continue;
+            }
+            if (c == '/' && i + 1 < n && js.charAt(i + 1) == '*') {
+                int start = i;
+                int e = js.indexOf("*/", i + 2);
+                i = e < 0 ? n : e + 2;
+                out.append(js, start, i);
+                continue;
+            }
+            if (c == '/' && isRegexStart(String.valueOf(prev))) {
+                int start = i;
+                i = skipRegexLiteral(js, i);
+                out.append(js, start, i);
+                prev = '/';
+                continue;
+            }
+            if (isIdentStart(c)) {
+                int start = i;
+                while (i < n && isIdentPart(js.charAt(i))) i++;
+                String id = js.substring(start, i);
+                if ("for".equals(id) && prev != '.') {
+                    int j = i;
+                    while (j < n && Character.isWhitespace(js.charAt(j))) j++;
+                    if (j < n && js.charAt(j) == '(') {
+                        int close = findMatchingParen(js, j);
+                        if (close > j) {
+                            String rewritten = rewriteForOfHeader(js.substring(j + 1, close), seq);
+                            if (rewritten != null) {
+                                out.append("for (").append(rewritten).append(')');
+                                i = close + 1;
+                                prev = ')';
+                                seq++;
+                                continue;
+                            }
+                        }
+                    }
+                }
+                out.append(id);
+                prev = id.charAt(id.length() - 1);
+                continue;
+            }
+            out.append(c);
+            if (!Character.isWhitespace(c)) prev = c;
+            i++;
+        }
+        return out.toString();
+    }
+
+    private static String rewriteForOfHeader(String inner, int seq) {
+        String s = inner == null ? "" : inner.trim();
+        if (!s.startsWith("let ") && !s.startsWith("var ") && !s.startsWith("const ")) return null;
+        int sp = s.indexOf(' ');
+        String rest = s.substring(sp + 1).trim();
+        int ofIdx = findOfKeyword(rest);
+        if (ofIdx < 0) return null;
+        String decl = rest.substring(0, ofIdx).trim();
+        String expr = rest.substring(ofIdx + 2).trim();
+        if (decl.isEmpty() || expr.isEmpty()) return null;
+        String it = "__of" + seq, idx = "__oi" + seq, tmp = "__ot" + seq;
+        if (decl.matches("[A-Za-z_$][A-Za-z0-9_$]*")) {
+            return "let " + it + " = __hikerIter(" + expr + "), " + idx + " = 0, " + decl + "; "
+                + idx + " < " + it + ".length && ((" + decl + " = " + it + "[" + idx + "]), true); "
+                + idx + "++";
+        }
+        // 扁平数组解构：[a, b] / [a] / [, b]
+        if (decl.startsWith("[") && decl.endsWith("]")) {
+            String body = decl.substring(1, decl.length() - 1).trim();
+            if (body.isEmpty()) return null;
+            String[] parts = body.split(",", -1);
+            StringBuilder assigns = new StringBuilder();
+            StringBuilder names = new StringBuilder();
+            for (int k = 0; k < parts.length; k++) {
+                String p = parts[k].trim();
+                if (p.isEmpty()) continue;
+                if (!p.matches("[A-Za-z_$][A-Za-z0-9_$]*")) return null;
+                if (names.length() > 0) names.append(", ");
+                names.append(p);
+                if (assigns.length() > 0) assigns.append(", ");
+                assigns.append(p).append(" = ").append(tmp).append('[').append(k).append(']');
+            }
+            if (assigns.length() == 0) return null;
+            return "let " + it + " = __hikerIter(" + expr + "), " + idx + " = 0, " + tmp + ", " + names + "; "
+                + idx + " < " + it + ".length && ((" + tmp + " = " + it + "[" + idx + "]), (" + assigns + "), true); "
+                + idx + "++";
+        }
+        return null;
+    }
+
+    /** 定位顶层空白分隔的 of 关键字，返回其起始下标；找不到返回 -1 */
+    private static int findOfKeyword(String s) {
+        int n = s.length();
+        int depth = 0;
+        for (int i = 0; i < n; i++) {
+            char c = s.charAt(i);
+            if (c == '\'' || c == '"') { i = skipQuoted(s, i) - 1; continue; }
+            if (c == '(' || c == '[' || c == '{') { depth++; continue; }
+            if (c == ')' || c == ']' || c == '}') { depth--; continue; }
+            if (depth == 0 && c == 'o' && i + 1 < n && s.charAt(i + 1) == 'f') {
+                boolean leftOk = i > 0 && Character.isWhitespace(s.charAt(i - 1));
+                boolean rightOk = i + 2 < n && Character.isWhitespace(s.charAt(i + 2));
+                if (leftOk && rightOk) return i;
+            }
+        }
+        return -1;
+    }
+
+    private static int skipQuoted(String s, int i) {
+        char q = s.charAt(i++);
+        int n = s.length();
+        while (i < n) {
+            char c = s.charAt(i++);
+            if (c == '\\' && i < n) i++;
+            else if (c == q || c == '\n') break;
+        }
+        return i;
+    }
+
+    private static int skipTemplateLiteral(String s, int i) {
+        int n = s.length();
+        i++;
+        while (i < n) {
+            char c = s.charAt(i);
+            if (c == '\\' && i + 1 < n) { i += 2; continue; }
+            if (c == '`') return i + 1;
+            if (c == '$' && i + 1 < n && s.charAt(i + 1) == '{') {
+                i = skipTemplateExpr(s, i + 2);
+                continue;
+            }
+            i++;
+        }
+        return i;
+    }
+
+    private static int skipTemplateExpr(String s, int i) {
+        int n = s.length();
+        int brace = 1;
+        while (i < n && brace > 0) {
+            char c = s.charAt(i);
+            if (c == '\'' || c == '"') { i = skipQuoted(s, i); continue; }
+            if (c == '`') { i = skipTemplateLiteral(s, i); continue; }
+            if (c == '{') { brace++; i++; continue; }
+            if (c == '}') { brace--; i++; continue; }
+            i++;
+        }
+        return i;
+    }
+
+    private static int skipRegexLiteral(String s, int i) {
+        int n = s.length();
+        i++;
+        boolean cls = false;
+        while (i < n) {
+            char c = s.charAt(i++);
+            if (c == '\\' && i < n) i++;
+            else if (c == '[') cls = true;
+            else if (c == ']') cls = false;
+            else if (c == '/' && !cls) break;
+            else if (c == '\n') break;
+        }
+        while (i < n && Character.isLetter(s.charAt(i))) i++;
+        return i;
+    }
+
+    private static int findMatchingParen(String s, int open) {
+        int n = s.length();
+        int depth = 0;
+        int i = open;
+        char prev = '(';
+        while (i < n) {
+            char c = s.charAt(i);
+            if (c == '\'' || c == '"') { i = skipQuoted(s, i); prev = '"'; continue; }
+            if (c == '`') { i = skipTemplateLiteral(s, i); prev = '`'; continue; }
+            if (c == '/' && i + 1 < n && s.charAt(i + 1) == '/') { while (i < n && s.charAt(i) != '\n') i++; continue; }
+            if (c == '/' && i + 1 < n && s.charAt(i + 1) == '*') {
+                int e = s.indexOf("*/", i + 2);
+                i = e < 0 ? n : e + 2;
+                continue;
+            }
+            if (c == '/' && isRegexStart(String.valueOf(prev))) { i = skipRegexLiteral(s, i); prev = '/'; continue; }
+            if (c == '(') { depth++; prev = '('; i++; continue; }
+            if (c == ')') { depth--; if (depth == 0) return i; prev = ')'; i++; continue; }
+            if (!Character.isWhitespace(c)) prev = c;
+            i++;
+        }
+        return -1;
     }
 
     private static boolean isIdentStart(char c) {

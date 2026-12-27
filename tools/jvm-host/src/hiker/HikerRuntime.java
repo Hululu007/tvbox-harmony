@@ -368,6 +368,103 @@ public class HikerRuntime {
         "var be = batchExecute;\n" +
         "function syncExecute(task) { return batchExecute([task], null, 1); }\n";
 
+    /**
+     * Rhino 1.7.13 缺失的 ES6 内置对象/方法垫片 + 规则 Function 构造器兼容包装。
+     * 磁力君.简等现代写法规则会用到 for-of / Set / Map / Array.from / Array.prototype.at，
+     * 并通过 new Function(...) 编译 find 函数体（绕过 HikerJsCompat.transform）。
+     */
+    private static final String ES6_COMPAT =
+        // 全局 window 自引用：部分规则直接读写 window（如 $.hiker.window = {} 后 window.js_beautify）
+        "try { if (typeof window === 'undefined') { window = this; } } catch (e) {}\n" +
+        "function __hikerIter(v) {\n" +
+        "  if (v == null) return [];\n" +
+        "  if (typeof v === 'string') return v.split('');\n" +
+        "  if (typeof v.__iter === 'function') return v.__iter();\n" +
+        "  if (typeof v.length === 'number') return v;\n" +
+        "  if (typeof v.forEach === 'function') { var a = []; v.forEach(function (x) { a.push(x); }); return a; }\n" +
+        "  var out = [];\n" +
+        "  for (var k in v) if (Object.prototype.hasOwnProperty.call(v, k)) out.push(v[k]);\n" +
+        "  return out;\n" +
+        "}\n" +
+        "if (typeof Set === 'undefined') {\n" +
+        "  Set = function Set(iterable) {\n" +
+        "    this._items = [];\n" +
+        "    if (iterable != null) { var arr = __hikerIter(iterable); for (var i = 0; i < arr.length; i++) this.add(arr[i]); }\n" +
+        "  };\n" +
+        "  Set.prototype.add = function (v) { if (!this.has(v)) this._items.push(v); return this; };\n" +
+        "  Set.prototype.has = function (v) { for (var i = 0; i < this._items.length; i++) if (this._items[i] === v) return true; return false; };\n" +
+        "  Set.prototype['delete'] = function (v) { for (var i = 0; i < this._items.length; i++) if (this._items[i] === v) { this._items.splice(i, 1); return true; } return false; };\n" +
+        "  Set.prototype.clear = function () { this._items = []; };\n" +
+        "  Set.prototype.forEach = function (cb, thisArg) { for (var i = 0; i < this._items.length; i++) cb.call(thisArg, this._items[i], this._items[i], this); };\n" +
+        "  Set.prototype.values = function () { return this._items.slice(); };\n" +
+        "  Set.prototype.keys = Set.prototype.values;\n" +
+        "  Set.prototype.entries = function () { var out = []; for (var i = 0; i < this._items.length; i++) out.push([this._items[i], this._items[i]]); return out; };\n" +
+        "  Set.prototype.__iter = function () { return this._items.slice(); };\n" +
+        "  try { Object.defineProperty(Set.prototype, 'size', { get: function () { return this._items.length; } }); } catch (e) {}\n" +
+        "}\n" +
+        "if (typeof Map === 'undefined') {\n" +
+        "  Map = function Map(iterable) {\n" +
+        "    this._keys = []; this._vals = [];\n" +
+        "    if (iterable != null) {\n" +
+        "      var arr = __hikerIter(iterable);\n" +
+        "      for (var i = 0; i < arr.length; i++) { var e = arr[i]; if (e && e.length >= 2) this.set(e[0], e[1]); }\n" +
+        "    }\n" +
+        "  };\n" +
+        "  Map.prototype._indexOf = function (k) { for (var i = 0; i < this._keys.length; i++) if (this._keys[i] === k) return i; return -1; };\n" +
+        "  Map.prototype.set = function (k, v) { var i = this._indexOf(k); if (i >= 0) this._vals[i] = v; else { this._keys.push(k); this._vals.push(v); } return this; };\n" +
+        "  Map.prototype.get = function (k) { var i = this._indexOf(k); return i >= 0 ? this._vals[i] : undefined; };\n" +
+        "  Map.prototype.has = function (k) { return this._indexOf(k) >= 0; };\n" +
+        "  Map.prototype['delete'] = function (k) { var i = this._indexOf(k); if (i >= 0) { this._keys.splice(i, 1); this._vals.splice(i, 1); return true; } return false; };\n" +
+        "  Map.prototype.clear = function () { this._keys = []; this._vals = []; };\n" +
+        "  Map.prototype.forEach = function (cb, thisArg) { for (var i = 0; i < this._keys.length; i++) cb.call(thisArg, this._vals[i], this._keys[i], this); };\n" +
+        "  Map.prototype.keys = function () { return this._keys.slice(); };\n" +
+        "  Map.prototype.values = function () { return this._vals.slice(); };\n" +
+        "  Map.prototype.entries = function () { var out = []; for (var i = 0; i < this._keys.length; i++) out.push([this._keys[i], this._vals[i]]); return out; };\n" +
+        "  Map.prototype.__iter = Map.prototype.entries;\n" +
+        "  try { Object.defineProperty(Map.prototype, 'size', { get: function () { return this._keys.length; } }); } catch (e) {}\n" +
+        "}\n" +
+        "if (typeof Array.from !== 'function') {\n" +
+        "  Array.from = function (src, mapFn, thisArg) {\n" +
+        "    var out = __hikerIter(src);\n" +
+        "    if (typeof mapFn === 'function') { for (var i = 0; i < out.length; i++) out[i] = mapFn.call(thisArg, out[i], i); }\n" +
+        "    return out;\n" +
+        "  };\n" +
+        "}\n" +
+        "if (typeof Array.prototype.at !== 'function') {\n" +
+        "  Array.prototype.at = function (n) { var i = Number(n) || 0; if (i < 0) i += this.length; return i >= 0 && i < this.length ? this[i] : undefined; };\n" +
+        "}\n" +
+        "if (typeof String.prototype.at !== 'function') {\n" +
+        "  String.prototype.at = function (n) { var s = String(this); var i = Number(n) || 0; if (i < 0) i += s.length; return i >= 0 && i < s.length ? s.charAt(i) : undefined; };\n" +
+        "}\n" +
+        "if (typeof Array.prototype.flat !== 'function') {\n" +
+        "  Array.prototype.flat = function (depth) {\n" +
+        "    var d = depth === undefined ? 1 : Number(depth); var out = [];\n" +
+        "    (function walk(a, dd) { for (var i = 0; i < a.length; i++) { var v = a[i]; if (Array.isArray(v) && dd > 0) walk(v, dd - 1); else out.push(v); } })(this, d);\n" +
+        "    return out;\n" +
+        "  };\n" +
+        "}\n" +
+        "if (typeof Object.entries !== 'function') {\n" +
+        "  Object.entries = function (o) { var out = []; if (o != null) for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) out.push([k, o[k]]); return out; };\n" +
+        "}\n" +
+        "if (typeof Object.values !== 'function') {\n" +
+        "  Object.values = function (o) { var out = []; if (o != null) for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) out.push(o[k]); return out; };\n" +
+        "}\n" +
+        "if (typeof Object.fromEntries !== 'function') {\n" +
+        "  Object.fromEntries = function (arr) { var o = {}; var a = __hikerIter(arr); for (var i = 0; i < a.length; i++) { var e = a[i]; if (e) o[e[0]] = e[1]; } return o; };\n" +
+        "}\n" +
+        // 规则常用 new Function(...) 编译 find/findAliUrl 函数体，Rhino 原生构造器不经过语法兼容预处理，
+        // 这里统一走 compat（模板串 / for-of / 对象简写 / java 兼容层），再交给原生 Function
+        "var __hikerNativeFunction = Function;\n" +
+        "var __hikerFunction = function () {\n" +
+        "  var args = Array.prototype.slice.call(arguments);\n" +
+        "  if (args.length > 0) {\n" +
+        "    try { args[args.length - 1] = __hiker('compat', String(args[args.length - 1])); } catch (e) {}\n" +
+        "  }\n" +
+        "  return __hikerNativeFunction.apply(null, args);\n" +
+        "};\n" +
+        "__hikerFunction.prototype = __hikerNativeFunction.prototype;\n" +
+        "Function = __hikerFunction;\n";
+
     /** 手册 §01-§86 全量 JS API 外观（UI/系统能力按 D3 沙箱安全降级） */
     private static final String HANDBOOK_EXT =
         "var error = setError, bf = batchFetch, closeMe = function() {};\n" +
@@ -1016,6 +1113,7 @@ public class HikerRuntime {
             sb.append(plugin);
             sb.append(PLUGIN_EXT);
         }
+        sb.append(ES6_COMPAT);
         // 完整前向行数（含 allFunctions / plugin.js）用于把 Rhino 行号换算回用户规则行号
         int errorOffset = countLines(sb.toString()) + 1;
         sb.append("__hiker('setPreLine', ").append(errorOffset).append(");\n");
