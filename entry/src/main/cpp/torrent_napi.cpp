@@ -180,6 +180,11 @@ void installMagnetCrashTracer() {
 const int MAX_ALERTS = 40;
 const int MAX_SESSION_LOGS = 300;
 const int PIECE_WAIT_TIMEOUT_MS = 30000;
+// 单次 HTTP Range 响应上限：AVPlayer/HiStreamer 的 HTTP 缓存仅 4MB，
+// 一次返回 2MB 会瞬间灌满缓存，与解复用器暂停消费形成死锁。
+constexpr int64_t HTTP_MAX_RANGE_CHUNK = 256 * 1024;
+// 单连接发送节奏（约 3MB/s），给解复用器留出消费窗口
+constexpr int64_t HTTP_PACE_BPS = 3 * 1024 * 1024;
 
 std::mutex g_mutex;
 std::condition_variable g_pieceCv;
@@ -648,9 +653,10 @@ void scheduleWindow(TaskInfo* t, SeekWindow* w, int64_t globalByteOffset) {
     int p = static_cast<int>(globalByteOffset / t->pieceLength);
     if (p < 0) p = 0;
     if (p >= t->numPieces) p = t->numPieces - 1;
-    // 16MB 预取窗口，按分片数封顶 64 个，避免小分片种子一次设置数百个 deadline
-    int k = static_cast<int>((16 * 1024 * 1024) / t->pieceLength);
-    k = std::max(8, std::min(64, k));
+    // 8MB 预取窗口，按分片数封顶 8 个：既保证时间关键分片优先，又避免一次性
+    // 预取过深导致 HiStreamer 4MB 缓存被瞬间灌满（CacheMediaBuffer full）
+    int k = static_cast<int>((8 * 1024 * 1024) / t->pieceLength);
+    k = std::max(2, std::min(8, k));
     int limit = std::min(t->numPieces, p + k);
     if (w != nullptr) {
       if (w->first >= 0) {
@@ -750,6 +756,17 @@ bool isClientDisconnected(int fd) {
     if (n <= 0) return true;  // EOF 或错误：客户端已关闭
   }
   return false;
+}
+
+/** 可中断的限速等待：按 20ms 分片检查引擎退出与客户端断开，避免退出时长时间滞留 */
+bool paceSleep(int fd, int ms) {
+  while (ms > 0 && g_httpRunning.load()) {
+    if (isClientDisconnected(fd)) return false;
+    int slice = std::min(ms, 20);
+    std::this_thread::sleep_for(std::chrono::milliseconds(slice));
+    ms -= slice;
+  }
+  return g_httpRunning.load() && !isClientDisconnected(fd);
 }
 
 // 返回值：1=分片就绪，0=超时，-1=已中止（流被关闭/任务被移除/客户端断开/引擎退出）
@@ -902,10 +919,13 @@ void handleHttpConn(int fd) {
       break;
     }
     bool hasRange = !rangeHeader.empty();
-    // 必须按客户端请求的区间返回完整长度：ffmpeg/mpv 用开放式 Range（bytes=N-）探测
-    // 文件尾部（moov/cues）或顺序读取时，若把响应截断为固定 512KB，会被判为流提前结束
-    // （Stream ends prematurely）导致 mpv 失败；这里在首段就绪先发响应头，其余分片
-    // 就绪后持续续发，客户端断开或超时即结束连接。
+    // 限制单次 Range 响应长度，但仍严格保证 Content-Length / Content-Range 与实际发出的
+    // 字节一致（RFC 7233 允许返回比请求更短的区间），这样 ffmpeg/mpv 会把剩余部分作为
+    // 下一次 Range 请求继续读取，不会误判 "Stream ends prematurely"。
+    // 若响应头声明完整 2MB 而只发 256KB，则属于截断，会导致播放失败。
+    if (hasRange) {
+      end = std::min(end, start + HTTP_MAX_RANGE_CHUNK - 1);
+    }
     int64_t chunk = end - start + 1;
     char hdr[512];
     int hn = std::snprintf(hdr, sizeof(hdr),
@@ -940,33 +960,31 @@ void handleHttpConn(int fd) {
     const int64_t fileBase = stream->fileGlobalOffset;
     winTask = task;
     const int waitMs = computeWaitTimeoutMs(task.get());
-    // 先给当前请求区间设置时间关键窗口，再等待首段就绪
+    // 先给当前请求区间设置时间关键窗口，并立即发出 206/200 响应头：
+    // AVPlayer/HiStreamer 对随机 seek 后的响应头等待仅约 2s，若等首片就绪才发头，
+    // 会频繁触发 curl 超时关闭 socket（HTTP Return error again / getRange_ failed -14）。
+    // 响应头发出后再等待分片；若分片超时则直接断开，让客户端用 Range 自动重试。
     scheduleWindow(task.get(), &connWin, fileBase + start);
-    LOGI("HTTP first-chunk wait id=%{public}d file=%{public}d base=%{public}lld start=%{public}lld end=%{public}lld total=%{public}lld",
+    LOGI("HTTP header send id=%{public}d file=%{public}d base=%{public}lld start=%{public}lld end=%{public}lld total=%{public}lld",
          task->id, stream->fileIdx, static_cast<long long>(fileBase), static_cast<long long>(start),
          static_cast<long long>(end), static_cast<long long>(length));
-    // 首段就绪后再发响应头，否则返回 503 + Retry-After 让客户端稍后重试
-    const int firstWait = waitPiecesReady(fd, task.get(), stream.get(), &connWin, fileBase, start,
-                                          std::min(MAX_SEND, end - start + 1), waitMs);
-    if (firstWait != 1) {
-      if (firstWait == 0) {
-        LOGW("HTTP first-chunk wait timeout start=%{public}lld len=%{public}lld",
-             static_cast<long long>(start), static_cast<long long>(std::min(MAX_SEND, end - start + 1)));
-        sendStatus(fd, 503, "Service Unavailable", "Retry-After: 1\r\nCache-Control: no-store\r\n");
-      }
-      break;
-    }
-    LOGI("HTTP first-chunk ready id=%{public}d start=%{public}lld", task->id, static_cast<long long>(start));
     if (!sendAll(fd, resp.data(), resp.size())) { ::close(dataFd); break; }
     // 复用同一块读取缓冲，避免每 128KB 堆分配一次
     std::vector<char> outBuf(static_cast<size_t>(MAX_SEND));
     int64_t cur = start;
     bool ok = true;
+    auto nextDue = std::chrono::steady_clock::now();
     // 无 Range 时按总长度逐步等待分片并发送；有 Range 时仅发送受限区间
     while (cur <= end && ok) {
       // 流被关闭、任务被移除或客户端断开时立即中断连接，不再抢占分片窗口与带宽
       if (!stream->active.load() || task->removed.load() || isClientDisconnected(fd)) { ok = false; break; }
       int64_t want = std::min(MAX_SEND, end - cur + 1);
+      // 发送限速：避免已下载分片瞬间灌满 HiStreamer 4MB 缓存
+      auto now = std::chrono::steady_clock::now();
+      if (nextDue > now) {
+        int delayMs = static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(nextDue - now).count());
+        if (!paceSleep(fd, delayMs)) { ok = false; break; }
+      }
       const int wr = waitPiecesReady(fd, task.get(), stream.get(), &connWin, fileBase, cur, want, waitMs);
       if (wr != 1) {
         if (wr == 0) {
@@ -986,6 +1004,11 @@ void handleHttpConn(int fd) {
         if (got <= 0) { ok = false; break; }
         ok = sendAll(fd, outBuf.data() + done, static_cast<size_t>(got));
         done += got;
+      }
+      if (done > 0) {
+        int64_t us = done * 1000000LL / HTTP_PACE_BPS;
+        auto base = std::max(nextDue, std::chrono::steady_clock::now());
+        nextDue = base + std::chrono::microseconds(us);
       }
       cur += done;
     }

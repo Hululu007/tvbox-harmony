@@ -197,6 +197,8 @@ struct PlayerPage {
   private subtitleFd: number = -1;
   /** 用户通过统一开关关闭了所有字幕；同时阻止自动加载本地字幕 */
   @State private subtitleUserDisabled: boolean = false;
+  /** 本地磁力 Range 流 + 无音轨/多内嵌字幕已自动跳过内嵌字幕，避免重复提示 */
+  private magnetSubtitleSkipApplied: boolean = false;
   private subtitleService: SubtitleService = new SubtitleService();
   @State audioLabel: string = '音轨';
   @State audioTracks: PlayerTrackOption[] = [];
@@ -1411,6 +1413,7 @@ struct PlayerPage {
     this.playHeaders = new Map<string, string>();
     this.basePlayHeaders = new Map<string, string>();
     this.copyPayload = false;
+    this.magnetSubtitleSkipApplied = false;
     this.loadVideoSkipConfig().catch((): void => {});
     this.updateCastMetadata();
     this.startPlayback().catch((): void => {});
@@ -1420,6 +1423,7 @@ struct PlayerPage {
     const seq: number = ++this.playRequestSeq;
     this.loading = true;
     this.copyPayload = false;
+    this.magnetSubtitleSkipApplied = false;
     this.hasError = false;
     this.errorRetryCount = 0;
     this.hasActuallyPlayed = false;
@@ -2098,6 +2102,18 @@ struct PlayerPage {
     return this.name;
   }
 
+  /** 是否为磁力引擎打开的本地 HTTP Range 流（127.0.0.1:<port>/s/...） */
+  private isMagnetStreamUrl(): boolean {
+    return /^http:\/\/127\.0\.0\.1:\d+\/s\//i.test(this.playUrl.trim());
+  }
+
+  /** 本地磁力 Range 流中无音轨且带多条内嵌字幕的 MKV，系统 AVPlayer 多轨同步易出现
+   *  CheckConfig 61442 / Request buffer failed 61447 停顿；这类片源默认不选内嵌字幕。
+   */
+  private isMagnetMultiSubtitleRisk(audioCount: number, subtitleCount: number): boolean {
+    return this.isMagnetStreamUrl() && audioCount === 0 && subtitleCount >= 2;
+  }
+
   /**
    * 读取影片内嵌音轨/字幕，并同步当前选中态。
    * getSelectedTracks 在部分系统版本可能不可用，失败时再用 getCurrentTrack 兜底。
@@ -2156,6 +2172,20 @@ struct PlayerPage {
         }
       }
       if (seq !== this.trackRefreshSeq) return;
+      // 本地磁力流 + 无音轨 + 多内嵌字幕：自动取消全部内嵌字幕轨，降低 AVPlayer 多轨同步停顿概率。
+      // 仅首次触发一次，用户仍可在字幕菜单手动开启或改用 mpv 内核。
+      if (!this.magnetSubtitleSkipApplied && this.isMagnetMultiSubtitleRisk(audioList.length, subtitleList.length)) {
+        this.magnetSubtitleSkipApplied = true;
+        this.subtitleUserDisabled = true;
+        this.selectedSubtitleTrackId = 'off';
+        for (const track of subtitleList) {
+          try { await player.deselectTrack(Number(track.id)); } catch (_e) {}
+        }
+        for (const option of subtitleList) { option.selected = false; }
+        hilog.info(0x0001, 'PlayerPage', 'magnet multi-subtitle guard: embedded subtitles deselected audio=%{public}d subtitle=%{public}d',
+          audioList.length, subtitleList.length);
+        promptAction.showToast({ message: '多内嵌字幕磁力片源已默认关闭字幕，可在设置中切换 mpv 内核' });
+      }
       this.audioTracks = audioList;
       this.embeddedSubtitleTracks = subtitleList;
       const selectedAudio: PlayerTrackOption | undefined = audioList.find((t: PlayerTrackOption): boolean => t.selected);
@@ -2207,10 +2237,33 @@ struct PlayerPage {
             hilog.error(0x0001, 'PlayerPage', 'getTrackDescription failed %{public}s', err.message);
             return;
           }
+          const subIndexes: number[] = [];
           for (const track of tracks) {
             const type: number = Number(track[media.MediaDescriptionKey.MD_KEY_TRACK_TYPE]);
             if (type !== media.MediaType.MEDIA_TYPE_SUBTITLE) continue;
             const index: number = Number(track[media.MediaDescriptionKey.MD_KEY_TRACK_INDEX]);
+            if (Number.isFinite(index) && index >= 0) subIndexes.push(index);
+          }
+          if (this.isMagnetStreamUrl()) {
+            // 外挂字幕由 addSubtitleFromFd/addSubtitleFromUrl 追加在轨道列表末尾。
+            // 磁力流中只选中最新挂载的字幕，取消其余内嵌字幕，避免多条字幕轨同时启用。
+            const target: number = subIndexes[subIndexes.length - 1];
+            if (!Number.isFinite(target)) return;
+            for (const index of subIndexes) {
+              try {
+                if (index === target) {
+                  player.selectTrack(index);
+                  hilog.info(0x0001, 'PlayerPage', 'magnet subtitle track selected index=%{public}d', index);
+                } else {
+                  player.deselectTrack(index);
+                }
+              } catch (e) {
+                hilog.error(0x0001, 'PlayerPage', 'selectTrack failed %{public}s', String(e));
+              }
+            }
+            return;
+          }
+          for (const index of subIndexes) {
             try {
               player.selectTrack(index);
               hilog.info(0x0001, 'PlayerPage', 'subtitle track selected index=%{public}d', index);
@@ -4306,6 +4359,10 @@ struct PlayerPage {
                       .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
                       .onClick(() => this.selectEmbeddedSubtitleTrack(item))
                   }, (item: PlayerTrackOption): string => 'sub-' + item.id + '-' + (item.selected ? '1' : '0'))
+                  if (this.isMagnetStreamUrl() && this.audioTracks.length === 0 && this.embeddedSubtitleTracks.length >= 2) {
+                    Text('无音轨多内嵌字幕磁力片源默认关闭字幕，内封字幕建议切换 mpv 内核')
+                      .fontSize(11).fontColor($r('app.color.media_text_secondary'))
+                  }
                 } else {
                   Column({ space: 2 }) {
                     Text('系统播放器未识别到影片内嵌字幕').fontSize(12).fontColor($r('app.color.media_text_secondary'))
