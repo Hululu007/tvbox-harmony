@@ -39,7 +39,7 @@ import { BottomSheet } from '../components/BottomSheet';
 import { RichMediaMeta, RichCast, RichCompany, RichSimilar, RichParental, PersonDetail, CompanyDetail, fetchRichMediaMeta, fetchPersonDetail, fetchCompanyDetail, clearRichMetaCache } from '../utils/RichMediaMeta';
 import { isUnsafePlaybackUrl, resolvePlaybackUrl } from '../utils/PlaybackUrlResolver';
 import { isHikerApi, hikerRuleTypeForKey } from '../utils/HikerRuleStore';
-import { extractCoverQuery } from '../utils/SearchCoverEnricher';
+import { extractCoverQuery, extractCoverYear } from '../utils/SearchCoverEnricher';
 
 const AGG_ALL_SOURCES: string = '__ALL__';
 /** 剧集分页：每页行数（列数按屏幕断点自动变化） */
@@ -599,7 +599,8 @@ struct DetailPage {
     const rawTitle: string = (info.name && info.name.trim().length > 0 && info.name !== '片名') ? info.name : this.name;
     const cleaned: string = extractCoverQuery(rawTitle);
     const title: string = cleaned.length > 0 ? cleaned : rawTitle.trim();
-    const rate: string = await DoubanRating.getRating(title, info.year);
+    const year: number = info.year > 0 ? info.year : extractCoverYear(rawTitle);
+    const rate: string = await DoubanRating.getRating(title, year);
     this.doubanRating = rate;
   }
 
@@ -685,7 +686,8 @@ struct DetailPage {
     // 工具型规则（磁力等）详情标题可能是文件名，清洗后再查扩展资料，命中率更高
     const cleanTitle: string = extractCoverQuery(rawTitle);
     const title: string = cleanTitle.length > 0 ? cleanTitle : rawTitle.trim();
-    const year: number = info.year > 0 ? info.year : 0;
+    // 磁力/文件名标题没有年份字段时从文件名里提取，减少同名影片误匹配
+    const year: number = info.year > 0 ? info.year : extractCoverYear(rawTitle);
     if (title.trim().length === 0) { return; }
     this.metaLoading = true;
     try {
