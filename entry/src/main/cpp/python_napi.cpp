@@ -38,6 +38,7 @@
 #include <deque>
 #include <mutex>
 #include <sys/types.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <fcntl.h>
 
@@ -193,6 +194,14 @@ static napi_value js_init(napi_env env, napi_callback_info info) {
 
   // 环境变量必须在 Py_Initialize 之前设置（CPython 会快照 os.environ）
   ::setenv("PYTHONHOME", home.c_str(), 1);
+  // HOME/TMPDIR 指向应用沙箱：os.path.expanduser('~')、tempfile.gettempdir()
+  // 以及部分 py 源的默认状态/缓存路径都需要可写目录，不能落到只读的 / 或 /tmp。
+  std::string pyTmp = home + "/tmp";
+  ::mkdir(pyTmp.c_str(), 0700);
+  ::setenv("HOME", home.c_str(), 1);
+  ::setenv("TMPDIR", pyTmp.c_str(), 1);
+  ::setenv("TMP", pyTmp.c_str(), 1);
+  ::setenv("TEMP", pyTmp.c_str(), 1);
   std::string pyPath = home + "/lib/python3.12/python312.zip";
   if (!extra.empty()) pyPath += ":" + extra;
   if (!g_libDir.empty()) pyPath += ":" + g_libDir;

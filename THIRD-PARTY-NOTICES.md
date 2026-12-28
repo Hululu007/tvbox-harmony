@@ -188,10 +188,15 @@
 | certifi | — | MPL-2.0 | © Kenneth Reitz & certifi contributors | 同上（本应用以自带 CA bundle 覆盖 `certifi.where()`） |
 | charset_normalizer | — | MIT | © Jamieson O'Reilly & contributors | 同上 |
 | idna | — | BSD-3-Clause | © Kim Davies & contributors | 同上 |
+| beautifulsoup4（bs4） | 4.15.0 | MIT | © Leonard Richardson & contributors | 同上 |
+| soupsieve | 2.10 | MIT | © Isaac Muse | 同上 |
+| typing_extensions | 4.16.0 | PSF-2.0 | © Python Software Foundation | 同上 |
 
 - OpenHarmony ARM64 预编译产物来源于公开项目 Guncat-Work-for-hmos 的 CPython 3.12 构建；本项目未修改 CPython 源码，仅以 `dlopen`/`dlsym` 调用其稳定 ABI。
 - 用途：仅在用户订阅包含 py 类源（`.py` 脚本，TVBox `type:3`）时按需懒加载解释器；不加载时不影响现有 TVBox / JS / JVM / 猫源。
-- `base.spider.Spider` 为本项目按 TVBox 公开协议自研的最小兼容基类（空 `init`），未复制任何第三方 py 源代码；用户提供的 py 源在运行时下载到应用私有目录执行。
+- `base.spider.Spider` 为本项目按 TVBox 公开协议自研的最小兼容基类（`init`/`log`/`fetch`），未复制任何第三方 py 源代码；用户提供的 py 源在运行时下载到应用私有目录执行。
+- `site-packages.zip` 中的 `Crypto.*`（AES / Padding / SHA256 / P-256 ECC / DSS）与 `_lzma.py` 为本项目自研的纯 Python 兼容层，仅在运行时缺少对应原生扩展时使用，未复制 PyCryptodome 源码；`_lzma.py` 仅保证 `import lzma` 成功，7z/LZMA 实际解压会抛出 `LZMAError`。
+- bs4 / soupsieve 为 MIT（`licenses/MIT.txt`），typing_extensions 为 PSF-2.0（`licenses/Python-PSF-2.0.txt`）。
 - PSF-2.0 与 Apache-2.0 兼容；分发时保留上述许可文本与本说明。
 
 ## 13. 磁力引擎（libtorrent native 模块）
