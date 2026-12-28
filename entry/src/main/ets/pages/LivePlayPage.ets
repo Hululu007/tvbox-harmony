@@ -202,6 +202,10 @@ struct LivePlayPage {
     new ArrayDataSource<LiveChannelItem>((): LiveChannelItem => new LiveChannelItem());
   private lineDS: ArrayDataSource<string> = new ArrayDataSource<string>((): string => '');
   private historyDS: ArrayDataSource<string> = new ArrayDataSource<string>((): string => '');
+  /** 节目单列表滚动器：切到节目单 / 换台 / 打开横屏菜单时自动定位到当前时间节目 */
+  private portraitProgramScroller: Scroller = new Scroller();
+  private landscapeProgramScroller: Scroller = new Scroller();
+  private programScrollTimerId: number = -1;
   /** 聚合直播异步取链的换台序号，避免快速切台时旧请求覆盖新频道 */
   private hikerLiveSeq: number = 0;
 
@@ -935,6 +939,7 @@ struct LivePlayPage {
     if (this.surfaceTimerId !== -1) { clearInterval(this.surfaceTimerId); this.surfaceTimerId = -1; }
     if (this.surfaceResizeTimerId !== -1) { clearTimeout(this.surfaceResizeTimerId); this.surfaceResizeTimerId = -1; }
     if (this.gestureHudTimer !== -1) { clearTimeout(this.gestureHudTimer); this.gestureHudTimer = -1; }
+    if (this.programScrollTimerId !== -1) { clearTimeout(this.programScrollTimerId); this.programScrollTimerId = -1; }
     this.clearLoadTimeout();
   }
 
@@ -1253,6 +1258,7 @@ struct LivePlayPage {
     this.playUrl = newUrl;
     this.loading = true;
     this.loadCurrentChannelEpg();
+    this.scheduleProgramScrollToNow();
 
     if (this.reloadTimerId !== -1) {
       clearTimeout(this.reloadTimerId);
@@ -1513,6 +1519,8 @@ struct LivePlayPage {
     });
     if (!willOpen) {
       this.showControlsAutoHide();
+    } else {
+      this.scheduleProgramScrollToNow();
     }
   }
 
@@ -2140,6 +2148,7 @@ struct LivePlayPage {
       this.loadCurrentChannelEpg();
     } else if (index === 2) {
       this.loadCurrentChannelEpg();
+      this.scheduleProgramScrollToNow();
     }
   }
 
@@ -2245,6 +2254,10 @@ struct LivePlayPage {
     this.epgLists.forEach((v: EpgInfo[], k: string): void => { next.set(k, v); });
     next.set(name, list);
     this.epgLists = next;
+    const cur: LiveChannelItem | null = this.getCurrentChannel();
+    if (cur !== null && cur.channelName === name) {
+      this.scheduleProgramScrollToNow();
+    }
   }
 
   /** 归一化 EPG 查询名：去掉清晰度/画质后缀与空格，CCTV 统一成 CCTV1 / CCTV5+ 形态 */
@@ -2352,6 +2365,38 @@ struct LivePlayPage {
     if (!ch) { return []; }
     const list: EpgInfo[] | undefined = this.epgLists.get(ch.channelName);
     return list ? list : [];
+  }
+
+  /** 当前时间正在播放的节目在节目单中的索引，未匹配返回 -1 */
+  private currentProgramIndex(): number {
+    const list: EpgInfo[] = this.getCurrentEpgList();
+    for (let i: number = 0; i < list.length; i++) {
+      if (this.isNowEpg(list[i])) { return i; }
+    }
+    return -1;
+  }
+
+  /** 切到节目单 / 横屏菜单展开节目栏 / 节目单数据刷新后，自动滚到当前时间节目并居中 */
+  private scheduleProgramScrollToNow(): void {
+    if (this.programScrollTimerId !== -1) {
+      clearTimeout(this.programScrollTimerId);
+    }
+    this.programScrollTimerId = setTimeout((): void => {
+      this.programScrollTimerId = -1;
+      if (this.disposed) { return; }
+      const idx: number = this.currentProgramIndex();
+      if (idx < 0) { return; }
+      if (!this.windowLandscape && this.portraitTab === 2) {
+        try {
+          this.portraitProgramScroller.scrollToIndex(idx, true, ScrollAlign.CENTER);
+        } catch (_e) {}
+      }
+      if (this.windowLandscape && this.showChannelList && !this.programPanelCollapsed) {
+        try {
+          this.landscapeProgramScroller.scrollToIndex(idx, true, ScrollAlign.CENTER);
+        } catch (_e) {}
+      }
+    }, 100);
   }
 
   isNowEpg(epg: EpgInfo): boolean {
@@ -3001,7 +3046,7 @@ struct LivePlayPage {
       .justifyContent(FlexAlign.Center)
       .alignItems(HorizontalAlign.Center)
     } else {
-      List() {
+      List({ scroller: this.portraitProgramScroller }) {
         ForEach(this.getCurrentEpgList(), (epg: EpgInfo, index: number) => {
           ListItem() {
             Row() {
@@ -3141,6 +3186,9 @@ struct LivePlayPage {
         this.programPanelCollapsed = collapsed;
       }
     });
+    if (section === 2 && !collapsed) {
+      this.scheduleProgramScrollToNow();
+    }
   }
 
   /** 横屏栏目标题行（右侧收起箭头） */
@@ -3330,7 +3378,7 @@ struct LivePlayPage {
             .justifyContent(FlexAlign.Center)
             .alignItems(HorizontalAlign.Center)
           } else {
-            List() {
+            List({ scroller: this.landscapeProgramScroller }) {
               ForEach(this.getCurrentEpgList(), (epg: EpgInfo, index: number) => {
                 ListItem() {
                   Column() {
