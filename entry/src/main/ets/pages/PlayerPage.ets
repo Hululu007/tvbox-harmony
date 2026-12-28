@@ -837,6 +837,10 @@ struct PlayerPage {
 
   private async startListenVideoSession(): Promise<void> {
     const ctx: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    // 听视频要独占 AVSession：先释放投屏用的 video_cast 会话，否则 createAVSession 报 6600101
+    try {
+      await this.castHelper.release();
+    } catch (_eCastRel) {}
     try {
       if (AudioSessionHolder.has()) {
         AudioSessionHolder.release();
@@ -934,7 +938,13 @@ struct PlayerPage {
     this.listenBgActive = false;
     AppStorage.setOrCreate<boolean>('listenVideoBgActive', false);
     this.listenLastSyncAt = 0;
-    AudioMediaSessionBridge.shared().destroy(AudioMediaSessionBridge.TAG_VIDEO_LISTEN).catch((): void => {});
+    const ctxExit: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    AudioMediaSessionBridge.shared().destroy(AudioMediaSessionBridge.TAG_VIDEO_LISTEN).then((): void => {
+      if (this.disposed) { return; }
+      try {
+        this.castHelper.ensure(ctxExit).then((): void => { this.updateCastMetadata(); }).catch((): void => {});
+      } catch (_eCast) {}
+    }).catch((): void => {});
     const p: media.AVPlayer | null = this.avPlayer;
     if (p !== null) {
       try {
@@ -948,10 +958,6 @@ struct PlayerPage {
     }
     this.startProgressSaveTimer();
     this.startNetSpeedTimer();
-    try {
-      const ctx: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
-      this.castHelper.ensure(ctx).then((): void => { this.updateCastMetadata(); }).catch((): void => {});
-    } catch (_eCast) {}
     hilog.info(0x0001, 'YSC', 'listen video background: exit, playing=%{public}s',
       String(this.isPlaying));
   }
@@ -1011,7 +1017,14 @@ struct PlayerPage {
 
   onPageShow() {
     this.pageVisible = true;
-    if (this.listenBgActive) { this.exitListenVideoBackground(); }
+    const restoringListen: boolean = this.listenBgActive;
+    if (restoringListen) { this.exitListenVideoBackground(); }
+    if (!restoringListen) {
+      try {
+        const ctxCast: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
+        this.castHelper.ensure(ctxCast).then((): void => { this.updateCastMetadata(); }).catch((): void => {});
+      } catch (_eCastShow) {}
+    }
     if (this.floatPauseFallbackId !== -1) { clearTimeout(this.floatPauseFallbackId); this.floatPauseFallbackId = -1; }
     this.reloadDanmakuStyle();
     if (this.pausedForBackground && this.playUrl.length > 0) {

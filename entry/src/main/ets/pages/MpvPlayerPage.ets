@@ -1331,6 +1331,10 @@ struct MpvPlayerPage {
 
   private async startListenVideoSession(): Promise<void> {
     const ctx: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    // 听视频要独占 AVSession：先释放投屏用的 video_cast 会话，否则 createAVSession 报 6600101
+    try {
+      await this.castHelper.release();
+    } catch (_eCastRel) {}
     try {
       if (AudioSessionHolder.has()) {
         AudioSessionHolder.release();
@@ -1433,20 +1437,29 @@ struct MpvPlayerPage {
     this.listenBgActive = false;
     AppStorage.setOrCreate<boolean>('listenVideoBgActive', false);
     this.listenLastSyncAt = 0;
-    AudioMediaSessionBridge.shared().destroy(AudioMediaSessionBridge.TAG_VIDEO_LISTEN).catch((): void => {});
+    const ctxExit: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    AudioMediaSessionBridge.shared().destroy(AudioMediaSessionBridge.TAG_VIDEO_LISTEN).then((): void => {
+      if (this.disposed) { return; }
+      try {
+        this.castHelper.ensure(ctxExit).then((): void => { this.updateCastMetadata(); }).catch((): void => {});
+      } catch (_eCast) {}
+    }).catch((): void => {});
     this.restoreListenVideoTrack();
     hilog.info(0x0001, 'MpvPlayerPage', 'listen video background: exit, playing=%{public}s',
       String(this.playing));
   }
 
   onPageShow(): void {
-    if (this.listenBgActive) { this.exitListenVideoBackground(); }
+    const restoringListen: boolean = this.listenBgActive;
+    if (restoringListen) { this.exitListenVideoBackground(); }
     this.forceBlackSystemBars().catch((): void => {});
     this.reloadDanmakuStyle();
     this.initSystemVolume();
-    this.castHelper.ensure(this.getUIContext().getHostContext() as common.UIAbilityContext)
-      .then((): void => { this.updateCastMetadata(); })
-      .catch((): void => {});
+    if (!restoringListen) {
+      this.castHelper.ensure(this.getUIContext().getHostContext() as common.UIAbilityContext)
+        .then((): void => { this.updateCastMetadata(); })
+        .catch((): void => {});
+    }
   }
 
   /** 监听系统媒体音量，保证手势起点取到当前真实音量 */
