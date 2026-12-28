@@ -113,6 +113,10 @@ struct LivePlayPage {
   @State sourceNum: number = 0;
   @StorageProp('isDarkMode') isDark: boolean = true;
   @State showChannelList: boolean = false;
+  /** 横屏频道面板三栏独立收缩（分组 / 频道 / 节目） */
+  @State groupPanelCollapsed: boolean = false;
+  @State channelPanelCollapsed: boolean = false;
+  @State programPanelCollapsed: boolean = false;
   @State @Watch('onLinePickerChange') showLinePicker: boolean = false;
   @State showTimeoutPicker: boolean = false;
   @State liveUrl: string = '';
@@ -3109,196 +3113,277 @@ struct LivePlayPage {
     .hitTestBehavior(HitTestMode.Transparent)
   }
 
-  /** 横屏频道菜单：分组 / 频道 / 节目三栏联动（选分组刷新频道，选频道刷新节目单），占屏幕左半宽度 */
+  /** 横屏面板宽度：按折叠栏数收缩，展开栏保持原比例宽度 */
+  private landscapePanelWidth(): number {
+    const full: number = this.containerW > 0 ? this.containerW * 0.7 : 560;
+    const stripW: number = 46;
+    const groupW: number = 95;
+    const channelW: number = 105;
+    const programW: number = 100;
+    let collapsedCount: number = 0;
+    let collapsedWeight: number = 0;
+    if (this.groupPanelCollapsed) { collapsedCount++; collapsedWeight += groupW; }
+    if (this.channelPanelCollapsed) { collapsedCount++; collapsedWeight += channelW; }
+    if (this.programPanelCollapsed) { collapsedCount++; collapsedWeight += programW; }
+    if (collapsedCount === 0) { return full; }
+    const totalWeight: number = groupW + channelW + programW;
+    const width: number = full * (1 - collapsedWeight / totalWeight) + collapsedCount * stripW;
+    return Math.max(collapsedCount * stripW, width);
+  }
+
+  private setLandscapeSectionCollapsed(section: number, collapsed: boolean): void {
+    this.getUIContext()?.animateTo({ duration: 180, curve: Curve.EaseOut }, () => {
+      if (section === 0) {
+        this.groupPanelCollapsed = collapsed;
+      } else if (section === 1) {
+        this.channelPanelCollapsed = collapsed;
+      } else {
+        this.programPanelCollapsed = collapsed;
+      }
+    });
+  }
+
+  /** 横屏栏目标题行（右侧收起箭头） */
+  @Builder
+  landscapeSectionHeader(title: string, section: number) {
+    Row() {
+      Text(title)
+        .fontSize(15)
+        .fontWeight(FontWeight.Bold)
+        .fontColor($r('app.color.media_text'))
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .layoutWeight(1)
+      SymbolGlyph($r('sys.symbol.chevron_left'))
+        .fontSize(16)
+        .fontColor([$r('app.color.media_text_secondary')])
+        .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+        .margin({ left: 4 })
+    }
+    .width('100%')
+    .padding({ left: 12, right: 6, top: 8, bottom: 6 })
+    .alignItems(VerticalAlign.Center)
+    .stateStyles({ pressed: { opacity: 0.6 } })
+    .accessibilityDescription('收起' + title)
+    .onClick(() => { this.setLandscapeSectionCollapsed(section, true); })
+  }
+
+  /** 已收缩的窄条：竖排标题，点击展开 */
+  @Builder
+  landscapeCollapsedStrip(verticalLabel: string, section: number) {
+    Column() {
+      SymbolGlyph($r('sys.symbol.chevron_right'))
+        .fontSize(16)
+        .fontColor([$r('app.color.media_text_secondary')])
+        .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+      Text(verticalLabel)
+        .fontSize(13)
+        .fontWeight(FontWeight.Medium)
+        .fontColor($r('app.color.media_text'))
+        .textAlign(TextAlign.Center)
+        .lineHeight(18)
+        .margin({ top: 6 })
+    }
+    .width(46)
+    .height('100%')
+    .justifyContent(FlexAlign.Center)
+    .alignItems(HorizontalAlign.Center)
+    .backgroundColor($r('app.color.transparent'))
+    .border({ width: { right: 0.5 }, color: $r('app.color.media_border') })
+    .stateStyles({ pressed: { opacity: 0.6 } })
+    .accessibilityDescription('展开' + verticalLabel)
+    .onClick(() => { this.setLandscapeSectionCollapsed(section, false); })
+  }
+
+  /** 横屏频道菜单：分组 / 频道 / 节目三栏联动，可分别收缩；底色与点播选集侧栏一致 */
   @Builder
   landscapeChannelPanel() {
     Row() {
       // 第一栏：频道分组
-      Column() {
-        Text('频道分组')
-          .fontSize(15)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(Palette.textPrimary(this.isDark))
-          .width('100%')
-          .padding({ left: 12, top: 12, bottom: 8 })
-        List() {
-          ForEach(this.groupList, (group: LiveChannelGroup, gIndex: number) => {
-            ListItem() {
-              Row() {
-                Text(group.groupName)
-                  .fontSize(13)
-                  .fontWeight(gIndex === this.browsingGroupIndex ? FontWeight.Bold : FontWeight.Normal)
-                  .fontColor(gIndex === this.browsingGroupIndex ? $r('app.color.font_on_brand') : Palette.textPrimary(this.isDark))
-                  .maxLines(2)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  .layoutWeight(1)
-                Text(String(group.liveChannelItems.length) + '个频道')
-                  .fontSize(10)
-                  .fontColor(gIndex === this.browsingGroupIndex ? $r('app.color.font_on_brand') : Palette.textTertiary(this.isDark))
-                  .margin({ left: 4 })
-              }
-              .width('100%')
-              .padding({ left: 12, right: 8, top: 10, bottom: 10 })
-              .alignItems(VerticalAlign.Center)
-              .backgroundColor(gIndex === this.browsingGroupIndex ? Palette.accentFill() : $r('app.color.transparent'))
-              .onClick(() => this.onGroupClick(gIndex))
-            }
-          }, (group: LiveChannelGroup, gIndex: number): string => 'lg_' + gIndex + '_' + group.groupName)
-        }
-        .width('100%')
-        .layoutWeight(1)
-        .scrollBar(BarState.Off)
-        .divider({ strokeWidth: 0.5, color: Palette.border(this.isDark), startMargin: 10, endMargin: 10 })
-        .edgeEffect(EdgeEffect.Spring)
-      }
-      .layoutWeight(95)
-      .height('100%')
-      .backgroundColor(Palette.bg(this.isDark))
-      .border({ width: { right: 0.5 }, color: Palette.border(this.isDark) })
-
-      // 第二栏：当前分组频道（含台标与当前节目）
-      Column() {
-        Text(this.getBrowsingGroup()?.groupName ?? '频道')
-          .fontSize(15)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(Palette.textPrimary(this.isDark))
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .width('100%')
-          .padding({ left: 12, top: 12, bottom: 8 })
-        List() {
-          ForEach(this.getBrowsingChannels(), (item: LiveChannelItem, idx: number) => {
-            ListItem() {
-              Row() {
-                Stack() {
-                  if (this.resolveChannelLogo(item).length > 0) {
-                    Image(this.resolveChannelLogo(item))
-                      .width(44)
-                      .height(32)
-                      .objectFit(ImageFit.Contain)
-                  } else {
-                    Text(this.getChannelBadge(item.channelName))
-                      .fontSize(9)
-                      .fontWeight(FontWeight.Bold)
-                      .fontColor(Palette.textSecondary(this.isDark))
-                      .maxLines(1)
-                  }
-                }
-                .width(44)
-                .height(32)
-                .borderRadius(6)
-                .backgroundColor($r('app.color.comp_background_elevated'))
-                .alignContent(Alignment.Center)
-                .clip(true)
-                .margin({ right: 8 })
-
-                Column() {
-                  Text(item.channelName)
-                    .fontSize(13)
-                    .fontWeight((this.browsingGroupIndex === this.currentGroupIndex && idx === this.currentChannelIndex) ? FontWeight.Bold : FontWeight.Normal)
-                    .fontColor((this.browsingGroupIndex === this.currentGroupIndex && idx === this.currentChannelIndex) ? Palette.accent() : Palette.textPrimary(this.isDark))
-                    .maxLines(1)
-                    .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  Text(this.getChannelNowTitle(item))
-                    .fontSize(10)
-                    .fontColor(Palette.textTertiary(this.isDark))
-                    .maxLines(1)
-                    .textOverflow({ overflow: TextOverflow.Ellipsis })
-                    .margin({ top: 1 })
-                }
-                .alignItems(HorizontalAlign.Start)
-                .layoutWeight(1)
-              }
-              .width('100%')
-              .padding({ left: 12, right: 8, top: 8, bottom: 8 })
-              .alignItems(VerticalAlign.Center)
-              .backgroundColor((this.browsingGroupIndex === this.currentGroupIndex && idx === this.currentChannelIndex) ? $r('app.color.comp_background_chip') : $r('app.color.transparent'))
-              .onClick(() => this.onPortraitChannelClick(idx))
-            }
-          }, (item: LiveChannelItem, idx: number): string => 'lmc_' + this.browsingGroupIndex + '_' + idx + '_' + item.channelName + '_' + this.getChannelNowTitle(item))
-        }
-        .width('100%')
-        .layoutWeight(1)
-        .scrollBar(BarState.Off)
-        .divider({ strokeWidth: 0.5, color: Palette.border(this.isDark), startMargin: 60, endMargin: 10 })
-        .edgeEffect(EdgeEffect.Spring)
-      }
-      .layoutWeight(105)
-      .height('100%')
-      .backgroundColor(Palette.bg(this.isDark))
-      .border({ width: { right: 0.5 }, color: Palette.border(this.isDark) })
-
-      // 第三栏：当前频道节目单（随换台联动刷新）
-      Column() {
-        Text('节目单')
-          .fontSize(15)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(Palette.textPrimary(this.isDark))
-          .width('100%')
-          .padding({ left: 12, top: 12, bottom: 8 })
-        if (this.getCurrentEpgList().length === 0) {
-          Column({ space: 4 }) {
-            Text('暂无节目单')
-              .fontSize(13)
-              .fontColor(Palette.textSecondary(this.isDark))
-            Text('当前频道未匹配到 EPG')
-              .fontSize(10)
-              .fontColor(Palette.textTertiary(this.isDark))
-          }
-          .width('100%')
-          .layoutWeight(1)
-          .justifyContent(FlexAlign.Center)
-          .alignItems(HorizontalAlign.Center)
-        } else {
+      if (this.groupPanelCollapsed) {
+        this.landscapeCollapsedStrip('分\n组', 0)
+      } else {
+        Column() {
+          this.landscapeSectionHeader('频道分组', 0)
           List() {
-            ForEach(this.getCurrentEpgList(), (epg: EpgInfo, index: number) => {
+            ForEach(this.groupList, (group: LiveChannelGroup, gIndex: number) => {
               ListItem() {
-                Column() {
-                  Row() {
-                    Text(epg.startStr + '-' + epg.endStr)
-                      .fontSize(10)
-                      .fontColor(this.isNowEpg(epg) ? Palette.accent() : Palette.textTertiary(this.isDark))
-                    if (this.isNowEpg(epg)) {
-                      Text('直播中')
-                        .fontSize(9)
-                        .fontColor($r('app.color.font_on_brand'))
-                        .backgroundColor(Palette.accentFill())
-                        .borderRadius(3)
-                        .padding({ left: 4, right: 4, top: 1, bottom: 1 })
-                        .margin({ left: 4 })
-                    }
-                  }
-                  .width('100%')
-                  Text(epg.title)
-                    .fontSize(12)
-                    .fontWeight(this.isNowEpg(epg) ? FontWeight.Bold : FontWeight.Normal)
-                    .fontColor(this.isNowEpg(epg) ? Palette.accent() : Palette.textPrimary(this.isDark))
+                Row() {
+                  Text(group.groupName)
+                    .fontSize(13)
+                    .fontWeight(gIndex === this.browsingGroupIndex ? FontWeight.Bold : FontWeight.Normal)
+                    .fontColor(gIndex === this.browsingGroupIndex ? $r('app.color.font_on_brand') : $r('app.color.media_text'))
                     .maxLines(2)
                     .textOverflow({ overflow: TextOverflow.Ellipsis })
-                    .margin({ top: 2 })
+                    .layoutWeight(1)
+                  Text(String(group.liveChannelItems.length) + '个频道')
+                    .fontSize(10)
+                    .fontColor(gIndex === this.browsingGroupIndex ? $r('app.color.font_on_brand') : $r('app.color.media_text_tertiary'))
+                    .margin({ left: 4 })
                 }
                 .width('100%')
-                .padding({ left: 12, right: 8, top: 8, bottom: 8 })
-                .alignItems(HorizontalAlign.Start)
-                .backgroundColor(this.isNowEpg(epg) ? $r('app.color.interactive_select') : $r('app.color.transparent'))
+                .padding({ left: 12, right: 8, top: 10, bottom: 10 })
+                .alignItems(VerticalAlign.Center)
+                .backgroundColor(gIndex === this.browsingGroupIndex ? Palette.accentFill() : $r('app.color.transparent'))
+                .onClick(() => this.onGroupClick(gIndex))
               }
-            }, (epg: EpgInfo, index: number): string => 'lme_' + index + '_' + epg.startStr + '_' + epg.title)
+            }, (group: LiveChannelGroup, gIndex: number): string => 'lg_' + gIndex + '_' + group.groupName)
           }
           .width('100%')
           .layoutWeight(1)
           .scrollBar(BarState.Off)
-          .divider({ strokeWidth: 0.5, color: Palette.border(this.isDark), startMargin: 10, endMargin: 10 })
+          .divider({ strokeWidth: 0.5, color: $r('app.color.media_border'), startMargin: 10, endMargin: 10 })
           .edgeEffect(EdgeEffect.Spring)
         }
+        .layoutWeight(95)
+        .height('100%')
+        .backgroundColor($r('app.color.transparent'))
+        .border({ width: { right: 0.5 }, color: $r('app.color.media_border') })
       }
-      .layoutWeight(100)
-      .height('100%')
-      .backgroundColor(Palette.bg(this.isDark))
+
+      // 第二栏：当前分组频道（含台标与当前节目）
+      if (this.channelPanelCollapsed) {
+        this.landscapeCollapsedStrip('频\n道', 1)
+      } else {
+        Column() {
+          this.landscapeSectionHeader(this.getBrowsingGroup()?.groupName ?? '频道', 1)
+          List() {
+            ForEach(this.getBrowsingChannels(), (item: LiveChannelItem, idx: number) => {
+              ListItem() {
+                Row() {
+                  Stack() {
+                    if (this.resolveChannelLogo(item).length > 0) {
+                      Image(this.resolveChannelLogo(item))
+                        .width(44)
+                        .height(32)
+                        .objectFit(ImageFit.Contain)
+                    } else {
+                      Text(this.getChannelBadge(item.channelName))
+                        .fontSize(9)
+                        .fontWeight(FontWeight.Bold)
+                        .fontColor($r('app.color.media_text_secondary'))
+                        .maxLines(1)
+                    }
+                  }
+                  .width(44)
+                  .height(32)
+                  .borderRadius(6)
+                  .backgroundColor($r('app.color.media_overlay_light'))
+                  .alignContent(Alignment.Center)
+                  .clip(true)
+                  .margin({ right: 8 })
+
+                  Column() {
+                    Text(item.channelName)
+                      .fontSize(13)
+                      .fontWeight((this.browsingGroupIndex === this.currentGroupIndex && idx === this.currentChannelIndex) ? FontWeight.Bold : FontWeight.Normal)
+                      .fontColor((this.browsingGroupIndex === this.currentGroupIndex && idx === this.currentChannelIndex) ? $r('app.color.media_selected') : $r('app.color.media_text'))
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    Text(this.getChannelNowTitle(item))
+                      .fontSize(10)
+                      .fontColor($r('app.color.media_text_tertiary'))
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      .margin({ top: 1 })
+                  }
+                  .alignItems(HorizontalAlign.Start)
+                  .layoutWeight(1)
+                }
+                .width('100%')
+                .padding({ left: 12, right: 8, top: 8, bottom: 8 })
+                .alignItems(VerticalAlign.Center)
+                .backgroundColor((this.browsingGroupIndex === this.currentGroupIndex && idx === this.currentChannelIndex) ? $r('app.color.media_overlay') : $r('app.color.transparent'))
+                .onClick(() => this.onPortraitChannelClick(idx))
+              }
+            }, (item: LiveChannelItem, idx: number): string => 'lmc_' + this.browsingGroupIndex + '_' + idx + '_' + item.channelName + '_' + this.getChannelNowTitle(item))
+          }
+          .width('100%')
+          .layoutWeight(1)
+          .scrollBar(BarState.Off)
+          .divider({ strokeWidth: 0.5, color: $r('app.color.media_border'), startMargin: 60, endMargin: 10 })
+          .edgeEffect(EdgeEffect.Spring)
+        }
+        .layoutWeight(105)
+        .height('100%')
+        .backgroundColor($r('app.color.transparent'))
+        .border({ width: { right: 0.5 }, color: $r('app.color.media_border') })
+      }
+
+      // 第三栏：当前频道节目单（随换台联动刷新）
+      if (this.programPanelCollapsed) {
+        this.landscapeCollapsedStrip('节\n目', 2)
+      } else {
+        Column() {
+          this.landscapeSectionHeader('节目单', 2)
+          if (this.getCurrentEpgList().length === 0) {
+            Column({ space: 4 }) {
+              Text('暂无节目单')
+                .fontSize(13)
+                .fontColor($r('app.color.media_text_secondary'))
+              Text('当前频道未匹配到 EPG')
+                .fontSize(10)
+                .fontColor($r('app.color.media_text_tertiary'))
+            }
+            .width('100%')
+            .layoutWeight(1)
+            .justifyContent(FlexAlign.Center)
+            .alignItems(HorizontalAlign.Center)
+          } else {
+            List() {
+              ForEach(this.getCurrentEpgList(), (epg: EpgInfo, index: number) => {
+                ListItem() {
+                  Column() {
+                    Row() {
+                      Text(epg.startStr + '-' + epg.endStr)
+                        .fontSize(10)
+                        .fontColor(this.isNowEpg(epg) ? $r('app.color.media_selected') : $r('app.color.media_text_tertiary'))
+                      if (this.isNowEpg(epg)) {
+                        Text('直播中')
+                          .fontSize(9)
+                          .fontColor($r('app.color.font_on_brand'))
+                          .backgroundColor(Palette.accentFill())
+                          .borderRadius(3)
+                          .padding({ left: 4, right: 4, top: 1, bottom: 1 })
+                          .margin({ left: 4 })
+                      }
+                    }
+                    .width('100%')
+                    Text(epg.title)
+                      .fontSize(12)
+                      .fontWeight(this.isNowEpg(epg) ? FontWeight.Bold : FontWeight.Normal)
+                      .fontColor(this.isNowEpg(epg) ? $r('app.color.media_selected') : $r('app.color.media_text'))
+                      .maxLines(2)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      .margin({ top: 2 })
+                  }
+                  .width('100%')
+                  .padding({ left: 12, right: 8, top: 8, bottom: 8 })
+                  .alignItems(HorizontalAlign.Start)
+                  .backgroundColor(this.isNowEpg(epg) ? $r('app.color.media_overlay') : $r('app.color.transparent'))
+                }
+              }, (epg: EpgInfo, index: number): string => 'lme_' + index + '_' + epg.startStr + '_' + epg.title)
+            }
+            .width('100%')
+            .layoutWeight(1)
+            .scrollBar(BarState.Off)
+            .divider({ strokeWidth: 0.5, color: $r('app.color.media_border'), startMargin: 10, endMargin: 10 })
+            .edgeEffect(EdgeEffect.Spring)
+          }
+        }
+        .layoutWeight(100)
+        .height('100%')
+        .backgroundColor($r('app.color.transparent'))
+      }
     }
-    .width('70%')
+    .width(this.landscapePanelWidth())
     .height('100%')
     .padding({ top: this.topSafe, bottom: this.bottomSafe })
-    .backgroundColor(Palette.bg(this.isDark))
+    .backgroundColor($r('app.color.media_panel'))
+    .linearGradient({
+      angle: 90,
+      colors: [[$r('app.color.transparent'), 0.0], [$r('app.color.media_gradient_start'), 0.45], [$r('app.color.media_side_scrim_2'), 0.85], [$r('app.color.media_side_scrim_3'), 1.0]]
+    })
     .borderRadius({ topRight: 16, bottomRight: 16 })
     .clip(true)
   }
