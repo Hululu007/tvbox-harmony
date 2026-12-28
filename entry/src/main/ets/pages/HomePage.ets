@@ -635,10 +635,16 @@ struct HomePage {
     return true;
   }
 
+  /** 回到列表顶部时强制恢复顶部栏（含回弹后真实偏移为 0 的情况） */
+  private revealHeaderAtTop(): void {
+    this.scrollPos = 0;
+    this.headerAccum = 0;
+    if (this.headerHidden) { this.headerHidden = false; }
+  }
+
   private onHeaderScroll(dy: number, curY: number): void {
     if (curY <= 20) {
-      this.headerAccum = 0;
-      if (this.headerHidden) { this.headerHidden = false; }
+      this.revealHeaderAtTop();
       return;
     }
     if (Math.abs(dy) < 1) { return; }
@@ -2172,6 +2178,9 @@ struct HomePage {
     .scrollBar(BarState.Off)
     .edgeEffect(EdgeEffect.Spring)
     .key('homeScroll_' + this.isLand + '_' + this.bp)
+    .onReachStart(() => {
+      this.revealHeaderAtTop();
+    })
     .onReachEnd(() => {
       this.loadMore();
     })
@@ -2188,8 +2197,11 @@ struct HomePage {
     .onScrollStop((): void => {
       // 停止后用真实总偏移校准一次（每手势一次查询，非每帧）
       try {
-        this.scrollPos = this.scroller.currentOffset().yOffset;
+        this.scrollPos = Math.max(0, this.scroller.currentOffset().yOffset);
       } catch (e) {
+      }
+      if (this.scrollPos <= 20) {
+        this.revealHeaderAtTop();
       }
     })
     .onTouch((event: TouchEvent): void => { this.onPullTouch(event); })
