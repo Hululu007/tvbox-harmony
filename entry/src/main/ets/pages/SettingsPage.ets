@@ -22,6 +22,7 @@ import { probeMetaNetworks, MetaProbeResult, META_DOH } from '../utils/MetaNetwo
 import { clearEngineCaches, collectEngineDiagnostics } from '../utils/EngineCacheUtil';
 import { DataCache, CACHE_TIER_OFF, CACHE_TIER_LIGHT, CACHE_TIER_STANDARD, CACHE_TIER_WIDE, DataCacheStats } from '../utils/DataCache';
 import { PreferencesUtil } from '../utils/PreferencesUtil';
+import { FLOAT_PLAY_ENABLED_KEY, LISTEN_VIDEO_ENABLED_KEY } from '../utils/ListenVideoMode';
 import { DoubanRecommend, PREF_HOME_DOUBAN, PREF_HOME_TMDB, PREF_HOME_BAIDU, PREF_HOME_MAOYAN, PREF_HOME_RECO_DIRTY } from '../utils/DoubanRecommend';
 import { DanmakuService, DEFAULT_DANMAKU_API } from '../utils/DanmakuService';
 import { BackupService, BackupStatus, BackupTarget } from '../utils/BackupService';
@@ -282,6 +283,7 @@ struct SettingsPage {
   @State playerEngine: string = 'mpv 内核';
   @State defaultSpeed: number = 1.0;
   @State floatPlayEnabled: boolean = false;
+  @State listenVideoEnabled: boolean = false;
   // GitHub 镜像加速：代理开关打开时优先经镜像下载，失败回落直连（仅 GitHub 域名生效）
   @State mirrorEnabled: boolean = true;
   @State mirrorSites: string = 'https://gh-proxy.com/\nhttps://gitproxy.click/';
@@ -549,7 +551,8 @@ struct SettingsPage {
     }).catch((): void => {});
     PreferencesUtil.get('player_engine', 'mpv 内核').then((v: string): void => { this.playerEngine = v; }).catch((): void => {});
     PreferencesUtil.get('default_play_speed', '1').then((v: string): void => { this.defaultSpeed = Number(v) || 1; }).catch((): void => {});
-    PreferencesUtil.getBool('float_play_enabled', true).then((v: boolean): void => { this.floatPlayEnabled = v; }).catch((): void => {});
+    PreferencesUtil.getBool(FLOAT_PLAY_ENABLED_KEY, true).then((v: boolean): void => { this.floatPlayEnabled = v; }).catch((): void => {});
+    PreferencesUtil.getBool(LISTEN_VIDEO_ENABLED_KEY, false).then((v: boolean): void => { this.listenVideoEnabled = v; }).catch((): void => {});
     PreferencesUtil.getBool('audio_effect_enabled', true).then((v: boolean): void => { this.audioEffectEnabled = v; }).catch((): void => {});
     PreferencesUtil.getBool('danmaku_enabled', false).then((v: boolean): void => { this.danmakuEnabled = v; }).catch((): void => {});
     PreferencesUtil.getBool('danmaku_auto', false).then((v: boolean): void => { this.danmakuAuto = v; }).catch((): void => {});
@@ -4637,9 +4640,25 @@ struct SettingsPage {
                 .borderRadius(16)
                 .margin({ left: 20, right: 20, bottom: 10 })
 
-                  this.GroupTitle('画中画')
+                  this.GroupTitle('画中画 / 听视频')
                 Column() {
-                  this.SettingToggleRow({ label: '画中画播放', subtitle: '系统播放器退出播放页或回桌面时自动转为 PiP 继续播放', isOn: this.floatPlayEnabled, onChange: (v: boolean): void => { this.floatPlayEnabled = v; PreferencesUtil.putBool('float_play_enabled', v).catch((): void => {}); } })
+                  this.SettingToggleRow({ label: '画中画播放', subtitle: '系统播放器退出播放页或回桌面时自动转为 PiP 继续播放（与听视频互斥）', isOn: this.floatPlayEnabled, onChange: (v: boolean): void => {
+                    this.floatPlayEnabled = v;
+                    PreferencesUtil.putBool(FLOAT_PLAY_ENABLED_KEY, v).catch((): void => {});
+                    if (v && this.listenVideoEnabled) {
+                      this.listenVideoEnabled = false;
+                      PreferencesUtil.putBool(LISTEN_VIDEO_ENABLED_KEY, false).catch((): void => {});
+                    }
+                  } })
+                  this.RowDivider()
+                  this.SettingToggleRow({ label: '听视频', subtitle: '返回桌面时像音频一样后台播放并显示实况窗，点击实况窗回到视频（与画中画互斥）', isOn: this.listenVideoEnabled, onChange: (v: boolean): void => {
+                    this.listenVideoEnabled = v;
+                    PreferencesUtil.putBool(LISTEN_VIDEO_ENABLED_KEY, v).catch((): void => {});
+                    if (v && this.floatPlayEnabled) {
+                      this.floatPlayEnabled = false;
+                      PreferencesUtil.putBool(FLOAT_PLAY_ENABLED_KEY, false).catch((): void => {});
+                    }
+                  } })
                 }
                 .backgroundColor(Palette.surface(this.isDark))
                 .borderRadius(16)

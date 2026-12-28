@@ -4,6 +4,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { PreferencesUtil, setPreferencesContext } from '../utils/PreferencesUtil';
 import { ColorHex } from '../utils/ColorHex';
 import { MpvPlayerHolder } from '../utils/MpvPlayerHolder';
+import { isListenVideoEnabled } from '../utils/ListenVideoMode';
 
 const DOMAIN: number = 0x0001;
 const TAG: string = 'MpvPlayerAbility';
@@ -21,8 +22,16 @@ export default class MpvPlayerAbility extends UIAbility {
 
   onNewWant(want: Want): void {
     hilog.info(DOMAIN, TAG, 'onNewWant');
+    const params: Record<string, Object> | undefined = want.parameters as Record<string, Object> | undefined;
+    const hasUrl: boolean = params !== undefined && params !== null
+      && typeof params['url'] === 'string' && (params['url'] as string).length > 0;
+    // 从实况窗/媒体卡片点击回到本 Ability 时 Want 没有播放参数，不能把空参数当新任务覆盖当前播放
+    if (!hasUrl) {
+      hilog.info(DOMAIN, TAG, 'onNewWant without url, keep current playback');
+      return;
+    }
     // Ability 复用时不会重新 onCreate/loadContent：更新参数并通知页面重新加载
-    AppStorage.setOrCreate('mpvPlayerParams', want.parameters ?? {});
+    AppStorage.setOrCreate('mpvPlayerParams', params);
     try {
       this.context.eventHub.emit('mpv-new-params');
     } catch (_e) {}
@@ -72,7 +81,11 @@ export default class MpvPlayerAbility extends UIAbility {
   onBackground(): void {
     hilog.info(DOMAIN, TAG, 'onBackground');
     try {
-      if (!PreferencesUtil.getBoolSync('float_play_enabled', true)
+      // 先通知页面：页面同步置 listenVideoBgActive 并进入听视频模式，再由下面判断是否兜底暂停
+      try { this.context.eventHub.emit('mpv-app-background'); } catch (_e1) {}
+      const listenVideo: boolean = isListenVideoEnabled()
+        || AppStorage.get<boolean>('listenVideoBgActive') === true;
+      if (!listenVideo && !PreferencesUtil.getBoolSync('float_play_enabled', true)
         && AppStorage.get<boolean>('pipActiveGlobal') !== true) {
         MpvPlayerHolder.pauseForBackground();
       }
@@ -81,6 +94,7 @@ export default class MpvPlayerAbility extends UIAbility {
 
   onForeground(): void {
     hilog.info(DOMAIN, TAG, 'onForeground');
+    try { this.context.eventHub.emit('mpv-app-foreground'); } catch (_e1) {}
     MpvPlayerHolder.resumeFromBackground();
   }
 }

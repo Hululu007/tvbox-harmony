@@ -56,6 +56,9 @@ import { MpvAudioEffect, MPV_EQ_FREQS, MPV_PRESETS } from '../utils/MpvAudioEffe
 import { resolvePlaybackUrl } from '../utils/PlaybackUrlResolver';
 import { MagnetTaskManager } from '../service/MagnetTaskManager';
 import { getPanBoostProxy, isBoostablePanUrl } from '../util/PanBoostProxy';
+import { AudioMediaSessionBridge, AudioMediaSessionHooks, AudioMediaPlaybackState } from '../playback/AudioMediaSessionBridge';
+import { AudioSessionHolder } from '../playback/AudioSession';
+import { isListenVideoEnabled } from '../utils/ListenVideoMode';
 
 interface MpvXComponentContext {
   getXComponentSurfaceId(): string;
@@ -300,6 +303,13 @@ struct MpvPlayerPage {
   @Local containerW: number = 0;
   @Local containerH: number = 0;
   private pipStopWatcher: PiPStopWatcher = new PiPStopWatcher();
+  private listenBgActive: boolean = false;
+  private listenPrevVid: string = 'auto';
+  private listenLastSyncAt: number = 0;
+  private listenCoverUrl: string = '';
+  private listenQueueKey: string = '';
+  private mpvAppBgCb: (() => void) | null = null;
+  private mpvAppFgCb: (() => void) | null = null;
   private readonly speedOptions: number[] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0];
   private defaultSpeed: number = 1.0;
   private skipIntroOutro: boolean = false;
@@ -400,6 +410,10 @@ struct MpvPlayerPage {
       const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
       this.paramsCb = (): void => { this.applyParams(AppStorage.get<MpvPlayerParams>('mpvPlayerParams')).catch((): void => {}); };
       ctx.eventHub.on('mpv-new-params', this.paramsCb);
+      this.mpvAppBgCb = (): void => { this.enterListenVideoBackground(); };
+      this.mpvAppFgCb = (): void => { this.exitListenVideoBackground(); };
+      ctx.eventHub.on('mpv-app-background', this.mpvAppBgCb);
+      ctx.eventHub.on('mpv-app-foreground', this.mpvAppFgCb);
     } catch (_e) {}
   }
 
@@ -479,6 +493,10 @@ struct MpvPlayerPage {
       this.setMpvPiPAutoStart(value);
       this.applyKeepScreenOn(value);
       this.castHelper.setPlaying(value).catch((): void => {});
+      if (this.listenBgActive) {
+        if (value) { this.pushListenVideoMetadata(); }
+        this.syncListenVideoState(true);
+      }
       if (value) {
         this.stablePlaySince = Date.now();
         this.error = '';
@@ -541,12 +559,19 @@ struct MpvPlayerPage {
         this.progress.currentSec = value;
         this.progress.sliderSec = value;
       }
+      if (this.listenBgActive) {
+        this.syncListenVideoState(false);
+      }
     };
     sink.onDuration = (value: number): void => {
       if (this.disposed) { return; }
       this.duration = value;
       this.currentDurationSec = value;
       this.applySkipIntroOutro(this.currentPositionSec);
+      if (this.listenBgActive) {
+        this.pushListenVideoMetadata();
+        this.syncListenVideoState(true);
+      }
       if (!this.resumeApplied && this.hasResume && this.resumeSec > 0 && value > 0) {
         this.resumeApplied = true;
         try { this.seekAbsolute(this.resumeSec); } catch (_e) {}
@@ -1075,6 +1100,9 @@ struct MpvPlayerPage {
         hilog.info(0x0001, 'MpvPlayerPage', 'open with deep lavf probe');
       }
       this.player.open(new Media(mediaUrl));
+      if (this.listenBgActive) {
+        try { this.player.native.command(['set', 'vid', 'no']); } catch (_eVid) {}
+      }
       this.resetDelays();
       this.applyAudioEffect();
       this.resetAbLoopSilent();
@@ -1230,7 +1258,189 @@ struct MpvPlayerPage {
     }
   }
 
+  private listenVideoTitle(): string {
+    return this.subtitleTitle();
+  }
+
+  private listenVideoEpisode(): string {
+    const ep: string = this.subtitleEpName();
+    return ep.length > 0 ? ep : '正在播放';
+  }
+
+  private pushListenVideoMetadata(): void {
+    if (!this.listenBgActive) { return; }
+    const bridge: AudioMediaSessionBridge = AudioMediaSessionBridge.shared();
+    if (!bridge.isActive()) { return; }
+    const title: string = this.listenVideoTitle();
+    const ep: string = this.listenVideoEpisode();
+    const durMs: number = this.duration > 0 ? Math.round(this.duration * 1000) : 0;
+    const assetId: string = (this.vodId.length > 0 ? this.vodId : this.url) + '|' + String(this.epIndex);
+    bridge.setMetadata(assetId, title, ep, this.coverPixel, durMs).catch((): void => {});
+    if (this.episodes.length > 0) {
+      const names: string[] = [];
+      for (let i: number = 0; i < this.episodes.length; i++) {
+        names.push(this.episodes[i].name);
+      }
+      const qkey: string = title + '|' + String(this.episodes.length) + '|' + (names.length > 0 ? names[0] : '');
+      if (this.listenQueueKey !== qkey) {
+        this.listenQueueKey = qkey;
+        bridge.setQueue(title, names).catch((): void => {});
+      }
+    }
+    const coverUrl: string = this.pic;
+    if (coverUrl.length > 0 && this.listenCoverUrl !== coverUrl) {
+      this.listenCoverUrl = coverUrl;
+      bridge.loadCover(coverUrl).then((pm: image.PixelMap | null): void => {
+        if (pm !== null && this.listenBgActive) {
+          bridge.setMetadata(assetId, title, this.listenVideoEpisode(), pm,
+            this.duration > 0 ? Math.round(this.duration * 1000) : 0).catch((): void => {});
+        }
+      }).catch((): void => {});
+    }
+  }
+
+  private syncListenVideoState(force: boolean = false): void {
+    if (!this.listenBgActive) { return; }
+    const now: number = Date.now();
+    if (!force && now - this.listenLastSyncAt < 1000) { return; }
+    this.listenLastSyncAt = now;
+    const bridge: AudioMediaSessionBridge = AudioMediaSessionBridge.shared();
+    if (!bridge.isActive()) { return; }
+    const state: AudioMediaPlaybackState = this.playing
+      ? AudioMediaPlaybackState.PLAYING : AudioMediaPlaybackState.PAUSED;
+    bridge.setState(state, Math.max(0, Math.round(this.currentPositionSec * 1000)), this.speed,
+      this.epIndex).catch((): void => {});
+  }
+
+  private restoreListenVideoTrack(): void {
+    const vid: string = this.listenPrevVid.length > 0 ? this.listenPrevVid : 'auto';
+    try { this.player.native.command(['set', 'vid', vid]); } catch (_eVid) {}
+  }
+
+  private seekListenVideo(deltaSec: number): void {
+    if (!this.listenBgActive) { return; }
+    const dur: number = this.currentDurationSec > 0 ? this.currentDurationSec : this.duration;
+    if (dur <= 0) { return; }
+    const target: number = Math.max(0, Math.min(dur, this.currentPositionSec + deltaSec));
+    this.currentPositionSec = target;
+    this.progress.currentSec = target;
+    this.progress.sliderSec = target;
+    this.seekAbsolute(target);
+    this.syncListenVideoState(true);
+  }
+
+  private async startListenVideoSession(): Promise<void> {
+    const ctx: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    try {
+      if (AudioSessionHolder.has()) {
+        AudioSessionHolder.release();
+      }
+    } catch (_eRel) {}
+    const hooks: AudioMediaSessionHooks = new AudioMediaSessionHooks();
+    hooks.onPlay = (): void => {
+      if (!this.listenBgActive) { return; }
+      try {
+        this.player.play();
+        this.playing = true;
+      } catch (_e) {}
+      this.syncListenVideoState(true);
+    };
+    hooks.onPause = (): void => {
+      if (!this.listenBgActive) { return; }
+      try {
+        this.player.pause();
+        this.playing = false;
+      } catch (_e) {}
+      this.syncListenVideoState(true);
+    };
+    hooks.onStop = (): void => {
+      this.listenBgActive = false;
+      AppStorage.setOrCreate<boolean>('listenVideoBgActive', false);
+      try {
+        this.player.pause();
+        this.playing = false;
+      } catch (_e) {}
+      AudioMediaSessionBridge.shared().destroy(AudioMediaSessionBridge.TAG_VIDEO_LISTEN).catch((): void => {});
+    };
+    hooks.onNext = (): void => {
+      if (!this.listenBgActive) { return; }
+      if (this.epIndex < this.episodes.length - 1) {
+        this.openEpisode(this.epIndex + 1).catch((): void => {});
+      }
+    };
+    hooks.onPrevious = (): void => {
+      if (!this.listenBgActive) { return; }
+      if (this.epIndex > 0) {
+        this.openEpisode(this.epIndex - 1).catch((): void => {});
+      }
+    };
+    hooks.onFastForward = (seconds: number): void => {
+      this.seekListenVideo(seconds);
+    };
+    hooks.onRewind = (seconds: number): void => {
+      this.seekListenVideo(-seconds);
+    };
+    const bridge: AudioMediaSessionBridge = AudioMediaSessionBridge.shared();
+    const ok: boolean = await bridge.start(ctx, hooks, AudioMediaSessionBridge.TAG_VIDEO_LISTEN);
+    if (!ok) {
+      hilog.warn(0x0001, 'MpvPlayerPage', 'listen video AVSession start failed: %{public}s', bridge.lastError());
+      this.listenBgActive = false;
+      this.restoreListenVideoTrack();
+      try { this.player.pause(); this.playing = false; } catch (_e) {}
+      return;
+    }
+    if (!this.listenBgActive || this.disposed) {
+      await bridge.destroy(AudioMediaSessionBridge.TAG_VIDEO_LISTEN).catch((): void => {});
+      return;
+    }
+    this.pushListenVideoMetadata();
+    this.syncListenVideoState(true);
+  }
+
+  private enterListenVideoBackground(): void {
+    if (this.listenBgActive || this.disposed) { return; }
+    if (!isListenVideoEnabled()) { return; }
+    if (!this.playing || this.url.length === 0 || this.error.length > 0) { return; }
+    this.listenBgActive = true;
+    AppStorage.setOrCreate<boolean>('listenVideoBgActive', true);
+    this.listenLastSyncAt = 0;
+    this.listenCoverUrl = '';
+    this.saveHistory(true);
+    this.setMpvPiPAutoStart(false);
+    const c: PiPWindow.PiPController | null = this.pipController;
+    if (c !== null) {
+      try {
+        c.setAutoStartEnabled(false);
+        if (this.pipActive) { c.stopPiP().catch((): void => {}); }
+      } catch (_ePip) {}
+    }
+    try {
+      const v: string = this.player.native.getPropertyString('vid');
+      this.listenPrevVid = v.length > 0 && v !== 'no' ? v : 'auto';
+    } catch (_eVid) {
+      this.listenPrevVid = 'auto';
+    }
+    try { this.player.native.command(['set', 'vid', 'no']); } catch (_eVid2) {}
+    hilog.info(0x0001, 'MpvPlayerPage', 'listen video background: enter, pos=%{public}s',
+      String(this.currentPositionSec));
+    this.startListenVideoSession().catch((e: Object): void => {
+      hilog.warn(0x0001, 'MpvPlayerPage', 'listen video start error: %{public}s', String(e));
+    });
+  }
+
+  private exitListenVideoBackground(): void {
+    if (!this.listenBgActive) { return; }
+    this.listenBgActive = false;
+    AppStorage.setOrCreate<boolean>('listenVideoBgActive', false);
+    this.listenLastSyncAt = 0;
+    AudioMediaSessionBridge.shared().destroy(AudioMediaSessionBridge.TAG_VIDEO_LISTEN).catch((): void => {});
+    this.restoreListenVideoTrack();
+    hilog.info(0x0001, 'MpvPlayerPage', 'listen video background: exit, playing=%{public}s',
+      String(this.playing));
+  }
+
   onPageShow(): void {
+    if (this.listenBgActive) { this.exitListenVideoBackground(); }
     this.forceBlackSystemBars().catch((): void => {});
     this.reloadDanmakuStyle();
     this.initSystemVolume();
@@ -1423,6 +1633,20 @@ struct MpvPlayerPage {
 
   aboutToDisappear(): void {
     this.disposed = true;
+    if (this.listenBgActive) {
+      this.listenBgActive = false;
+      AppStorage.setOrCreate<boolean>('listenVideoBgActive', false);
+      AudioMediaSessionBridge.shared().destroy(AudioMediaSessionBridge.TAG_VIDEO_LISTEN).catch((): void => {});
+    }
+    if (this.mpvAppBgCb !== null || this.mpvAppFgCb !== null) {
+      try {
+        const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+        if (this.mpvAppBgCb !== null) { ctx.eventHub.off('mpv-app-background', this.mpvAppBgCb); }
+        if (this.mpvAppFgCb !== null) { ctx.eventHub.off('mpv-app-foreground', this.mpvAppFgCb); }
+      } catch (_eEv) {}
+      this.mpvAppBgCb = null;
+      this.mpvAppFgCb = null;
+    }
     this.closeScreenshotPreview();
     this.clearLockButtonTimer();
     if (this.transTimer !== -1) { clearTimeout(this.transTimer); this.transTimer = -1; }
@@ -1592,6 +1816,7 @@ struct MpvPlayerPage {
 
   private async ensureMpvPiP(): Promise<void> {
     if (this.pipInited || !PiPWindow.isPiPEnabled()) return;
+    if (isListenVideoEnabled()) return;
     const enabled: boolean = PreferencesUtil.getBoolSync('float_play_enabled', true);
     if (!enabled) return;
     this.pipInited = true;
@@ -1681,7 +1906,8 @@ struct MpvPlayerPage {
   private setMpvPiPAutoStart(enabled: boolean): void {
     const c: PiPWindow.PiPController | null = this.pipController;
     if (c === null) return;
-    try { c.setAutoStartEnabled(enabled); } catch (_e) {}
+    const allow: boolean = enabled && !isListenVideoEnabled();
+    try { c.setAutoStartEnabled(allow); } catch (_e) {}
   }
 
   private syncMpvPiPStatus(): void {

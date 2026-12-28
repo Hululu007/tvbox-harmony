@@ -52,6 +52,8 @@ export class AudioMediaSessionBridge {
 
   /** 听书音频会话标签 */
   static readonly TAG_AUDIO: string = 'tvbox-audio-play';
+  /** 听视频（后台音频+实况窗）会话标签，与听书共用单例但归属独立 */
+  static readonly TAG_VIDEO_LISTEN: string = 'tvbox-video-listen';
 
   private owner: string = '';
   /** 会话代际：防止迟到的 destroy 收尾停掉新会话刚申请的后台保活 */

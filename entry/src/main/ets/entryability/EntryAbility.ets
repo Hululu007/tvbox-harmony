@@ -18,6 +18,7 @@ import { BP_WIDTH, BP_HEIGHT, BP_KEY, BP_IS_LAND, BP_ASPECT, getBreakpointByVp, 
 import { DataCache } from '../utils/DataCache';
 import { AudioFloatOverlay } from '../components/AudioFloatOverlay';
 import { AudioSessionHolder } from '../playback/AudioSession';
+import { isListenVideoEnabled } from '../utils/ListenVideoMode';
 import { MagnetTaskManager } from '../service/MagnetTaskManager';
 import qjs from 'libqjs_napi.so';
 
@@ -450,7 +451,8 @@ export default class EntryAbility extends UIAbility {
         hilog.info(DOMAIN, 'EntryAbility', 'Suspend delay expired');
       });
       const pipEnabled: boolean = PreferencesUtil.getBoolSync('float_play_enabled', true);
-      if (!pipEnabled) {
+      const listenVideo: boolean = isListenVideoEnabled();
+      if (!pipEnabled && !listenVideo) {
         PlaybackManager.pauseForBackground();
       }
       this.context.eventHub.emit('app-background');
