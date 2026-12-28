@@ -45,7 +45,7 @@ import { ParseRecord, getSourceRecords, summarize, kindLabel, clearRecords } fro
 import { resetHostBreakers } from '../utils/SourceNetPolicy';
 import {
   ConfigLine, LineScanRecord, loadConfigLines, saveConfigLines, defaultLineName, createConfigLine,
-  detectConfigLineKind, normalizeConfigAddress, getActiveHikerKey, getActiveLineKind, lineKindLabel, setActiveLine,
+  detectConfigLineKind, normalizeConfigAddress, getActiveHikerKey, getActiveLineKind, lineKindLabel, setActiveLine, isLocalPyAddress,
   LINE_KIND_AUTO, LINE_KIND_CATVOD, LINE_KIND_HIKER, LINE_KIND_TVBOX,
   loadLineScanRecords, getLineScanRecord, deleteLineScanRecord,
   formatScanTime, formatScanAge
@@ -437,6 +437,8 @@ struct SettingsPage {
   private pendingNamingMode: string = '';
   /** 命名确认后要恢复加载的配置地址（多行以 \n 分隔） */
   private pendingNamingUrls: string[] = [];
+  /** 导入本地 PY 后点击加载：成功后添加线路并弹出线路切换对话框 */
+  private pendingOpenLineSwitchAfterLoad: boolean = false;
   @State historyEditList: string[] = [];
   @State editingHistoryIndex: number = -1;
   @State editingLiveIndex: number = -1;
@@ -1322,7 +1324,7 @@ struct SettingsPage {
     if (this.lanServer) await this.lanServer.stop();
   }
 
-  /** 从系统文件选择器导入本地 .py 源脚本，复制进沙箱并作为独立线路加入线路列表 */
+  /** 从系统文件选择器导入本地 .py 源脚本：复制进沙箱，仅写入配置地址栏，等用户点「加载」后再加入线路 */
   private async importLocalPyFromPicker(): Promise<void> {
     if (this.loading || this.localPyImporting) return;
     try {
@@ -1346,28 +1348,14 @@ struct SettingsPage {
       if (head.startsWith('<!doctype') || head.startsWith('<html')) {
         throw new Error('不是有效的 Python 源码文件');
       }
-      const existing: ConfigLine | undefined = this.configLines.find(
-        (l: ConfigLine): boolean => l.url === ref.address);
-      const lineName: string = existing !== undefined && existing.name.trim().length > 0
-        ? existing.name : defaultLineName(ref.address);
-      if (existing === undefined) {
-        const next: ConfigLine[] = this.configLines.slice();
-        next.push(createConfigLine(ref.address, lineName));
-        this.setConfigLines(this.mergeHikerLines(next));
-      } else {
-        this.setConfigLines(this.mergeHikerLines(this.configLines.slice()));
-      }
-      await saveConfigLines(this.configLines);
-      this.historyList = this.configLines.map((l: ConfigLine): string => l.url);
-      this.historyEditList = this.historyList.slice();
-      const names: Record<string, string> = {};
-      for (const l of this.configLines) { names[l.url] = l.name; }
-      this.lineNameMap = names;
-      this.localImportHint = '已' + (existing !== undefined ? '更新' : '加入')
-        + '线路：' + lineName + '（本地 Python 脚本）';
-      promptAction.showToast({ message: this.localImportHint } as ToastOptions);
-      hilog.info(0x0001, 'YSC', 'importLocalPy: %{public}s list=%{public}d',
-        ref.address, this.configLines.length);
+      // 只写入配置地址栏：不提前添加线路，由用户确认后点击「加载」走统一加载流程
+      this.inputConfigUrl = ref.address;
+      this.inputConfigKind = LINE_KIND_AUTO;
+      this.inputUrlHint = '';
+      this.localImportHint = '已写入配置地址：' + ref.name + '（点击「加载」后添加线路并打开线路切换）';
+      this.pendingOpenLineSwitchAfterLoad = true;
+      promptAction.showToast({ message: '已写入配置地址，请点击「加载」' } as ToastOptions);
+      hilog.info(0x0001, 'YSC', 'importLocalPy: address written %{public}s', ref.address);
     } catch (e) {
       promptAction.showToast({ message: '导入本地 PY 失败：' + formatError(e as Object) } as ToastOptions);
     } finally {
@@ -2179,6 +2167,9 @@ struct SettingsPage {
         this.showConfigUrlDialog = false;
         this.showHistoryDialog = false;
         AppStorage.setOrCreate<number>('runtime_version', Date.now());
+        const openSwitchAfterLoad: boolean = this.pendingOpenLineSwitchAfterLoad
+          && isLocalPyAddress(successUrl);
+        this.pendingOpenLineSwitchAfterLoad = false;
         const doScan: boolean = this.pendingAutoScan;
         const replayKey: string = this.pendingLineUrl.length > 0 ? this.pendingLineUrl : successUrl;
         const replay: LineScanRecord | null = doScan ? null : getLineScanRecord(replayKey);
@@ -2194,6 +2185,11 @@ struct SettingsPage {
         this.scanTimerId = setTimeout((): void => {
           this.scanTimerId = -1;
           this.showRuntimeDialog = false;
+          if (openSwitchAfterLoad) {
+            promptAction.showToast({ message: '已添加线路，请选择要使用的线路' } as ToastOptions);
+            this.openHistoryDialog();
+            return;
+          }
           if (doScan) {
             this.loadHint = '配置加载成功，正在检测可用源…';
             this.waitingText = '正在载入配置源并检测环境，请稍候…';
@@ -5223,7 +5219,7 @@ struct SettingsPage {
                     .width('100%')
                     .margin({ top: 10 })
 
-                    Button(this.localPyImporting ? '正在导入 PY…' : '导入本地 PY 文件（加入线路）')
+                    Button(this.localPyImporting ? '正在导入 PY…' : '导入本地 PY 文件（写入配置地址）')
                       .btnSecondarySettings(this.bp, this.isDark)
                       .width('100%')
                       .margin({ top: 8 })
@@ -5273,8 +5269,11 @@ struct SettingsPage {
                         .margin({ left: 12 })
                         .enabled(!this.loading)
                         .onClick(() => {
-                          this.pendingNaming = true;
+                          const raw: string = normalizeConfigAddress(this.inputConfigUrl);
+                          const isLocalPy: boolean = isLocalPyAddress(raw);
+                          this.pendingNaming = !isLocalPy;
                           this.namingDone = false;
+                          this.pendingOpenLineSwitchAfterLoad = isLocalPy;
                           this.loadConfig();
                         })
                     }
