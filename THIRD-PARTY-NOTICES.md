@@ -183,6 +183,8 @@
 | CPython（`libpython3.12.so`、标准库 `python312.zip` 及 `_json`/`_ssl`/`_socket`/`zlib` 等 C 扩展） | 3.12.15 | PSF-2.0 | © 2001 Python Software Foundation · https://www.python.org · 许可全文 `licenses/Python-PSF-2.0.txt` | `entry/libs/arm64-v8a/libpython3.12.so`、`*.cpython-312-aarch64-linux-gnu.so`、`entry/src/main/resources/rawfile/python/lib/python3.12/python312.zip` |
 | OpenSSL（`libssl.so.3` / `libcrypto.so.3` / `_ssl`） | 3.0.15 | OpenSSL License | © 1998-2024 The OpenSSL Project · 许可全文 `licenses/OpenSSL-zlib-LICENSE.txt` | `entry/libs/arm64-v8a/` |
 | zlib（`libz.so` / `zlib`） | — | zlib License | © Jean-loup Gailly & Mark Adler · 许可全文 `licenses/OpenSSL-zlib-LICENSE.txt` | `entry/libs/arm64-v8a/` |
+| CPython `_lzma` 扩展（`Modules/_lzmamodule.c`） | 3.12.15 | PSF-2.0 | © 2001 Python Software Foundation · 许可全文 `licenses/Python-PSF-2.0.txt` | `entry/libs/arm64-v8a/_lzma.cpython-312-aarch64-linux-gnu.so` |
+| liblzma（XZ Utils 5.6.3，静态链接进 `_lzma` 扩展） | 5.6.3 | 0BSD | © Lasse Collin · 许可全文 `licenses/XZ-0BSD.txt` | 同上 |
 | requests | 2.34.2 | Apache-2.0 | © Kenneth Reitz & requests contributors | `entry/src/main/resources/rawfile/python/site-packages.zip` |
 | urllib3 | — | MIT | © Andrey Petrov & urllib3 contributors | 同上 |
 | certifi | — | MPL-2.0 | © Kenneth Reitz & certifi contributors | 同上（本应用以自带 CA bundle 覆盖 `certifi.where()`） |
@@ -195,7 +197,7 @@
 - OpenHarmony ARM64 预编译产物来源于公开项目 Guncat-Work-for-hmos 的 CPython 3.12 构建；本项目未修改 CPython 源码，仅以 `dlopen`/`dlsym` 调用其稳定 ABI。
 - 用途：仅在用户订阅包含 py 类源（`.py` 脚本，TVBox `type:3`）时按需懒加载解释器；不加载时不影响现有 TVBox / JS / JVM / 猫源。
 - `base.spider.Spider` 为本项目按 TVBox 公开协议自研的最小兼容基类（`init`/`log`/`fetch`），未复制任何第三方 py 源代码；用户提供的 py 源在运行时下载到应用私有目录执行。
-- `site-packages.zip` 中的 `Crypto.*`（AES / Padding / SHA256 / P-256 ECC / DSS）与 `_lzma.py` 为本项目自研的纯 Python 兼容层，仅在运行时缺少对应原生扩展时使用，未复制 PyCryptodome 源码；`_lzma.py` 仅保证 `import lzma` 成功，7z/LZMA 实际解压会抛出 `LZMAError`。
+- `site-packages.zip` 中的 `Crypto.*`（AES / Padding / SHA256 / P-256 ECC / DSS）为本项目自研的纯 Python 兼容层，未复制 PyCryptodome 源码；`_lzma` 使用 CPython `Modules/_lzmamodule.c` 与 liblzma 5.6.3 静态链接编译的原生扩展（支持 7z/LZMA 解压）。
 - bs4 / soupsieve 为 MIT（`licenses/MIT.txt`），typing_extensions 为 PSF-2.0（`licenses/Python-PSF-2.0.txt`）。
 - PSF-2.0 与 Apache-2.0 兼容；分发时保留上述许可文本与本说明。
 
