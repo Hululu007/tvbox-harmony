@@ -64,6 +64,10 @@ struct SearchPage {
   @State hitCounts: Map<string, number> = new Map();
   @State filteredOutCount: number = 0;
   @State selectedSourceKey: string = ALL_SOURCE_KEY;
+  /** 来源栏随选中源联动定位：宽屏左侧列表 / 窄屏顶部横向列表 */
+  private sourceListScroller: ListScroller = new ListScroller();
+  private sourceChipScroller: ListScroller = new ListScroller();
+  private lastScrolledSourceKey: string = '';
   @State ruleSiteKeys: string[] = [];
   @State ruleSiteNames: Map<string, string> = new Map();
   @State ruleSiteResults: Map<string, VodItem[]> = new Map();
@@ -319,6 +323,7 @@ struct SearchPage {
     this.filteredOutCount = 0;
     this.countedRuleSiteKeys.clear();
     this.selectedSourceKey = ALL_SOURCE_KEY;
+    this.lastScrolledSourceKey = '';
     this.ruleSiteKeys = [];
     this.ruleSiteNames = new Map();
     this.ruleSiteResults = new Map();
@@ -328,6 +333,7 @@ struct SearchPage {
     this.coverEnrichAttempted = new Set<string>();
     this.ruleSiteGen++;
     this.syncVisibleSourceKeys();
+    this.syncSourceBarSelection();
     this.saveSearchHistory(kw).then((): void => {}).catch((): void => {});
     this.errorMsg = '';
     const gen: number = ++this.searchGen;
@@ -628,6 +634,46 @@ struct SearchPage {
       this.loadRuleSiteResult(key);
     }
     this.refreshFiltered();
+    this.syncSourceBarSelection();
+  }
+
+  /** 来源栏与当前选中源联动：宽屏左侧列表、窄屏顶部来源栏均滚动到选中项居中 */
+  private syncSourceBarSelection(): void {
+    const key: string = this.selectedSourceKey;
+    if (key === this.lastScrolledSourceKey) return;
+    this.lastScrolledSourceKey = key;
+    const wide: boolean = isWide(this.bp);
+    const idx: number = wide ? this.sourceListIndex(key) : this.narrowSourceKeys().indexOf(key);
+    const scroller: ListScroller = wide ? this.sourceListScroller : this.sourceChipScroller;
+    if (idx < 0) return;
+    try {
+      scroller.scrollToIndex(idx, false, ScrollAlign.CENTER);
+    } catch (_e) {}
+  }
+
+  /** 宽屏来源列表索引（含「规则站点」分组标题占位） */
+  private sourceListIndex(key: string): number {
+    if (key === ALL_SOURCE_KEY) return 0;
+    const cfg: string[] = this.visibleConfigKeys();
+    const ci: number = cfg.indexOf(key);
+    if (ci >= 0) return 1 + ci;
+    const rs: string[] = this.visibleRuleSiteKeys();
+    const ri: number = rs.indexOf(key);
+    if (ri >= 0) return 1 + cfg.length + (rs.length > 0 ? 1 : 0) + ri;
+    return -1;
+  }
+
+  /** 结果区左右滑动切换来源：顺序与来源栏一致，首尾循环；规则站点同样按需加载 */
+  private switchSourceBySwipe(delta: number): void {
+    if (!this.hasSearched) return;
+    const keys: string[] = this.narrowSourceKeys();
+    if (keys.length < 2) return;
+    const current: number = keys.indexOf(this.selectedSourceKey);
+    const next: number = current < 0 ? 0 : (current + delta + keys.length) % keys.length;
+    const key: string = keys[next];
+    if (key === this.selectedSourceKey) return;
+    hilog.info(0x0001, 'YSC', 'swipeSource: %{public}s -> %{public}s', this.selectedSourceKey, key);
+    this.onSelectSource(key);
   }
 
   private async loadRuleSiteResult(key: string): Promise<void> {
@@ -768,6 +814,7 @@ struct SearchPage {
       && (this.hitCounts.get(this.selectedSourceKey) ?? 0) <= 0) {
       this.selectedSourceKey = ALL_SOURCE_KEY;
       this.refreshFiltered();
+      this.syncSourceBarSelection();
     }
   }
 
@@ -806,6 +853,7 @@ struct SearchPage {
       .padding({ left: 14, right: 14 })
       .borderRadius(22)
       .backgroundColor(this.selectedSourceKey === key ? Palette.accentFill() : tintFor(GlassScene.FLOATING_PILL))
+      .margin({ left: 4, right: 4 })
       .responseRegion({ x: 0, y: -2, width: '100%', height: 48 })
       .accessibilityDescription(label)
       .accessibilityRole(AccessibilityRoleType.BUTTON)
@@ -839,7 +887,7 @@ struct SearchPage {
                   .fontSize(12)
                   .fontColor(Palette.textSecondary(this.isDark))
                   .padding({ left: 10, top: 6, bottom: 6 })
-                List() {
+                List({ scroller: this.sourceListScroller }) {
                   ListItem() { this.SourceCell('全部来源', ALL_SOURCE_KEY) }
                   ForEach(this.visibleConfigKeys(), (key: string) => {
                     ListItem() {
@@ -876,16 +924,17 @@ struct SearchPage {
 
             Column() {
               if (this.hasSearched && (this.sourceKeys.length > 0 || this.ruleSiteKeys.length > 0) && !isWide(this.bp)) {
-                Scroll() {
-                  Row({ space: 8 }) {
-                    ForEach(this.narrowSourceKeys(), (key: string) => {
+                List({ scroller: this.sourceChipScroller }) {
+                  ForEach(this.narrowSourceKeys(), (key: string) => {
+                    ListItem() {
                       this.SourceChip(this.sourceLabel(key), key)
-                    }, (key: string): string => 'src_chip_' + key)
-                  }
-                  .padding({ left: 12, right: 12 })
+                    }
+                  }, (key: string): string => 'src_chip_' + key)
                 }
-                .scrollable(ScrollDirection.Horizontal)
+                .listDirection(Axis.Horizontal)
                 .scrollBar(BarState.Off)
+                .edgeEffect(EdgeEffect.Spring)
+                .padding({ left: 8, right: 8 })
                 .width('100%')
                 .height(48)
                 .border({ width: { bottom: 0.5 }, color: Palette.glassBorder(this.isDark) })
@@ -908,6 +957,14 @@ struct SearchPage {
                       Text('搜索中...')
                         .fontSize(12)
                         .fontColor(Palette.textSecondary(this.isDark))
+                        .margin({ left: 8 })
+                    }
+                    if (this.narrowSourceKeys().length > 1) {
+                      Text((this.narrowSourceKeys().indexOf(this.selectedSourceKey) + 1)
+                        + '/' + this.narrowSourceKeys().length + ' · 滑动切源')
+                        .fontSize(11)
+                        .fontColor(Palette.textTertiary(this.isDark))
+                        .margin({ left: 8 })
                     }
                   }
                   .width('100%')
@@ -951,6 +1008,17 @@ struct SearchPage {
             }
             .layoutWeight(1)
             .height('100%')
+            // 结果区左右滑动切换来源：顶部来源 chips 的横向 Scroll 优先消费，纵向结果滚动不受影响
+            .gesture(
+              PanGesture({ fingers: 1, direction: PanDirection.Horizontal, distance: 40 })
+                .onActionEnd((event: GestureEvent): void => {
+                  if (event.offsetX <= -40) {
+                    this.switchSourceBySwipe(1);
+                  } else if (event.offsetX >= 40) {
+                    this.switchSourceBySwipe(-1);
+                  }
+                })
+            )
           }
           .width('100%')
           .layoutWeight(1)

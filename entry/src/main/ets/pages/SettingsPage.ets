@@ -58,7 +58,7 @@ import { QuietStartUpdate } from '../utils/QuietStartUpdate';
 import { getRecordedJvmMode, setRecordedJvmMode, markJvmRestartExpected, isJvmStarted } from '../api/JvmBoot';
 import { getNodeRunMode, saveNodeRunMode, getCatVodNodeRuntime } from '../api/CatVodNodeRuntime';
 import { isPythonNativeStarted, pythonModeLabel } from '../api/PythonRuntime';
-import { APP_ICONS, applyAppIcon, getIconById, isAlternateIconSupported, DEFAULT_ICON_ID, IconItem } from '../utils/AppIconManager';
+import { APP_ICONS, applyAppIcon, getIconById, initAppIcon, isAlternateIconSupported, DEFAULT_ICON_ID, IconItem } from '../utils/AppIconManager';
 import { resetAppDataSelective } from '../utils/AppReset';
 import {
   HikerImportResult, HikerIndexEntry, HikerBatchImportResult, deleteHikerRule,
@@ -469,6 +469,8 @@ struct SettingsPage {
 
 
   aboutToAppear(): void {
+    // 同步持久化的当前图标到 AppStorage，避免从非首页入口进入时选中态显示默认值
+    initAppIcon().catch((_e: Error): void => {});
     // 与首页线路切换面板共用同一套源检测服务；设置页注入状态同步与诊断列表回调
     const scanSvc: LineScanService = LineScanService.getInstance();
     scanSvc.configUrl = this.configUrl;
@@ -5999,7 +6001,7 @@ struct SettingsPage {
     BottomSheet({
       show: true,
       title: '选择应用图标',
-      sheetHeight: 420,
+      sheetHeight: 460,
       onClose: (): void => { this.showIconPicker = false; }
     }) {
       Column({ space: 6 }) {
@@ -6011,17 +6013,64 @@ struct SettingsPage {
           .width('100%')
           .margin({ top: -8 })
 
+        // 顶部明确展示当前生效的图标，打开弹窗即可确认当前选择
+        Row({ space: 10 }) {
+          Image(getIconById(this.appIconId).res)
+            .width(40)
+            .height(40)
+            .borderRadius(9)
+            .objectFit(ImageFit.Cover)
+          Column({ space: 2 }) {
+            Text('当前图标')
+              .fontSize(11)
+              .fontColor(Palette.textSecondary(this.isDark))
+            Text(getIconById(this.appIconId).label)
+              .fontSize(14)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(Palette.accent())
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+          }
+          .layoutWeight(1)
+          .alignItems(HorizontalAlign.Start)
+        }
+        .width('100%')
+        .padding(10)
+        .borderRadius(12)
+        .backgroundColor($r('app.color.brand_container'))
+        .margin({ top: 2 })
+
         Grid() {
           ForEach(APP_ICONS, (item: IconItem): void => {
             GridItem() {
               Column({ space: 4 }) {
-                Image(item.res)
-                  .width(56)
-                  .height(56)
-                  .borderRadius(12)
-                  .objectFit(ImageFit.Cover)
+                Stack({ alignContent: Alignment.TopEnd }) {
+                  Image(item.res)
+                    .width(56)
+                    .height(56)
+                    .borderRadius(12)
+                    .objectFit(ImageFit.Cover)
+                    .border({ width: item.id === this.appIconId ? 2 : 0, color: Palette.accent() })
+                  if (item.id === this.appIconId) {
+                    Column() {
+                      SymbolGlyph($r('sys.symbol.checkmark'))
+                        .fontSize(11)
+                        .fontColor([Color.White])
+                        .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+                    }
+                    .width(20)
+                    .height(20)
+                    .borderRadius(10)
+                    .backgroundColor(Palette.accent())
+                    .justifyContent(FlexAlign.Center)
+                    .margin({ top: -4, right: -4 })
+                  }
+                }
+                .width(60)
+                .height(60)
                 Text(item.label)
                   .fontSize(11)
+                  .fontWeight(item.id === this.appIconId ? FontWeight.Bold : FontWeight.Normal)
                   .fontColor(item.id === this.appIconId ? Palette.accent() : Palette.textSecondary(this.isDark))
                   .maxLines(1)
                   .textOverflow({ overflow: TextOverflow.Ellipsis })
