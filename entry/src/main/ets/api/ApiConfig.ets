@@ -35,7 +35,7 @@ import { DataCache } from '../utils/DataCache';
 import { isHikerApi, isHikerRulesEnabledSync, loadHikerSourceBeans } from '../utils/HikerRuleStore';
 import {
   detectConfigLineKind, normalizeConfigAddress, getActiveHikerKey, getActiveLineKind, LINE_KIND_CATVOD,
-  LINE_KIND_HIKER, LINE_KIND_TVBOX, loadConfigLines, setActiveLine
+  LINE_KIND_HIKER, LINE_KIND_TVBOX, loadConfigLines, setActiveLine, defaultLineName, isLocalPyAddress
 } from '../utils/ConfigLineStore';
 
 interface WarehouseLine {
@@ -463,6 +463,10 @@ export class ApiConfig {
 
   /** 统一配置文本读取：http(s) 走网络，本地包走沙箱文件（并改寫相对路径） */
   private async fetchConfigTextUncached(url: string): Promise<string> {
+    if (isLocalPyAddress(url)) {
+      this.tempKey = null;
+      return this.buildLocalPyConfig(url);
+    }
     if (url.startsWith('localpkg://') || url.startsWith('/data/app/') ||
         url.startsWith('/data/storage/')) {
       this.tempKey = null;
@@ -485,6 +489,32 @@ export class ApiConfig {
       ? await httpGetWithMirrorRace(resolvedUrl, undefined, 15000)
       : await httpGet(resolvedUrl);
     return fixContentPath(resolvedUrl, await findResult(rawResponse, configKey));
+  }
+
+  /** 把本地 Python 脚本线路合成单源 TVBox 配置；PythonSpider 会从沙箱绝对路径直接读取 */
+  private buildLocalPyConfig(url: string): string {
+    const manager = getLocalPackageManager();
+    const absPath: string = manager.resolveFilePath(url);
+    const code: string = manager.readTextByPath(absPath);
+    if (code.trim().length === 0) {
+      throw new Error('本地 Python 文件为空或无法读取：' + absPath);
+    }
+    let name: string = defaultLineName(url);
+    const stored = loadConfigLines().find((l): boolean => l.url === url);
+    if (stored !== undefined && stored.name.trim().length > 0) {
+      name = stored.name.trim();
+    }
+    let hash: number = 5381;
+    for (let i: number = 0; i < absPath.length; i++) {
+      hash = ((hash * 33) + absPath.charCodeAt(i)) >>> 0;
+    }
+    let hex: string = hash.toString(16);
+    while (hex.length < 8) hex = '0' + hex;
+    const key: string = 'py_local_' + hex;
+    return '{"sites":[{"key":' + JSON.stringify(key)
+      + ',"name":' + JSON.stringify(name)
+      + ',"type":3,"api":' + JSON.stringify(absPath)
+      + ',"searchable":1,"quickSearch":1,"filterable":1}],"parses":[],"flags":[]}';
   }
 
   /** 配置加载互斥：后台刷新与用户操作并发时，resetConfigData 会 destroy
@@ -560,6 +590,7 @@ export class ApiConfig {
 
   /** 自动切换运行环境：Node 与 JVM 互斥，先停旧运行时再按需拉起新运行时 */
   private async prepareRuntimeForConfig(url: string): Promise<void> {
+    if (isLocalPyAddress(url)) return;
     const wantNode: boolean = this.isCatVodConfig(this.configUrl(url));
     if (wantNode) {
       if (this.forcedCatVodMd5.length === 0) {
@@ -586,6 +617,7 @@ export class ApiConfig {
     let md5Url: string = '';
     // 用户显式把某条地址标为 TVBox 时，即使地址形似 .js.md5 也不拉起 Node
     const savedUrl: string = await PreferencesUtil.get(PREF_KEY_CONFIG_URL, '');
+    if (isLocalPyAddress(savedUrl)) return true;
     const lines = loadConfigLines();
     const matched = lines.find((l): boolean => l.url === savedUrl);
     const kind: string = matched !== undefined ? matched.kind : detectConfigLineKind(savedUrl);

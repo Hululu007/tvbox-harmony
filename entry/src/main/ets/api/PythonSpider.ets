@@ -355,8 +355,9 @@ export class PythonSpider extends Spider {
         const parse: number = parsed['parse'] !== undefined ? Number(parsed['parse']) : 0;
         const jx: number = parsed['jx'] !== undefined ? Number(parsed['jx']) : 0;
         const headers: Map<string, string> = this.pickHeaders(parsed['header']);
+        const isLocalStream: boolean = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//i.test(playUrl);
         const needSniff: boolean = jx === 1 || parse === 1
-          || (playUrl.length > 0 && !checkVideoFormat(playUrl)
+          || (playUrl.length > 0 && !checkVideoFormat(playUrl) && !isLocalStream
             && !playUrl.startsWith('proxy://') && !playUrl.startsWith('fd://')
             && decodePlaybackToken(playUrl) === null);
         if (needSniff) {

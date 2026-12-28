@@ -375,6 +375,7 @@ struct SettingsPage {
   /** 配置地址输入的即时校验提示 */
   @State inputUrlHint: string = '';
   @State localImportHint: string = '';
+  @State localPyImporting: boolean = false;
   /** 本轮加载最近一次失败原因（用于失败时给出可操作提示） */
   private lastLoadErr: string = '';
   /** 慢站熔断：连续超时 2 次冷却 3 分钟，避免死站反复占满扫描 worker */
@@ -1316,6 +1317,59 @@ struct SettingsPage {
   async stopLanConfig(): Promise<void> {
     this.showLanQr = false;
     if (this.lanServer) await this.lanServer.stop();
+  }
+
+  /** 从系统文件选择器导入本地 .py 源脚本，复制进沙箱并作为独立线路加入线路列表 */
+  private async importLocalPyFromPicker(): Promise<void> {
+    if (this.loading || this.localPyImporting) return;
+    try {
+      const ctx = getContext(this) as common.UIAbilityContext;
+      const dp = new picker.DocumentViewPicker(ctx);
+      const opt = new picker.DocumentSelectOptions();
+      opt.maxSelectNumber = 1;
+      opt.fileSuffixFilters = ['.py'];
+      const uris: string[] = await dp.select(opt);
+      if (uris.length === 0) return;
+      this.localPyImporting = true;
+      const manager = getLocalPackageManager();
+      const ref = manager.importPythonFile(uris[0]);
+      const absPath: string = manager.resolveFilePath(ref.address);
+      const code: string = manager.readTextByPath(absPath);
+      const trimmed: string = code.trim();
+      if (trimmed.length === 0) {
+        throw new Error('文件为空或无法读取');
+      }
+      const head: string = trimmed.substring(0, 200).toLowerCase();
+      if (head.startsWith('<!doctype') || head.startsWith('<html')) {
+        throw new Error('不是有效的 Python 源码文件');
+      }
+      const existing: ConfigLine | undefined = this.configLines.find(
+        (l: ConfigLine): boolean => l.url === ref.address);
+      const lineName: string = existing !== undefined && existing.name.trim().length > 0
+        ? existing.name : defaultLineName(ref.address);
+      if (existing === undefined) {
+        const next: ConfigLine[] = this.configLines.slice();
+        next.push(createConfigLine(ref.address, lineName));
+        this.setConfigLines(this.mergeHikerLines(next));
+      } else {
+        this.setConfigLines(this.mergeHikerLines(this.configLines.slice()));
+      }
+      await saveConfigLines(this.configLines);
+      this.historyList = this.configLines.map((l: ConfigLine): string => l.url);
+      this.historyEditList = this.historyList.slice();
+      const names: Record<string, string> = {};
+      for (const l of this.configLines) { names[l.url] = l.name; }
+      this.lineNameMap = names;
+      this.localImportHint = '已' + (existing !== undefined ? '更新' : '加入')
+        + '线路：' + lineName + '（本地 Python 脚本）';
+      promptAction.showToast({ message: this.localImportHint } as ToastOptions);
+      hilog.info(0x0001, 'YSC', 'importLocalPy: %{public}s list=%{public}d',
+        ref.address, this.configLines.length);
+    } catch (e) {
+      promptAction.showToast({ message: '导入本地 PY 失败：' + formatError(e as Object) } as ToastOptions);
+    } finally {
+      this.localPyImporting = false;
+    }
   }
 
   /** 从系统文件选择器导入本地配置 / 本地包，并立即加载 */
@@ -5149,6 +5203,13 @@ struct SettingsPage {
                     }
                     .width('100%')
                     .margin({ top: 10 })
+
+                    Button(this.localPyImporting ? '正在导入 PY…' : '导入本地 PY 文件（加入线路）')
+                      .btnSecondarySettings(this.bp, this.isDark)
+                      .width('100%')
+                      .margin({ top: 8 })
+                      .enabled(!this.loading && !this.localPyImporting)
+                      .onClick(() => { this.importLocalPyFromPicker(); })
 
                     if (this.localImportHint.length > 0) {
                       Text(this.localImportHint)

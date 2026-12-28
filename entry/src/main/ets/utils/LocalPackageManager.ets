@@ -147,6 +147,36 @@ export class LocalPackageManager {
     return { address: 'localpkg://files/' + name, name: name, kind: 'config' };
   }
 
+  /**
+   * 选择单个本地 .py Python 源脚本，复制到沙箱 localpkg/files 下。
+   * 同名文件覆盖，方便用户更新脚本；返回的 localpkg://files/<name>.py
+   * 可直接作为「Python 线路」地址，由 ApiConfig 合成单源 TVBox 配置后交 PythonSpider 执行。
+   */
+  importPythonFile(uri: string): LocalPackageRef {
+    const ctx: common.Context = this.context();
+    const root: string = this.rootDir(ctx);
+    const filesDir: string = root + '/files';
+    this.ensureDir(filesDir);
+    let rawName: string = uri.substring(uri.lastIndexOf('/') + 1);
+    const qIdx: number = rawName.indexOf('?');
+    if (qIdx >= 0) rawName = rawName.substring(0, qIdx);
+    try { rawName = decodeURIComponent(rawName); } catch (_e) { /* keep raw */ }
+    let name: string = this.safeSegment(rawName);
+    if (!name.toLowerCase().endsWith('.py')) name = name + '.py';
+    const dest: string = this.joinPath(filesDir, name);
+    this.copyUriToSandbox(uri, dest);
+    return { address: 'localpkg://files/' + name, name: name, kind: 'python' };
+  }
+
+  /** 把 localpkg:// 地址解析为沙箱绝对路径；已是绝对路径时原样返回 */
+  resolveFilePath(address: string): string {
+    const trimmed: string = address.trim();
+    if (trimmed.startsWith('localpkg://')) {
+      return this.resolveAddress(trimmed).filePath;
+    }
+    return trimmed;
+  }
+
   /** fs 接受 Context.filesDir 的相对沙箱路径，但 zlib 解压要求 /data/storage 开头的绝对路径 */
   private sandboxAbsolute(path: string): string {
     if (path.startsWith('/')) return path;

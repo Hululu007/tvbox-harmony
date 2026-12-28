@@ -25,11 +25,20 @@ export const LINE_KIND_AUTO: string = 'auto';
 export const LINE_KIND_TVBOX: string = 'tvbox';
 export const LINE_KIND_CATVOD: string = 'catvod';
 export const LINE_KIND_HIKER: string = 'hiker';
+export const LINE_KIND_PY: string = 'py';
+
+/** 本地/沙箱 Python 源码线路（localpkg://files/x.py 或 /data/.../x.py） */
+export function isLocalPyAddress(url: string): boolean {
+  const t: string = url.trim().toLowerCase();
+  if (!/\.py(?:[?#].*)?$/.test(t)) return false;
+  return t.startsWith('localpkg://') || t.startsWith('/data/storage/') || t.startsWith('/data/app/');
+}
 
 /** 线路类型显示名 */
 export function lineKindLabel(kind: string): string {
   if (kind === LINE_KIND_CATVOD) return '猫源';
   if (kind === LINE_KIND_HIKER) return '海阔';
+  if (kind === LINE_KIND_PY) return 'Python';
   return 'TVBox';
 }
 
@@ -83,6 +92,7 @@ export function detectConfigLineKind(url: string): string {
     return LINE_KIND_TVBOX;
   }
   if (/\.js\.md5(\?.*)?$/i.test(t) || /\.js(\?.*)?$/i.test(t)) return LINE_KIND_CATVOD;
+  if (isLocalPyAddress(t)) return LINE_KIND_PY;
   return LINE_KIND_TVBOX;
 }
 
@@ -166,7 +176,7 @@ export function createConfigLine(url: string, customName?: string, kind?: string
   const u: string = normalizeConfigAddress(url);
   const nm: string = customName !== undefined ? customName.trim() : '';
   let k: string = kind !== undefined ? kind.trim() : '';
-  if (k === LINE_KIND_AUTO || (k !== LINE_KIND_CATVOD && k !== LINE_KIND_HIKER)) {
+  if (k === LINE_KIND_AUTO || (k !== LINE_KIND_CATVOD && k !== LINE_KIND_HIKER && k !== LINE_KIND_PY)) {
     k = detectConfigLineKind(u);
   }
   return { url: u, name: nm.length > 0 ? nm : defaultLineName(u), kind: k };
