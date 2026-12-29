@@ -3,8 +3,7 @@
  * 视频播放、剧集切换、播放进度保�?
  */
 import { ColorHex } from '../utils/ColorHex';
-import { launchMpvPlayer } from '../utils/MpvLaunchHelper';
-import { buildMpvWant } from '../utils/MpvLaunchPayload';
+import { openMpvPlayer } from '../utils/MpvLaunchHelper';
 import { PlaybackTimerBag } from '../utils/PlaybackTimerBag';
 import { Palette } from '../utils/ThemeManager';
 import { GlassScene, blurStyleFor, blurOptions, tintFor, materialFor } from '../utils/MaterialSpec';
@@ -3661,7 +3660,7 @@ struct PlayerPage {
     const episodes: MpvEpisodeParam[] = series.map((s: VodSeries): MpvEpisodeParam => ({ name: s.name, url: s.url }));
     try {
       const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
-      launchMpvPlayer(ctx, buildMpvWant(ctx, {
+      openMpvPlayer(this.getUIContext().getRouter(), ctx, {
         bundleName: 'com.wyf.tvbox',
         abilityName: 'MpvPlayerAbility',
         parameters: {
@@ -3680,7 +3679,7 @@ struct PlayerPage {
           pic: this.vodInfo !== null ? this.vodInfo.pic : '',
           speed: this.playbackSpeed
         }
-      })).then((ok: boolean): void => {
+      }, true).then((ok: boolean): void => {
         if (!ok) { hilog.error(0x0001, 'Player', 'start mpv ability failed after retry'); }
       });
     } catch (e) {

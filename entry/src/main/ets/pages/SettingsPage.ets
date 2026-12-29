@@ -1,6 +1,6 @@
 /**
  * 设置页 * 单列可滚动设置项列表，每行：左侧标签 + 右侧 ">" 箭头，点击弹出对话框或切换设置 */
-import { launchMpvPlayer } from '../utils/MpvLaunchHelper';
+import { openMpvPlayer } from '../utils/MpvLaunchHelper';
 import { MpvPlayerHolder } from '../utils/MpvPlayerHolder';
 import { router, promptAction } from '@kit.ArkUI';
 import { ObjectDataSource } from '../components/ListDataSource';
@@ -4632,7 +4632,7 @@ struct SettingsPage {
                   this.RowDivider()
                   this.SettingToggleRow({ label: 'mpv 硬件解码', subtitle: '开启鸿蒙原生硬解（ohcodec），个别编码异常可关闭改用软解', isOn: this.mpvHwdec, onChange: (v: boolean): void => { this.mpvHwdec = v; PreferencesUtil.putBool('mpv_hwdec', v).catch((): void => {}); PreferencesUtil.putBool('mpv_hwdec_manual', true).catch((): void => {}); MpvPlayerHolder.setHwdec(v); } })
                   this.RowDivider()
-                  this.SettingRow({ label: 'mpv 播放器', subtitle: '手动输入地址或使用 mpv 内核播放', value: '打开', isPill: false, action: (): void => { const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext; launchMpvPlayer(ctx, { bundleName: 'com.wyf.tvbox', abilityName: 'MpvPlayerAbility', parameters: { url: '', title: 'mpv 播放器', returnToApp: true, speed: Number(PreferencesUtil.getSync('default_play_speed', '1')) || 1 } }); } })
+                  this.SettingRow({ label: 'mpv 播放器', subtitle: '手动输入地址或使用 mpv 内核播放', value: '打开', isPill: false, action: (): void => { const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext; openMpvPlayer(this.getUIContext().getRouter(), ctx, { bundleName: 'com.wyf.tvbox', abilityName: 'MpvPlayerAbility', parameters: { url: '', title: 'mpv 播放器', returnToApp: true, speed: Number(PreferencesUtil.getSync('default_play_speed', '1')) || 1 } }); } })
                 }
                 .backgroundColor(Palette.surface(this.isDark))
                 .borderRadius(16)

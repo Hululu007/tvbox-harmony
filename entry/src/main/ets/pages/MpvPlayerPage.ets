@@ -322,6 +322,8 @@ struct MpvPlayerPage {
   private readonly scaleNames: string[] = ['默认', '拉伸', '平铺'];
   private disposed: boolean = false;
   private returnToApp: boolean = false;
+  /** 手机端在 EntryAbility 路由栈内打开：返回时直接 router.back，不再跨 Ability 多跳一次界面 */
+  private inAppRouter: boolean = false;
   private actualPlaying: boolean = false;
   private pendingError: string = '';
   private errorTimerId: number = -1;
@@ -400,7 +402,9 @@ struct MpvPlayerPage {
     }
 
     let params = router.getParams() as MpvPlayerParams | undefined;
-    if (params === undefined) {
+    if (params !== undefined) {
+      this.inAppRouter = true;
+    } else {
       params = AppStorage.get<MpvPlayerParams>('mpvPlayerParams');
     }
     this.applyParams(params).catch((e: Error): void => { this.showError(e.message); });
@@ -1722,6 +1726,10 @@ struct MpvPlayerPage {
   }
 
   private closePage(): void {
+    if (this.inAppRouter) {
+      try { router.back(); } catch (_e) {}
+      return;
+    }
     const finish = (): void => {
       try {
         (getContext(this) as common.UIAbilityContext).terminateSelf().catch((): void => {});
@@ -1755,6 +1763,7 @@ struct MpvPlayerPage {
   private fallbackToSystemPlayer(): void {
     if (this.disposed) { return; }
     const finish = (): void => {
+      if (this.inAppRouter) { return; }
       try { (getContext(this) as common.UIAbilityContext).terminateSelf().catch((): void => {}); } catch (_e) {}
     };
     const hasEp: boolean = this.episodes.length > 0 && this.epIndex >= 0 && this.epIndex < this.episodes.length;
@@ -1782,6 +1791,10 @@ struct MpvPlayerPage {
       directHeaders: headersRecord,
       speed: this.speed
     };
+    if (this.inAppRouter) {
+      router.replaceUrl({ url: 'pages/PlayerPage', params: params as Object }).catch((): void => {});
+      return;
+    }
     try {
       const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
       ctx.startAbility({
@@ -1802,6 +1815,10 @@ struct MpvPlayerPage {
   private searchCurrentMovie(): void {
     const kw: string = (this.videoName.length > 0 ? this.videoName : this.baseTitle).trim();
     if (kw.length === 0) { return; }
+    if (this.inAppRouter) {
+      router.replaceUrl({ url: 'pages/SearchPage', params: { keyword: kw } }).catch((): void => {});
+      return;
+    }
     const finish = (): void => {
       try { (getContext(this) as common.UIAbilityContext).terminateSelf().catch((): void => {}); } catch (_e) {}
     };

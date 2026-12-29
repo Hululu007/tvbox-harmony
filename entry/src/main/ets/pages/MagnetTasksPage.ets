@@ -19,8 +19,7 @@ import { MagnetTrackerService, MagnetTrackerStatus, MagnetTrackerUpdateResult } 
 import { TrackerSubscriptionSheet } from '../components/TrackerSubscriptionSheet';
 import { MagnetTaskCard, MagnetTaskCardModel } from '../components/MagnetTaskCard';
 import { PreferencesUtil } from '../utils/PreferencesUtil';
-import { launchMpvPlayer } from '../utils/MpvLaunchHelper';
-import { buildMpvWant } from '../utils/MpvLaunchPayload';
+import { openMpvPlayer } from '../utils/MpvLaunchHelper';
 
 const MAX_COLLAPSED_FILES: number = 6;
 const EMPTY_HEADERS: Record<string, string> = {};
@@ -568,7 +567,7 @@ struct MagnetTasksPage {
     if (engine === 'mpv 内核') {
       try {
         const ctx: common.UIAbilityContext = getContext() as common.UIAbilityContext;
-        const launched: boolean = await launchMpvPlayer(ctx, buildMpvWant(ctx, {
+        const launched: boolean = await openMpvPlayer(this.getUIContext().getRouter(), ctx, {
           bundleName: 'com.wyf.tvbox',
           abilityName: 'MpvPlayerAbility',
           parameters: {
@@ -582,7 +581,7 @@ struct MagnetTasksPage {
             episodes: [],
             speed: Number(PreferencesUtil.getSync('default_play_speed', '1')) || 1
           }
-        }));
+        });
         if (launched) return true;
         promptAction.showToast({ message: '启动 mpv 失败，已改用系统播放器' });
       } catch (_eMpv) {

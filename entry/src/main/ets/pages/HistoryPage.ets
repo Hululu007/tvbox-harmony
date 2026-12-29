@@ -3,7 +3,7 @@
  * 展示观看历史，点击进入详情页，支持删除单条/清空
  */
 import { router, promptAction } from '@kit.ArkUI';
-import { launchMpvPlayer } from '../utils/MpvLaunchHelper';
+import { openMpvPlayer } from '../utils/MpvLaunchHelper';
 import { HistoryRecord, HistoryRepository } from '../data/Database';
 import { CoverRepairService } from '../services/CoverRepairService';
 import { NetworkImage } from '../components/NetworkImage';
@@ -209,7 +209,7 @@ struct HistoryPage {
       try { episodes = JSON.parse(rec.episodes ?? '[]') as MpHistoryEpisode[]; } catch (_e) { episodes = []; }
       try {
         const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
-        launchMpvPlayer(ctx, {
+        openMpvPlayer(this.getUIContext().getRouter(), ctx, {
           bundleName: 'com.wyf.tvbox',
           abilityName: 'MpvPlayerAbility',
           parameters: {
