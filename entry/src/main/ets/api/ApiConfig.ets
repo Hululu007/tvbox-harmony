@@ -49,6 +49,39 @@ interface CachedConfigText {
   time: number;
 }
 
+/** 在线配置更新检测结果 */
+export interface ConfigUpdateCheck {
+  hasUpdate: boolean;
+  urls: string[];
+  remoteJson: string;
+  digest: string;
+  forcedKind: string;
+  reason: string;
+}
+
+/** 稳定序列化：按键名排序，避免远端仅改动空白/字段顺序导致误报更新 */
+function stableConfigString(value: Object, depth: number = 0): string {
+  if (value === null || value === undefined || depth > 12) return 'null';
+  if (Array.isArray(value)) {
+    const arr: Object[] = value as Object[];
+    let s: string = '[';
+    for (let i: number = 0; i < arr.length; i++) {
+      if (i > 0) s += ',';
+      s += stableConfigString(arr[i], depth + 1);
+    }
+    return s + ']';
+  }
+  if (typeof value !== 'object') return JSON.stringify(value);
+  const rec: Record<string, Object> = value as Record<string, Object>;
+  const keys: string[] = Object.keys(rec).sort();
+  let s: string = '{';
+  for (let i: number = 0; i < keys.length; i++) {
+    if (i > 0) s += ',';
+    s += JSON.stringify(keys[i]) + ':' + stableConfigString(rec[keys[i]], depth + 1);
+  }
+  return s + '}';
+}
+
 function pickEntryString(rec: Record<string, Object>, keys: string[]): string {
   for (const k of keys) {
     const v: Object | undefined = rec[k];
@@ -482,6 +515,11 @@ export class ApiConfig {
     if (isCatVodMd5Url(t)) return t;
     if (/\.js(\?.*)?$/i.test(t)) return t.replace(/(\.js)(\?.*)?$/i, '$1.md5$2');
     throw new Error('猫源地址需以 .js.md5 或 .js 结尾，请核对地址或改选「自动识别」');
+  }
+
+  /** 清空配置文本短时缓存，保证「检测在线源更新」真正发起联网请求 */
+  invalidateConfigTextCache(): void {
+    this.textCache.clear();
   }
 
   private async fetchConfigText(url: string): Promise<string> {
@@ -2325,6 +2363,81 @@ export class ApiConfig {
 
   async getSavedConfigUrl(): Promise<string> {
     return await PreferencesUtil.get(PREF_KEY_CONFIG_URL, '');
+  }
+
+  /** 更新检测单飞：启动与设置页手动触发并发时只发一轮联网请求 */
+  private configUpdateChecking: boolean = false;
+
+  /**
+   * 在线源加载前联网检测是否有更新：
+   * 逐个拉取已保存的在线配置地址（含多仓展开），合并后与本地 config_json 做稳定指纹比对。
+   * 仅对纯 http(s) 地址生效；本地包 / 粘贴 JSON / 海阔独立线路直接跳过。
+   */
+  async checkConfigUpdate(): Promise<ConfigUpdateCheck> {
+    const skipped: ConfigUpdateCheck = {
+      hasUpdate: false, urls: [], remoteJson: '', digest: '', forcedKind: '', reason: 'skipped'
+    };
+    if (this.configUpdateChecking) return skipped;
+    if (getActiveLineKind() === LINE_KIND_HIKER && isHikerRulesEnabledSync()) return skipped;
+    const savedUrl: string = (await PreferencesUtil.get(PREF_KEY_CONFIG_URL, '')).trim();
+    const localJson: string = await PreferencesUtil.get(PREF_KEY_CONFIG_JSON, '');
+    if (savedUrl.length === 0 || localJson.length === 0) return skipped;
+
+    const urls: string[] = [];
+    for (const part of savedUrl.split('\n')) {
+      const t: string = part.trim();
+      if (t.length === 0) continue;
+      if (!t.startsWith('http://') && !t.startsWith('https://')) return skipped;
+      if (urls.indexOf(t) < 0) urls.push(t);
+    }
+    if (urls.length === 0) return skipped;
+
+    this.configUpdateChecking = true;
+    this.invalidateConfigTextCache();
+    try {
+      // 沿用用户已保存的显式类型（TVBox / 猫源），避免自动识别与当前线路不一致
+      const savedLines = loadConfigLines();
+      let forcedKind: string = '';
+      for (const u of urls) {
+        const matched = savedLines.find((l): boolean => l.url === u);
+        const k: string = matched !== undefined ? matched.kind : detectConfigLineKind(u);
+        if (k === LINE_KIND_TVBOX || k === LINE_KIND_CATVOD) {
+          forcedKind = k;
+          break;
+        }
+      }
+      this.applyForcedKind(forcedKind);
+      const objs: Record<string, Object>[] = [];
+      for (const u of urls) {
+        const fetched: Record<string, Object>[] = await this.fetchConfigObjects(u);
+        if (fetched.length === 0) {
+          hilog.warn(0x0001, 'YSC', 'checkConfigUpdate: fetch empty url=%{public}s', u.substring(0, 80));
+          return { hasUpdate: false, urls: urls, remoteJson: '', digest: '', forcedKind: forcedKind, reason: 'failed' };
+        }
+        for (const o of fetched) objs.push(o);
+      }
+      const remoteJson: string = JSON.stringify(this.mergeConfigObjs(objs));
+      const localDigest: string = await sha256Hex(stableConfigString(JSON.parse(localJson) as Object));
+      const remoteDigest: string = await sha256Hex(stableConfigString(JSON.parse(remoteJson) as Object));
+      const hasUpdate: boolean = localDigest !== remoteDigest;
+      hilog.info(0x0001, 'YSC',
+        'checkConfigUpdate: urls=%{public}d hasUpdate=%{public}d local=%{public}s remote=%{public}s',
+        urls.length, hasUpdate ? 1 : 0, localDigest.substring(0, 10), remoteDigest.substring(0, 10));
+      return {
+        hasUpdate: hasUpdate,
+        urls: urls,
+        remoteJson: remoteJson,
+        digest: remoteDigest,
+        forcedKind: forcedKind,
+        reason: hasUpdate ? 'updated' : 'no_change'
+      };
+    } catch (e) {
+      hilog.warn(0x0001, 'YSC', 'checkConfigUpdate failed: %{public}s', formatError(e));
+      return { hasUpdate: false, urls: urls, remoteJson: '', digest: '', forcedKind: '', reason: 'failed' };
+    } finally {
+      this.invalidateConfigTextCache();
+      this.configUpdateChecking = false;
+    }
   }
 }
 

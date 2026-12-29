@@ -16,6 +16,7 @@ import { MovieSort, SortData, SortFilter, applyCustomOrder, createSortData } fro
 import { PreferencesUtil } from '../utils/PreferencesUtil';
 import { BackupService } from '../utils/BackupService';
 import { showLaunchNotices } from '../utils/LaunchNotice';
+import { checkOnlineSourceUpdate } from '../utils/OnlineSourceUpdate';
 import { MemoryPressureInfo, runMemoryGuardCheck, shouldWarnMemory, claimMemoryWarn, showMemoryPressureDialog, openMemoryGate } from '../utils/MemoryGuard';
 import { SourceBean } from '../model/SourceBean';
 import { VodCard } from '../components/VodCard';
@@ -115,6 +116,8 @@ struct HomePage {
   private homeLoadSeq: number = 0;
   /** 上一次加载首页推荐时的来源开关快照，用于返回首页时检测开关变化并自动刷新 */
   private lastRecoSignature: string = '';
+  /** 在线源更新应用序号：设置页手动更新后返回首页强制刷新 */
+  private lastOnlineConfigSeq: number = AppStorage.get<number>('onlineConfigUpdatedSeq') ?? 0;
   /** 运行环境门闩：避免 initApp / onPageShow 并发重复等待 */
   private runtimeGateRunning: boolean = false;
   private scroller: Scroller = new Scroller();
@@ -569,17 +572,20 @@ struct HomePage {
     const recoChanged: boolean = this.lastRecoSignature.length > 0
       && this.recoSignature() !== this.lastRecoSignature;
     const recoRefresh: boolean = recoDirty || recoChanged;
+    const onlineCfgSeq: number = AppStorage.get<number>('onlineConfigUpdatedSeq') ?? 0;
+    const onlineCfgUpdated: boolean = onlineCfgSeq !== this.lastOnlineConfigSeq;
+    if (onlineCfgUpdated) this.lastOnlineConfigSeq = onlineCfgSeq;
     if (this.hikerLineSwitching && !this.lineSwitchPending) {
       this.onHikerLineSwitching();
     }
-    if (keyChanged || notLoaded || sortDirty || recoRefresh) {
+    if (keyChanged || notLoaded || sortDirty || recoRefresh || onlineCfgUpdated) {
       try {
         bootJvmAsync(this.getUIContext().getHostContext() as common.UIAbilityContext, 0);
       } catch (e) {}
       if (!this.lineSwitchPending) {
         if (keyChanged) {
           this.clearStaleHomeData('正在切换线路，请稍候…');
-        } else if (notLoaded || sortDirty) {
+        } else if (notLoaded || sortDirty || onlineCfgUpdated) {
           this.clearStaleHomeData('正在加载数据，请稍候…');
         }
         // 仅推荐开关变化时不清空列表，由 loadHomeContent 在后台刷新，避免返回首页时白屏闪烁
@@ -917,78 +923,11 @@ struct HomePage {
           this.loadHomeWithRuntimeGate();
         }
       }).catch((_e: Object): void => {});
-      // 启动后后台刷新配置（联网重新拉取，检测失效地址）
-      this.refreshConfigInBackground();
+      // 在线源加载前联网检测更新：由用户选择「直接加载」或「更新后加载」
+      checkOnlineSourceUpdate(this.getUIContext(), false).catch((e: Object): void => {
+        hilog.warn(0x0001, 'YSC', 'checkOnlineSourceUpdate error: %{public}s', String(e));
+      });
     }
-  }
-
-  private async refreshConfigInBackground(): Promise<void> {
-    // 海阔独立线路不依赖订阅配置：启动时不得用历史订阅覆盖当前激活的海阔规则源
-    if (getActiveLineKind() === LINE_KIND_HIKER && isHikerRulesEnabledSync()) {
-      hilog.info(0x0001, 'YSC', 'refreshConfigInBackground: 海阔独立线路已激活，跳过订阅刷新');
-      return;
-    }
-    try {
-      const config = getApiConfig();
-      const savedUrl: string = await config.getSavedConfigUrl();
-      if (savedUrl.length === 0) return;
-
-      const urls: string[] = [];
-      const parts: string[] = savedUrl.split('\n');
-      for (const p of parts) {
-        const t: string = p.trim();
-        if (t.length > 0) urls.push(t);
-      }
-      if (urls.length === 0) return;
-
-      const prevHomeKey: string = this.sourceKey;
-      let success: boolean = false;
-      try {
-        // 后台刷新：用户若正在设置页切换配置，本次刷新直接让路，避免占用配置加载锁
-        success = await config.loadConfigs(urls, true);
-      } catch (_e) {
-        this.showConfigFailedToast(urls, urls.length);
-        return;
-      }
-      if (!success) return;
-
-      const failed: string[] = config.getLastFailedConfigUrls();
-      if (failed.length > 0) {
-        this.showConfigFailedToast(failed, urls.length);
-      }
-
-      const newHomeKey: string = config.getHomeSourceKey();
-      if (newHomeKey !== prevHomeKey) {
-        this.sourceKey = newHomeKey;
-        const bean = config.getHomeSource();
-        this.sourceName = bean ? bean.name : '';
-        this.hasHomeSource = bean !== null || this.sourceKey.length > 0;
-        await this.loadHomeContent();
-      }
-      // 空源检测统一由设置页的 scanAllSources 执行（配置加载后自动弹出检测界面），
-      // 首页不再分头探测，避免与设置页检测互相覆盖 emptySourceKeys。
-
-    } catch (e) {
-      hilog.error(0x0001, 'YSC', 'refreshConfigInBackground error: %{public}s', formatError(e));
-    }
-  }
-
-  private showConfigFailedToast(failedUrls: string[], total: number): void {
-    const displayUrls: string[] = [];
-    for (const u of failedUrls) {
-      if (u.length > 45) {
-        displayUrls.push(u.substring(0, 45) + '...');
-      } else {
-        displayUrls.push(u);
-      }
-    }
-    let msg: string;
-    if (failedUrls.length === total) {
-      msg = '配置地址全部失效：' + displayUrls.join('；');
-    } else {
-      msg = failedUrls.length + '/' + total + ' 个配置地址失效：' + displayUrls.join('；');
-    }
-    promptAction.showToast({ message: msg, duration: 5000 });
   }
 
   private isPhoneClass(): boolean {

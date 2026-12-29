@@ -55,6 +55,7 @@ import { LanConfigServer, getLanIp } from '../utils/LanConfigServer';
 import { appendCrashLog } from '../utils/CrashLog';
 import { FIRST_LICENSE_NOTICE, releaseNotesFor, allReleaseNotes } from '../utils/ReleaseNotes';
 import { showTextDialog } from '../utils/LaunchNotice';
+import { checkOnlineSourceUpdate } from '../utils/OnlineSourceUpdate';
 import { QuietStartUpdate } from '../utils/QuietStartUpdate';
 import { getRecordedJvmMode, setRecordedJvmMode, markJvmRestartExpected, isJvmStarted } from '../api/JvmBoot';
 import { getNodeRunMode, saveNodeRunMode, getCatVodNodeRuntime } from '../api/CatVodNodeRuntime';
@@ -384,6 +385,7 @@ struct SettingsPage {
 
   // 弹窗显隐控制
   @State showConfigUrlDialog: boolean = false;
+  @State checkingOnlineUpdate: boolean = false;
   @State lanIp: string = '';
   @State showLanQr: boolean = false;
   private lanServer: LanConfigServer | null = null;
@@ -1931,6 +1933,20 @@ struct SettingsPage {
     if (this.loadTickTimer !== -1) {
       clearInterval(this.loadTickTimer);
       this.loadTickTimer = -1;
+    }
+  }
+
+  /** 手动检查在线订阅是否有更新，并按用户选择直接加载或更新后加载 */
+  private async onCheckOnlineSourceUpdate(): Promise<void> {
+    if (this.checkingOnlineUpdate || this.loadingConfig) return;
+    this.checkingOnlineUpdate = true;
+    try {
+      await checkOnlineSourceUpdate(this.getUIContext(), true);
+    } catch (e) {
+      hilog.warn(0x0001, 'YSC', 'onCheckOnlineSourceUpdate failed: %{public}s', formatError(e as Object));
+      promptAction.showToast({ message: '检查在线源更新失败' } as ToastOptions);
+    } finally {
+      this.checkingOnlineUpdate = false;
     }
   }
 
@@ -4666,6 +4682,8 @@ struct SettingsPage {
                   this.GroupTitle('播放源')
                 Column() {
                   this.SettingRow({ label: '配置地址', subtitle: '订阅配置的URL', value: this.getConfigUrlDisplay(), isPill: false, action: (): void => { this.openConfigUrlDialog(); } })
+                  this.RowDivider()
+                  this.SettingRow({ label: '检查在线源更新', subtitle: '联网检测订阅是否有更新，由你选择直接加载或更新后加载', value: this.checkingOnlineUpdate ? '检测中…' : '检查', isPill: false, action: (): void => { this.onCheckOnlineSourceUpdate(); } })
                   this.RowDivider()
                   this.SettingRow({ label: '直播地址', subtitle: '直播源URL', value: this.getLiveUrlDisplay(), isPill: false, action: (): void => { this.openLiveDialog(); } })
                   this.RowDivider()

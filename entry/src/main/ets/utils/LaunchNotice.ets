@@ -24,6 +24,11 @@ export async function showLaunchNotices(uiContext: UIContext): Promise<void> {
   }
 }
 
+/** 供其他启动弹窗（如在线源更新提示）串行避让 */
+export function isLaunchNoticeBusy(): boolean {
+  return launchNoticeShowing;
+}
+
 async function showLaunchNoticesInner(uiContext: UIContext): Promise<void> {
   let version: string = '';
   try {
