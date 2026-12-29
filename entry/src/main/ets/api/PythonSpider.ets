@@ -15,7 +15,7 @@ import { SourceBean } from '../model/SourceBean';
 import { VideoParseRulerManager, SniffResult, checkVideoFormat } from '../util/VideoParseRuler';
 import { isVipUrl } from '../util/DefaultConfig';
 import { decodePlaybackToken } from '../utils/PlaybackUrlResolver';
-import { getApiConfig } from './ApiConfig';
+import { getApiConfig, isPyExtApi } from './ApiConfig';
 import { Spider } from './Spider';
 import { getPythonRuntime } from './PythonRuntime';
 import { KeyedMutex } from '../utils/KeyedMutex';
@@ -56,6 +56,25 @@ export class PythonSpider extends Spider {
 
   private safeKey(): string {
     return this.siteKey.replace(/[^A-Za-z0-9_-]/g, '_');
+  }
+
+  /**
+   * py_* 依赖型源（如 api: py_cctv_full / py_qie / py_huya）的真实脚本 URL 在 ext，
+   * api 只声明依赖类型；其余 py 源脚本 URL 即 api。
+   */
+  private scriptUrl(): string {
+    if (this.sourceBean !== null && isPyExtApi(this.siteApi, this.sourceBean.ext)) {
+      return this.sourceBean.ext.trim();
+    }
+    return this.siteApi;
+  }
+
+  /** py_* 依赖型源的 ext 已被脚本 URL 占用，不再作为 Spider.init 的扩展参数 */
+  private initExt(): string {
+    if (this.sourceBean !== null && isPyExtApi(this.siteApi, this.sourceBean.ext)) {
+      return '';
+    }
+    return this.sourceBean !== null ? this.sourceBean.ext : '';
   }
 
   private scriptPath(): string {
@@ -106,7 +125,7 @@ export class PythonSpider extends Spider {
       if (!fs.accessSync(p)) return '';
       const st = fs.statSync(p);
       if (st.size < 40) return '';
-      return validatePyContent(fs.readTextSync(p), this.siteApi);
+      return validatePyContent(fs.readTextSync(p), this.scriptUrl());
     } catch (_e) {
       return '';
     }
@@ -128,7 +147,7 @@ export class PythonSpider extends Spider {
     const p: string = this.stampPath();
     try {
       const f = fs.openSync(p, fs.OpenMode.CREATE | fs.OpenMode.TRUNC | fs.OpenMode.READ_WRITE);
-      fs.writeSync(f.fd, buffer.from(this.siteApi, 'utf8').buffer);
+      fs.writeSync(f.fd, buffer.from(this.scriptUrl(), 'utf8').buffer);
       fs.closeSync(f);
     } catch (e) {
       hilog.warn(DOMAIN, TAG, '写 py 缓存标记失败 %{public}s: %{public}s', p, String(e));
@@ -136,12 +155,13 @@ export class PythonSpider extends Spider {
   }
 
   private async loadScript(): Promise<string> {
+    const scriptUrl: string = this.scriptUrl();
     // 本地包内的 py 源：api 已被 LocalPackageManager 改写为沙箱绝对路径
-    if (this.siteApi.startsWith('/data/storage/') || this.siteApi.startsWith('/data/app/')) {
+    if (scriptUrl.startsWith('/data/storage/') || scriptUrl.startsWith('/data/app/')) {
       try {
-        return fs.readTextSync(this.siteApi);
+        return fs.readTextSync(scriptUrl);
       } catch (e) {
-        hilog.error(DOMAIN, TAG, '读取本地 py 源失败 %{public}s: %{public}s', this.siteApi, String(e));
+        hilog.error(DOMAIN, TAG, '读取本地 py 源失败 %{public}s: %{public}s', scriptUrl, String(e));
         return '';
       }
     }
@@ -149,7 +169,7 @@ export class PythonSpider extends Spider {
     // 先读沙箱缓存：冷启动时 spider 实例是新建的（loaded=false），但磁盘脚本仍在。
     // URL 未变 + 内容有效 → 直接复用，不再走网络（含镜像回退），大幅缩短冷启动与检测耗时。
     const cached: string = this.readCachedScript();
-    const cacheMatched: boolean = cached.length > 0 && this.readStamp() === this.siteApi;
+    const cacheMatched: boolean = cached.length > 0 && this.readStamp() === scriptUrl;
     if (cacheMatched) {
       hilog.info(DOMAIN, TAG, 'py 脚本命中本地缓存 %{public}s', this.siteKey);
       return cached;
@@ -159,11 +179,11 @@ export class PythonSpider extends Spider {
     // 也不打满 20s×3 或串行等两个慢镜像）。
     let raw: string = '';
     try {
-      raw = await httpGetWithMirrorRace(this.siteApi, undefined, PY_SCRIPT_DOWNLOAD_TIMEOUT_MS);
+      raw = await httpGetWithMirrorRace(scriptUrl, undefined, PY_SCRIPT_DOWNLOAD_TIMEOUT_MS);
     } catch (e) {
-      hilog.warn(DOMAIN, TAG, '下载 py 源失败 %{public}s: %{public}s', this.siteApi, String(e));
+      hilog.warn(DOMAIN, TAG, '下载 py 源失败 %{public}s: %{public}s', scriptUrl, String(e));
     }
-    const code: string = validatePyContent(raw, this.siteApi);
+    const code: string = validatePyContent(raw, scriptUrl);
     if (code.length > 0) {
       const path: string = this.writeScript(code);
       if (path.length > 0) {
@@ -209,14 +229,14 @@ export class PythonSpider extends Spider {
 
   private async doLoad(): Promise<boolean> {
     const raw: string = await this.loadScript();
-    const code: string = validatePyContent(raw, this.siteApi);
+    const code: string = validatePyContent(raw, this.scriptUrl());
     if (code.length === 0) return false;
     const path: string = this.writeScript(code);
     if (path.length === 0) return false;
 
     const key: string = this.safeKey();
     const modName: string = this.moduleName();
-    const ext: string = this.sourceBean !== null ? this.sourceBean.ext : '';
+    const ext: string = this.initExt();
     const body: string =
       'import importlib.util, sys, json\n' +
       '__mname = ' + pyLit(modName) + '\n' +

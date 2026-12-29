@@ -102,6 +102,55 @@ RULES.append(rule(
 ))
 
 
+def load_p2_rules():
+    """读取经 verify_css 联网验证的 P2 非 Guard csp_ 规则，补全 MacCMS 标准段。
+
+    这些规则来自 docs/guard-rules-p2.json（site 由配置 ext 提取、选择器由真实 HTML
+    反推并通过 verify_css 闸门）。原始文件只校验了 home/category，这里按已确认的
+    MacCMS 路由补齐 search/detail/play，作为 JVM 缺类时的兜底。
+    """
+    try:
+        d = json.load(open('docs/guard-rules-p2.json', encoding='utf-8'))
+    except Exception:
+        return []
+    out = []
+    for r in d.get('rules') or []:
+        cat_url = ((r.get('category') or {}).get('url') or '')
+        if '/index.php/vod' not in cat_url:
+            continue
+        item = (r.get('home') or {}).get('item') or ''
+        if not item:
+            continue
+        id_f = (r.get('home') or {}).get('id') or f()
+        name_f = (r.get('home') or {}).get('name') or f()
+        pic_f = (r.get('home') or {}).get('pic') or f('img', PIC)
+        rem_f = (r.get('home') or {}).get('remarks') or f()
+        if not (r.get('search') or {}).get('url'):
+            r['search'] = list_rule('/index.php/vod/search.html?wd={wd}&page={pg}',
+                                    item + '||.module-search-item', id_f, name_f, pic_f, rem_f)
+        det = r.get('detail') or {}
+        if not det.get('url'):
+            det.update({
+                'url': '/index.php/vod/detail/id/{id}.html',
+                'name': f('h1'),
+                'pic': f('.module-item-pic img||.module-info-poster img', PIC),
+                'desc': f('.module-info-introduction-content||.module-info-introduction'),
+                'remarks': rem_f, 'year': f(), 'area': f(),
+                'director': f(), 'actor': f(),
+            })
+            r['detail'] = det
+        if not (r.get('play') or {}).get('fromItem'):
+            r['play'] = {
+                'fromItem': '.down-src||.downtab-item||.module-tab-item',
+                'fromName': f('', 'data-dropdown-value'),
+                'urlItem': '.down-card||.module-row-one',
+                'urlName': f('.down-card-name||.module-row-title h4'),
+                'urlHref': f('.down-card-url||.btn-down', 'href'),
+            }
+        out.append(r)
+    return out
+
+
 EXTRACTED = 'docs/guard-rules-extracted.json'
 
 
@@ -122,7 +171,9 @@ def load_extracted():
 def build(out_path):
     manual_apis = {r['api'] for r in RULES}
     extra = [r for r in load_extracted() if r.get('api') not in manual_apis]
-    all_rules = list(RULES) + extra
+    p2 = [r for r in load_p2_rules() if r.get('api') not in manual_apis
+          and r.get('api') not in {x.get('api') for x in extra}]
+    all_rules = list(RULES) + extra + p2
     payload = json.dumps(all_rules, ensure_ascii=False, indent=1)
     content = (
         '/**\n'
@@ -130,10 +181,11 @@ def build(out_path):
         ' *\n'
         ' * csp_*Guard 源的数据规则：站点 + URL 模板 + CSS 选择器。\n'
         ' * 站点换域名时改 site/altDomains 即可，不需要改代码。\n'
-        f' * 规则条数：{len(all_rules)}（手工核对 {len(RULES)} + 提取验证 {len(extra)}）\n'
+        f' * 规则条数：{len(all_rules)}（手工核对 {len(RULES)} + 提取验证 {len(extra)} + P2验证 {len(p2)}）\n'
         ' *\n'
         ' * 提取验证的规则来自 docs/guard-rules-extracted.json，由\n'
         ' * scripts/probe_from_sites.py 从反编译源码 + 真实站点生成并逐条联网验证。\n'
+        ' * P2 规则来自 docs/guard-rules-p2.json（配置 ext 站点 + HTML 反推 + verify_css 验证）。\n'
         ' * 想改规则不用改这里：把外部规则文件放进 filesDir/guard_rules.json\n'
         ' * 或在设置页「导入规则文件」即可覆盖，详见 docs/guard-rule-file-format.md\n'
         ' */\n\n'
@@ -145,9 +197,9 @@ def build(out_path):
     with open(out_path, 'w', encoding='utf-8') as fp:
         fp.write(content)
     print(f'写入 {out_path}，规则 {len(all_rules)} 条'
-          f'（手工 {len(RULES)} + 提取 {len(extra)}），{os.path.getsize(out_path)} 字节')
+          f'（手工 {len(RULES)} + 提取 {len(extra)} + P2 {len(p2)}），{os.path.getsize(out_path)} 字节')
     for r in all_rules:
-        tag = '手工' if r in RULES else '提取'
+        tag = '手工' if r in RULES else ('P2' if r in p2 else '提取')
         print(f"  [{tag}] {r['key']:20s} [{r.get('mode') or 'css':4s}] "
               f"{r['api']:32s} {r['site'][:40]}")
 

@@ -144,6 +144,9 @@ const PREF_KEY_SOURCE_WHITELIST = 'source_whitelist';
 
 interface ConfigJson {
   spider: string;
+  spiderJvm: string;
+  parkSources: string;
+  hgxSources: string;
   jarCache: string;
   wallpaper: string;
   homepage: string;
@@ -156,6 +159,14 @@ interface ConfigJson {
   ads: string[];
   rules: Object[];
   proxyRules: ProxyRule[];
+}
+
+/** 配置中因缺少执行器而未纳入源列表的站点，供诊断/提示，避免静默丢失 */
+export interface UnsupportedSource {
+  key: string;
+  name: string;
+  api: string;
+  reason: string;
 }
 
 
@@ -177,6 +188,19 @@ export function isPyApi(api: string): boolean {
   return /\.py(\?|#|$)/i.test(a) || /^\.\.?\/py\//i.test(a);
 }
 
+/**
+ * TVBox py 依赖型源：api 是依赖名（如 py_cctv_full / py_qie / py_huya），
+ * 真实 .py 脚本地址放在 ext 里。必须与 isPyApi 区分，否则会被静默过滤。
+ */
+export function isPyExtApi(api: string, ext: string): boolean {
+  return /^py_[A-Za-z0-9_]+$/i.test(api.trim()) && /\.py(\?|#|$)/i.test(ext.trim());
+}
+
+/** 综合判定：api 直接指向 .py，或 api 为 py_* 依赖名且 ext 指向 .py */
+export function isPySource(api: string, ext: string): boolean {
+  return isPyApi(api) || isPyExtApi(api, ext);
+}
+
 function resolveJar(s: Record<string, Object>, configSpider: string): string {
   const own: string = safeJsonString(s, 'jar', '').trim();
   if (own.length > 0 && own !== 'null') return own;
@@ -184,7 +208,7 @@ function resolveJar(s: Record<string, Object>, configSpider: string): string {
   // isCspSource / isGuard 这些判断把它当 jar 容器源，抢掉 XbpqSpider 的分发，
   // 结果所有 XBPQ 源都退化成 Guard 模式解析不出来。
   if (isXbpqApi(safeJsonString(s, 'api', ''))) return '';
-  if (isPyApi(safeJsonString(s, 'api', ''))) return '';
+  if (isPySource(safeJsonString(s, 'api', ''), safeJsonString(s, 'ext', ''))) return '';
   if (isHikerApi(safeJsonString(s, 'api', ''))) return '';
   return configSpider;
 }
@@ -217,6 +241,10 @@ export class ApiConfig {
   private wallpaper: string = '';
   private homepageConfig: string = '';
   private spider: string = '';
+  private spiderJvm: string = '';
+  private parkSources: string = '';
+  private hgxSources: string = '';
+  private unsupportedSourceList: UnsupportedSource[] = [];
   private jarCache: string = 'true';
   private vipParseFlags: string[] = [];
   private parseBeanList: ParseBean[] = [];
@@ -321,7 +349,7 @@ export class ApiConfig {
     if (api.endsWith('.js') || api.includes('.js?')) {
       return true;
     }
-    if (isPyApi(api)) {
+    if (isPySource(api, bean.ext)) {
       return true;
     }
     // Guard/内嵌 JVM 源（如 csp_AiNewHuaJuanGuard）：api 是类名而非 URL，
@@ -347,7 +375,7 @@ export class ApiConfig {
   private isSupportedSource(bean: SourceBean): boolean {
     const api: string = bean.api.trim();
     if (api.length === 0) return false;                       // 分组占位标题
-    if (isPyApi(api)) return true;                            // py 脚本有内嵌 CPython 执行器
+    if (isPySource(api, bean.ext)) return true;                 // py 脚本有内嵌 CPython 执行器
     if (api.startsWith('http://') || api.startsWith('https://')) return true;
     if (api.endsWith('.js') || api.includes('.js?')) return true;
     if (isXbpqApi(api)) return true;                          // XBPQ 有专用执行器
@@ -360,7 +388,16 @@ export class ApiConfig {
     return bean.type === 1 || bean.type === 2 || bean.type === 4; // CMS/T2/T4
   }
 
-  /** Default config URL (empty means require user input) */
+  /** 不支持源归类原因，供诊断展示（不把占位标题算作协议缺口） */
+  private unsupportedReason(bean: SourceBean): string {
+    const api: string = bean.api.trim();
+    if (api.length === 0) return 'EMPTY_API';
+    if (api.startsWith('park:')) return 'PARK_UNSUPPORTED';
+    if (api.startsWith('hgx:')) return 'HGX_UNSUPPORTED';
+    return 'OTHER_UNSUPPORTED';
+  }
+
+  /** 默认配置 URL (empty means require user input) */
   private getDefaultConfigUrl(): string {
     return '';
   }
@@ -1229,7 +1266,11 @@ export class ApiConfig {
     const obj = JSON.parse(jsonStr) as Record<string, Object>;
 
     this.spider = safeJsonString(obj, 'spider', '');
-    hilog.info(0x0001, 'YSC', 'parseConfig: spider=%{public}s', this.spider);
+    this.spiderJvm = safeJsonString(obj, 'spiderJvm', '');
+    this.parkSources = safeJsonString(obj, 'parkSources', '');
+    this.hgxSources = safeJsonString(obj, 'hgxSources', '');
+    hilog.info(0x0001, 'YSC', 'parseConfig: spider=%{public}s spiderJvm=%{public}s parkSources=%{public}s hgxSources=%{public}s',
+      this.spider, this.spiderJvm, this.parkSources, this.hgxSources);
     this.jarCache = safeJsonString(obj, 'jarCache', 'true');
     this.wallpaper = safeJsonString(obj, 'wallpaper', '');
     this.homepageConfig = safeJsonString(obj, 'homepage', '');
@@ -1264,7 +1305,15 @@ export class ApiConfig {
         };
         // 过滤本 App 无执行器的源（py 脚本/空 api 占位/无 jar 的 csp），
         // 避免检测空转和首页点开异常。box.json 这类订阅混有大量此类源。
-        if (!this.isSupportedSource(bean)) continue;
+        if (!this.isSupportedSource(bean)) {
+          this.unsupportedSourceList.push({
+            key: key,
+            name: bean.name,
+            api: bean.api,
+            reason: this.unsupportedReason(bean)
+          });
+          continue;
+        }
         if (firstUsableSite === null && this.isUsableSource(bean)
           && (!this.isFilterNonVideo() || !this.isNonVideoSource(bean))) firstUsableSite = bean;
         this.sourceBeanList.set(key, bean);
@@ -1273,6 +1322,10 @@ export class ApiConfig {
     }
 
     // 设置首页
+    const unsupportedSummary: string = this.getUnsupportedSourceSummary();
+    if (unsupportedSummary.length > 0) {
+      hilog.warn(0x0001, 'YSC', 'parseConfig: %{public}s', unsupportedSummary);
+    }
     if (this.sourceKeyList.length > 0) {
       const savedKey = PreferencesUtil.getSync(PREF_KEY_HOME_API, '');
       this.homeSourceUserPicked = PreferencesUtil.getBoolSync(PREF_KEY_HOME_API_USER_PICKED, false);
@@ -1456,6 +1509,10 @@ export class ApiConfig {
     this.jsSpiders.forEach((sp: Spider): void => { try { sp.destroy(); } catch (_e) {} });
     this.sourceBeanList.clear();
     this.sourceKeyList = [];
+    this.unsupportedSourceList = [];
+    this.spiderJvm = '';
+    this.parkSources = '';
+    this.hgxSources = '';
     this.spiders.clear();
     this.jsSpiders.clear();
     this.spiderLastUsed.clear();
@@ -1892,6 +1949,40 @@ export class ApiConfig {
     return this.sourceKeyList.slice();
   }
 
+  /** 本配置被跳过的源明细（不含空 api 分组占位） */
+  getUnsupportedSources(): UnsupportedSource[] {
+    return this.unsupportedSourceList.filter((u: UnsupportedSource): boolean => u.reason !== 'EMPTY_API');
+  }
+
+  /** 不支持源按原因计数，如「已跳过 N 个不支持源：PARK_UNSUPPORTED=85」 */
+  getUnsupportedSourceSummary(): string {
+    const counts: Map<string, number> = new Map();
+    for (const u of this.unsupportedSourceList) {
+      if (u.reason === 'EMPTY_API') continue;
+      counts.set(u.reason, (counts.get(u.reason) ?? 0) + 1);
+    }
+    if (counts.size === 0) return '';
+    let total: number = 0;
+    const parts: string[] = [];
+    counts.forEach((v: number, k: string): void => {
+      total += v;
+      parts.push(k + '=' + v);
+    });
+    return '已跳过 ' + total + ' 个不支持源（' + parts.join(', ') + '）';
+  }
+
+  getConfigSpiderJvm(): string {
+    return this.spiderJvm;
+  }
+
+  getParkSources(): string {
+    return this.parkSources;
+  }
+
+  getHgxSources(): string {
+    return this.hgxSources;
+  }
+
   getSource(key: string): SourceBean | null {
     return this.sourceBeanList.get(key) ?? null;
   }
@@ -2066,8 +2157,8 @@ export class ApiConfig {
         }
         return cat;
       }
-      // Python(py) 源：内嵌 CPython 3.12 + PythonSpider 执行
-      if (isPyApi(bean.api)) {
+      // Python(py) 源：内嵌 CPython 3.12 + PythonSpider 执行（含 py_* 依赖名 + ext 脚本）
+      if (isPySource(bean.api, bean.ext)) {
         let pysp: Spider | undefined = this.spiders.get('py_' + key);
         if (!pysp) {
           pysp = new PythonSpider();

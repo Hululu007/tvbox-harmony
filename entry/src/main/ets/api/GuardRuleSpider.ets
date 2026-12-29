@@ -16,6 +16,7 @@ import {
   buildHomeJson, buildListJson, buildDetailJson, makeDetailVod, fillUrl, parsePlayListFromRoot
 } from './GuardRule';
 import { GUARD_RULES_JSON } from './GuardRulesData';
+import { buildSiteFallbackRule } from './GuardSiteFallback';
 import { HtmlNode, parseHtml, querySelector } from '../utils/HtmlDom';
 
 const DEFAULT_UA: string = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
@@ -137,7 +138,9 @@ export function findGuardRule(bean: SourceBean): GuardRule | null {
   const byKey = rulesByKey.get(bean.key);
   // 兜底按 key 时仍要校验 api，避免同 key 不同 api 的规则串台
   if (byKey !== undefined && (!byKey.api || byKey.api === bean.api)) return byKey;
-  return null;
+  // 没有精确规则时：ext 写了明确公开站点根的 csp_* 源，用通用 MacCMS 模板接管，
+  // 避免 JVM 缺类后这批源直接变成空源。不会误伤网盘/API/代理类源。
+  return buildSiteFallbackRule(bean);
 }
 
 /** 是否有该源的规则（供 ApiConfig 判断能否接管） */
@@ -283,19 +286,47 @@ export class GuardRuleSpider extends Spider {
     return c;
   }
 
+  /** 多模板 URL（|| 分隔）：逐个尝试，返回首个解析出条目的结果；仅用于站点根兜底规则 */
+  private async fetchListWithTemplates(tpl: string, base: string, tid: string, pg: number, wd: string,
+    itemSel: string, pf: GuardField[]): Promise<GuardVideo[]> {
+    const candidates: string[] = tpl.split('||')
+      .map((s: string): string => s.trim())
+      .filter((s: string): boolean => s.length > 0);
+    let lastErr: string = '';
+    for (const c of candidates) {
+      const url = fillUrl(c, base, tid, pg, wd);
+      let body = '';
+      try {
+        body = await this.fetch(url);
+      } catch (e) {
+        lastErr = formatError(e as Object);
+        continue;
+      }
+      const vids = this.parseList(body, itemSel, pf[0], pf[1], pf[2], pf[3]);
+      if (vids.length > 0) return vids;
+    }
+    if (lastErr.length > 0) throw new Error('列表请求失败: ' + lastErr);
+    return [];
+  }
+
   async categoryContent(tid: string, pg: number, extend: Map<string, string>): Promise<string> {
     if (this.rule === null) return '{"list":[],"pagecount":0}';
     const base = await this.resolveBase();
     const r = this.rule;
-    const url = fillUrl(r.category.url, base, tid, pg, '');
-    let body = '';
-    try {
-      body = await this.fetch(url);
-    } catch (e) {
-      throw new Error('分类请求失败: ' + formatError(e as Object));
-    }
     const pf = this.withPrefix(this.baseUrl, r.category.id, r.category.name, r.category.pic, r.category.remarks);
-    const vids = this.parseList(body, r.category.item, pf[0], pf[1], pf[2], pf[3]);
+    let vids: GuardVideo[] = [];
+    if (r.category.url.indexOf('||') >= 0) {
+      vids = await this.fetchListWithTemplates(r.category.url, base, tid, pg, '', r.category.item, pf);
+    } else {
+      const url = fillUrl(r.category.url, base, tid, pg, '');
+      let body = '';
+      try {
+        body = await this.fetch(url);
+      } catch (e) {
+        throw new Error('分类请求失败: ' + formatError(e as Object));
+      }
+      vids = this.parseList(body, r.category.item, pf[0], pf[1], pf[2], pf[3]);
+    }
     return buildListJson(vids, pg);
   }
 
@@ -304,15 +335,20 @@ export class GuardRuleSpider extends Spider {
     const page = pg ?? 1;
     const base = await this.resolveBase();
     const r = this.rule;
-    const url = fillUrl(r.search.url, base, '', page, key);
-    let body = '';
-    try {
-      body = await this.fetch(url);
-    } catch (e) {
-      throw new Error('搜索请求失败: ' + formatError(e as Object));
-    }
     const pf = this.withPrefix(this.baseUrl, r.search.id, r.search.name, r.search.pic, r.search.remarks);
-    const vids = this.parseList(body, r.search.item, pf[0], pf[1], pf[2], pf[3]);
+    let vids: GuardVideo[] = [];
+    if (r.search.url.indexOf('||') >= 0) {
+      vids = await this.fetchListWithTemplates(r.search.url, base, '', page, key, r.search.item, pf);
+    } else {
+      const url = fillUrl(r.search.url, base, '', page, key);
+      let body = '';
+      try {
+        body = await this.fetch(url);
+      } catch (e) {
+        throw new Error('搜索请求失败: ' + formatError(e as Object));
+      }
+      vids = this.parseList(body, r.search.item, pf[0], pf[1], pf[2], pf[3]);
+    }
     return buildListJson(vids, page);
   }
 

@@ -1,6 +1,5 @@
 package android.view;
 
 // auto-generated android stub
-public class View$OnTouchListener {
-    public View$OnTouchListener() {}
+public interface View$OnTouchListener {
 }

@@ -1,4 +1,4 @@
 package android.widget;
 
-public class CompoundButton$OnCheckedChangeListener {
+public interface CompoundButton$OnCheckedChangeListener {
 }

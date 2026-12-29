@@ -20,6 +20,9 @@ import { WexDecrypt, WexDecryptResult } from '../utils/WexDecrypt';
 import { PlayInfo } from '../model/Movie';
 import { SourceBean } from '../model/SourceBean';
 import { Spider } from './Spider';
+import { GuardRuleSpider, findGuardRule } from './GuardRuleSpider';
+import { GuardRule } from './GuardRule';
+import { publicJarForApi, resolveEffectiveJar } from './PublicJarPool';
 import { formatError, isPublicHttpUrl, isHostPendingContent, httpGetBytesWithMirrorRace } from '../utils/HttpUtil';
 import { SourceStage } from './SourceStage';
 import { toLocalProxyUrl } from '../util/ProxyUtil';
@@ -87,6 +90,15 @@ async function convertWithWatchdog(key: string, input: string, output: string): 
     const r: string = await Promise.race<string>([nativeConv, timeout]);
     console.info('[JvmSpider] dex2jar key=' + key + ' ms=' + (Date.now() - t0) +
       ' r=' + r.substring(0, 120));
+    // 修复 dex2jar FailureRecover 偶发的 class 常量池 UTF8 错位（如 ctyl.jar 的 js/ۢۦۣۦ）
+    if (r.indexOf('"ok":true') >= 0) {
+      try {
+        const fx: string = String(jvm.fixJarUtf8(output));
+        if (fx.indexOf('"fixed":0') < 0) {
+          console.info('[JvmSpider] fixJarUtf8 key=' + key + ' ' + fx.substring(0, 120));
+        }
+      } catch (_e) {}
+    }
     return r;
   } finally {
     if (timer >= 0) clearTimeout(timer);
@@ -190,6 +202,27 @@ export class JvmSpider extends Spider {
   private jarPath: string = '';
   private jarTried: boolean = false;
   private jarAttempts: number = 0;
+  private poolTried: boolean = false;
+  /** JVM 确认缺类且 ext 是干净站点根时，自动切换到通用 MacCMS 规则引擎 */
+  private classMissing: boolean = false;
+  private fallbackSpider: GuardRuleSpider | null = null;
+
+  /** 仅在 JVM 明确报类缺失时启用站点兜底，避免掩盖真实超时/解析错误 */
+  private fallback(): GuardRuleSpider | null {
+    if (!this.classMissing) return null;
+    if (this.fallbackSpider !== null) return this.fallbackSpider;
+    const bean: SourceBean | null = this.sourceBean;
+    if (bean === null) return null;
+    // 先精确匹配内置/运行时/用户导入的 Guard 规则，再回落到站点根通用 MacCMS 模板
+    const rule: GuardRule | null = findGuardRule(bean);
+    if (rule === null) return null;
+    const fb: GuardRuleSpider = new GuardRuleSpider();
+    fb.init(bean);
+    this.fallbackSpider = fb;
+    hilog.info(0x0001, 'YSC', 'JvmSpider guard fallback enabled: api=%{public}s class=%{public}s rule=%{public}s site=%{public}s',
+      bean.api, this.spiderClass, rule.key, rule.site);
+    return fb;
+  }
 
   init(bean: SourceBean): void {
     super.init(bean);
@@ -214,11 +247,14 @@ export class JvmSpider extends Spider {
   }
 
   /** 下载站点 jar → 解 classes.dex → 内嵌 dex2jar 转 class jar（结果缓存到 filesDir） */
-  private async ensureJar(): Promise<void> {
-    if (this.jarTried) return;
+  private async ensureJar(jarOverride: string = ''): Promise<void> {
+    if (jarOverride.length === 0 && this.jarTried) return;
     const bean: SourceBean | null = this.sourceBean;
-    if (bean === null || bean.jar.length === 0) { this.jarTried = true; return; }
-    if (this.jarAttempts >= 2) { this.jarTried = true; return; }
+    if (bean === null) { this.jarTried = true; return; }
+    // 站点自带 jar 优先；未配置时仅在内置 classpath 缺类后按类名回落到公共共享 jar 池
+    const jarRaw: string = jarOverride.length > 0 ? jarOverride : resolveEffectiveJar(bean.jar, bean.api);
+    if (jarRaw.length === 0) { this.jarTried = true; return; }
+    if (this.jarAttempts >= 3) { this.jarTried = true; return; }
     this.jarAttempts++;
     try {
       let filesDir: string = '';
@@ -228,7 +264,7 @@ export class JvmSpider extends Spider {
         return;
       }
       // v3: NativeAmns 改为 HAP 内置 so 直载 shim，需重新转换旧缓存 jar
-      const key: string = 'jvmjar3_' + shortHash(bean.jar);
+      const key: string = 'jvmjar3_' + shortHash(jarRaw);
       const outJar: string = filesDir + '/' + key + '.jar';
       // 已转换过 → 直接用
       try {
@@ -242,7 +278,7 @@ export class JvmSpider extends Spider {
       // 同 jar URL 的转换任务去重（并发扫描时共享同一个 Promise）
       let task: Promise<string> | undefined = jarTasks.get(key);
       if (task === undefined) {
-        task = this.convertJar(key, bean.jar, filesDir, outJar);
+        task = this.convertJar(key, jarRaw, filesDir, outJar);
         // 转换失败要允许下次重试：不能把失败的 Promise 永久钉在 jarTasks 里
         task = task.then((path: string): string => {
           if (path.length === 0) jarTasks.delete(key);
@@ -549,6 +585,17 @@ export class JvmSpider extends Spider {
           } else if (r.indexOf('"ok":false') >= 0 && this.needsJar(r)) {
             // 站点 jar 内没有该类（仅在内置 classpath 里）时再回退系统加载器
             r = await this.jvmCall(jvm.callAsync(this.spiderClass, method, ext, arg1, arg2, arg3), method);
+            // 站点 jar 与内置类都没有该类时，最后一次按类名尝试公共共享 jar 池
+            if (!this.poolTried && this.needsJar(r) && this.sourceBean !== null) {
+              const poolJar: string = publicJarForApi(this.sourceBean.api);
+              if (poolJar.length > 0 && poolJar !== this.sourceBean.jar) {
+                this.poolTried = true;
+                await this.ensureJar(poolJar);
+                if (this.jarPath.length > 0) {
+                  r = await this.jvmCall(jvm.callJarAsync(this.jarPath, this.spiderClass, method, ext, arg1, arg2, arg3), method);
+                }
+              }
+            }
           }
         } else {
           SourceStage.set(this.siteKey, '加载+测试…');
@@ -577,6 +624,11 @@ export class JvmSpider extends Spider {
       }
       return r;
     } catch (e) {
+      // 内置 classpath / 站点 jar / 公共 jar 池都缺类时（含 jar 已加载但类不在其中），
+      // 标记给 Guard 规则 + 站点根通用兜底接管
+      if (r.indexOf('ClassNotFoundException') >= 0 || r.indexOf('NoClassDefFoundError') >= 0) {
+        this.classMissing = true;
+      }
       console.error('[JvmSpider] call exception: ' + formatError(e as Object) + ' r=' + r.substring(0, 300));
       // 不再吞成空 JSON：抛给 SourceViewModel 的 catch，recordFail 才能记录真实错误原因
       throw new Error(formatError(e as Object));
@@ -586,27 +638,52 @@ export class JvmSpider extends Spider {
   // filter 必须透传到 SpiderRunner：homeContent(boolean filter) 只有 filter=true 时
   // 才会请求站点 ext 中的筛选配置并返回 filters（如豆瓣 csp_NewDouBanGuard）。
   // 之前写死 call('home') 导致 arg1 恒为空、宿主侧固定 invoke(spider,false)，筛选入口消失。
-  async homeContent(filter: boolean): Promise<string> { return await this.call('home', filter ? '1' : '0'); }
+  async homeContent(filter: boolean): Promise<string> {
+    try { return await this.call('home', filter ? '1' : '0'); }
+    catch (e) {
+      const fb: GuardRuleSpider | null = this.fallback();
+      if (fb !== null) return await fb.homeContent(filter);
+      throw new Error(formatError(e as Object));
+    }
+  }
   async homeVideoContent(): Promise<string> { return await this.call('homeVideo'); }
   async categoryContent(tid: string, pg: number, extend: Map<string, string>): Promise<string> {
-    // 关键：很多 catvod spider 的 categoryContent 读的是 extend.get("cateId")，不是 tid。
-    // 之前只传 tid/pg，筛选与分类参数全部丢失，导致切分类仍是首页推荐或串到默认分类。
-    const extObj: Record<string, string> = {};
-    extend.forEach((v: string, k: string): void => { extObj[k] = v; });
-    // Amns 系 spider 的 categoryContent 只读 extend["cateId"]，忽略 tid；
-    // TVBox 由外部 filterSelect 传入，这里对 Amns 源补上，避免分类永远共用一个空列表。
-    if (this.sourceBean !== null && this.sourceBean.api.indexOf('Amns') >= 0 && extObj['cateId'] === undefined) {
-      extObj['cateId'] = tid;
+    try {
+      // 关键：很多 catvod spider 的 categoryContent 读的是 extend.get("cateId")，不是 tid。
+      // 之前只传 tid/pg，筛选与分类参数全部丢失，导致切分类仍是首页推荐或串到默认分类。
+      const extObj: Record<string, string> = {};
+      extend.forEach((v: string, k: string): void => { extObj[k] = v; });
+      // Amns 系 spider 的 categoryContent 只读 extend["cateId"]，忽略 tid；
+      // TVBox 由外部 filterSelect 传入，这里对 Amns 源补上，避免分类永远共用一个空列表。
+      if (this.sourceBean !== null && this.sourceBean.api.indexOf('Amns') >= 0 && extObj['cateId'] === undefined) {
+        extObj['cateId'] = tid;
+      }
+      return await this.call('category', tid, String(pg), JSON.stringify(extObj));
+    } catch (e) {
+      const fb: GuardRuleSpider | null = this.fallback();
+      if (fb !== null) return await fb.categoryContent(tid, pg, extend);
+      throw new Error(formatError(e as Object));
     }
-    return await this.call('category', tid, String(pg), JSON.stringify(extObj));
   }
   async detailContent(ids: string[]): Promise<string> {
-    return await this.call('detail', ids.length > 0 ? ids[0] : '');
+    try { return await this.call('detail', ids.length > 0 ? ids[0] : ''); }
+    catch (e) {
+      const fb: GuardRuleSpider | null = this.fallback();
+      if (fb !== null) return await fb.detailContent(ids);
+      throw new Error(formatError(e as Object));
+    }
   }
   async searchContent(key: string, quick: boolean, pg?: number): Promise<string> {
-    return await this.call('search', key, String(pg ?? 1));
+    try { return await this.call('search', key, String(pg ?? 1)); }
+    catch (e) {
+      const fb: GuardRuleSpider | null = this.fallback();
+      if (fb !== null) return await fb.searchContent(key, quick, pg);
+      throw new Error(formatError(e as Object));
+    }
   }
   async playerContent(flag: string, id: string): Promise<PlayInfo | null> {
+    const fb: GuardRuleSpider | null = this.classMissing ? this.fallback() : null;
+    if (fb !== null) return await fb.playerContent(flag, id);
     const r: string = await this.call('play', flag, id);
     if (r.length === 0) throw new Error('播放解析返回空');
     try {

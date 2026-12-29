@@ -92,11 +92,17 @@ public class SpiderRunner {
         }
     }
 
+    /** dex2jar 产物 class 常量池 UTF8 错位修复（Go / Java 两条转换链路通用） */
+    public static String fixJarUtf8(String jarPath) {
+        return com.github.catvod.spider.FixJarUtf8.repair(jarPath);
+    }
+
     /** dex2jar 转换：dex → class jar（内嵌 JRE 用 jdk.zipfs 写 jar） */
     public static String convert(String dexPath, String outJarPath) {
         try {
             long t0 = System.currentTimeMillis();
             com.googlecode.d2j.dex.Dex2jar.from(new java.io.File(dexPath)).to(java.nio.file.Paths.get(outJarPath));
+            com.github.catvod.spider.FixJarUtf8.repair(outJarPath);
             return "{\"ok\":true,\"ms\":" + (System.currentTimeMillis() - t0) + "}";
         } catch (Throwable t) {
             Throwable u = t;

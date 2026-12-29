@@ -43,11 +43,18 @@ extern "C" void FreeString(char *p);
 
 // JVM 启动崩溃由 HotSpot 自己的信号处理器接管；此前预留的 sigsetjmp 包装从未安装，
 // 且 siglongjmp 跨 JNI 不安全，已移除以免误导。
+// 说明：HotSpot 使用 SIGSEGV 实现隐式空指针检查/安全点轮询，OHOS musl sigchain 会把
+// 这类由 JVM 自己接管的信号先报给 DfxFaultLogger（曾见 JVM_IHashCode 栈），进程未退出
+// 且随后功能正常；真正需要防的是 DestroyJavaVM 后复用旧 JNIEnv/全局引用导致的悬空访问。
 
 namespace {
 
 JavaVM *g_jvm = nullptr;
 static std::mutex g_jvmStartMutex;  // 串行化 JreStart，避免并发重复 JNI_CreateJavaVM
+// JVM 代际：Node/猫源切换会 DestroyJavaVM 后重新 JNI_CreateJavaVM。
+// 常驻 libuv/FFRT worker 线程的 thread_local JNIEnv 若仍指向已销毁的旧 VM，
+// 一旦复用就会在 libjvm.so 内访问已释放句柄（典型栈：JVM_IHashCode → SIGSEGV）。
+static std::atomic<uint64_t> g_jvmGen{0};
 // 【P0-1】在途 JNI 异步调用计数：DestroyJavaVM 前必须为 0，
 // 否则销毁会与正在 CallStaticObjectMethod 的 JNI 帧竞态（use-after-free → SIGSEGV）。
 static std::atomic<int> g_inFlightJniOps{0};
@@ -58,23 +65,45 @@ std::string g_jreDataHome;
 std::string g_classPath;
 std::string g_filesDir;
 // JNIEnv 是线程绑定的：不能把启动线程的 env 保存给其他线程用。
-// 每个线程按需 GetEnv/AttachCurrentThread 并线程局部缓存，线程退出时自动 Detach。
+// 每个线程按需 GetEnv/AttachCurrentThread 并线程局部缓存，且必须与当前 JVM 代际一致。
 struct JniEnvHolder {
     JNIEnv *env = nullptr;
-    ~JniEnvHolder() { if (env != nullptr && g_jvm != nullptr) g_jvm->DetachCurrentThread(); }
+    JavaVM *owner = nullptr;
+    uint64_t gen = 0;
+    ~JniEnvHolder() {
+        // 只对仍存活且与当前代际一致的 VM 做 Detach；旧 VM 已销毁时禁止调用其 DetachCurrentThread
+        if (env != nullptr && owner != nullptr && g_jvm != nullptr &&
+            owner == g_jvm && gen == g_jvmGen.load(std::memory_order_acquire)) {
+            g_jvm->DetachCurrentThread();
+        }
+        env = nullptr;
+        owner = nullptr;
+    }
 };
 static thread_local JniEnvHolder t_jniEnv;
 static JNIEnv *getJniEnv() {
     if (g_jvm == nullptr) return nullptr;
-    if (t_jniEnv.env != nullptr) return t_jniEnv.env;
+    const uint64_t gen = g_jvmGen.load(std::memory_order_acquire);
+    JavaVM *vm = g_jvm;
+    if (t_jniEnv.env != nullptr) {
+        if (t_jniEnv.owner == vm && t_jniEnv.gen == gen) return t_jniEnv.env;
+        // 代际不匹配：丢弃旧 VM 的悬空 JNIEnv（不 Detach 已销毁 VM），重新附着新 VM
+        t_jniEnv.env = nullptr;
+        t_jniEnv.owner = nullptr;
+        t_jniEnv.gen = 0;
+    }
     JNIEnv *env = nullptr;
-    if (g_jvm->GetEnv(reinterpret_cast<void **>(&env), JNI_VERSION_1_6) == JNI_OK) {
+    if (vm->GetEnv(reinterpret_cast<void **>(&env), JNI_VERSION_1_6) == JNI_OK) {
         t_jniEnv.env = env;
+        t_jniEnv.owner = vm;
+        t_jniEnv.gen = gen;
         return env;
     }
     // 必须以 daemon 线程 attach：否则 DestroyJavaVM 会等待这些常驻 worker 永挂
-    if (g_jvm->AttachCurrentThreadAsDaemon(reinterpret_cast<void **>(&env), nullptr) == JNI_OK) {
+    if (vm->AttachCurrentThreadAsDaemon(reinterpret_cast<void **>(&env), nullptr) == JNI_OK) {
         t_jniEnv.env = env;
+        t_jniEnv.owner = vm;
+        t_jniEnv.gen = gen;
         return env;
     }
     return nullptr;
@@ -86,21 +115,22 @@ static JNIEnv *getJniEnv() {
 static std::map<std::string, jmethodID> g_methodCache;
 // 搜索/详情聚合会从多个 FFRT worker 线程并发进入，std::map 必须加锁。
 static std::mutex g_methodCacheMutex;
+static uint64_t g_methodGen = 0;
 static jmethodID cachedMethod(const char *name, const char *sig) {
+    const uint64_t gen = g_jvmGen.load(std::memory_order_acquire);
+    std::lock_guard<std::mutex> lk(g_methodCacheMutex);
     if (g_runnerClass == nullptr) return nullptr;
-    const std::string key = std::string(name) + "\u0000" + sig;
-    {
-        std::lock_guard<std::mutex> lk(g_methodCacheMutex);
-        auto it = g_methodCache.find(key);
-        if (it != g_methodCache.end()) return it->second;
+    if (g_methodGen != gen) {
+        g_methodCache.clear();
+        g_methodGen = gen;
     }
+    const std::string key = std::string(name) + "\u0000" + sig;
+    auto it = g_methodCache.find(key);
+    if (it != g_methodCache.end()) return it->second;
     JNIEnv *env = getJniEnv();
     if (env == nullptr) return nullptr;
     jmethodID mid = env->GetStaticMethodID(g_runnerClass, name, sig);
-    if (mid != nullptr) {
-        std::lock_guard<std::mutex> lk(g_methodCacheMutex);
-        g_methodCache[key] = mid;
-    }
+    if (mid != nullptr) g_methodCache[key] = mid;
     return mid;
 }
 
@@ -661,9 +691,14 @@ napi_value JreStart(napi_env env, napi_callback_info info) {
                     // 在启动线程先取一次并保存全局引用，异步调用统一复用。
                     jclass localRunner = g_env->FindClass("SpiderRunner");
                     if (localRunner != nullptr) {
-                        g_runnerClass = static_cast<jclass>(g_env->NewGlobalRef(localRunner));
+                        {
+                            std::lock_guard<std::mutex> lk(g_methodCacheMutex);
+                            g_runnerClass = static_cast<jclass>(g_env->NewGlobalRef(localRunner));
+                            g_methodCache.clear();
+                        }
                         g_env->DeleteLocalRef(localRunner);
                     }
+                    g_jvmGen.fetch_add(1, std::memory_order_release);
                     ret = "{\"ok\":true,\"msg\":\"JVM started\",\"preloadedSo\":" +
                           std::to_string(preloaded) + ",\"preloadFail\":\"" + preloadFail + "\"}";
                 }
@@ -1271,6 +1306,45 @@ static napi_value SetPanCredentials(napi_env env, napi_callback_info info) {
     return napiRet(env, ret);
 }
 
+/**
+ * fixJarUtf8(jarPath) —— 修复 dex2jar 产物 class 常量池 UTF8 错位（Go / Java 转换链路通用）。
+ */
+static napi_value FixJarUtf8Napi(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value argv[1] = {nullptr};
+    napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+    std::string ret;
+    if (argc < 1 || argv[0] == nullptr) {
+        ret = err("need jarPath");
+    } else if (g_jvm == nullptr || g_env == nullptr) {
+        ret = err("JVM not started, call jreStart first");
+    } else {
+        jclass runner = g_env->FindClass("SpiderRunner");
+        if (runner == nullptr) {
+            g_env->ExceptionClear();
+            ret = err("FindClass SpiderRunner failed");
+        } else {
+            jmethodID mid = cachedMethod("fixJarUtf8", "(Ljava/lang/String;)Ljava/lang/String;");
+            if (mid == nullptr) {
+                g_env->ExceptionClear();
+                ret = err("GetStaticMethodID fixJarUtf8 failed");
+            } else {
+                jstring jJar = stdToJstring(g_env, napiGetStr(env, argv[0]));
+                jstring result = static_cast<jstring>(g_env->CallStaticObjectMethod(runner, mid, jJar));
+                if (g_env->ExceptionCheck()) {
+                    ret = err(withJniDetail("SpiderRunner.fixJarUtf8 threw exception", g_env));
+                } else {
+                    ret = jstringToStd(g_env, result);
+                }
+                g_env->DeleteLocalRef(jJar);
+                if (result != nullptr) g_env->DeleteLocalRef(result);
+            }
+            g_env->DeleteLocalRef(runner);
+        }
+    }
+    return napiRet(env, ret);
+}
+
 static napi_value ConvertDexToJarNapi(napi_env env, napi_callback_info info) {
     size_t argc = 2;
     napi_value argv[2] = {nullptr, nullptr};
@@ -1350,11 +1424,14 @@ static napi_value JreStopAsync(napi_env env, napi_callback_info info) {
     vm->DetachCurrentThread();
     g_jvm = nullptr;
     g_bootEnv = nullptr;
-    g_runnerClass = nullptr;
     {
         std::lock_guard<std::mutex> lk2(g_methodCacheMutex);
+        g_runnerClass = nullptr;
         g_methodCache.clear();
     }
+    // 递增代际：常驻 worker 的 thread_local JNIEnv 下次 getJniEnv() 时自动失效，
+    // 避免复用已销毁 JVM 的悬空 env（JVM_IHashCode → SIGSEGV）。
+    g_jvmGen.fetch_add(1, std::memory_order_release);
     JreStopWork *w = new JreStopWork();
     w->env = env; w->deferred = deferred; w->vm = vm; w->rc = JNI_ERR;
     napi_value name;
@@ -1384,6 +1461,7 @@ napi_value Init(napi_env env, napi_value exports) {
         {"guardWarmupAsync", nullptr, GuardWarmupAsync, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"callProxyAsync", nullptr, CallProxyAsync, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"convertDexToJar", nullptr, ConvertDexToJarNapi, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"fixJarUtf8", nullptr, FixJarUtf8Napi, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"version", nullptr, Version, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"probeExecMem", nullptr, ProbeExecMem, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"readCrashLog", nullptr, ReadCrashLog, nullptr, nullptr, nullptr, napi_default, nullptr},
