@@ -606,6 +606,8 @@ struct LivePlayPage {
         }
         if (asp <= 0 && vp.dw > 0 && vp.dh > 0) { asp = vp.dw / vp.dh; }
         this.videoDisplayAspect = asp > 0 ? asp : vp.w / vp.h;
+        hilog.info(DOMAIN, TAG, 'live videoParams w=%{public}d h=%{public}d dw=%{public}d dh=%{public}d aspect=%{public}s display=%{public}s',
+          vp.w, vp.h, vp.dw, vp.dh, `${asp}`, `${this.videoDisplayAspect}`);
       }
     };
     this.mpvSink = sink;
@@ -767,7 +769,8 @@ struct LivePlayPage {
 
   /** XComponent Surface 尺寸变化：同步 mpv 实际 surface 尺寸，保证横屏居中不偏移 */
   private onLiveSurfaceChanged(id: string, w: number, h: number): void {
-    hilog.info(DOMAIN, TAG, 'live surface changed: %{public}s %{public}dx%{public}d', id, `${w}`, `${h}`);
+    hilog.info(DOMAIN, TAG, 'live surface changed: %{public}s %{public}dx%{public}d mode=%{public}s cw=%{public}d ch=%{public}d dispAsp=%{public}s',
+      id, w, h, LIVE_SCALE_MODES[this.scaleModeIndex], this.containerW, this.containerH, `${this.displayAspect()}`);
     if (id.length > 0 && id !== this.surfaceId) {
       this.surfaceId = id;
       this.bindSurfaceToPlayer(id);
@@ -782,8 +785,13 @@ struct LivePlayPage {
   private onLiveSurfaceDestroyed(id: string): void {
     hilog.info(DOMAIN, TAG, 'live surface destroyed: %{public}s', id);
     if (this.surfaceId === id) { this.surfaceId = ''; }
-    if (this.boundSurfaceId === id) { this.boundSurfaceId = ''; }
-    if (this.useMpv) { this.mpvSurfaceAttached = false; }
+    // 仅当销毁的是当前已绑定的 surface 时才清除 attached；
+    // 横竖屏/布局重建时旧 surface 的销毁回调晚于新 surface 创建，不能误清新绑定状态，
+    // 否则 mpv ohos-surface-size 之后永不再同步，画面按旧视口渲染导致偏心/比例错误。
+    if (this.boundSurfaceId === id) {
+      this.boundSurfaceId = '';
+      if (this.useMpv) { this.mpvSurfaceAttached = false; }
+    }
   }
 
   /** 把当前 surfaceId（重新）交给播放器；AVPlayer 已播放时必须先回 initialized 再设置，否则新 surface 不生效 */
@@ -840,8 +848,10 @@ struct LivePlayPage {
       this.surfaceResizeTimerId = -1;
       try {
         this.mpvPlayer.native.setProperty('ohos-surface-size', `${w}x${h}`);
-        hilog.info(DOMAIN, TAG, 'mpv ohos-surface-size %{public}dx%{public}d', `${w}`, `${h}`);
-      } catch (_e) {}
+        hilog.info(DOMAIN, TAG, 'mpv ohos-surface-size %{public}dx%{public}d', w, h);
+      } catch (e) {
+        hilog.warn(DOMAIN, TAG, 'mpv ohos-surface-size failed: %{public}s', JSON.stringify(e));
+      }
     }, 100);
   }
 
@@ -2215,6 +2225,10 @@ struct LivePlayPage {
     this.scaleModeIndex = (this.scaleModeIndex + 1) % LIVE_SCALE_MODES.length;
     this.applyAvScaleType();
     this.applyMpvScaleProps();
+    const layer: LiveSizeResult = this.getVideoLayerSize();
+    hilog.info(DOMAIN, TAG, 'live scale mode=%{public}s useMpv=%{public}s cw=%{public}d ch=%{public}d layer=%{public}sx%{public}s dispAsp=%{public}s',
+      LIVE_SCALE_MODES[this.scaleModeIndex], `${this.useMpv}`, this.containerW, this.containerH,
+      `${layer.w}`, `${layer.h}`, `${this.displayAspect()}`);
     promptAction.showToast({ message: '画面比例：' + LIVE_SCALE_MODES[this.scaleModeIndex], duration: 1200 });
     if (this.windowLandscape) { this.showControlsAutoHide(); } else { this.showPortraitControls(); }
   }
