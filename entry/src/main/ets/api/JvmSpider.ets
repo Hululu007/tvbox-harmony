@@ -29,6 +29,7 @@ import { toLocalProxyUrl } from '../util/ProxyUtil';
 import { registerProxyJar, unregisterProxyJar } from '../util/LocalProxyServer';
 import { PreferencesUtil } from '../utils/PreferencesUtil';
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import { pullPanCredentialsFromJvm } from '../utils/PanCredentialBridge';
 
 /** FNV-1a 哈希，把 jar URL 映射成缓存文件名 */
 function shortHash(s: string): string {
@@ -112,6 +113,25 @@ function interpMode(): boolean {
 
 /** 连续 JVM 超时计数，达到阈值清缓存自恢复 */
 let jvmTimeoutStreak: number = 0;
+
+/**
+ * JVM 调用成功后的凭证回读：300ms 防抖 + 单飞，
+ * 避免一次搜索并发 10 个 JVM 调用就发 10 次 getPanCredentials。
+ * pull 失败绝不影响 spider 返回。
+ */
+let pullPanTimer: number = -1;
+let pullPanInFlight: boolean = false;
+function schedulePullPanCredentials(): void {
+  if (pullPanTimer >= 0) clearTimeout(pullPanTimer);
+  pullPanTimer = setTimeout((): void => {
+    pullPanTimer = -1;
+    if (pullPanInFlight) return;
+    pullPanInFlight = true;
+    pullPanCredentialsFromJvm()
+      .catch((): number => 0)
+      .then((): void => { pullPanInFlight = false; });
+  }, 300);
+}
 
 /** FishGuard 加固 jar 未获准入时的统一错误文案（不是可用内容） */
 const HOST_PENDING_ERR: string = '加固爬虫组件未就绪（hostAdmission pending）';
@@ -482,6 +502,8 @@ export class JvmSpider extends Spider {
       const r: string = await Promise.race<string>([p, timeoutP]);
       // 成功即清零连续超时计数，避免偶发超时累积误触发清缓存
       jvmTimeoutStreak = 0;
+      // Guard spider 可能在本次调用中刷新了 Wex_* 凭证，异步回读持久化（不影响返回值）
+      schedulePullPanCredentials();
       return r;
     } catch (e) {
       jvmTimeoutStreak++;
