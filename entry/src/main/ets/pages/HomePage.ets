@@ -1869,6 +1869,14 @@ struct HomePage {
     return index === this.bannerIndex ? 1 : 0.68;
   }
 
+  private bannerHeightVp(): number {
+    const base: number = DS.bannerHeight(this.bp);
+    if (!this.isLand || this.winH <= 0) return base;
+    // 横屏可视高度有限：轮播过高会挤占首屏海报网格，按窗口高度限幅（竖屏保持原尺寸）
+    const cap: number = Math.round(this.winH * (this.bp === BP_MD ? 0.34 : 0.30));
+    return Math.max(132, Math.min(base, cap));
+  }
+
   @Builder
   HomeBanner() {
     if (this.videoList.length >= 3) {
@@ -1907,7 +1915,7 @@ struct HomePage {
             .hitTestBehavior(HitTestMode.Transparent)
           }
           .width('100%')
-          .height(DS.bannerHeight(this.bp))
+          .height(this.bannerHeightVp())
           .borderRadius(16)
           .clip(true)
           .scale({ x: this.bannerScale(index), y: this.bannerScale(index) })
