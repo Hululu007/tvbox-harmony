@@ -1873,8 +1873,19 @@ struct HomePage {
     const base: number = DS.bannerHeight(this.bp);
     if (!this.isLand || this.winH <= 0) return base;
     // 横屏可视高度有限：轮播过高会挤占首屏海报网格，按窗口高度限幅（竖屏保持原尺寸）
-    const cap: number = Math.round(this.winH * (this.bp === BP_MD ? 0.34 : 0.30));
-    return Math.max(132, Math.min(base, cap));
+    const cap: number = Math.round(this.winH * 0.40);
+    return Math.max(136, Math.min(base, cap));
+  }
+
+  /** 横屏一次展示多张卡片，避免单张海报被拉成超宽条幅而裁切不全 */
+  private bannerDisplayCount(): number {
+    if (!this.isLand) return 1;
+    return this.winW >= 700 ? 3 : 2;
+  }
+
+  private bannerEdgeMargin(): number {
+    if (this.isLand) return 0;
+    return isWide(this.bp) ? 30 : 72;
   }
 
   @Builder
@@ -1940,9 +1951,10 @@ struct HomePage {
       .curve(Curve.EaseOut)
       .indicator(true)
       .itemSpace(10)
-      // 竖屏与大屏的轮播露出效果互换：手机竖屏露出大屏的72，横屏/大屏露出手机的30
-      .prevMargin(isWide(this.bp) ? 30 : 72)
-      .nextMargin(isWide(this.bp) ? 30 : 72)
+      .displayCount(this.bannerDisplayCount())
+      // 竖屏露出两侧相邻海报；横屏已改用多卡片并排，无需两侧留白
+      .prevMargin(this.bannerEdgeMargin())
+      .nextMargin(this.bannerEdgeMargin())
       .onChange((index: number): void => { this.bannerIndex = index; })
       .width('100%')
       .margin({ bottom: DS.sectionGap })
