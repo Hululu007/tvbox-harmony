@@ -383,6 +383,7 @@ struct PanConfigPage {
             .width('100%')
             .padding({ left: 16 + this.leftSafe, right: 16 + this.rightSafe, top: 8 })
           }
+          .padding({ top: this.topSafe + 56 })
           .scrollBar(BarState.Off)
           .edgeEffect(EdgeEffect.Spring)
           .layoutWeight(1)
