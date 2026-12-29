@@ -141,6 +141,8 @@ struct LivePlayPage {
   @State showNetSpeed: boolean = true;
   @State videoWidth: number = 0;
   @State videoHeight: number = 0;
+  /** 视频显示宽高比（含 SAR/DAR），mpv 内核下用于替代编码宽高比计算画面层尺寸 */
+  @State videoDisplayAspect: number = 0;
   @State timeoutEnabled: boolean = false;
   @State timeoutSec: number = 30;
   /** 竖屏底部面板当前页签：0 分组 / 1 频道 / 2 节目 / 3 线路 */
@@ -595,6 +597,15 @@ struct LivePlayPage {
       if (vp.w > 0 && vp.h > 0) {
         this.videoWidth = vp.w;
         this.videoHeight = vp.h;
+        let asp: number = vp.aspect !== undefined ? vp.aspect : 0;
+        if (asp <= 0) {
+          try {
+            const pa: number = this.mpvPlayer.native.getProperty('video-params/aspect');
+            if (pa > 0) { asp = pa; }
+          } catch (_e) {}
+        }
+        if (asp <= 0 && vp.dw > 0 && vp.dh > 0) { asp = vp.dw / vp.dh; }
+        this.videoDisplayAspect = asp > 0 ? asp : vp.w / vp.h;
       }
     };
     this.mpvSink = sink;
@@ -681,8 +692,8 @@ struct LivePlayPage {
           break;
         case 'prepared':
           if (this.aborting) { break; }
-          // 视频缩放设为 FIT(拉伸铺满 surface，不保持比例)，只能在 prepared/playing/paused/completed 状态下设置
-          try { player.videoScaleType = media.VideoScaleType.VIDEO_SCALE_TYPE_FIT; } catch (_eScale) {}
+          // 按画面比例模式设置系统缩放（默认等比居中 / 拉伸铺满 / 平铺裁剪），必须在 prepared 及之后设置
+          this.applyAvScaleType();
           // AVPlayer 始终满增益，实际音量由系统媒体音量控制
           try { player.setVolume(1.0); this.playerVolume = 1.0; } catch (_e) {}
           player.play().catch((err: Error) => { hilog.error(DOMAIN, TAG, 'play failed: %{public}s', err.message); });
@@ -765,9 +776,7 @@ struct LivePlayPage {
     this.liveSurfaceW = w;
     this.liveSurfaceH = h;
     this.pushMpvSurfaceSize(w, h);
-    if (!this.useMpv && this.avPlayer) {
-      try { this.avPlayer.videoScaleType = media.VideoScaleType.VIDEO_SCALE_TYPE_FIT; } catch (_e) {}
-    }
+    this.applyAvScaleType();
   }
 
   private onLiveSurfaceDestroyed(id: string): void {
@@ -785,6 +794,7 @@ struct LivePlayPage {
       try {
         this.mpvPlayer.native.attachSurface(id);
         this.mpvSurfaceAttached = true;
+        this.applyMpvScaleProps();
         if (this.liveSurfaceW > 0 && this.liveSurfaceH > 0) {
           this.mpvPlayer.native.setProperty('ohos-surface-size', `${this.liveSurfaceW}x${this.liveSurfaceH}`);
         }
@@ -866,6 +876,7 @@ struct LivePlayPage {
   }
 
   async startPlayback(): Promise<void> {
+    this.resetVideoMetrics();
     if (this.useMpv) {
       this.startMpvPlayback();
       return;
@@ -989,6 +1000,47 @@ struct LivePlayPage {
   }
 
   // ==================== 画面比例 ====================
+  /** 当前视频的显示宽高比（优先 DAR / SAR 修正后的 aspect，回退编码宽高比） */
+  private displayAspect(): number {
+    if (this.videoDisplayAspect > 0) { return this.videoDisplayAspect; }
+    if (this.videoWidth > 0 && this.videoHeight > 0) { return this.videoWidth / this.videoHeight; }
+    return 0;
+  }
+
+  /** 换台/换线路时重置上一路流的尺寸，避免沿用旧比例造成画面错位 */
+  private resetVideoMetrics(): void {
+    this.videoWidth = 0;
+    this.videoHeight = 0;
+    this.videoDisplayAspect = 0;
+  }
+
+  /**
+   * 系统内核画面缩放：XComponent 固定铺满容器，由 AVPlayer 按真实显示宽高比居中缩放，
+   * 不依赖 videoSizeChange 的编码宽高，避免 SAR/旋转/换台残留导致的比例错误与偏心。
+   */
+  private applyAvScaleType(): void {
+    if (this.useMpv || !this.avPlayer) { return; }
+    const state: string = this.avPlayer.state;
+    if (state !== 'prepared' && state !== 'playing' && state !== 'paused' && state !== 'completed') { return; }
+    const mode: string = LIVE_SCALE_MODES[this.scaleModeIndex];
+    let type: media.VideoScaleType = media.VideoScaleType.VIDEO_SCALE_TYPE_SCALED_ASPECT;
+    if (mode === '拉伸') {
+      type = media.VideoScaleType.VIDEO_SCALE_TYPE_FIT;
+    } else if (mode === '平铺') {
+      type = media.VideoScaleType.VIDEO_SCALE_TYPE_FIT_CROP;
+    }
+    try { this.avPlayer.videoScaleType = type; } catch (_e) {}
+  }
+
+  /** mpv 内核缩放属性：与 XComponent 宽高配合，拉伸态需关闭 keepaspect-window 才会真正铺满 */
+  private applyMpvScaleProps(): void {
+    if (!this.useMpv) { return; }
+    try {
+      this.mpvPlayer.native.setProperty('keepaspect-window', this.scaleModeIndex !== 1);
+      this.mpvPlayer.native.setProperty('video-zoom', 0);
+    } catch (_e) {}
+  }
+
   private getVideoLayerSize(): LiveSizeResult {
     const cw: number = this.containerW;
     const ch: number = this.containerH;
@@ -996,13 +1048,17 @@ struct LivePlayPage {
       return { w: '100%', h: '100%' };
     }
     const mode: string = LIVE_SCALE_MODES[this.scaleModeIndex];
+    // 系统内核：画面层始终铺满容器，居中与比例由 applyAvScaleType() 交给系统处理
+    if (!this.useMpv) {
+      return { w: cw, h: ch };
+    }
     if (mode === '拉伸') {
       return { w: cw, h: ch };
     }
-    if (this.videoWidth <= 0 || this.videoHeight <= 0) {
-      return { w: '100%', h: '100%' };
+    const ratio: number = this.displayAspect();
+    if (ratio <= 0) {
+      return { w: cw, h: ch };
     }
-    const ratio: number = this.videoWidth / this.videoHeight;
     const containerRatio: number = cw / ch;
     let w: number;
     let h: number;
@@ -1021,9 +1077,7 @@ struct LivePlayPage {
   }
 
   onScaleModeClick(): void {
-    this.getUIContext()?.animateTo({ duration: 200, curve: Curve.EaseOut }, () => { this.closeOtherPopups(''); });
-    this.scaleModeIndex = (this.scaleModeIndex + 1) % LIVE_SCALE_MODES.length;
-    this.showControlsAutoHide();
+    this.cycleScaleMode();
   }
 
   // ==================== 超时换线路 ====================
@@ -2159,6 +2213,8 @@ struct LivePlayPage {
 
   private cycleScaleMode(): void {
     this.scaleModeIndex = (this.scaleModeIndex + 1) % LIVE_SCALE_MODES.length;
+    this.applyAvScaleType();
+    this.applyMpvScaleProps();
     promptAction.showToast({ message: '画面比例：' + LIVE_SCALE_MODES[this.scaleModeIndex], duration: 1200 });
     if (this.windowLandscape) { this.showControlsAutoHide(); } else { this.showPortraitControls(); }
   }
