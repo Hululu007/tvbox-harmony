@@ -54,8 +54,8 @@
 
 ## 3. 已后置的低收益高难度项
 
-- **Park 协议（`park:`）**：meow-sources-hub 85 个脚本均为成人/小众站，强依赖 `async/await` + Promise 微任务 + DOM `querySelector` + `this.http.get`，当前 QuickJS 为同步 shim 且未驱动 `JS_ExecutePendingJob`，改造成本高、收益低。
-- **HGX inline quickjs（`hgx:`）**：实际生态仅 18no 子仓 1 个成人站清单，主聚合配置 1814 站中为 0。
+- **Park 协议（`park:`）**：meow-sources-hub 85 个脚本均为成人/小众站，以 `Park.register({...})` 注册插件并携带自定义 async 方法，依赖 `Park.html.parse` / DOM `querySelector` / `this.http.get` / `Park.createDomainResolver` / `Park.error` 等完整运行时；当前 `ApiConfig` 只保存 `parkSources` 而 `isSupportedSource` 返回 `PARK_UNSUPPORTED`，QuickJS 侧已有 `JS_ExecutePendingJob` 驱动 Promise 与同步 `__napiHttpFull`，但缺少 Park 运行时与 DOM 解析层，改造成本高、收益低。
+- **HGX inline quickjs（`hgx:`）**：实际生态仅 18no 子仓 1 个成人站清单，主聚合配置 1814 站中为 0；`ApiConfig` 已读取 `hgxSources`，inline 代码为纯同步 JS，仅依赖 `host.fetch` / `host.storage` / `module.exports`，技术上单点可补。
 
 ## 4. 诊断与后续
 
