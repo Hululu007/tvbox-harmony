@@ -19,6 +19,7 @@ import { DataCache } from '../utils/DataCache';
 import { AudioFloatOverlay } from '../components/AudioFloatOverlay';
 import { AudioSessionHolder } from '../playback/AudioSession';
 import { isListenVideoEnabled } from '../utils/ListenVideoMode';
+import { OrientationManager } from '../utils/OrientationManager';
 import { MagnetTaskManager } from '../service/MagnetTaskManager';
 import qjs from 'libqjs_napi.so';
 
@@ -251,6 +252,8 @@ export default class EntryAbility extends UIAbility {
     try { await MaterialPrefs.load(this.context); } catch (_eMat) {}
     // 断点/窗口尺寸必须在 loadContent 前写入 AppStorage，避免首帧按回退值渲染
     this.enableImmersive(windowStage);
+    // 用户保存的应用默认方向在冷启动时生效（设置-通用「横竖屏设置」）
+    try { await OrientationManager.applyWindowMode(this.context, OrientationManager.getSavedMode()); } catch (_eOrient) {}
     const pocTarget: string = String(this.mPocWant?.parameters?.['poc'] ?? '');
     // 自动化测试入口：--ps poc python/settings/ghproxy/scan 直接作为入口页加载（真机无 input 命令，无法模拟点击）。
     // 注意：不能在此用 router.pushUrl 跳转——loadContent 回调里 router 尚未就绪，跳转不生效。

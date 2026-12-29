@@ -350,9 +350,8 @@ struct LivePlayPage {
   private async applyPlayOrientation(): Promise<void> {
     try {
       const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
-      const win = await window.getLastWindow(ctx);
       const mode = OrientationManager.getSavedMode();
-      await win.setPreferredOrientation(OrientationManager.modeToOrientation(mode));
+      await OrientationManager.applyWindowMode(ctx, mode);
       this.manualLandscape = (mode === 'landscape');
     } catch (e) {
       hilog.error(0x0001, 'YSC', 'applyPlayOrientation failed: %{public}s', JSON.stringify(e));
@@ -1771,16 +1770,15 @@ struct LivePlayPage {
   async toggleFullscreen(): Promise<void> {
     try {
       const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
-      const win = await window.getLastWindow(ctx);
       if (this.manualLandscape) {
         const mode = OrientationManager.getSavedMode();
-        await win.setPreferredOrientation(OrientationManager.modeToOrientation(mode));
+        await OrientationManager.applyWindowMode(ctx, mode);
         this.manualLandscape = false;
         this.fullscreenFromPortrait = false;
         this.orientationLocked = false;
       } else {
         // 仅临时切横屏，不改写用户全局方向偏好；退出全屏时按原偏好恢复
-        await win.setPreferredOrientation(window.Orientation.AUTO_ROTATION_LANDSCAPE_RESTRICTED);
+        await OrientationManager.applyOrientation(ctx, window.Orientation.AUTO_ROTATION_LANDSCAPE);
         this.manualLandscape = true;
         this.fullscreenFromPortrait = true;
         this.orientationLocked = false;
@@ -1801,8 +1799,7 @@ struct LivePlayPage {
   private async collapseToPortrait(): Promise<void> {
     try {
       const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
-      const win = await window.getLastWindow(ctx);
-      await win.setPreferredOrientation(window.Orientation.AUTO_ROTATION_PORTRAIT_RESTRICTED);
+      await OrientationManager.applyOrientation(ctx, window.Orientation.AUTO_ROTATION_PORTRAIT);
       this.manualLandscape = false;
       this.fullscreenFromPortrait = false;
       this.orientationLocked = false;
@@ -1821,11 +1818,10 @@ struct LivePlayPage {
     this.orientationLocked = !this.orientationLocked;
     try {
       const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
-      const win = await window.getLastWindow(ctx);
       if (this.orientationLocked) {
-        await win.setPreferredOrientation(window.Orientation.AUTO_ROTATION_LANDSCAPE_RESTRICTED);
+        await OrientationManager.applyOrientation(ctx, window.Orientation.AUTO_ROTATION_LANDSCAPE);
       } else {
-        await win.setPreferredOrientation(window.Orientation.AUTO_ROTATION_RESTRICTED);
+        await OrientationManager.applyOrientation(ctx, window.Orientation.AUTO_ROTATION);
       }
     } catch (e) {
       hilog.warn(0x0001, 'YSC', 'toggleOrientationLock failed: %{public}s', JSON.stringify(e));

@@ -536,9 +536,8 @@ struct PlayerPage {
   private async applyPlayOrientation(): Promise<void> {
     try {
       const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
-      const win = await window.getLastWindow(ctx);
       const mode = OrientationManager.getSavedMode();
-      await win.setPreferredOrientation(OrientationManager.modeToOrientation(mode));
+      await OrientationManager.applyWindowMode(ctx, mode);
       this.orientationMode = mode;
       this.manualLandscape = (mode === 'landscape');
       this.topSafe = 0;
@@ -3314,9 +3313,8 @@ struct PlayerPage {
   private async restoreAutoRotation(): Promise<void> {
     try {
       const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
-      const win = await window.getLastWindow(ctx);
       const mode = OrientationManager.getSavedMode();
-      await win.setPreferredOrientation(OrientationManager.modeToOrientation(mode));
+      await OrientationManager.applyWindowMode(ctx, mode);
     } catch (_e) {}
   }
 

@@ -4,7 +4,11 @@
  */
 import { window } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
+import hilog from '@ohos.hilog';
 import { PreferencesUtil } from './PreferencesUtil';
+
+const DOMAIN: number = 0x0001;
+const TAG: string = 'OrientationManager';
 
 export type OrientMode = 'system' | 'landscape' | 'portrait';
 export const ORIENT_KEY: string = 'app_orient_mode';
@@ -23,31 +27,68 @@ export class OrientationManager {
   }
 
   static modeToOrientation(mode: OrientMode): window.Orientation {
-    if (mode === 'landscape') { return window.Orientation.AUTO_ROTATION_LANDSCAPE_RESTRICTED; }
-    if (mode === 'portrait') { return window.Orientation.AUTO_ROTATION_PORTRAIT_RESTRICTED; }
+    // AUTO_ROTATION_PORTRAIT / AUTO_ROTATION_LANDSCAPE 不受控制中心旋转开关约束，
+    // 且允许传感器在 0/180（或 90/270）间选择，避免开关关闭时「横屏回不去竖屏」。
+    if (mode === 'landscape') { return window.Orientation.AUTO_ROTATION_LANDSCAPE; }
+    if (mode === 'portrait') { return window.Orientation.AUTO_ROTATION_PORTRAIT; }
     return window.Orientation.AUTO_ROTATION_RESTRICTED;
   }
 
-  static async applyMode(ctx: common.UIAbilityContext, mode: OrientMode): Promise<void> {
+  /** 对窗口应用目标方向；若已是同值则先复位再设置，避免系统忽略同值调用导致切换无效 */
+  static async setWindowOrientation(win: window.Window, orientation: window.Orientation): Promise<void> {
     try {
-      const win = await window.getLastWindow(ctx);
-      await win.setPreferredOrientation(OrientationManager.modeToOrientation(mode));
-    } catch (e) {
+      if (win.getPreferredOrientation() === orientation) {
+        await win.setPreferredOrientation(window.Orientation.UNSPECIFIED);
+      }
+    } catch (_e) {
+      // getPreferredOrientation 在部分版本/窗口状态下不可用，直接 set 即可
     }
-    await OrientationManager.saveMode(mode);
+    await win.setPreferredOrientation(orientation);
   }
 
-  /** 只保存用户选择，不在设置页立即改变窗口方向 */
+  /** 按方向枚举应用窗口方向，不改写持久化偏好（用于直播全屏/折叠等临时切换） */
+  static async applyOrientation(ctx: common.UIAbilityContext, orientation: window.Orientation): Promise<void> {
+    try {
+      const win = await window.getLastWindow(ctx);
+      await OrientationManager.setWindowOrientation(win, orientation);
+      hilog.info(DOMAIN, TAG, 'applyOrientation orientation=%{public}d', orientation);
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, 'applyOrientation failed orientation=%{public}d err=%{public}s', orientation, String(e));
+    }
+  }
+
+  static async applyMode(ctx: common.UIAbilityContext, mode: OrientMode): Promise<void> {
+    // 先落盘再应用窗口，避免页面跳转时读到旧偏好把方向改回去
+    await OrientationManager.saveMode(mode);
+    try {
+      const win = await window.getLastWindow(ctx);
+      await OrientationManager.setWindowOrientation(win, OrientationManager.modeToOrientation(mode));
+      hilog.info(DOMAIN, TAG, 'applyMode mode=%{public}s orientation=%{public}d',
+        mode, OrientationManager.modeToOrientation(mode));
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, 'applyMode failed mode=%{public}s err=%{public}s', mode, String(e));
+    }
+  }
+
+  /** 仅持久化方向偏好，不改变当前窗口方向 */
   static async saveMode(mode: OrientMode): Promise<void> {
     await PreferencesUtil.put(ORIENT_KEY, mode);
   }
 
-  /** 离开播放页后恢复跟随系统，不改动用户保存的方向偏好 */
+  /** 离开播放页后恢复用户保存的方向偏好（跟随系统时即恢复跟随系统） */
   static async resetToSystem(ctx: common.UIAbilityContext): Promise<void> {
+    await OrientationManager.applyWindowMode(ctx, OrientationManager.getSavedMode());
+  }
+
+  /** 仅应用方向到窗口，不改写持久化偏好（用于启动/页面恢复） */
+  static async applyWindowMode(ctx: common.UIAbilityContext, mode: OrientMode): Promise<void> {
     try {
       const win = await window.getLastWindow(ctx);
-      await win.setPreferredOrientation(window.Orientation.AUTO_ROTATION_RESTRICTED);
+      await OrientationManager.setWindowOrientation(win, OrientationManager.modeToOrientation(mode));
+      hilog.info(DOMAIN, TAG, 'applyWindowMode mode=%{public}s orientation=%{public}d',
+        mode, OrientationManager.modeToOrientation(mode));
     } catch (e) {
+      hilog.warn(DOMAIN, TAG, 'applyWindowMode failed mode=%{public}s err=%{public}s', mode, String(e));
     }
   }
 }

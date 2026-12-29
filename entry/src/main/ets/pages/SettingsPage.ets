@@ -2277,7 +2277,8 @@ struct SettingsPage {
     const order: OrientMode[] = ['system', 'landscape', 'portrait'];
     const next: OrientMode = order[(order.indexOf(this.orientMode) + 1) % order.length];
     this.orientMode = next;
-    await OrientationManager.saveMode(next);
+    const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    await OrientationManager.applyMode(ctx, next);
   }
 
   private async setThemeByIndex(index: number): Promise<void> {
@@ -2294,7 +2295,8 @@ struct SettingsPage {
     if (index < 0 || index >= order.length) { return; }
     const next: OrientMode = order[index];
     this.orientMode = next;
-    await OrientationManager.saveMode(next);
+    const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    await OrientationManager.applyMode(ctx, next);
   }
 
   private jvmModeLabel(): string {
