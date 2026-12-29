@@ -4,7 +4,7 @@
 
 > 桌面显示名「鸿视」、包名 `com.wyf.tvbox`、仓库名 `TvBoxHarmony` 指的是同一个项目。
 
-本项目以 [yuppiesnotzhuhao/TvBoxHarmony](https://github.com/yuppiesnotzhuhao/TvBoxHarmony)（`3914aae`）为基线重写。截至 0.12.0 发布共 1144 个提交，代码规模约 200 个 `.ets` / 7.9 万行 ArkTS，另有 201 个 Rust 源文件（dexvm fork 与宿主 shim）。
+本项目以 [yuppiesnotzhuhao/TvBoxHarmony](https://github.com/yuppiesnotzhuhao/TvBoxHarmony)（`3914aae`）为基线重写。截至 0.12.0 发布共 1144 个提交，0.13.0 在其基础上继续迭代；代码规模约 200 个 `.ets` / 7.9 万行 ArkTS，另有 201 个 Rust 源文件（dexvm fork 与宿主 shim）。
 
 一句话概括差异：**上游只能跑 JSON / XML / WebView JS 三类源；这里补上了 TVBox 生态里真正难跑的 Java `jar` 源、`csp_*` 源、加密 Guard 源和 drpy 源，并把 JS 引擎从 WebView 换成编译进 HAP 的 native QuickJS；后续又接入内嵌 Node.js / CPython 3.12 运行时、海阔（Hiker）规则引擎、冷启动内存压力提醒与本地磁力引擎边下边播。**
 
@@ -292,6 +292,23 @@ bash scripts/hiker-verify/run_offline_regression.sh          # 海阔离线回�
 - 播放或解析异常时，可在「设置 → 调试」导出诊断报告或打开 JVM Spider 诊断。
 
 ## 版本历史
+
+### 0.13.0
+
+基线：`v0.12.0`（`38a68b8`）→ `0.13.0`，共 30 个提交。
+
+**新增**
+
+- **本地 PY 源与听视频**：配置地址支持导入本地 `.py` 文件并加入线路，补齐 Crypto / bs4 / `_lzma` / HOME 等运行时依赖与官方预编译 `libtorrent_napi.so` 打包，导入后先写入配置地址、加载后自动添加线路并打开线路切换；新增听视频独立后台音频播放与实况窗（与画中画互斥），起播前释放已占用的投屏 AVSession，避免 `6600101` 无法进入后台；
+- **在线源更新提示**：在线源加载前联网检测订阅配置有无更新，有更新时由用户选择「直接加载」或「更新后加载」，检测失败静默沿用本地配置；
+- **mpv 浏览本地文件**：播放中的 mpv 播放器新增「浏览」按钮（手动输入地址页同步提供入口），选取本地视频后复制到沙箱直接播放，仅保留最近 3 个临时文件；
+- **全源解析强化**：补齐 `XBiubiu` 宿主类（14 站）、公共共享 dex jar 池（258 类）、`GuardSiteFallback` 多模板兜底与 `ctyl.jar` UTF8 常量池修复；固化 JVM stackmap 兼容策略与 `g_jvmGen` / owner/gen 代际防护；硬缺类 311 → 39 站（剩余 37 类为私有 jar / 本地凭据 / 加密 ext），42 条真实源 A/B 回归 38 一致、4 改善、0 回归。
+
+**优化与修复**
+
+- **播放与方向**：统一经 `OrientationManager` 应用方向（`AUTO_ROTATION_*`、同值先复位），修复设置-通用横竖屏切换偶发无效与横屏回不去竖屏；自动切集增加受控重解析（AVPlayer 400ms 新鲜解析，mpv 最多两次解析且第二次绕过预取，超时 20s→25s），减少必须手动点「重试」；手机端 mpv 改应用内路由并同步 XComponent 宽高，使拉伸 / 平铺 / 全屏生效并与 AVPlayer 体验对齐；
+- **界面与交互**：首页横屏轮播按窗口高度限幅并改为居中三卡并排（中间主卡更大、两侧完整可见）；搜索页左右滑动切源联动顶部来源栏、跨源搜索统一顶部横向来源栏、图标选择弹窗显示当前图标；移除底部导航栏外层渐变蒙层灰暗带；直播横屏菜单底色对齐点播选集面板并支持三栏独立收缩、节目单切换自动定位当前节目；首页滚回顶部自动恢复顶部栏；
+- **Cookie 持久化**：新增 `getPanCredentialsAsync` JVM 凭证回读通道；凭证桥双向同步并串行化（普通同步先 pull 后 push，用户主动保存/清除强制推送），禁止旧 Cookie 覆盖新 Cookie；全网盘 `Set-Cookie` 统一合并落盘并规范手动 Cookie 保存，日志仅输出长度与变化标记、不打印明文。
 
 ### 0.12.0
 
