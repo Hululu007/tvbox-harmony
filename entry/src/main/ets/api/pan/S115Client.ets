@@ -12,6 +12,7 @@
 import { PanClient, PanResolveResult, singleResolveResult, emptyResolveResult } from './PanTypes';
 import { PanConfig, PanCredential } from '../../utils/PanConfig';
 import { panRequest, PanHttpResponse } from './PanHttp';
+import { applySetCookies } from './PanCookieSync';
 
 const REFERER: string = 'https://115.com/';
 const WEB_UA: string = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/127.0.0.0 Safari/537.36';
@@ -157,6 +158,7 @@ export class S115Client implements PanClient {
       + '&receive_code=' + encodeURIComponent(receiveCode)
       + '&offset=0&limit=100&asc=0&cid=' + encodeURIComponent(cid) + '&format=json';
     const resp: PanHttpResponse = await panRequest(url, { 'method': 'GET', 'headers': this.shareHeaders(cred, shareCode, receiveCode, false) });
+    await applySetCookies(cred, resp);
     if (resp.status < 200 || resp.status >= 300) throw new Error('HTTP ' + resp.status + ' ' + resp.body);
     let obj: Record<string, Object>;
     try { obj = JSON.parse(resp.body) as Record<string, Object>; } catch (_e) { throw new Error('响应解析失败：' + resp.body); }
@@ -228,6 +230,7 @@ export class S115Client implements PanClient {
       + '&share_code=' + encodeURIComponent(shareCode) + '&file_id=' + encodeURIComponent(fileId);
     if (receiveCode.length > 0) url += '&receive_code=' + encodeURIComponent(receiveCode);
     const resp: PanHttpResponse = await panRequest(url, { 'method': 'GET', 'headers': this.shareHeaders(cred, shareCode, receiveCode, true) });
+    await applySetCookies(cred, resp);
     if (resp.status < 200 || resp.status >= 300) throw new Error('HTTP ' + resp.status + ' ' + resp.body);
     let obj: Record<string, Object>;
     try { obj = JSON.parse(resp.body) as Record<string, Object>; } catch (_e) { throw new Error('响应解析失败：' + resp.body); }
@@ -255,6 +258,7 @@ export class S115Client implements PanClient {
     headers.set('Referer', REFERER);
     headers.set('User-Agent', cred.ua.length > 0 ? cred.ua : CLIENT_UA);
     const resp: PanHttpResponse = await panRequest(url, { 'method': 'GET', 'headers': headers });
+    await applySetCookies(cred, resp);
     if (resp.status < 200 || resp.status >= 300) throw new Error('HTTP ' + resp.status + ' ' + resp.body);
     const obj: Record<string, Object> = JSON.parse(resp.body) as Record<string, Object>;
     if (obj['state'] === false) throw new Error(String(obj['msg'] ?? resp.body));

@@ -11,7 +11,7 @@ import { BP_KEY, BP_XS, Breakpoint, getTopSafeAreaVp, getBottomSafeAreaVp, getLe
 import { createUcTvQr, pollUcTvCode, exchangeUcTvCode, UcTvQrResult, UcTvTokenResult } from '../api/pan/UcTvAuth';
 import { PanConfig, PanCredential } from '../utils/PanConfig';
 import { syncUcTvTokensToBackend } from '../util/BackendSync';
-import { resetPanCredentialSync } from '../utils/PanCredentialBridge';
+import { resetPanCredentialSync, syncPanCredentialsToJvm } from '../utils/PanCredentialBridge';
 import { PageNav } from '../components/PageNav';
 
 interface ToastOpt { message: string; duration?: number; }
@@ -144,6 +144,7 @@ struct UcTvLoginPage {
       const ok: boolean = await PanConfig.set(cred);
       if (!ok) throw new Error('保存凭证失败');
       resetPanCredentialSync();
+      await syncPanCredentialsToJvm();
       await syncUcTvTokensToBackend(cred);
       this.busy = false;
       this.toast('UC TV Token 已获取并保存');

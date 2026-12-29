@@ -8,6 +8,7 @@
 import { PanClient, PanResolveResult, singleResolveResult, emptyResolveResult } from './PanTypes';
 import { PanConfig, PanCredential } from '../../utils/PanConfig';
 import { panRequest, PanHttpResponse } from './PanHttp';
+import { applySetCookies } from './PanCookieSync';
 
 const REFERER: string = 'https://pan.baidu.com/';
 const DEFAULT_UA: string = 'netdisk;11.14.5;PC;PC-Windows;10.0.22631;WindowsBaiduYunGuanJia';
@@ -83,6 +84,7 @@ export class BaiduClient implements PanClient {
       + '&primaryid=' + encodeURIComponent(parsed.shareId)
       + '&product=share&type=nolimit&uk=';
     const resp: PanHttpResponse = await panRequest(url, { method: 'POST', body: form, headers });
+    await applySetCookies(cred, resp);
     if (resp.status < 200 || resp.status >= 300) throw new Error('HTTP ' + resp.status + ' ' + resp.body);
     const obj = JSON.parse(resp.body) as Record<string, Object>;
     const errno: number = obj['errno'] !== undefined ? Number(obj['errno']) : -1;

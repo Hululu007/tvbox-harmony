@@ -14,6 +14,7 @@ import { ResponsiveWindowObserver } from '../utils/ResponsiveWindowObserver';
 import { BiliConfig } from '../utils/BiliConfig';
 import { NetDriveConfig, NetDriveConfigData } from '../utils/NetDriveConfig';
 import { resetPanCredentialSync, syncPanCredentialsToJvm } from '../utils/PanCredentialBridge';
+import { normalizeManualCookie } from '../util/CookieUtil';
 import { PageNav } from '../components/PageNav';
 import { syncCatVodCredentials } from '../api/CatVodNodeRuntime';
 
@@ -282,12 +283,13 @@ struct PanConfigPage {
   private async saveCookieKind(kind: PanKind): Promise<void> {
     const cred: PanCredential = await PanConfig.get(kind);
     const src: PanCredential = this.getStateByKind(kind);
-    cred.cookie = src.cookie.trim();
+    cred.cookie = normalizeManualCookie(src.cookie);
     if (kind === 'uc') cred.token = src.token.trim();
     cred.ua = src.ua.trim();
     if (!(await PanConfig.set(cred))) { this.toast('保存失败（存储写入失败，请缩短 Cookie 后重试）'); return; }
     this.setStateByKind(kind, cred);
     resetPanCredentialSync();
+    await syncPanCredentialsToJvm();
     await syncCatVodCredentials();
     let suffix: string = '';
     if (this.getSourceByKind(kind) === 'app' && cred.cookie.length > 0) {
@@ -304,6 +306,7 @@ struct PanConfigPage {
     await PanConfig.clear(kind);
     this.setStateByKind(kind, emptyCredential(kind));
     resetPanCredentialSync();
+    await syncPanCredentialsToJvm();
     this.toast(PanConfig.kindLabel(kind) + '已清除');
   }
 
@@ -922,6 +925,7 @@ struct PanConfigPage {
                 .accessibilityDescription('保存哔哩哔哩 Cookie')
                 .accessibilityRole(AccessibilityRoleType.BUTTON)
                 .onClick(async () => {
+                  this.biliCookie = normalizeManualCookie(this.biliCookie);
                   await BiliConfig.set(this.biliCookie);
                   await syncCatVodCredentials();
                   this.biliTime = await BiliConfig.getTime();

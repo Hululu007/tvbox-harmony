@@ -13,6 +13,7 @@ import { PanConfig, PanCredential, PanKind } from '../../utils/PanConfig';
 import { panRequest, panPostJson, PanHttpResponse } from './PanHttp';
 import { md5, sha256Hex } from '../../util/AESUtil';
 import { refreshUcTvToken, UcTvTokenResult } from './UcTvAuth';
+import { applySetCookies } from './PanCookieSync';
 
 const REFERER_QUARK: string = 'https://pan.quark.cn/';
 const REFERER_UC: string = 'https://drive.uc.cn/';
@@ -150,6 +151,7 @@ export class QuarkClient implements PanClient {
   private async getStoken(cred: PanCredential, shareId: string, sharePwd: string): Promise<string> {
     const bodyObj: Record<string, Object> = { 'pwd_id': shareId, 'passcode': sharePwd };
     const resp: PanHttpResponse = await panPostJson(this.domain() + '/1/clouddrive/share/sharepage/token?pr=ucpro&fr=pc', bodyObj, this.commonHeaders(cred));
+    await applySetCookies(cred, resp);
     if (resp.status < 200 || resp.status >= 300) throw new Error('HTTP ' + resp.status + ' ' + resp.body);
     const obj = JSON.parse(resp.body) as Record<string, Object>;
     const data = obj['data'] as Record<string, Object> | undefined;
@@ -163,6 +165,7 @@ export class QuarkClient implements PanClient {
       + '&stoken=' + encodeURIComponent(stoken)
       + '&pdir_fid=0&force=0&_page=1&_size=50&_fetch_banner=0&_fetch_share=0&_fetch_total=1&_sort=file_type:asc,updated_at:desc';
     const resp: PanHttpResponse = await panRequest(url, { method: 'GET', headers: this.commonHeaders(cred) });
+    await applySetCookies(cred, resp);
     if (resp.status < 200 || resp.status >= 300) throw new Error('HTTP ' + resp.status + ' ' + resp.body);
     const obj = JSON.parse(resp.body) as Record<string, Object>;
     const data = obj['data'] as Record<string, Object> | undefined;
@@ -198,6 +201,7 @@ export class QuarkClient implements PanClient {
     } catch (_e) {}
     try {
       const resp2: PanHttpResponse = await panRequest('https://pc-api.uc.cn/1/clouddrive/file', { 'method': 'GET', 'headers': this.commonHeaders(cred) });
+      await applySetCookies(cred, resp2);
       if (resp2.status >= 200 && resp2.status < 300) {
         const text2: string = resp2.body.trim();
         if (text2.length > 0 && text2.length < 256 && !text2.startsWith('{') && !text2.startsWith('[')) return text2;
@@ -215,6 +219,7 @@ export class QuarkClient implements PanClient {
       'dir_init_lock': false
     };
     const resp: PanHttpResponse = await panPostJson(this.domain() + '/1/clouddrive/file?pr=ucpro&fr=pc' + suffix, body, this.commonHeaders(cred));
+    await applySetCookies(cred, resp);
     if (resp.status < 200 || resp.status >= 300) throw new Error('创建临时目录 HTTP ' + resp.status);
     const obj = JSON.parse(resp.body) as Record<string, Object>;
     const data = obj['data'] as Record<string, Object> | undefined;
@@ -238,6 +243,7 @@ export class QuarkClient implements PanClient {
       'share_fid_token_list': [file.fidToken]
     };
     const resp: PanHttpResponse = await panPostJson(this.domain() + '/1/clouddrive/share/sharepage/save?pr=ucpro&fr=pc' + suffix, body, this.commonHeaders(cred));
+    await applySetCookies(cred, resp);
     if (resp.status < 200 || resp.status >= 300) throw new Error('转存 HTTP ' + resp.status);
     const obj = JSON.parse(resp.body) as Record<string, Object>;
     const data = obj['data'] as Record<string, Object> | undefined;
@@ -253,6 +259,7 @@ export class QuarkClient implements PanClient {
       const url: string = this.domain() + '/1/clouddrive/task?pr=ucpro&fr=pc&task_id=' + encodeURIComponent(taskId)
         + '&retry_index=' + i + suffix;
       const resp: PanHttpResponse = await panRequest(url, { 'method': 'GET', 'headers': this.commonHeaders(cred) });
+      await applySetCookies(cred, resp);
       if (resp.status >= 200 && resp.status < 300) {
         try {
           const obj = JSON.parse(resp.body) as Record<string, Object>;
@@ -300,6 +307,7 @@ export class QuarkClient implements PanClient {
     headers.set('content-type', 'text/plain;charset=UTF-8');
     headers.set('x-pan-client-id', UC_OPEN_API_CLIENT_ID);
     const resp: PanHttpResponse = await panRequest(UC_OPEN_API_BASE + '/file?' + query, { 'method': 'GET', 'headers': headers });
+    await applySetCookies(cred, resp);
     if (resp.status < 200 || resp.status >= 300) throw new Error('UC TV 接口 HTTP ' + resp.status);
     const obj = JSON.parse(resp.body) as Record<string, Object>;
     const data = obj['data'] as Record<string, Object> | undefined;
@@ -369,6 +377,7 @@ export class QuarkClient implements PanClient {
     };
     const url: string = this.domain() + '/1/clouddrive/file/download?pr=ucpro&fr=pc';
     const resp: PanHttpResponse = await panPostJson(url, bodyObj, this.commonHeaders(cred));
+    await applySetCookies(cred, resp);
     if (resp.status < 200 || resp.status >= 300) throw new Error('HTTP ' + resp.status + ' ' + resp.body);
     const obj = JSON.parse(resp.body) as Record<string, Object>;
     const data = obj['data'] as Object[] | undefined;

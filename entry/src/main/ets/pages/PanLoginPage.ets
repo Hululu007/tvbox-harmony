@@ -20,6 +20,8 @@ import { getTopSafeAreaVp, getTopSafeAreaSync, getBottomSafeAreaVp, getLeftSafeA
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { PageNav } from '../components/PageNav';
 import { syncCatVodCredentials } from '../api/CatVodNodeRuntime';
+import { resetPanCredentialSync, syncPanCredentialsToJvm } from '../utils/PanCredentialBridge';
+import { normalizeManualCookie } from '../util/CookieUtil';
 
 interface ToastOpt { message: string; duration?: number; }
 interface RouteParams { kind?: string; }
@@ -275,7 +277,12 @@ struct PanLoginPage {
         cred.token = rt;
         cred.accessToken = '';
         cred.accessExpireAt = 0;
-        await PanConfig.set(cred);
+        if (!(await PanConfig.set(cred))) {
+          this.toast('阿里 refresh_token 保存失败（存储写入失败）');
+          return;
+        }
+        resetPanCredentialSync();
+        await syncPanCredentialsToJvm();
         await syncCatVodCredentials();
         this.captured = true;
         const sourceAli: PanCredentialSource = await PanConfig.getCredentialSource('ali');
@@ -298,9 +305,14 @@ struct PanLoginPage {
         return;
       }
       const cred: PanCredential = await PanConfig.get(this.kind);
-      cred.cookie = value;
+      cred.cookie = normalizeManualCookie(value);
       cred.ua = this.meta().ua;
-      await PanConfig.set(cred);
+      if (!(await PanConfig.set(cred))) {
+        this.toast('保存失败（存储写入失败，请稍后重试）');
+        return;
+      }
+      resetPanCredentialSync();
+      await syncPanCredentialsToJvm();
       await syncCatVodCredentials();
       this.captured = true;
       const source: PanCredentialSource = await PanConfig.getCredentialSource(this.kind);
