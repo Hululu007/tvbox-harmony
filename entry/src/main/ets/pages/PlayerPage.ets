@@ -1304,7 +1304,7 @@ struct PlayerPage {
           }
           if (this.handleAvLoopCompletion()) { break; }
           if (this.hasActuallyPlayed && this.duration > 5000) {
-            this.nextEpisode();
+            this.nextEpisode(true);
           } else if (this.hasActuallyPlayed) {
             this.isPlaying = false;
           } else {
@@ -1658,7 +1658,7 @@ struct PlayerPage {
     this.startPlayback().catch((): void => {});
   }
 
-  async loadPlayUrl(selectedPanIndex: number = -1) {
+  async loadPlayUrl(selectedPanIndex: number = -1, autoNextRetryLeft: number = 0, usePrefetch: boolean = true) {
     const seq: number = ++this.playRequestSeq;
     this.loading = true;
     this.copyPayload = false;
@@ -1697,7 +1697,9 @@ struct PlayerPage {
         SourceViewModel.setTicketRefreshContext(
           this.sourceKey, this.vodId, this.flag, this.epIndex, this.epName);
       }
-      const playInfo = await SourceViewModel.getPlayContentWithPrefetch(this.sourceKey, this.flag, this.epUrl);
+      const playInfo = usePrefetch
+        ? await SourceViewModel.getPlayContentWithPrefetch(this.sourceKey, this.flag, this.epUrl)
+        : await SourceViewModel.getPlayContent(this.sourceKey, this.flag, this.epUrl);
       if (seq !== this.playRequestSeq || this.disposed) { return; }
       if (playInfo && playInfo.url.length > 0) {
         this.playUrl = playInfo.url;
@@ -1722,6 +1724,7 @@ struct PlayerPage {
             this.basePlayHeaders = new Map<string, string>(normalized.headers);
           }
         } catch (e) {
+          this.scheduleAutoNextRetry(autoNextRetryLeft, seq);
           this.hasError = true;
           this.errorMsg = (e as Error).message;
           this.loading = false;
@@ -1880,11 +1883,22 @@ struct PlayerPage {
       this.startPlayback();
     } catch (e) {
       if (seq !== this.playRequestSeq || this.disposed) { return; }
+      this.scheduleAutoNextRetry(autoNextRetryLeft, seq);
       this.hasError = true;
       this.errorMsg = formatError(e);
       this.loading = false;
     }
     // Don't clear loading here - it will be cleared when playback actually starts (playing state)
+  }
+
+  /** 自动切集无人值守：解析瞬时失败时延迟重解析一次，绕过已消费/过期的预取缓存 */
+  private scheduleAutoNextRetry(retryLeft: number, seq: number): void {
+    if (retryLeft <= 0 || this.disposed || seq !== this.playRequestSeq) { return; }
+    this.scheduleTimer((): void => {
+      if (this.disposed || seq !== this.playRequestSeq) { return; }
+      hilog.warn(0x0001, 'YSC', 'auto next episode parse failed, retry once ep=%{public}d', this.epIndex);
+      this.loadPlayUrl(-1, retryLeft - 1, false).catch((): void => {});
+    }, 400);
   }
 
   async checkResume() {
@@ -2226,7 +2240,7 @@ struct PlayerPage {
     return info.seriesMap.get(flag.name) || [];
   }
 
-  playEpisode(index: number) {
+  playEpisode(index: number, auto: boolean = false) {
     const series = this.getCurrentSeries();
     if (index < 0 || index >= series.length) return;
     this.autoSwitchTriedFlags = new Set<string>();
@@ -2244,7 +2258,7 @@ struct PlayerPage {
     this.epIndex = index;
     this.epName = series[index].name;
     this.epUrl = series[index].url;
-    this.loadPlayUrl();
+    this.loadPlayUrl(-1, auto ? 1 : 0, true);
     this.showEpisodes = false;
   }
 
@@ -2261,10 +2275,10 @@ struct PlayerPage {
     this.showControlsAutoHide();
   }
 
-  nextEpisode() {
+  nextEpisode(auto: boolean = false) {
     this.closeEpisodesPanel();
     const series = this.getCurrentSeries();
-    if (this.epIndex < series.length - 1) this.playEpisode(this.epIndex + 1);
+    if (this.epIndex < series.length - 1) this.playEpisode(this.epIndex + 1, auto);
     this.showControlsAutoHide();
   }
 

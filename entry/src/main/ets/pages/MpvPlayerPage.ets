@@ -720,7 +720,7 @@ struct MpvPlayerPage {
       return await Promise.race<T>([
         task,
         new Promise<T>((_resolve, reject): void => {
-          timerId = setTimeout((): void => { reject(new Error('解析播放地址超时')); }, 20000);
+          timerId = setTimeout((): void => { reject(new Error('解析播放地址超时')); }, 25000);
         })
       ]);
     } finally {
@@ -1369,13 +1369,13 @@ struct MpvPlayerPage {
     hooks.onNext = (): void => {
       if (!this.listenBgActive) { return; }
       if (this.epIndex < this.episodes.length - 1) {
-        this.openEpisode(this.epIndex + 1).catch((): void => {});
+        this.openEpisode(this.epIndex + 1, true).catch((): void => {});
       }
     };
     hooks.onPrevious = (): void => {
       if (!this.listenBgActive) { return; }
       if (this.epIndex > 0) {
-        this.openEpisode(this.epIndex - 1).catch((): void => {});
+        this.openEpisode(this.epIndex - 1, true).catch((): void => {});
       }
     };
     hooks.onFastForward = (seconds: number): void => {
@@ -2416,7 +2416,7 @@ struct MpvPlayerPage {
       }
     }
     if (target >= 0 && target < this.episodes.length) {
-      this.openEpisode(target).catch((): void => {});
+      this.openEpisode(target, true).catch((): void => {});
     }
   }
 
@@ -3178,29 +3178,50 @@ struct MpvPlayerPage {
     this.openMedia(this.url, this.headers);
   }
 
-  private async openEpisode(index: number): Promise<void> {
+  /** 切集；auto=true 表示播完自动切集/媒体会话切集，解析瞬时失败时自动重解析一次 */
+  private async openEpisode(index: number, auto: boolean = false): Promise<void> {
     if (index < 0 || index >= this.episodes.length) { return; }
     const seq: number = ++this.playRequestSeq;
     const ep: MpvEpisode = this.episodes[index];
     let playUrl: string = ep.url;
     let headers: Map<string, string> = this.headers;
+    // 自动切集无人值守：单次解析遇到票根过期/上游抖动/预取被占用时直接停错误页，
+    // 而手动点「重试」会重新解析所以往往能成功。自动切集给一次新鲜解析重试。
+    const attempts: number = auto ? 2 : 1;
+    let parseErr: string = '';
     if (this.sourceKey.length > 0 && this.flag.length > 0) {
-      try {
-        const playInfo = await this.withParseTimeout(
-          SourceViewModel.getPlayContentWithPrefetch(this.sourceKey, this.flag, ep.url));
-        if (seq !== this.playRequestSeq || this.disposed) { return; }
-        if (playInfo !== null && playInfo.url.length > 0) {
-          playUrl = playInfo.url;
-          headers = new Map<string, string>();
-          playInfo.header.forEach((v: string, k: string): void => { headers.set(k, v); });
+      for (let attempt: number = 0; attempt < attempts; attempt++) {
+        try {
+          const task = attempt === 0
+            ? SourceViewModel.getPlayContentWithPrefetch(this.sourceKey, this.flag, ep.url)
+            : SourceViewModel.getPlayContent(this.sourceKey, this.flag, ep.url);
+          const playInfo = await this.withParseTimeout(task);
+          if (seq !== this.playRequestSeq || this.disposed) { return; }
+          if (playInfo !== null && playInfo.url.length > 0) {
+            playUrl = playInfo.url;
+            headers = new Map<string, string>();
+            playInfo.header.forEach((v: string, k: string): void => { headers.set(k, v); });
+            parseErr = '';
+            break;
+          }
+          parseErr = '解析播放地址为空';
+        } catch (e) {
+          if (seq !== this.playRequestSeq || this.disposed) { return; }
+          parseErr = (e as Error).message;
         }
-      } catch (e) {
-        if (seq !== this.playRequestSeq || this.disposed) { return; }
+        if (attempt + 1 < attempts) {
+          hilog.warn(0x0001, 'MpvPlayerPage', 'auto next parse failed, retry: ep=%{public}d attempt=%{public}d err=%{public}s',
+            index, attempt + 1, parseErr);
+          await new Promise<void>((resolve: () => void): void => { setTimeout((): void => { resolve(); }, 300); });
+          if (seq !== this.playRequestSeq || this.disposed) { return; }
+        }
+      }
+      if (parseErr.length > 0) {
         // 解析失败：切到目标集并关闭选集面板，重试时仍重试用户选中的这一集
         this.epIndex = index;
         this.title = this.baseTitle + ' · ' + ep.name;
         this.url = ep.url;
-        this.showError('解析播放地址失败：' + (e as Error).message);
+        this.showError('解析播放地址失败：' + parseErr);
         this.pendingError = '';
         this.clearErrorTimer();
         this.hasResume = false;
