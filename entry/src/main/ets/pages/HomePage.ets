@@ -1877,21 +1877,22 @@ struct HomePage {
     return Math.max(136, Math.min(base, cap));
   }
 
-  /** 横屏一次展示多张卡片，避免单张海报被拉成超宽条幅而裁切不全 */
-  private bannerDisplayCount(): number {
-    if (!this.isLand) return 1;
-    return this.winW >= 700 ? 3 : 2;
+  /** 横屏轮播总宽：中间主卡约 1.55 倍高度，两侧各完整露出 0.86 倍缩放的预览卡 */
+  private bannerLandWidth(): number {
+    const h: number = this.bannerHeightVp();
+    return Math.round(Math.min(this.winW - 120, h * 4.35));
   }
 
   private bannerEdgeMargin(): number {
-    if (this.isLand) return 0;
-    return isWide(this.bp) ? 30 : 72;
+    if (!this.isLand) return isWide(this.bp) ? 30 : 72;
+    return Math.round((this.bannerLandWidth() - this.bannerHeightVp() * 1.55) / 2);
   }
 
   @Builder
   HomeBanner() {
     if (this.videoList.length >= 3) {
-      Swiper(this.bannerController) {
+      Row() {
+        Swiper(this.bannerController) {
         ForEach(this.videoList.slice(0, 5), (item: VodItem, index: number) => {
           Stack({ alignContent: Alignment.BottomStart }) {
             NetworkImage({ imageUrl: item.pic, imageFit: ImageFit.Cover })
@@ -1951,13 +1952,15 @@ struct HomePage {
       .curve(Curve.EaseOut)
       .indicator(true)
       .itemSpace(10)
-      .displayCount(this.bannerDisplayCount())
-      // 竖屏露出两侧相邻海报；横屏已改用多卡片并排，无需两侧留白
+      // 竖屏露出两侧相邻海报；横屏居中主卡、左右两侧各露出缩小预览（三卡并排、中间大）
       .prevMargin(this.bannerEdgeMargin())
       .nextMargin(this.bannerEdgeMargin())
       .onChange((index: number): void => { this.bannerIndex = index; })
-      .width('100%')
+      .width(this.isLand ? this.bannerLandWidth() : '100%')
       .margin({ bottom: DS.sectionGap })
+      }
+      .width('100%')
+      .justifyContent(FlexAlign.Center)
     }
   }
 
