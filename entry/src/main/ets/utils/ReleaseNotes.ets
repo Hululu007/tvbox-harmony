@@ -45,7 +45,9 @@ const NOTE_0130: string =
   '10. 界面细节：移除底部导航栏外层渐变蒙层产生的灰暗阴影带；直播横屏菜单底色对齐点播选集面板并支持三栏独立收缩、节目单切换自动定位当前节目；首页滚回顶部自动恢复顶部栏。\n' +
   '【修复】\n' +
   '11. 自动切换下一集：AVPlayer 解析失败后 400ms 新鲜解析一次；mpv 自动切集最多两次解析、第二次绕过预取，解析超时 20s→25s，减少必须手动点「重试」的情况；\n' +
-  '12. Cookie 持久化：新增 JVM 凭证回读通道 getPanCredentialsAsync，凭证桥改为双向同步并串行化（普通同步先 pull 后 push、用户主动保存/清除强制推送），禁止旧 Cookie 覆盖新 Cookie；全网盘 Set-Cookie 统一合并落盘并规范手动 Cookie 保存，日志仅输出长度与变化标记、不打印明文。';
+  '12. Cookie 持久化：新增 JVM 凭证回读通道 getPanCredentialsAsync，凭证桥改为双向同步并串行化（普通同步先 pull 后 push、用户主动保存/清除强制推送），禁止旧 Cookie 覆盖新 Cookie；全网盘 Set-Cookie 统一合并落盘并规范手动 Cookie 保存，日志仅输出长度与变化标记、不打印明文；\n' +
+  '13. 直播画面比例与居中：系统内核按真实显示宽高比居中缩放（默认等比 / 拉伸 / 平铺裁剪），mpv 内核改用 DAR 计算画面层并同步 keepaspect-window，换台重置旧流尺寸；修复旧 surface 销毁误清 attached 导致 ohos-surface-size 停止同步的偏心问题；\n' +
+  '14. 顶栏避让：Cookie 配置、备份还原、网盘浏览与网盘登录等 7 个页面补齐安全区 + 56vp 顶部占位，修复顶栏遮挡正文。';
 
 const NOTE_0120: string =
   '0.12.0 更新内容：\n' +
