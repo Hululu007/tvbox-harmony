@@ -1,7 +1,8 @@
 /**
  * BackupService - 设置数据备份 / 还原服务层
  *
- * 备份范围：偏好设置、网盘凭证、Bili Cookie、网盘配置、播放历史、收藏。
+ * 备份范围：偏好设置、网盘凭证、Bili Cookie、网盘配置、播放历史、收藏，
+ * 以及本地文件形态的海阔规则（hiker/index.json、rules、files）与本地 Python 源 / 本地包（localpkg）。
  * 每个备份文件都带时间戳，新备份不覆盖旧备份。
  * WebDAV 备份使用独立配置（backup_wd_*），不与 Cookie/网盘配置里的 WebDAV 共用。
  */
@@ -18,6 +19,7 @@ import { formatError } from './HttpUtil';
 import { getApiConfig } from '../api/ApiConfig';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { resetPanCredentialSync } from './PanCredentialBridge';
+import { base64Encode, base64Decode } from '../util/AESUtil';
 
 export type BackupTarget = 'local' | 'webdav' | 'both';
 
@@ -52,6 +54,25 @@ export interface BackupPanItem {
   source: PanCredentialSource;
 }
 
+/** 备份内的本地文件条目：path 相对应用 filesDir，内容 base64 保真 */
+export interface BackupFileEntry {
+  path: string;
+  base64: string;
+  size: number;
+}
+
+/** 恢复进度：总项数、已完成项数、本地文件数、当前类别与条目名 */
+export interface BackupRestoreProgress {
+  total: number;
+  done: number;
+  files: number;
+  legacy: boolean;
+  category: string;
+  label: string;
+}
+
+export type RestoreProgressCallback = (progress: BackupRestoreProgress) => void;
+
 export interface BackupPayload {
   version: number;
   app: string;
@@ -62,6 +83,8 @@ export interface BackupPayload {
   netDrive: NetDriveConfigData;
   history: HistoryRecord[];
   collect: CollectRecord[];
+  /** v2 新增：海阔规则与本地 Python 源 / 本地包文件；旧版备份可缺省 */
+  files?: BackupFileEntry[];
 }
 
 export interface BackupStatus {
@@ -80,7 +103,7 @@ interface ResolvedWebDav {
   remoteDir: string;
 }
 
-const BACKUP_VERSION: number = 1;
+const BACKUP_VERSION: number = 2;
 const APP_TAG: string = 'tvbox-harmony';
 const STATE_PREFIX: string = 'backup_state_';
 const K_SCHEDULE_ENABLED: string = STATE_PREFIX + 'schedule_enabled';
@@ -185,6 +208,102 @@ function isBackupName(name: string): boolean {
     (name.startsWith(BACKUP_PREFIX) && name.endsWith(BACKUP_SUFFIX));
 }
 
+/** 纳入备份的 filesDir 相对路径白名单；排除 hiker/import_tmp 等临时目录 */
+const BACKUP_FILE_ROOTS: string[] = [
+  'hiker/index.json', 'hiker/rules', 'hiker/files', 'localpkg/files', 'localpkg/pkgs'
+];
+const MAX_BACKUP_FILE_ENTRY_BYTES: number = 8 * 1024 * 1024;
+const MAX_BACKUP_FILES_BYTES: number = 64 * 1024 * 1024;
+const MAX_BACKUP_FILE_COUNT: number = 512;
+
+/** 与 LocalPackageManager.sandboxAbsolute 口径对齐 */
+function sandboxAbsolute(path: string): string {
+  if (path.startsWith('/')) return path;
+  if (path.startsWith('data/storage/')) return '/' + path;
+  return path;
+}
+
+function fileBaseDir(ctx: common.Context, rel: string): string {
+  return rel.startsWith('localpkg/') ? sandboxAbsolute(ctx.filesDir) : ctx.filesDir;
+}
+
+function fileCategory(rel: string): string {
+  if (rel.startsWith('hiker/rules/')) return '海阔规则';
+  if (rel.startsWith('hiker/')) return '海阔文件';
+  if (rel.startsWith('localpkg/') && rel.endsWith('.py')) return '本地 Python 源';
+  if (rel.startsWith('localpkg/')) return '本地包文件';
+  return '本地文件';
+}
+
+function isSafeBackupRelPath(rel: string): boolean {
+  if (rel.length === 0 || rel.startsWith('/') || rel.indexOf('\\') >= 0) return false;
+  const segs: string[] = rel.split('/');
+  for (const seg of segs) {
+    if (seg.length === 0 || seg === '.' || seg === '..') return false;
+  }
+  return /^[A-Za-z0-9._\u4e00-\u9fa5-]+$/.test(rel);
+}
+
+function readBytesSync(path: string, maxBytes: number): Uint8Array {
+  const st = fileIo.statSync(path);
+  if (st.size < 0 || st.size > maxBytes) throw new Error('文件超过备份大小上限');
+  const buf: ArrayBuffer = new ArrayBuffer(st.size);
+  const file = fileIo.openSync(path, fileIo.OpenMode.READ_ONLY);
+  try {
+    let read: number = 0;
+    while (read < st.size) {
+      const n: number = fileIo.readSync(file.fd, buf, { offset: read, length: st.size - read });
+      if (n <= 0) throw new Error('文件读取未完整完成');
+      read += n;
+    }
+  } finally {
+    fileIo.closeSync(file);
+  }
+  return new Uint8Array(buf);
+}
+
+function writeBytesSync(path: string, data: Uint8Array): void {
+  const parent: string = path.substring(0, path.lastIndexOf('/'));
+  if (parent.length > 0 && !fileIo.accessSync(parent)) fileIo.mkdirSync(parent, true);
+  const buf: ArrayBuffer = new ArrayBuffer(data.length);
+  new Uint8Array(buf).set(data);
+  const file = fileIo.openSync(path,
+    fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC | fileIo.OpenMode.WRITE_ONLY);
+  try {
+    let off: number = 0;
+    while (off < data.length) {
+      const n: number = fileIo.writeSync(file.fd, buf, { offset: off, length: data.length - off });
+      if (n <= 0) throw new Error('文件写入未完整完成');
+      off += n;
+    }
+  } finally {
+    fileIo.closeSync(file);
+  }
+}
+
+function scanBackupRelPaths(baseDir: string, relDir: string, out: string[]): void {
+  const full: string = baseDir + '/' + relDir;
+  let names: string[];
+  try {
+    if (!fileIo.accessSync(full)) return;
+    names = fileIo.listFileSync(full);
+  } catch (e) {
+    hilog.warn(0x0001, 'BackupService', 'scan list failed: %{public}s', formatError(e));
+    return;
+  }
+  for (const name of names) {
+    const rel: string = relDir.length > 0 ? relDir + '/' + name : name;
+    const p: string = baseDir + '/' + rel;
+    try {
+      if (fileIo.statSync(p).isDirectory()) {
+        scanBackupRelPaths(baseDir, rel, out);
+      } else {
+        out.push(rel);
+      }
+    } catch (_e) { /* 跳过失效条目 */ }
+  }
+}
+
 export class BackupService {
   // ---------------------------------------------------------------- 导出 / 导入
 
@@ -210,6 +329,8 @@ export class BackupService {
     const history: HistoryRecord[] = await HistoryRepository.getAllForBackup();
     const collect: CollectRecord[] = await CollectRepository.getAllForBackup();
     hilog.info(0x0001, 'BackupService', 'exportBackup db done');
+    const files: BackupFileEntry[] = BackupService.collectBackupFiles();
+    hilog.info(0x0001, 'BackupService', 'exportBackup files=%{public}d', files.length);
 
     const payload: BackupPayload = {
       version: BACKUP_VERSION,
@@ -220,12 +341,50 @@ export class BackupService {
       biliCookie: biliCookie,
       netDrive: netDrive,
       history: history,
-      collect: collect
+      collect: collect,
+      files: files
     };
     return JSON.stringify(payload);
   }
 
-  static async importBackup(json: string): Promise<void> {
+  /** 收集海阔规则与本地 Python 源 / 本地包文件，编码进备份 */
+  static collectBackupFiles(): BackupFileEntry[] {
+    const ctx: common.UIAbilityContext | null = getInjectedContext();
+    if (ctx === null) {
+      hilog.warn(0x0001, 'BackupService', 'collectBackupFiles skipped: context not ready');
+      return [];
+    }
+    const candidates: string[] = [];
+    for (const root of BACKUP_FILE_ROOTS) {
+      const base: string = fileBaseDir(ctx, root);
+      if (root.endsWith('.json')) {
+        if (fileIo.accessSync(base + '/' + root)) candidates.push(root);
+      } else {
+        scanBackupRelPaths(base, root, candidates);
+      }
+    }
+    const entries: BackupFileEntry[] = [];
+    let totalBytes: number = 0;
+    let skipped: number = 0;
+    for (const rel of candidates) {
+      if (entries.length >= MAX_BACKUP_FILE_COUNT) { skipped++; continue; }
+      const full: string = fileBaseDir(ctx, rel) + '/' + rel;
+      try {
+        const bytes: Uint8Array = readBytesSync(full, MAX_BACKUP_FILE_ENTRY_BYTES);
+        if (totalBytes + bytes.length > MAX_BACKUP_FILES_BYTES) { skipped++; continue; }
+        entries.push({ path: rel, base64: base64Encode(bytes), size: bytes.length });
+        totalBytes += bytes.length;
+      } catch (e) {
+        skipped++;
+        hilog.warn(0x0001, 'BackupService', 'backup file skipped: %{public}s err=%{public}s', rel, formatError(e));
+      }
+    }
+    hilog.info(0x0001, 'BackupService', 'collectBackupFiles count=%{public}d bytes=%{public}d skipped=%{public}d',
+      entries.length, totalBytes, skipped);
+    return entries;
+  }
+
+  static async importBackup(json: string, onProgress?: RestoreProgressCallback): Promise<void> {
     if (json === null || json.length === 0) throw new Error('备份数据为空');
     let parsed: Object;
     try {
@@ -244,8 +403,29 @@ export class BackupService {
     }
 
     const prefs: Record<string, Object> = payload.preferences;
-    for (const key of Object.keys(prefs)) {
-      if (key.startsWith(STATE_PREFIX) || key.startsWith(WD_PREFIX)) continue;
+    const prefKeys: string[] = Object.keys(prefs).filter((key: string): boolean =>
+      !key.startsWith(STATE_PREFIX) && !key.startsWith(WD_PREFIX));
+    const panList: BackupPanItem[] = Array.isArray(payload.pan) ? payload.pan : [];
+    const fileEntries: BackupFileEntry[] = Array.isArray(payload.files)
+      ? payload.files as BackupFileEntry[] : [];
+    const history: HistoryRecord[] = Array.isArray(payload.history) ? payload.history : [];
+    const collect: CollectRecord[] = Array.isArray(payload.collect) ? payload.collect : [];
+    const hasBili: boolean = typeof payload.biliCookie === 'string';
+    const hasNetDrive: boolean = payload.netDrive !== undefined && payload.netDrive !== null;
+    const total: number = prefKeys.length + panList.length + fileEntries.length +
+      (hasBili ? 1 : 0) + (hasNetDrive ? 1 : 0) + 4;
+    let done: number = 0;
+    const emit = async (category: string, label: string): Promise<void> => {
+      done++;
+      if (onProgress !== undefined) {
+        onProgress({ total: total, done: done, files: fileEntries.length,
+          legacy: payload.version < BACKUP_VERSION, category: category, label: label });
+        // 让出一次事件循环，保证 ArkUI 能逐项刷新进度文案
+        await new Promise<void>((resolve: () => void): void => { setTimeout((): void => { resolve(); }, 0); });
+      }
+    };
+
+    for (const key of prefKeys) {
       const value: Object = prefs[key];
       if (typeof value === 'boolean') {
         await PreferencesUtil.putBool(key, value === true);
@@ -254,13 +434,47 @@ export class BackupService {
       } else {
         await PreferencesUtil.put(key, value === null || value === undefined ? '' : String(value));
       }
+      await emit('设置项', key);
     }
 
-    const panList: BackupPanItem[] = Array.isArray(payload.pan) ? payload.pan : [];
+    // 本地文件先于重载配置落盘，保证海阔规则与本地 .py 脚本在解析时已存在
+    const ctx: common.UIAbilityContext | null = getInjectedContext();
+    if (fileEntries.length > 0 && ctx !== null) {
+      // index.json 排最后，避免索引先于规则文件生效
+      const sortedFiles: BackupFileEntry[] = fileEntries.slice().sort(
+        (a: BackupFileEntry, b: BackupFileEntry): number => {
+          const ai: number = a !== null && a.path === 'hiker/index.json' ? 1 : 0;
+          const bi: number = b !== null && b.path === 'hiker/index.json' ? 1 : 0;
+          return ai - bi;
+        });
+      for (const entry of sortedFiles) {
+        if (entry === null || typeof entry.path !== 'string' || typeof entry.base64 !== 'string'
+          || !isSafeBackupRelPath(entry.path)) {
+          hilog.warn(0x0001, 'BackupService', 'restore file skipped unsafe path');
+          await emit('本地文件', '跳过非法路径');
+          continue;
+        }
+        try {
+          writeBytesSync(fileBaseDir(ctx, entry.path) + '/' + entry.path, base64Decode(entry.base64));
+        } catch (e) {
+          hilog.warn(0x0001, 'BackupService', 'restore file failed: %{public}s err=%{public}s',
+            entry.path, formatError(e));
+        }
+        await emit(fileCategory(entry.path), entry.path.substring(entry.path.lastIndexOf('/') + 1));
+      }
+    } else if (fileEntries.length > 0) {
+      hilog.warn(0x0001, 'BackupService', 'restore files skipped: context not ready');
+      await emit('本地文件', '上下文未就绪，已跳过');
+    }
+
     for (const item of panList) {
-      if (item === null || item.kind === undefined) continue;
+      if (item === null || item.kind === undefined) {
+        await emit('网盘凭证', '跳过无效项');
+        continue;
+      }
       if (item.credentials !== undefined) await PanConfig.set(item.credentials);
       if (item.source !== undefined) await PanConfig.setCredentialSource(item.kind, item.source);
+      await emit('网盘凭证', String(item.kind));
     }
     // 恢复配置后立刻重载内存配置，避免“源检测”仍用恢复前的旧配置
     try {
@@ -269,18 +483,26 @@ export class BackupService {
     } catch (e) {
       hilog.warn(0x0001, 'BackupService', 'importBackup config reload failed: %{public}s', formatError(e));
     }
+    await emit('源配置', '重载配置与本地源文件');
 
-    if (typeof payload.biliCookie === 'string') await BiliConfig.set(payload.biliCookie);
-    if (payload.netDrive !== undefined && payload.netDrive !== null) {
+    if (hasBili) {
+      await BiliConfig.set(payload.biliCookie);
+      await emit('账号凭证', 'B站 Cookie');
+    }
+    if (hasNetDrive) {
       await NetDriveConfig.set(payload.netDrive);
+      await emit('网盘配置', '网盘设置');
     }
 
-    const history: HistoryRecord[] = Array.isArray(payload.history) ? payload.history : [];
-    const collect: CollectRecord[] = Array.isArray(payload.collect) ? payload.collect : [];
     await HistoryRepository.replaceAll(history);
+    await emit('播放历史', history.length + ' 条');
     await CollectRepository.replaceAll(collect);
+    await emit('收藏', collect.length + ' 条');
 
     resetPanCredentialSync();
+    await emit('凭证同步', '刷新凭证桥');
+    hilog.info(0x0001, 'BackupService', 'importBackup done total=%{public}d files=%{public}d',
+      total, fileEntries.length);
   }
 
   // ---------------------------------------------------------------- 备份专用 WebDAV 配置
@@ -440,7 +662,7 @@ export class BackupService {
     }
   }
 
-  static async restoreFromLocalFile(name: string): Promise<void> {
+  static async restoreFromLocalFile(name: string, onProgress?: RestoreProgressCallback): Promise<void> {
     const safeName: string = fileNameFromPath(name);
     if (!isBackupName(safeName)) throw new Error('备份文件名无效');
     let text: string = '';
@@ -452,7 +674,7 @@ export class BackupService {
       throw new Error('读取本地备份失败：' + msg);
     }
     if (text.length === 0) throw new Error('本地备份文件为空');
-    await BackupService.importBackup(text);
+    await BackupService.importBackup(text, onProgress);
   }
 
   /** 兼容旧调用：还原最新本地备份 */
@@ -491,7 +713,7 @@ export class BackupService {
       body: json,
       headers: headers,
       connectTimeout: 20000,
-      readTimeout: 30000
+      readTimeout: 90000
     });
     if (resp.status < 200 || resp.status >= 300) {
       throw new Error('WebDAV 备份失败：HTTP ' + String(resp.status));
@@ -578,7 +800,7 @@ export class BackupService {
       method: 'GET',
       headers: headers,
       connectTimeout: 20000,
-      readTimeout: 30000
+      readTimeout: 90000
     });
     if (resp.status < 200 || resp.status >= 300) {
       throw new Error('读取 WebDAV 备份失败：HTTP ' + String(resp.status));
@@ -588,7 +810,8 @@ export class BackupService {
   }
 
   /** 从 WebDAV 还原指定文件 */
-  static async restoreFromWebDavFile(name: string, cfg: WebDavBackupConfig): Promise<void> {
+  static async restoreFromWebDavFile(name: string, cfg: WebDavBackupConfig,
+    onProgress?: RestoreProgressCallback): Promise<void> {
     const conf: ResolvedWebDav = await BackupService.resolveWebDavCfg(cfg);
     const safeName: string = fileNameFromPath(name);
     if (!isBackupName(safeName)) throw new Error('备份文件名无效');
@@ -598,13 +821,13 @@ export class BackupService {
       method: 'GET',
       headers: headers,
       connectTimeout: 20000,
-      readTimeout: 30000
+      readTimeout: 90000
     });
     if (resp.status < 200 || resp.status >= 300) {
       throw new Error('WebDAV 还原失败：HTTP ' + String(resp.status));
     }
     if (resp.body.length === 0) throw new Error('WebDAV 备份文件为空');
-    await BackupService.importBackup(resp.body);
+    await BackupService.importBackup(resp.body, onProgress);
   }
 
   /** 兼容旧调用：还原固定文件名 */
@@ -822,7 +1045,9 @@ export class BackupService {
 }
 
 export async function exportBackup(): Promise<string> { return await BackupService.exportBackup(); }
-export async function importBackup(json: string): Promise<void> { await BackupService.importBackup(json); }
+export async function importBackup(json: string, onProgress?: RestoreProgressCallback): Promise<void> {
+  await BackupService.importBackup(json, onProgress);
+}
 export async function backupToLocal(): Promise<string> { return await BackupService.backupToLocal(); }
 export async function restoreFromLocal(): Promise<void> { await BackupService.restoreFromLocal(); }
 export async function backupToWebDav(cfg: WebDavBackupConfig): Promise<void> { await BackupService.backupToWebDav(cfg); }

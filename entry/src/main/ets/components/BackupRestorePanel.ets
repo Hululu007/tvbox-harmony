@@ -6,7 +6,7 @@ import { promptAction } from '@kit.ArkUI';
 import { picker } from '@kit.CoreFileKit';
 import { common } from '@kit.AbilityKit';
 import { readRuleTextFromUri, writeRuleTextToUri } from '../api/GuardRuleStore';
-import { BackupService, BackupFileInfo, BackupStatus, BackupTarget, BackupWebDavConfig, WebDavBackupConfig } from '../utils/BackupService';
+import { BackupService, BackupFileInfo, BackupRestoreProgress, BackupStatus, BackupTarget, BackupWebDavConfig, RestoreProgressCallback, WebDavBackupConfig } from '../utils/BackupService';
 import { Palette } from '../utils/ThemeManager';
 import { formatError } from '../utils/HttpUtil';
 import { hilog } from '@kit.PerformanceAnalysisKit';
@@ -39,6 +39,10 @@ export struct BackupRestorePanel {
   @State localFiles: BackupFileInfo[] = [];
   @State webdavFiles: BackupFileInfo[] = [];
   @State busy: string = '';
+  @State restoreTotal: number = 0;
+  @State restoreDone: number = 0;
+  @State restoreFiles: number = 0;
+  @State restoreLegacy: boolean = false;
 
   @State showFileDialog: boolean = false;
   @State fileDialogWebDav: boolean = false;
@@ -222,32 +226,50 @@ export struct BackupRestorePanel {
     }
   }
 
-  private async restoreLocal(file: BackupFileInfo): Promise<void> {
-    this.busy = '正在恢复本地备份';
+  private applyRestoreProgress(p: BackupRestoreProgress): void {
+    this.restoreTotal = p.total;
+    this.restoreDone = p.done;
+    this.restoreFiles = p.files;
+    this.restoreLegacy = p.legacy;
+    this.busy = '正在恢复第 ' + p.done + ' / ' + p.total + ' 项：' + p.category + ' · ' + p.label;
+  }
+
+  /** 统一恢复流程：展示总项数、当前类别/条目与进度条，完成后热更新配置 */
+  private async runRestore(loadingText: string,
+    execute: (onProgress: RestoreProgressCallback) => Promise<void>): Promise<void> {
+    this.restoreTotal = 0;
+    this.restoreDone = 0;
+    this.restoreFiles = 0;
+    this.restoreLegacy = false;
+    this.busy = loadingText;
     try {
-      await BackupService.restoreFromLocalFile(file.name);
+      await execute((p: BackupRestoreProgress): void => { this.applyRestoreProgress(p); });
+      this.busy = '';
+      const detail: string = this.restoreFiles > 0
+        ? '，含 ' + this.restoreFiles + ' 个本地源/规则文件'
+        : (this.restoreLegacy ? '（旧版备份不含本地源文件）' : '，配置已热更新');
+      this.toast('恢复完成：共 ' + this.restoreTotal + ' 项' + detail);
       await this.reload();
-      this.toast('恢复完成，配置已热更新');
       setTimeout((): void => { this.onRestored(); }, 300);
     } catch (e) {
       this.toast('恢复失败：' + formatError(e));
     } finally {
+      this.restoreTotal = 0;
+      this.restoreDone = 0;
+      this.restoreFiles = 0;
+      this.restoreLegacy = false;
       this.busy = '';
     }
   }
 
+  private async restoreLocal(file: BackupFileInfo): Promise<void> {
+    await this.runRestore('正在读取本地备份', (cb: RestoreProgressCallback): Promise<void> =>
+      BackupService.restoreFromLocalFile(file.name, cb));
+  }
+
   private async restoreWebDav(file: BackupFileInfo): Promise<void> {
-    this.busy = '正在恢复 WebDAV 备份';
-    try {
-      await BackupService.restoreFromWebDavFile(file.name, this.config());
-      await this.reload();
-      this.toast('恢复完成，配置已热更新');
-      setTimeout((): void => { this.onRestored(); }, 300);
-    } catch (e) {
-      this.toast('恢复失败：' + formatError(e));
-    } finally {
-      this.busy = '';
-    }
+    await this.runRestore('正在读取 WebDAV 备份', (cb: RestoreProgressCallback): Promise<void> =>
+      BackupService.restoreFromWebDavFile(file.name, this.config(), cb));
   }
 
   private async deleteLocal(file: BackupFileInfo): Promise<void> {
@@ -297,6 +319,7 @@ export struct BackupRestorePanel {
   /** 从用户选择的本地 JSON 备份文件恢复 */
   private async restoreFromPickedFile(): Promise<void> {
     this.busy = '正在读取本地备份文件';
+    let text: string = '';
     try {
       const ctx = getContext(this) as common.UIAbilityContext;
       const dp = new picker.DocumentViewPicker(ctx);
@@ -305,20 +328,19 @@ export struct BackupRestorePanel {
       opt.fileSuffixFilters = ['.json'];
       const uris: string[] = await dp.select(opt);
       if (uris.length === 0) return;
-      const text: string = readRuleTextFromUri(uris[0]);
+      text = readRuleTextFromUri(uris[0]);
       if (text.length === 0) {
         this.toast('文件读取失败或内容为空');
         return;
       }
-      await BackupService.importBackup(text);
-      await this.reload();
-      this.toast('恢复完成，配置已热更新');
-      setTimeout((): void => { this.onRestored(); }, 300);
     } catch (e) {
       this.toast('恢复失败：' + formatError(e));
+      return;
     } finally {
       this.busy = '';
     }
+    await this.runRestore('正在恢复本地备份文件', (cb: RestoreProgressCallback): Promise<void> =>
+      BackupService.importBackup(text, cb));
   }
 
   private cycleInterval(): void {
@@ -539,8 +561,17 @@ export struct BackupRestorePanel {
       .backgroundColor(Palette.surface(this.isDark)).borderRadius(16)
 
       if (this.busy.length > 0) {
-        Text(this.busy).fontSize(14).fontColor(Palette.textSecondary(this.isDark))
-          .padding({ left: 20, bottom: 16 })
+        Column() {
+          Text(this.busy).fontSize(14).fontColor(Palette.textPrimary(this.isDark))
+            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          if (this.restoreTotal > 0) {
+            Progress({ value: this.restoreDone, total: this.restoreTotal, type: ProgressType.Linear })
+              .width('100%').height(6).margin({ top: 8 })
+              .color(Palette.accent())
+          }
+        }
+        .width('calc(100% - 40vp)').padding({ left: 20, right: 20, top: 4, bottom: 16 })
+        .alignItems(HorizontalAlign.Start)
       }
 
       if (this.showFileDialog) {
