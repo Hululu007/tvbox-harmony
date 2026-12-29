@@ -153,10 +153,12 @@ public class P1P2SpecTest {
         check("preline vars error", s.getError(), null);
         check("preline vars", s.getStrResult(), "number|true|number|-1");
 
+        // 行号使用真实 Rhino 异常 e.lineNumber（宿主前导行数会随能力补齐增长，硬编码常量会失效）
         HikerSession s2 = run(
-            "setError({message: 'boom', lineNumber: 2000, sourceName: 'hiker-rule'});");
+            "try { noSuchFunctionForPreLine(); } catch (e) {"
+            + "setError({message: 'boom', lineNumber: e.lineNumber, sourceName: 'hiker-rule'}); }");
         check("preline convert error", s2.getError() == null, false);
-        check("preline convert", s2.getError().contains("(第 "), true);
+        check("preline convert", s2.getError().contains("(第 1 行)"), true);
     }
 
     private static void check(String label, Object actual, Object expected) {

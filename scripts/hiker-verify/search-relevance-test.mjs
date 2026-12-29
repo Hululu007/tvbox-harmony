@@ -10,9 +10,10 @@ const src = fs.readFileSync(path.resolve(__dirname, '../../entry/src/main/ets/ut
 
 // 仅剥离本文件用到的 TS 类型标注，不改动算法逻辑
 const js = src
-  .replace(/^const (\w+): (number|RegExp) =/gm, 'const $1 =')
-  .replace(/^function (\w+)\(([^)]*)\): (number|string|Set<string>) \{/gm, 'function $1($2) {')
-  .replace(/^export function (\w+)\(([^)]*)\): (number|boolean) \{/gm, 'function $1($2) {')
+  .replace(/^export /gm, '')
+  .replace(/^(const|let) (\w+)\s*:\s*[^=]+=\s*/gm, '$1 $2 =')
+  .replace(/^function (\w+)\(([\s\S]*?)\)\s*:\s*[^{]+\{/gm, (_m, name, params) =>
+    'function ' + name + '(' + params.replace(/(\w+)\s*:\s*[A-Za-z0-9_<>\[\]|]+/g, '$1') + ') {')
   .replace(/\((\w+): (string|number|boolean)\)/g, '($1)')
   .replace(/\((\w+)\): (boolean|void|number|string) =>/g, '($1) =>')
   .replace(/(\w+): (string\[\]|number\[\]|string|number|Set<string>|boolean)/g, '$1')

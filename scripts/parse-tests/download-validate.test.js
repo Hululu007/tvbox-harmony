@@ -35,10 +35,10 @@ check('Loading 反爬页拦截', validate('<html><head><title>Loading...</title>
 check('纯文本拦截', validate('Not Found', 'u'), '');
 check('空内容拦截', validate('', 'u'), '');
 
-// 接线检查
-check('drpy 站点脚本调用校验', src.includes('siteCode = validateJsContent(downloaded, extUrl)'), true);
-check('ensureLoaded 调用校验', src.includes('code = validateJsContent(downloaded, this.siteApi)'), true);
-check('引擎调用校验', src.includes('engineCode = validateJsContent(downloadedEngine, this.siteApi)'), true);
+// 接线检查（JsSpider 已重构为统一 loadEngineScript 入口：磁盘/网络下载均过 validateJsContent）
+check('统一加载入口校验', src.includes('const valid: string = validateJsContent(downloaded, url);'), true);
+check('drpy 站点脚本调用校验', src.includes('siteCode = await this.loadEngineScript(extUrl, false)'), true);
+check('引擎脚本入口校验', src.includes('let engineCode: string = await this.loadEngineScript(this.siteApi, true)'), true);
 
 // 无打包脚本
 const RAW = path.join(__dirname, '../../entry/src/main/resources/rawfile/js/scripts');
