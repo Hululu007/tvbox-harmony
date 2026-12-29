@@ -927,7 +927,7 @@ napi_value GuardWarmup(napi_env env, napi_callback_info info) {
 // 鸿蒙会把长时间无响应的应用杀掉（现场只有 jvm_boot.log，无 fatal 日志）。
 // 用 napi_create_async_work 把 JNI 调用放到 worker 线程，ArkTS 侧 await Promise。
 struct JvmAsyncJob {
-    int kind;  // 0=call 1=callJar 2=convert
+    int kind;  // 0=call 1=callJar 2=convert 3=guardWarmup 4=callProxy 5=setPanCredentials 6=getPanCredentials
     std::string args[7];
     std::string result;
     napi_async_work work = nullptr;
@@ -1010,6 +1010,14 @@ static std::string jvmAsyncInvoke(JNIEnv *je, int kind, const std::string *args)
         if (je->ExceptionCheck()) { out = err(withJniDetail("SpiderRunner.setPanCredentials threw exception", je)); }
         else { out = res != nullptr ? jstringToStd(je, res) : "null"; }
         je->DeleteLocalRef(jInput);
+        if (res != nullptr) je->DeleteLocalRef(res);
+    } else if (kind == 6) {
+        // getPanCredentials()：只读回读 JVM 内 Wex_* 凭证，无参数、返回 JSON 字符串
+        jmethodID mid = cachedMethod("getPanCredentials", "()Ljava/lang/String;");
+        if (mid == nullptr) { je->ExceptionClear(); if (localClass) je->DeleteLocalRef(runner); return err("GetStaticMethodID getPanCredentials failed"); }
+        jstring res = static_cast<jstring>(je->CallStaticObjectMethod(runner, mid));
+        if (je->ExceptionCheck()) { out = err(withJniDetail("SpiderRunner.getPanCredentials threw exception", je)); }
+        else { out = res != nullptr ? jstringToStd(je, res) : "{\"ok\":false,\"error\":\"null result\"}"; }
         if (res != nullptr) je->DeleteLocalRef(res);
     } else if (kind == 4) {
         // callProxy(jarPath, paramsJson)：代理/HLS 请求不再阻塞 ArkTS 事件循环
@@ -1103,6 +1111,7 @@ napi_value ConvertAsync(napi_env env, napi_callback_info info) { return jvmAsync
 napi_value GuardWarmupAsync(napi_env env, napi_callback_info info) { return jvmAsyncStart(env, info, 3, 2); }
 napi_value CallProxyAsync(napi_env env, napi_callback_info info) { return jvmAsyncStart(env, info, 4, 2); }
 napi_value SetPanCredentialsAsync(napi_env env, napi_callback_info info) { return jvmAsyncStart(env, info, 5, 1); }
+napi_value GetPanCredentialsAsync(napi_env env, napi_callback_info info) { return jvmAsyncStart(env, info, 6, 0); }
 
 napi_value Version(napi_env env, napi_callback_info info) {
     napi_value out;
@@ -1454,6 +1463,7 @@ napi_value Init(napi_env env, napi_value exports) {
         {"guardWarmup", nullptr, GuardWarmup, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"setPanCredentials", nullptr, SetPanCredentials, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"setPanCredentialsAsync", nullptr, SetPanCredentialsAsync, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"getPanCredentialsAsync", nullptr, GetPanCredentialsAsync, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"callProxy", nullptr, CallProxy, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"callAsync", nullptr, CallAsync, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"callJarAsync", nullptr, CallJarAsync, nullptr, nullptr, nullptr, napi_default, nullptr},

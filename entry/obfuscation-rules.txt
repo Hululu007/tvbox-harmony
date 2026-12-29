@@ -250,6 +250,7 @@
     guardWarmup
     setPanCredentials
     setPanCredentialsAsync
+    getPanCredentialsAsync
     callProxy
     convertDexToJar
 
@@ -267,6 +268,7 @@
     guardWarmup
     setPanCredentials
     setPanCredentialsAsync
+    getPanCredentialsAsync
     callProxy
     callAsync
     callJarAsync

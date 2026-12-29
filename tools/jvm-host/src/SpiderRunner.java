@@ -272,6 +272,33 @@ public class SpiderRunner {
         }
     }
 
+    /** 只读读取内嵌 JVM 里所有 Wex_* 凭证，供 App 侧回写运行期刷新的 Cookie；不修改 SharedPreferences */
+    public static String getPanCredentials() {
+        try {
+            android.content.SharedPreferences sp = android.app.Application.getInstance()
+                .getSharedPreferences("NewWexFnw_preferences", 0);
+            java.util.Map<String, ?> all = sp.getAll();
+            org.json.JSONObject values = new org.json.JSONObject();
+            int n = 0;
+            for (java.util.Map.Entry<String, ?> e : all.entrySet()) {
+                String k = e.getKey();
+                if (k == null || !k.startsWith("Wex_")) continue;
+                Object v = e.getValue();
+                if (v == null) continue;
+                values.put(k, String.valueOf(v));
+                n++;
+            }
+            org.json.JSONObject out = new org.json.JSONObject();
+            out.put("ok", true);
+            out.put("n", n);
+            out.put("values", values);
+            return out.toString();
+        } catch (Throwable t) {
+            Throwable u = t; while (u.getCause() != null) u = u.getCause();
+            return "{\"ok\":false,\"error\":" + quote(String.valueOf(u)) + "}";
+        }
+    }
+
     /** 把 App 传下来的 extend JSON 还原成 HashMap，坏 JSON 当空处理 */
     private static HashMap<String, String> parseExtMap(String json) {
         HashMap<String, String> map = new HashMap<String, String>();
