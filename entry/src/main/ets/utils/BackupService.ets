@@ -383,14 +383,22 @@ export class BackupService {
     const keepInList: boolean = list.some((item: BackupFileInfo): boolean => item.name === keepName);
     const keepCount: number = MAX_BACKUP_FILES - (keepInList ? 1 : 0);
     const candidates: BackupFileInfo[] = list.filter((item: BackupFileInfo): boolean => item.name !== keepName);
+    let deleted: number = 0;
+    let oldest: string = '';
     for (let i = keepCount; i < candidates.length; i++) {
       try {
-        if (fileIo.accessSync(candidates[i].path)) fileIo.unlinkSync(candidates[i].path);
+        if (fileIo.accessSync(candidates[i].path)) {
+          fileIo.unlinkSync(candidates[i].path);
+          deleted++;
+          oldest = candidates[i].name;
+        }
       } catch (e) {
-        hilog.warn(0x0001, 'BackupService', 'pruneLocalBackups unlink failed: %{public}s',
-          candidates[i].name);
+        hilog.warn(0x0001, 'BackupService', 'pruneLocalBackups unlink failed: %{public}s err=%{public}s',
+          candidates[i].name, formatError(e));
       }
     }
+    hilog.info(0x0001, 'BackupService', 'pruneLocalBackups total=%{public}d keep=%{public}d deleted=%{public}d oldestDeleted=%{public}s',
+      list.length, MAX_BACKUP_FILES, deleted, oldest);
   }
 
   /** 列出本地备份，按时间倒序 */
@@ -502,14 +510,20 @@ export class BackupService {
     const keepInList: boolean = list.some((item: BackupFileInfo): boolean => item.name === keepName);
     const keepCount: number = MAX_BACKUP_FILES - (keepInList ? 1 : 0);
     const candidates: BackupFileInfo[] = list.filter((item: BackupFileInfo): boolean => item.name !== keepName);
+    let deleted: number = 0;
+    let oldest: string = '';
     for (let i = keepCount; i < candidates.length; i++) {
       try {
         await BackupService.deleteWebDavBackup(candidates[i].name, cfg);
+        deleted++;
+        oldest = candidates[i].name;
       } catch (e) {
-        hilog.warn(0x0001, 'BackupService', 'pruneWebDavBackups delete failed: %{public}s',
-          candidates[i].name);
+        hilog.warn(0x0001, 'BackupService', 'pruneWebDavBackups delete failed: %{public}s err=%{public}s',
+          candidates[i].name, formatError(e));
       }
     }
+    hilog.info(0x0001, 'BackupService', 'pruneWebDavBackups total=%{public}d keep=%{public}d deleted=%{public}d oldestDeleted=%{public}s',
+      list.length, MAX_BACKUP_FILES, deleted, oldest);
   }
 
   /** 列出 WebDAV 远端备份（PROPFIND Depth:1） */
