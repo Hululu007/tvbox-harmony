@@ -37,7 +37,7 @@ import { SafeAreaBinding } from '../utils/SafeAreaHelper';
 import { ColorHex } from '../utils/ColorHex';
 import { PlaybackTimerBag } from '../utils/PlaybackTimerBag';
 import { photoAccessHelper } from '@kit.MediaLibraryKit';
-import { fileIo, fileUri } from '@kit.CoreFileKit';
+import { fileIo, fileUri, picker } from '@kit.CoreFileKit';
 import fs from '@ohos.file.fs';
 import { PageNav } from '../components/PageNav';
 import { BottomSheet } from '../components/BottomSheet';
@@ -2688,6 +2688,62 @@ struct MpvPlayerPage {
     }
   }
 
+  /** 浏览并播放本地视频：系统文件选择器 → 复制进沙箱 → mpv 打开 */
+  private async browseLocalVideo(): Promise<void> {
+    try {
+      const ctx: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      const dp = new picker.DocumentViewPicker(ctx);
+      const opt = new picker.DocumentSelectOptions();
+      opt.maxSelectNumber = 1;
+      opt.fileSuffixFilters = ['.mp4', '.mkv', '.avi', '.mov', '.ts', '.m4v', '.webm', '.flv', '.wmv', '.rmvb', '.mpg', '.mpeg', '.3gp', '.vob', '.m3u8'];
+      const uris: string[] = await dp.select(opt);
+      if (uris === undefined || uris.length === 0) return;
+      const uri: string = uris[0];
+      let displayName: string = '本地视频';
+      try {
+        const m: RegExpMatchArray | null = decodeURIComponent(uri).match(/[^/\\]+(?=\.[^.]+$)/);
+        if (m !== null) displayName = m[0];
+      } catch (_e) {}
+      const extMatch: RegExpMatchArray | null = uri.toLowerCase().match(/\.[a-z0-9]{2,5}$/);
+      const ext: string = extMatch === null ? '.mp4' : extMatch[0];
+      const dir: string = ctx.filesDir + '/local_play';
+      if (!fs.accessSync(dir)) fs.mkdirSync(dir, true);
+      const dest: string = dir + '/local_' + Date.now() + ext;
+      const srcFile: fileIo.File = await fileIo.open(uri, fileIo.OpenMode.READ_ONLY);
+      const destFile: fileIo.File = await fileIo.open(dest, fileIo.OpenMode.CREATE | fileIo.OpenMode.WRITE_ONLY);
+      try {
+        await fileIo.copyFile(srcFile.fd, destFile.fd);
+      } finally {
+        await fileIo.close(srcFile);
+        await fileIo.close(destFile);
+      }
+      // 仅保留最近 3 个本地临时视频，避免反复浏览占满应用沙箱
+      try {
+        const names: string[] = fs.listFileSync(dir)
+          .filter((n: string): boolean => n.startsWith('local_')).sort();
+        while (names.length > 3) {
+          const old: string = names.shift() as string;
+          fs.unlinkSync(dir + '/' + old);
+        }
+      } catch (_e) {}
+      // 本地文件作为独立片源播放：清空剧集/线路/源标记，避免自动切集和进度记忆串扰
+      this.playRequestSeq++;
+      this.sourceKey = '';
+      this.flag = '';
+      this.vodId = '';
+      this.episodes = [];
+      this.epIndex = 0;
+      this.videoName = displayName;
+      this.baseTitle = displayName;
+      // mpv native 直接读沙箱绝对路径（与本地字幕 sub-add 一致）；file:// URI 会映射到不可访问的外置路径
+      this.openMedia(dest, new Map<string, string>());
+      hilog.info(0x0001, 'MpvPlayerPage', 'browse local video opened ext=%{public}s', ext);
+    } catch (e) {
+      hilog.warn(0x0001, 'MpvPlayerPage', 'browse local video failed: %{public}s', String((e as Error).message || e));
+      promptAction.showToast({ message: '本地视频打开失败，请检查文件格式与访问权限' });
+    }
+  }
+
   private async downloadSubtitle(item: SubtitleCandidate): Promise<void> {
     if (this.subtitleBusy) return;
     this.subtitleBusy = true;
@@ -3523,6 +3579,14 @@ struct MpvPlayerPage {
                 .borderRadius(8)
                 .backgroundColor(Palette.accentFill())
                 .onClick(() => this.openInputUrl())
+              Text('浏览本地文件')
+                .fontSize(14)
+                .fontColor($r('app.color.media_text'))
+                .padding({ left: 20, right: 20, top: 10, bottom: 10 })
+                .borderRadius(8)
+                .backgroundColor($r('app.color.media_overlay'))
+                .border({ width: 1, color: $r('app.color.media_text_tertiary') })
+                .onClick(() => this.browseLocalVideo())
             }
             .width('100%')
             .height('100%')
@@ -3681,6 +3745,19 @@ struct MpvPlayerPage {
                         .margin({ left: 8 })
                         .stateStyles({ pressed: { opacity: 0.6 } })
                         .onClick(() => this.openInfoPanel())
+
+                      Text('浏览')
+                        .fontSize(14)
+                        .fontColor($r('app.color.media_text'))
+                        .height(44)
+                        .padding({ left: 12, right: 12 })
+                        .responseRegion({ x: 0, y: -2, width: '100%', height: 48 })
+                        .borderRadius(999)
+                        .backgroundColor($r('app.color.media_overlay'))
+                        .border({ width: 1, color: $r('app.color.media_text_tertiary') })
+                        .margin({ left: 8 })
+                        .stateStyles({ pressed: { opacity: 0.6 } })
+                        .onClick(() => this.browseLocalVideo())
 
                       if (isWide(this.bp)) {
                       Text(this.scaleNames[this.scaleMode])
