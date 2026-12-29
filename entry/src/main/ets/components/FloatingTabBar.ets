@@ -116,8 +116,6 @@ export struct FloatingTabBar {
       .justifyContent(FlexAlign.Center)
       .alignItems(HorizontalAlign.End)
       .padding({ right: 16 + this.rightInset })
-      // 沉浸光感（指南）：宽屏底部胶囊右侧渐变蒙层
-      .linearGradient({ angle: 90, colors: [[Color.Transparent, 0.86], [$r('app.color.glass_bottom_mask'), 1]] })
       .hitTestBehavior(this.show ? HitTestMode.Transparent : HitTestMode.None)
     } else {
       Column() {
@@ -160,8 +158,6 @@ export struct FloatingTabBar {
       .justifyContent(FlexAlign.End)
       .alignItems(HorizontalAlign.Center)
       .padding({ bottom: 10 + Math.min(this.bottomInset, 8) })
-      // 沉浸光感（指南）：底部 THIN + 渐变颜色蒙层，向下延展内容空间
-      .linearGradient({ angle: 180, colors: [[Color.Transparent, 0.82], [$r('app.color.glass_bottom_mask'), 1]] })
       .hitTestBehavior(this.show ? HitTestMode.Transparent : HitTestMode.None)
     }
   }
