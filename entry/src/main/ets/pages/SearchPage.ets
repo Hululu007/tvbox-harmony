@@ -64,8 +64,7 @@ struct SearchPage {
   @State hitCounts: Map<string, number> = new Map();
   @State filteredOutCount: number = 0;
   @State selectedSourceKey: string = ALL_SOURCE_KEY;
-  /** 来源栏随选中源联动定位：宽屏左侧列表 / 窄屏顶部横向列表 */
-  private sourceListScroller: ListScroller = new ListScroller();
+  /** 顶部来源栏随选中源联动定位（横竖屏统一顶部横向来源栏） */
   private sourceChipScroller: ListScroller = new ListScroller();
   private lastScrolledSourceKey: string = '';
   @State ruleSiteKeys: string[] = [];
@@ -637,36 +636,22 @@ struct SearchPage {
     this.syncSourceBarSelection();
   }
 
-  /** 来源栏与当前选中源联动：宽屏左侧列表、窄屏顶部来源栏均滚动到选中项居中 */
+  /** 顶部来源栏与当前选中源联动：滚动到选中项居中 */
   private syncSourceBarSelection(): void {
     const key: string = this.selectedSourceKey;
     if (key === this.lastScrolledSourceKey) return;
     this.lastScrolledSourceKey = key;
-    const wide: boolean = isWide(this.bp);
-    const idx: number = wide ? this.sourceListIndex(key) : this.narrowSourceKeys().indexOf(key);
-    const scroller: ListScroller = wide ? this.sourceListScroller : this.sourceChipScroller;
+    const idx: number = this.sourceBarKeys().indexOf(key);
     if (idx < 0) return;
     try {
-      scroller.scrollToIndex(idx, false, ScrollAlign.CENTER);
+      this.sourceChipScroller.scrollToIndex(idx, false, ScrollAlign.CENTER);
     } catch (_e) {}
   }
 
-  /** 宽屏来源列表索引（含「规则站点」分组标题占位） */
-  private sourceListIndex(key: string): number {
-    if (key === ALL_SOURCE_KEY) return 0;
-    const cfg: string[] = this.visibleConfigKeys();
-    const ci: number = cfg.indexOf(key);
-    if (ci >= 0) return 1 + ci;
-    const rs: string[] = this.visibleRuleSiteKeys();
-    const ri: number = rs.indexOf(key);
-    if (ri >= 0) return 1 + cfg.length + (rs.length > 0 ? 1 : 0) + ri;
-    return -1;
-  }
-
-  /** 结果区左右滑动切换来源：顺序与来源栏一致，首尾循环；规则站点同样按需加载 */
+  /** 结果区左右滑动切换来源：顺序与顶部来源栏一致，首尾循环；规则站点同样按需加载 */
   private switchSourceBySwipe(delta: number): void {
     if (!this.hasSearched) return;
-    const keys: string[] = this.narrowSourceKeys();
+    const keys: string[] = this.sourceBarKeys();
     if (keys.length < 2) return;
     const current: number = keys.indexOf(this.selectedSourceKey);
     const next: number = current < 0 ? 0 : (current + delta + keys.length) % keys.length;
@@ -756,44 +741,6 @@ struct SearchPage {
 
   goBack() { router.back(); }
 
-  @Builder
-  SourceCell(label: string, key: string) {
-    Row() {
-      Text(label)
-        .fontSize(14)
-        .fontWeight(this.selectedSourceKey === key ? FontWeight.Medium : FontWeight.Regular)
-        .fontColor(this.selectedSourceKey === key ? Palette.textPrimary(this.isDark) : Palette.textSecondary(this.isDark))
-        .layoutWeight(1)
-        .maxLines(1)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
-      // 结果数量徽标：直接从 state 读取以保持响应式；0 不显示；>=10 显示 N
-      if (this.cellCount(key) > 0) {
-        Text(this.cellCount(key) >= 10 ? 'N' : this.cellCount(key).toString())
-          .fontSize(12)
-          .fontWeight(FontWeight.Bold)
-          .fontColor($r('app.color.font_on_brand'))
-          .backgroundColor(Palette.accentFill())
-          .width(18)
-          .height(18)
-          .borderRadius(999)
-          .textAlign(TextAlign.Center)
-          .margin({ left: 6 })
-          .animation({ duration: 180, curve: Curve.EaseOut })
-      }
-    }
-    .width('100%')
-    .padding({ left: 10, right: 10, top: 8, bottom: 8 })
-    .backgroundColor(this.selectedSourceKey === key ? (this.isDark ? $r('app.color.interactive_select') : $r('app.color.interactive_select')) : Color.Transparent)
-    .borderRadius(8)
-    .margin({ bottom: 4 })
-    .animation({ duration: 180, curve: Curve.EaseOut })
-    .clickEffect({ level: ClickEffectLevel.LIGHT })
-    .onClick(() => {
-      // 切源筛选是直接替换数据集，不把整个 Grid 包进 animateTo
-      this.onSelectSource(key);
-    })
-  }
-
   /** 来源栏统一按「有搜索结果」过滤：配置源与规则站点一视同仁，无结果不显示 */
   private syncVisibleSourceKeys(): void {
     if (!this.hasSearched) {
@@ -816,16 +763,6 @@ struct SearchPage {
       this.refreshFiltered();
       this.syncSourceBarSelection();
     }
-  }
-
-  /** 宽屏来源列表中：仅有结果的配置源 */
-  private visibleConfigKeys(): string[] {
-    return this.visibleSourceKeys.filter((k: string): boolean => !k.startsWith(RULE_SITE_PREFIX));
-  }
-
-  /** 宽屏来源列表中：仅有结果的规则站点 */
-  private visibleRuleSiteKeys(): string[] {
-    return this.visibleSourceKeys.filter((k: string): boolean => k.startsWith(RULE_SITE_PREFIX));
   }
 
   /** 响应式获取某个源当前的搜索结果数量（key=ALL_SOURCE_KEY 时返回全部）*/
@@ -859,7 +796,7 @@ struct SearchPage {
       .accessibilityRole(AccessibilityRoleType.BUTTON)
       .clickEffect({ level: ClickEffectLevel.LIGHT })
       .onClick(() => {
-        // 与宽屏 SourceCell 一致：切换选中源后必须立即刷新 @State 数据集，LazyForEach 才会重绘
+        // 与顶部 SourceChip 一致：切换选中源后必须立即刷新 @State 数据集，LazyForEach 才会重绘
         this.onSelectSource(key);
       })
   }
@@ -870,7 +807,14 @@ struct SearchPage {
     return this.sourceNames.get(key) ?? key;
   }
 
-  private narrowSourceKeys(): string[] {
+  private sourceChipText(key: string): string {
+    const label: string = this.sourceLabel(key);
+    const count: number = this.cellCount(key);
+    return count > 0 ? label + (count >= 10 ? ' · N' : ' · ' + count.toString()) : label;
+  }
+
+  /** 顶部来源栏顺序：全部来源 + 有结果的配置源/规则站点，横竖屏统一 */
+  private sourceBarKeys(): string[] {
     return [ALL_SOURCE_KEY].concat(this.visibleSourceKeys);
   }
 
@@ -881,53 +825,13 @@ struct SearchPage {
           Column().width('100%').height(this.topSafe)
 
           Row() {
-            if (this.hasSearched && (this.sourceKeys.length > 0 || this.ruleSiteKeys.length > 0) && isWide(this.bp)) {
-              Column() {
-                Text('搜索来源')
-                  .fontSize(12)
-                  .fontColor(Palette.textSecondary(this.isDark))
-                  .padding({ left: 10, top: 6, bottom: 6 })
-                List({ scroller: this.sourceListScroller }) {
-                  ListItem() { this.SourceCell('全部来源', ALL_SOURCE_KEY) }
-                  ForEach(this.visibleConfigKeys(), (key: string) => {
-                    ListItem() {
-                      this.SourceCell(this.sourceNames.get(key) ?? key, key)
-                    }
-                  }, (key: string): string => 'src_' + key)
-                  if (this.visibleRuleSiteKeys().length > 0) {
-                    ListItem() {
-                      Text('规则站点')
-                        .fontSize(11)
-                        .fontColor(Palette.textSecondary(this.isDark))
-                        .padding({ left: 10, top: 8, bottom: 4 })
-                    }
-                  }
-                  ForEach(this.visibleRuleSiteKeys(), (key: string) => {
-                    ListItem() {
-                      this.SourceCell(this.sourceLabel(key), key)
-                    }
-                  }, (key: string): string => 'rs_' + key)
-                }
-                .width('100%')
-                .layoutWeight(1)
-                .scrollBar(BarState.Off)
-                .edgeEffect(EdgeEffect.Spring)
-              }
-              .width(140)
-              .height('100%')
-              .padding({ top: 8, bottom: 8, left: 6, right: 4 })
-              .backgroundColor(tintFor(GlassScene.PANEL))
-              .backgroundBlurStyle(blurStyleFor(GlassScene.PANEL), blurOptions(this.isDark))
-              .border({ width: { right: 0.5 }, color: Palette.glassBorder(this.isDark) })
-              .transition(TransitionEffect.OPACITY.combine(TransitionEffect.translate({ x: -20 })).animation({ duration: 220, curve: Curve.EaseOut }))
-            }
-
             Column() {
-              if (this.hasSearched && (this.sourceKeys.length > 0 || this.ruleSiteKeys.length > 0) && !isWide(this.bp)) {
+              // 横竖屏统一顶部来源栏：不再使用宽屏左侧来源列
+              if (this.hasSearched && (this.sourceKeys.length > 0 || this.ruleSiteKeys.length > 0)) {
                 List({ scroller: this.sourceChipScroller }) {
-                  ForEach(this.narrowSourceKeys(), (key: string) => {
+                  ForEach(this.sourceBarKeys(), (key: string) => {
                     ListItem() {
-                      this.SourceChip(this.sourceLabel(key), key)
+                      this.SourceChip(this.sourceChipText(key), key)
                     }
                   }, (key: string): string => 'src_chip_' + key)
                 }
@@ -959,9 +863,9 @@ struct SearchPage {
                         .fontColor(Palette.textSecondary(this.isDark))
                         .margin({ left: 8 })
                     }
-                    if (this.narrowSourceKeys().length > 1) {
-                      Text((this.narrowSourceKeys().indexOf(this.selectedSourceKey) + 1)
-                        + '/' + this.narrowSourceKeys().length + ' · 滑动切源')
+                    if (this.sourceBarKeys().length > 1) {
+                      Text((this.sourceBarKeys().indexOf(this.selectedSourceKey) + 1)
+                        + '/' + this.sourceBarKeys().length + ' · 滑动切源')
                         .fontSize(11)
                         .fontColor(Palette.textTertiary(this.isDark))
                         .margin({ left: 8 })

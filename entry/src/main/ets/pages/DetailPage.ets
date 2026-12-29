@@ -32,7 +32,7 @@ import { Palette } from '../utils/ThemeManager';
 import { PreferencesUtil } from '../utils/PreferencesUtil';
 import { OrientationManager } from '../utils/OrientationManager';
 import { DoubanRating } from '../utils/DoubanRating';
-import { GlassScene, blurStyleFor, blurOptions, tintFor } from '../utils/MaterialSpec';
+import { GlassScene, tintFor } from '../utils/MaterialSpec';
 import { PageNav } from '../components/PageNav';
 import { BottomSheet } from '../components/BottomSheet';
 import { RichMediaMeta, RichCast, RichCompany, RichSimilar, RichParental, PersonDetail, CompanyDetail, fetchRichMediaMeta, fetchPersonDetail, fetchCompanyDetail, clearRichMetaCache } from '../utils/RichMediaMeta';
@@ -203,6 +203,9 @@ struct DetailPage {
   private seriesDS: SeriesDataSource = new SeriesDataSource();
   private aggregateFilteredDS: VodItemDataSource = new VodItemDataSource();
   private aggregateSourceOrder: string[] = [];
+  /** 跨源搜索顶部来源栏滚动联动（与搜索页一致） */
+  private aggregateChipScroller: ListScroller = new ListScroller();
+  private lastAggScrolledSourceKey: string = '';
   /** 剧集数组缓存：倒序/切线路只算一次，避免每个 LazyForEach 单元格反复 slice().reverse() */
   private seriesCacheKey: string = '';
   private seriesCacheList: VodSeries[] = [];
@@ -986,6 +989,37 @@ struct DetailPage {
     return this.aggregateHitCounts.get(key) ?? 0;
   }
 
+  private aggregateSourceKeys(): string[] {
+    return [AGG_ALL_SOURCES].concat(this.aggregateVisibleSourceKeys);
+  }
+
+  /** 点击/滑动来源：与搜索页一致，立即刷新结果并把顶部来源栏滚动到居中 */
+  private selectAggregateSource(key: string): void {
+    this.aggregateSelectedSourceKey = key;
+    this.refreshAggregateFiltered();
+    this.syncAggregateSourceBar();
+  }
+
+  private syncAggregateSourceBar(): void {
+    const key: string = this.aggregateSelectedSourceKey;
+    if (key === this.lastAggScrolledSourceKey) return;
+    this.lastAggScrolledSourceKey = key;
+    const idx: number = this.aggregateSourceKeys().indexOf(key);
+    if (idx < 0) return;
+    try {
+      this.aggregateChipScroller.scrollToIndex(idx, false, ScrollAlign.CENTER);
+    } catch (_e) {}
+  }
+
+  /** 结果区左右滑动切换来源：顺序与顶部来源栏一致，首尾循环 */
+  private switchAggregateSourceBySwipe(delta: number): void {
+    const keys: string[] = this.aggregateSourceKeys();
+    if (keys.length < 2) return;
+    const current: number = keys.indexOf(this.aggregateSelectedSourceKey);
+    const next: number = current < 0 ? 0 : (current + delta + keys.length) % keys.length;
+    this.selectAggregateSource(keys[next]);
+  }
+
   private aggregateProgressText(): string {
     if (this.searching) {
       return '聚合搜索中 ' + this.searchDoneCount + '/' + this.searchTotalCount + ' · 已找到 ' + this.searchResults.length;
@@ -1014,6 +1048,8 @@ struct DetailPage {
     this.searchDoneCount = 0;
     this.aggregateHitCounts = new Map();
     this.aggregateSelectedSourceKey = AGG_ALL_SOURCES;
+    this.lastAggScrolledSourceKey = '';
+    this.aggregateChipScroller = new ListScroller();
 
     const config = getApiConfig();
     const sources: SourceBean[] = config.getSearchableSources(true);
@@ -1845,142 +1881,129 @@ struct DetailPage {
   }
 
   @Builder
-  AggregateSourceCell(label: string, key: string) {
-    Row() {
-      Text(label)
-        .fontSize(14)
-        .fontWeight(this.aggregateSelectedSourceKey === key ? FontWeight.Medium : FontWeight.Regular)
-        .fontColor(this.aggregateSelectedSourceKey === key ? Palette.textPrimary(this.isDark) : Palette.textSecondary(this.isDark))
-        .layoutWeight(1)
-        .maxLines(1)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
-      if (this.aggregateCellCount(key) > 0) {
-        Text(this.aggregateCellCount(key) >= 10 ? 'N' : this.aggregateCellCount(key).toString())
-          .fontSize(12)
-          .fontWeight(FontWeight.Bold)
-          .fontColor($r('app.color.font_on_brand'))
-          .backgroundColor(Palette.accentFill())
-          .width(18)
-          .height(18)
-          .borderRadius(999)
-          .textAlign(TextAlign.Center)
-          .margin({ left: 6 })
-      }
-    }
-    .width('100%')
-    .padding({ left: 10, right: 10, top: 8, bottom: 8 })
-    .backgroundColor(this.aggregateSelectedSourceKey === key ? $r('app.color.interactive_select') : Color.Transparent)
-    .borderRadius(8)
-    .margin({ bottom: 4 })
-    .clickEffect({ level: ClickEffectLevel.LIGHT })
-    .onClick(() => {
-      this.aggregateSelectedSourceKey = key;
-      this.refreshAggregateFiltered();
-    })
+  AggregateSourceChip(label: string, key: string) {
+    Text(label)
+      .fontSize(13)
+      .fontWeight(this.aggregateSelectedSourceKey === key ? FontWeight.Medium : FontWeight.Regular)
+      .fontColor(this.aggregateSelectedSourceKey === key ? $r('app.color.font_on_brand') : Palette.textPrimary(this.isDark))
+      .height(44)
+      .padding({ left: 14, right: 14 })
+      .borderRadius(22)
+      .backgroundColor(this.aggregateSelectedSourceKey === key ? Palette.accentFill() : tintFor(GlassScene.FLOATING_PILL))
+      .margin({ left: 4, right: 4 })
+      .responseRegion({ x: 0, y: -2, width: '100%', height: 48 })
+      .accessibilityDescription(label)
+      .accessibilityRole(AccessibilityRoleType.BUTTON)
+      .clickEffect({ level: ClickEffectLevel.LIGHT })
+      .onClick(() => {
+        this.selectAggregateSource(key);
+      })
+  }
+
+  private aggregateChipLabel(key: string): string {
+    const name: string = key === AGG_ALL_SOURCES ? '全部来源' : (this.aggregateSourceNames.get(key) ?? key);
+    const count: number = this.aggregateCellCount(key);
+    return count > 0 ? name + (count >= 10 ? ' · N' : ' · ' + count.toString()) : name;
   }
 
   @Builder
   AggregateSearchView() {
     Column() {
-      Row() {
-        // 左侧搜索来源（与搜索页一致）
-        if (this.searchTotalCount > 0) {
-          Column() {
-            Text('搜索来源')
-              .fontSize(12)
-              .fontColor(Palette.textSecondary(this.isDark))
-              .padding({ left: 10, top: 6, bottom: 6 })
-            List() {
-              ListItem() { this.AggregateSourceCell('全部来源', AGG_ALL_SOURCES) }
-              ForEach(this.aggregateVisibleSourceKeys, (key: string) => {
-                ListItem() {
-                  this.AggregateSourceCell(this.aggregateSourceNames.get(key) ?? key, key)
-                }
-              }, (key: string): string => 'agg_src_' + key)
+      // 顶部横向来源栏（与搜索页一致，横竖屏均在顶部，不再使用左侧来源栏）
+      if (this.searchTotalCount > 0) {
+        List({ scroller: this.aggregateChipScroller }) {
+          ForEach(this.aggregateSourceKeys(), (key: string) => {
+            ListItem() {
+              this.AggregateSourceChip(this.aggregateChipLabel(key), key)
             }
-            .width('100%')
-            .layoutWeight(1)
-            .scrollBar(BarState.Off)
-            .edgeEffect(EdgeEffect.Spring)
-          }
-          .width(140)
-          .height('100%')
-          .padding({ top: 8, bottom: 8, left: 6, right: 4 })
-          .backgroundColor(tintFor(GlassScene.PANEL))
-          .backgroundBlurStyle(blurStyleFor(GlassScene.PANEL), blurOptions(this.isDark))
-          .border({ width: { right: 0.5 }, color: Palette.glassBorder(this.isDark) })
+          }, (key: string): string => 'agg_src_chip_' + key)
         }
+        .listDirection(Axis.Horizontal)
+        .scrollBar(BarState.Off)
+        .edgeEffect(EdgeEffect.Spring)
+        .padding({ left: 8, right: 8 })
+        .width('100%')
+        .height(48)
+        .border({ width: { bottom: 0.5 }, color: Palette.glassBorder(this.isDark) })
+      }
 
-        // 右侧聚合搜索结果
-        Column() {
-          Row() {
-            Text(this.aggregateProgressText())
-              .fontSize(DS.smallFont(this.breakpoint) + 2)
-              .fontColor(Palette.textSecondary(this.isDark))
-              .layoutWeight(1)
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-            if (this.searching) {
-              LoadingProgress()
-                .width(18)
-                .height(18)
-                .color(Palette.textSecondary(this.isDark))
+      Column() {
+        Row() {
+          Text(this.aggregateProgressText())
+            .fontSize(DS.smallFont(this.breakpoint) + 2)
+            .fontColor(Palette.textSecondary(this.isDark))
+            .layoutWeight(1)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          if (this.searching) {
+            LoadingProgress()
+              .width(18)
+              .height(18)
+              .color(Palette.textSecondary(this.isDark))
+          }
+        }
+        .width('100%')
+        .padding({ left: 12, right: 12, top: 8, bottom: 4 })
+        .alignItems(VerticalAlign.Center)
+
+        if (this.aggregateFilteredList.length > 0) {
+          Scroll() {
+            GridRow({
+              columns: { xs: 2, sm: 3, md: this.vbp === VB_MD ? 3 : 4, lg: this.vbp === VB_SM ? 6 : 5, xl: 6 },
+              breakpoints: { value: ['320vp', '600vp', '840vp', '1440vp'], reference: BreakpointsReference.WindowSize },
+              gutter: { x: 10, y: 12 }
+            }) {
+              LazyForEach(this.aggregateFilteredDS, (item: VodItem, index: number) => {
+                GridCol({ span: 1 }) {
+                  VodCard({
+                    item: item,
+                    pic: item.pic,
+                    note: item.note,
+                    title: item.name,
+                    bp: this.breakpoint,
+                    onItemClick: (vod: VodItem): void => { this.goSearchResult(vod) }
+                  })
+                }
+              }, (item: VodItem, index: number): string => item.sourceKey + '_' + item.id + '_' + index)
             }
+            .padding({ left: 12, right: 12, top: 4, bottom: 12 + this.bottomInset })
+            .width('100%')
           }
           .width('100%')
-          .padding({ left: 12, right: 12, top: 8, bottom: 4 })
-          .alignItems(VerticalAlign.Center)
-
-          if (this.aggregateFilteredList.length > 0) {
-            Scroll() {
-              GridRow({
-                columns: { xs: 2, sm: 3, md: this.vbp === VB_MD ? 3 : 4, lg: this.vbp === VB_SM ? 6 : 5, xl: 6 },
-                breakpoints: { value: ['320vp', '600vp', '840vp', '1440vp'], reference: BreakpointsReference.WindowSize },
-                gutter: { x: 10, y: 12 }
-              }) {
-                LazyForEach(this.aggregateFilteredDS, (item: VodItem, index: number) => {
-                  GridCol({ span: 1 }) {
-                    VodCard({
-                      item: item,
-                      pic: item.pic,
-                      note: item.note,
-                      title: item.name,
-                      bp: this.breakpoint,
-                      onItemClick: (vod: VodItem): void => { this.goSearchResult(vod) }
-                    })
-                  }
-                }, (item: VodItem, index: number): string => item.sourceKey + '_' + item.id + '_' + index)
-              }
-              .padding({ left: 12, right: 12, top: 4, bottom: 12 + this.bottomInset })
-              .width('100%')
-            }
-            .width('100%')
-            .constraintSize({ maxWidth: 1280 })
-            .alignSelf(ItemAlign.Center)
+          .constraintSize({ maxWidth: 1280 })
+          .alignSelf(ItemAlign.Center)
+          .layoutWeight(1)
+          .scrollBar(BarState.Off)
+          .edgeEffect(EdgeEffect.Spring)
+          .align(Alignment.TopStart)
+        } else if (!this.searching) {
+          EmptyState({ text: this.errorMsg.length > 0 ? this.errorMsg : '未搜索到可播放资源', onRetry: (): void => { this.startAggregateSearch() } })
+        } else {
+          Column()
             .layoutWeight(1)
-            .scrollBar(BarState.Off)
-            .edgeEffect(EdgeEffect.Spring)
-            .align(Alignment.TopStart)
-          } else if (!this.searching) {
-            EmptyState({ text: this.errorMsg.length > 0 ? this.errorMsg : '未搜索到可播放资源', onRetry: (): void => { this.startAggregateSearch() } })
-          } else {
-            Column()
-              .layoutWeight(1)
-          }
         }
-        .layoutWeight(1)
-        .height('100%')
-        .alignItems(HorizontalAlign.Start)
       }
-      .width('100%')
       .layoutWeight(1)
-      .alignItems(VerticalAlign.Top)
-      // PageNav 标题栏绝对定位在 y=0（高 topInset+56），内容必须避开它，
-      // 否则"搜索来源/进度条"被顶栏遮住。与 History/Favorite/Settings 同款处理。
-      .padding({ top: Math.max(this.topInset, 38) + 56 })
+      .width('100%')
+      .height('100%')
+      .alignItems(HorizontalAlign.Start)
+      // 结果区左右滑动切换来源：顺序与顶部来源栏一致，首尾循环
+      .gesture(
+        PanGesture({ fingers: 1, direction: PanDirection.Horizontal, distance: 40 })
+          .onActionEnd((event: GestureEvent): void => {
+            if (event.offsetX <= -40) {
+              this.switchAggregateSourceBySwipe(1);
+            } else if (event.offsetX >= 40) {
+              this.switchAggregateSourceBySwipe(-1);
+            }
+          })
+      )
     }
     .width('100%')
     .layoutWeight(1)
+    // PageNav 标题栏绝对定位在 y=0（高 topInset+56），内容必须避开它，
+    // 否则"进度条/来源栏"被顶栏遮住。与 History/Favorite/Settings 同款处理。
+    .padding({ top: Math.max(this.topInset, 38) + 56 })
   }
 
   @Builder
