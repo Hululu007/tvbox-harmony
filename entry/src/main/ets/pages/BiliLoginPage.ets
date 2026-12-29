@@ -187,6 +187,7 @@ struct BiliLoginPage {
           .alignItems(VerticalAlign.Center)
         }
         .width('100%').height('100%')
+        .padding({ top: this.topSafe + 56 })
         .backgroundColor(Palette.bg(this.isDark))
       }
     }

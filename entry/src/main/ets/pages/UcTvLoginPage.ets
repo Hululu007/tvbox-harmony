@@ -238,12 +238,13 @@ struct UcTvLoginPage {
             .margin({ top: 8 })
           }
           .width('100%')
-          .padding({ left: 24 + this.leftSafe, right: 24 + this.rightSafe, top: 32 })
+          .padding({ left: 24 + this.leftSafe, right: 24 + this.rightSafe, top: 12 })
           .alignItems(HorizontalAlign.Center)
           .layoutWeight(1)
         }
         .width('100%')
         .height('100%')
+        .padding({ top: this.topSafe + 56 })
         .backgroundColor(Palette.bg(this.isDark))
       }
     }

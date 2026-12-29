@@ -164,7 +164,7 @@ struct WebDavBrowsePage {
           }
         }
         .width('100%').height('100%')
-    .padding({ bottom: this.bottomInset, left: this.leftInset, right: this.rightInset })
+    .padding({ top: this.topInset + 56, bottom: this.bottomInset, left: this.leftInset, right: this.rightInset })
         .backgroundColor(Palette.surface(this.isDark))
       }
     }
