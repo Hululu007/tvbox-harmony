@@ -3319,6 +3319,7 @@ struct MpvPlayerPage {
   private cycleScale(): void {
     this.scaleMode = (this.scaleMode + 1) % this.scaleNames.length;
     try {
+      // 画面尺寸由 XComponent 布局决定（videoBoxW/H），这里同步 mpv 属性避免内部再次按 surface 比例缩放
       if (this.scaleMode === 0) {
         this.player.native.setProperty('keepaspect-window', true);
         this.player.native.setProperty('video-zoom', 0);
@@ -3327,9 +3328,11 @@ struct MpvPlayerPage {
         this.player.native.setProperty('video-zoom', 0);
       } else {
         this.player.native.setProperty('keepaspect-window', true);
-        this.player.native.setProperty('video-zoom', 0.5);
+        this.player.native.setProperty('video-zoom', 0);
       }
     } catch (_e) {}
+    hilog.info(0x0001, 'MpvPlayerPage', 'scale mode=%{public}s box=%{public}dx%{public}d',
+      this.scaleNames[this.scaleMode], this.videoBoxW(), this.videoBoxH());
   }
 
   useSidePanel(): boolean {
@@ -3371,17 +3374,35 @@ struct MpvPlayerPage {
     return 16 / 9;
   }
 
+  /**
+   * 画面层尺寸，与 AVPlayer 的「默认/拉伸/平铺」完全对齐：
+   * 直接改 XComponent 宽高并同步 ohos-surface-size，mpv 才会真正重排画面；
+   * 之前只改 keepaspect-window/video-zoom 而 surface 始终按视频比例Letterbox，导致拉伸/平铺无效。
+   */
   private videoBoxW(): number {
-    if (this.containerW <= 0 || this.containerH <= 0) {
-      return 0;
-    }
+    const cw: number = this.containerW;
+    const ch: number = this.containerH;
+    if (cw <= 0 || ch <= 0) { return 0; }
+    if (this.scaleMode === 1) { return cw; }
     const ar: number = this.videoAspect();
-    return this.containerW / this.containerH > ar ? this.containerH * ar : this.containerW;
+    const cr: number = cw / ch;
+    if (this.scaleMode === 2) {
+      return ar > cr ? ch * ar : cw;
+    }
+    return ar > cr ? cw : ch * ar;
   }
 
   private videoBoxH(): number {
-    const w: number = this.videoBoxW();
-    return w > 0 ? w / this.videoAspect() : 0;
+    const cw: number = this.containerW;
+    const ch: number = this.containerH;
+    if (cw <= 0 || ch <= 0) { return 0; }
+    if (this.scaleMode === 1) { return ch; }
+    const ar: number = this.videoAspect();
+    const cr: number = cw / ch;
+    if (this.scaleMode === 2) {
+      return ar > cr ? ch : cw / ar;
+    }
+    return ar > cr ? cw / ar : ch;
   }
 
   @Builder
@@ -4664,6 +4685,7 @@ struct MpvPlayerPage {
             .zIndex(1200)
           }
         }
+        .clip(true)
         .width('100%')
         .height('100%')
         .backgroundColor($r('app.color.media_background'))
