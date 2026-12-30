@@ -513,7 +513,8 @@ struct PlayerPage {
     const next: 'system' | 'portrait' | 'landscape' = modes[(modes.indexOf(this.orientationMode) + 1) % modes.length];
     try {
       const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
-      await OrientationManager.applyMode(ctx, next);
+      // 播放器方向切换只作用于当前窗口，不改写「设置-通用」的全局方向偏好
+      await OrientationManager.applyWindowMode(ctx, next);
       this.orientationMode = next;
       this.isLand = next === 'landscape' || (next === 'system' && isLandscape());
       this.manualLandscape = (next === 'landscape');
@@ -4233,11 +4234,12 @@ struct PlayerPage {
                 .width('100%')
                 .justifyContent(FlexAlign.Center)
                 .alignItems(VerticalAlign.Center)
-                .margin({ bottom: 4 })
+                .margin({ bottom: this.isLand ? 0 : 4 })
 
               }
               .width('100%')
-              .padding({ left: 16 + this.leftSafe, right: 16 + this.rightSafe, top: 16, bottom: 4 + this.bottomSafe })
+              .padding({ left: 16 + this.leftSafe, right: 16 + this.rightSafe, top: 16,
+                bottom: this.isLand ? this.bottomSafe : 4 + this.bottomSafe })
               .linearGradient({
                 direction: GradientDirection.Top,
                 colors: [[$r('app.color.media_scrim'), 0.0], [$r('app.color.media_overlay'), 0.55], [$r('app.color.transparent'), 1.0]]

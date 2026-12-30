@@ -239,7 +239,7 @@ struct DetailPage {
 
   async onPageShow(): Promise<void> {
     this.mpvLaunching = false;
-    // 从播放器返回时恢复跟随系统，强制方向只作用于播放页
+    // 从播放器返回时恢复「设置-通用」的全局方向，强制方向只作用于播放页
     try {
       const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
       await OrientationManager.resetToSystem(ctx);

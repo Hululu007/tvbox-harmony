@@ -3,7 +3,7 @@ import { AbilityConstant, UIAbility, Want, ConfigurationConstant, Configuration 
 import { ThemeManager } from '../utils/ThemeManager';
 import { PreferencesUtil, setPreferencesContext } from '../utils/PreferencesUtil';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { window, KeyboardAvoidMode } from '@kit.ArkUI';
+import { window, KeyboardAvoidMode, uiObserver } from '@kit.ArkUI';
 import { backgroundTaskManager } from '@kit.BackgroundTasksKit';
 import { wantAgent } from '@kit.AbilityKit';
 import { bootJvmAsync, isJvmBootDone } from '../api/JvmBoot';
@@ -230,6 +230,9 @@ export default class EntryAbility extends UIAbility {
     try { MagnetTaskManager.getInstance().saveAllResume(); } catch (_eMagnet) {}
     BackupService.backupOnExitIfEnabled().catch((_e: Object): void => {});
     try {
+      uiObserver.off('routerPageUpdate', this.context, this.onRouterPageUpdate);
+    } catch (_eObserver) {}
+    try {
       if (this.mainWindow) {
         this.mainWindow.off('windowSizeChange', this.windowSizeCallback);
         this.mainWindow.off('systemDensityChange', this.densityCallback);
@@ -267,6 +270,10 @@ export default class EntryAbility extends UIAbility {
         return;
       }
       hilog.info(DOMAIN, 'EntryAbility', 'Succeeded in loading content.');
+      // 非播放页面统一按「设置-通用」保存的全局方向恢复；播放页方向仅作用于播放页自身
+      try {
+        uiObserver.on('routerPageUpdate', this.context, this.onRouterPageUpdate);
+      } catch (_eObserver) {}
       // 冷启动由 mpv 播放页的「搜索」拉起：首帧后再路由到搜索页，loadContent 回调里 router 尚未就绪
       if (this.pendingSearchKeyword.length > 0) {
         const kw: string = this.pendingSearchKeyword;
@@ -325,6 +332,14 @@ export default class EntryAbility extends UIAbility {
   }
 
   private mainWindow: window.Window | null = null;
+  private readonly onRouterPageUpdate: (info: uiObserver.RouterPageInfo) => void =
+    (info: uiObserver.RouterPageInfo): void => {
+      if (info.state !== uiObserver.RouterPageState.ON_PAGE_SHOW) return;
+      const target: string = (info.path && info.path.length > 0) ? info.path : info.name;
+      // 播放页（含 mpv / 系统 / 悬浮 / 听书 / 直播）方向由页面按钮局部控制，不恢复全局
+      if (target.indexOf('PlayerPage') >= 0 || target.indexOf('LivePlayPage') >= 0) return;
+      OrientationManager.applySavedMode(this.context).catch((_e: Object): void => {});
+    };
   private densityCallback: (density: number) => void = (_density: number): void => {
     try {
       const win: window.Window | null = this.mainWindow;

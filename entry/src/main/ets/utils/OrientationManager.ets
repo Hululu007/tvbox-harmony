@@ -77,7 +77,21 @@ export class OrientationManager {
 
   /** 离开播放页后恢复用户保存的方向偏好（跟随系统时即恢复跟随系统） */
   static async resetToSystem(ctx: common.UIAbilityContext): Promise<void> {
-    await OrientationManager.applyWindowMode(ctx, OrientationManager.getSavedMode());
+    await OrientationManager.applySavedMode(ctx);
+  }
+
+  /** 非播放页面进入时按「设置-通用」保存的方向恢复窗口；已一致则不重复设置以免闪烁 */
+  static async applySavedMode(ctx: common.UIAbilityContext): Promise<void> {
+    try {
+      const saved: OrientMode = OrientationManager.getSavedMode();
+      const target: window.Orientation = OrientationManager.modeToOrientation(saved);
+      const win = await window.getLastWindow(ctx);
+      if (win.getPreferredOrientation() === target) return;
+      await OrientationManager.setWindowOrientation(win, target);
+      hilog.info(DOMAIN, TAG, 'applySavedMode mode=%{public}s orientation=%{public}d', saved, target);
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, 'applySavedMode failed err=%{public}s', String(e));
+    }
   }
 
   /** 仅应用方向到窗口，不改写持久化偏好（用于启动/页面恢复） */

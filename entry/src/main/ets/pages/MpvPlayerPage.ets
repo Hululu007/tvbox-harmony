@@ -2944,7 +2944,8 @@ struct MpvPlayerPage {
   private async applyOrientation(mode: 'system' | 'landscape' | 'portrait'): Promise<void> {
     try {
       const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
-      await OrientationManager.applyMode(ctx, mode);
+      // 播放器方向切换只作用于当前窗口，不改写「设置-通用」的全局方向偏好
+      await OrientationManager.applyWindowMode(ctx, mode);
     } catch (_e) {}
   }
 
@@ -3746,19 +3747,6 @@ struct MpvPlayerPage {
                         .stateStyles({ pressed: { opacity: 0.6 } })
                         .onClick(() => this.openInfoPanel())
 
-                      Text('浏览')
-                        .fontSize(14)
-                        .fontColor($r('app.color.media_text'))
-                        .height(44)
-                        .padding({ left: 12, right: 12 })
-                        .responseRegion({ x: 0, y: -2, width: '100%', height: 48 })
-                        .borderRadius(999)
-                        .backgroundColor($r('app.color.media_overlay'))
-                        .border({ width: 1, color: $r('app.color.media_text_tertiary') })
-                        .margin({ left: 8 })
-                        .stateStyles({ pressed: { opacity: 0.6 } })
-                        .onClick(() => this.browseLocalVideo())
-
                       if (isWide(this.bp)) {
                       Text(this.scaleNames[this.scaleMode])
                         .fontSize(14)
@@ -3887,11 +3875,12 @@ struct MpvPlayerPage {
                 .width('100%')
                 .justifyContent(FlexAlign.Center)
                 .alignItems(VerticalAlign.Center)
-                .margin({ bottom: 6 })
+                .margin({ bottom: this.isLand ? 0 : 6 })
 
               }
               .width('100%')
-              .padding({ left: 16 + this.leftInset, right: 16 + this.rightInset, top: 16, bottom: 18 + this.bottomInset })
+              .padding({ left: 16 + this.leftInset, right: 16 + this.rightInset, top: 16,
+                bottom: this.isLand ? 4 + this.bottomInset : 18 + this.bottomInset })
               // 沉浸光感：底栏渐变蒙层（底部压暗 -> 向上渐隐透明），全宽铺满延展内容空间
               .linearGradient({
                 direction: GradientDirection.Top,
