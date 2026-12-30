@@ -821,9 +821,22 @@ struct LivePlayPage {
     if (state === 'initialized') {
       player.surfaceId = id;
       this.tryPrepare();
-    } else if (state === 'prepared' || state === 'playing' || state === 'paused' || state === 'completed') {
-      // 官方 Media Kit FAQ：playing 态直接改 surfaceId 不生效，画面会渲染到失效 surface。
-      // reset 回 idle，重设 url 进入 initialized，由 stateChange 回调绑定新 surfaceId 并 prepare/play。
+      return;
+    }
+    if (state === 'prepared' || state === 'playing' || state === 'paused' ||
+        state === 'completed' || state === 'stopped') {
+      // 官方 AVPlayer API：surfaceId 初始化后可在 prepared/playing/paused/completed/stopped
+      // 状态直接重设，视频会在新窗口继续渲染。直播流绝不因横竖屏切换而 stop/reset/重设 url，
+      // 否则等于掐断重连，表现为旋转后黑屏、缓冲甚至播放失败。
+      try {
+        player.surfaceId = id;
+        this.applyAvScaleType();
+        hilog.info(DOMAIN, TAG, 'AVPlayer surface switched in-place state=%{public}s id=%{public}s', state, id);
+        return;
+      } catch (e) {
+        hilog.warn(DOMAIN, TAG, 'AVPlayer in-place surface switch failed: %{public}s', JSON.stringify(e));
+      }
+      // 仅当直接切换被系统拒绝时才退回 stop/reset/url 重连兜底
       if (this.rebindingSurface || this.playUrl.length === 0) {
         this.rebindingSurface = false;
         return;

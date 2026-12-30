@@ -2,7 +2,7 @@
 
 ## 0.14.0
 
-基线：`v0.13.0`（`478eafc`）→ `0.14.0`，共 13 个提交。按功能归类：
+基线：`v0.13.0`（`478eafc`）→ `0.14.0`，共 16 个提交。按功能归类：
 
 - 备份恢复（`49af7b5` + 本版修复）：格式升级 v2 新增 `files` 字段，白名单打包本地 Python 源与海阔规则文件（兼容 v1）；恢复时先安全写回再重载配置，进度改为独立浮层弹窗并逐帧刷新，WebDAV 超时提高至 90s。
 - 在线源更新与界面（`a635116`、`2ecddb2`）：在线源更新增加加载与结果弹窗（成功/失败地址数、源数量变化与失败原因）；首页顶栏按可用宽度自适应收缩，窄屏保住搜索与强制刷新按钮；非播放页按方向偏好恢复；mpv 播放页移除浏览按钮、横屏底栏下移。
@@ -10,6 +10,7 @@
 - 海阔规则（`600e686`、`6c7c256`）：嵌套 `rule://<base64>` 内嵌规则展开、`x5Rule://` / `webRule://` / `x5WebView://` 静态降级抓页嗅探；`deleteCache` 按 URL 精准清理（新增 `listItemKeys` 与 `requireCache` options）、`lazyRule` 直播与 flex/scroll_button 选集识别、控件与鸣谢卡片过滤，同步 API 覆盖矩阵与离线回归。
 - 猫源与内存守卫（`7fcca05`、`41a8752`、`fa46cba`、`9f8af47`）：首页 `/home` 无列表时分发到 `/homeVideo` / `/homeVod`、检测超时透传、play.url 与 header 字段兼容、冷启动校验远端 `.md5` 更新；`LOG_LEVEL=warn` + fastify 请求日志按行过滤 + `node.log` 2MB 轮转；启动内存压力判据调整消除误报。
 - 解析与嗅探规则（`9f8af47`、`d90f085`、`d7467d6`）：解析接口链路增强（嵌套/数组/header/缓存/成功记忆/分批竞速、`parse=1`/`jx=1` 统一兜底）；接入配置 `rules` 并重构 `ParseRule` 为 `{ name, hosts, regex, script }`，支持字面量/正则/`a=b` 域名替换与 regex 白名单；HTML/JS 嗅探增强（video.js / jwplayer sources、`player.src(...)`、相对路径）并将 `script` 规则降级为视频白名单；新增 39 例解析与规则测试，全量 157/157 通过。
+- 直播横竖屏（`本版修复`）：`LivePlayPage.bindSurfaceToPlayer` 对 prepared/playing/paused/completed/stopped 状态的 AVPlayer 优先直接重设 `surfaceId` 就地切换窗口，不再 `stop/reset/重设 url` 掐断直播流；仅当就地切换抛错时退回重连兜底。
 - 发布：`v0.14.0`（待确认后发布）。
 
 ## 0.13.0

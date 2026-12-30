@@ -298,7 +298,7 @@ bash scripts/hiker-verify/run_offline_regression.sh          # 海阔离线回�
 
 ### 0.14.0
 
-基线：`v0.13.0`（`478eafc`）→ `0.14.0`，共 13 个提交。
+基线：`v0.13.0`（`478eafc`）→ `0.14.0`，共 16 个提交。
 
 **新增**
 
@@ -321,7 +321,8 @@ bash scripts/hiker-verify/run_offline_regression.sh          # 海阔离线回�
 - **猫源链路**：首页 `/home` 无列表时自动分发到 `/homeVideo` / `/homeVod`；检测期超时透传、本地请求取消重试；play.url 兼容字符串/数组/对象、header 兼容 JSON 字符串；冷启动按远端 `.md5` 校验更新 bundle，离线静默沿用缓存；
 - **画中画反复退桌面**：系统还原全屏后重建 PiP 控制器并重新开启 autoStart；返回全屏后重新隐藏状态栏并延时复刷，避免状态栏残留；
 - **海阔规则兼容**：嵌套 `rule://<base64>` 内嵌规则展开为详情列表；`x5Rule://` / `webRule://` / `x5WebView://` 静态降级抓页嗅探真实直链；`deleteCache` 按 URL 精准清理（新增 `listItemKeys` 与 `requireCache` options）、`lazyRule` 直播与 flex/scroll_button 选集识别、控件与鸣谢卡片过滤，同步 API 覆盖矩阵与离线回归；
-- **备份恢复补齐本地源文件**：补齐本地 Python 源与海阔规则文件，并在重载配置前安全写回（`hiker/index.json` 最后落盘，校验相对路径），避免恢复后规则文件缺失。
+- **备份恢复补齐本地源文件**：补齐本地 Python 源与海阔规则文件，并在重载配置前安全写回（`hiker/index.json` 最后落盘，校验相对路径），避免恢复后规则文件缺失；
+- **直播横竖屏切换断流**：AVPlayer 在 `prepared/playing/paused/completed/stopped` 状态直接重设 `surfaceId` 并在新窗口继续渲染，不再 `stop/reset/重设 url` 掐断直播流；仅当系统拒绝就地切换时才退回重连兜底。
 
 ### 0.13.0
 
