@@ -48,9 +48,9 @@ export const SWAP_FREE_WARN_RATIO: number = 0.25;
  * 2026-12-25 真机实测（设备 4DT0224C18033421）：正常态 MemAvailable≈3684MB、
  * MemFree≈692MB，sysinfo freeram+bufferram≈751MB（6.5%）；故障窗口 MemFree≈480MB，
  * sysinfo 口径约 500~540MB（4.3%~4.7%）。
- * 2026-12-30 按用户要求上调为 0.20（注意：该值高于 sysinfo 正常态约 6.5%，
- * 若真机走 sysinfo 口径，正常启动也会触发内存不足提醒，可按实测再回调）。 */
-export const SYSINFO_FREE_WARN_RATIO: number = 0.20;
+ * 2026-12-30 按用户要求先上调为 0.20，但 sysinfo 正常态仅约 6.5% 会稳定误报，
+ * 回落为 0.05（≈580MB）：正常态 751MB(6.5%) 不误报，故障窗口 500~540MB(4.3%~4.7%) 仍可捕获。 */
+export const SYSINFO_FREE_WARN_RATIO: number = 0.05;
 
 /** 提示标题与固定正文（R3） */
 export const MEMORY_WARN_TITLE: string = '内存不足提醒';
