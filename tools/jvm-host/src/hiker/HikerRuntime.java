@@ -345,6 +345,10 @@ public class HikerRuntime {
         "  var s = __hiker('listMyVarKeys', ruleTitleKey);\n" +
         "  return s ? JSON.parse(s) : [];\n" +
         "}\n" +
+        "function listItemKeys(ruleTitleKey) {\n" +
+        "  ruleTitleKey = MY_TICKET;\n" +
+        "  return __hiker('listItemKeys', ruleTitleKey) || [];\n" +
+        "}\n" +
         "function parseLazyRule(url) { return __hiker('parseLazyRule', url); }\n" +
         "function isVideoOrMusic(url) { return __hiker('isVideoOrMusic', url) + '' == 'true'; }\n" +
         "function getUa() { return __hiker('getUa'); }\n" +
@@ -543,13 +547,13 @@ public class HikerRuntime {
         "  __hiker('initConfig', config);\n" +
         "  return config;\n" +
         "}\n" +
-        "function requireCache(url, hours, version) {\n" +
+        "function requireCache(url, hours, version, options) {\n" +
         "  var key = '__hiker_rc_' + md5(String(url) + '|' + (version || ''));\n" +
         "  var cached = getItem(key, ''), ts = Number(getItem(key + '_t', '0'));\n" +
         "  if (cached && (!hours || Date.now() - ts < Number(hours) * 3600000)) return __globalEval(cached);\n" +
         "  var code = String(url).indexOf('http://') === 0 || String(url).indexOf('https://') === 0\n" +
         "    ? fetch(String(url), options || {}) : readFile(String(url));\n" +
-        "  if (code) { setItem(key, String(code)); setItem(key + '_t', String(Date.now())); return __globalEval(String(code)); }\n" +
+        "  if (code) { setItem(key, String(code)); setItem(key + '_t', String(Date.now())); setItem(key + '_u', String(url)); return __globalEval(String(code)); }\n" +
         "  return undefined;\n" +
         "}\n" +
         "var rc = requireCache;\n" +
@@ -558,20 +562,18 @@ public class HikerRuntime {
         "  var cached = getItem(key, ''), ts = Number(getItem(key + '_t', '0'));\n" +
         "  if (cached && (!hours || Date.now() - ts < Number(hours) * 3600000)) return cached;\n" +
         "  var code = fetch(String(url), options || {});\n" +
-        "  if (code) { setItem(key, String(code)); setItem(key + '_t', String(Date.now())); }\n" +
+        "  if (code) { setItem(key, String(code)); setItem(key + '_t', String(Date.now())); setItem(key + '_u', String(url)); }\n" +
         "  return code;\n" +
         "}\n" +
         "var fc = fetchCache;\n" +
         "function deleteCache(url) {\n" +
-        "  if (url) {\n" +
-        "    var k = md5(String(url) + '|');\n" +
-        "    clearItem('__hiker_rc_' + k); clearItem('__hiker_rc_' + k + '_t');\n" +
-        "    clearItem('__hiker_fc_' + k); clearItem('__hiker_fc_' + k + '_t');\n" +
-        "  } else {\n" +
-        "    var keys = listMyVarKeys();\n" +
-        "    for (var i = 0; i < keys.length; i++) {\n" +
-        "      if (keys[i].indexOf('__hiker_rc_') === 0 || keys[i].indexOf('__hiker_fc_') === 0) clearItem(keys[i]);\n" +
-        "    }\n" +
+        "  var keys = listItemKeys();\n" +
+        "  for (var i = 0; i < keys.length; i++) {\n" +
+        "    var k = keys[i];\n" +
+        "    if (k.indexOf('__hiker_rc_') !== 0 && k.indexOf('__hiker_fc_') !== 0) continue;\n" +
+        "    if (k.slice(-2) === '_t' || k.slice(-2) === '_u') continue;\n" +
+        "    if (url && getItem(k + '_u', '') !== String(url)) continue;\n" +
+        "    clearItem(k); clearItem(k + '_t'); clearItem(k + '_u');\n" +
         "  }\n" +
         "}\n" +
         "var requirejs = (function() {\n" +

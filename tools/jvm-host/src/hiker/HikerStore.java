@@ -439,6 +439,15 @@ public final class HikerStore {
         }
     }
 
+    /** 列出指定规则存储中的全部键（供 deleteCache 等按前缀清理使用） */
+    public static List<String> listItemKeys(String ruleTitle) {
+        if (ruleTitle == null || ruleTitle.isEmpty()) return new ArrayList<String>();
+        synchronized (ITEM_LOCK) {
+            Map<String, String> map = loadItems(ruleTitle);
+            return new ArrayList<String>(map.keySet());
+        }
+    }
+
     /** 仅清理指定规则存储中匹配前缀的键（用于票根/会话失效时精准重置） */
     public static int clearItemPrefix(String ruleTitle, String prefix) {
         if (ruleTitle == null || ruleTitle.isEmpty() || prefix == null || prefix.isEmpty()) return 0;

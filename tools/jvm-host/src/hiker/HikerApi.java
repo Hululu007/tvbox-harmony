@@ -307,6 +307,8 @@ public class HikerApi {
             }
             case "listMyVarKeys":
                 return HikerSession.listProcessVarKeys(ruleTitle(arg(a, 0)));
+            case "listItemKeys":
+                return HikerStore.listItemKeys(ruleTitle(arg(a, 0)));
             case "isVideoOrMusic":
                 return HikerUrl.isVideoOrMusic(asString(arg(a, 0))) ? "true" : "false";
             case "getUa":

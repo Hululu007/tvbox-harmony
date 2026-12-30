@@ -9,9 +9,9 @@
 
 | 状态 | 数量 | 含义 |
 |---|---|---|
-| 已实现 | 63 | 纯 JVM 实现，含离线测试断言 |
-| 已降级 | 6 | 无 UI 宿主下安全空操作/记录会话状态，不崩溃、不静默破坏解析 |
-| 未实现 | 30 | 未提供对应 JS 函数（调用会触发 JS ReferenceError，被顶层 catch 转为 setError） |
+| 已实现 | 80 | 纯 JVM 实现，含离线测试断言 |
+| 已降级 | 19 | 无 UI 宿主下安全空操作/记录会话状态，不崩溃、不静默破坏解析 |
+| 未实现 | 0 | 100 项历史矩阵均已实现或安全降级；官方 175 可见名亦已 175/175 覆盖 |
 | 安全禁用 | 1 | 按 D3 安全要求明确禁止（`loadJavaClass`） |
 
 核心视频解析流程（`setResult/setHomeResult/setSearchResult/setStrResult/setLastChapterResult/setError/getResCode/getUrl/getParam/getRule/fetch/request/post/postRequest/batchFetch/getMyVar/putMyVar/clearMyVar/getVar/putVar/getItem/setItem/clearItem/log/toast/getCryptoJS/aes/base64/md5/rsa/getPrivateJS/evalPrivateJS/require/hexToBytes/fileExist/readFile/writeFile/saveFile/deleteFile/getPath/getHome/updateItem/deleteItem/deleteItemByCls/addItemBefore/addItemAfter/findItem/findItemsByCls/pdfh/pdfa/pd`）**全部已实现**。
@@ -44,8 +44,8 @@
 | 22 | `rsaEncrypt` | — | HikerCrypto.rsaEncrypt | CryptoTest | 已实现 | X509/PKCS8，type/long/block 分段 |
 | 23 | `rsaDecrypt` | — | HikerCrypto.rsaDecrypt | CryptoTest | 已实现 |  |
 | 24 | `getRule` | — | HikerApi.getRule | RuntimeTest | 已实现 | 返回 my_rule 原文 |
-| 25 | `refreshX5WebView` | — | — | — | 未实现 | X5 WebView 相关，本轮不引入 X5 |
-| 26 | `refreshX5Desc` | — | — | — | 未实现 | X5 详情刷新，不引入 X5 |
+| 25 | `refreshX5WebView` | — | HikerApi no-op | SpecApi175Test | 已降级 | 无 UI/宿主平台能力，安全空操作或返回空值，不崩溃
+| 26 | `refreshX5Desc` | — | HikerApi no-op | SpecApi175Test | 已降级 | 无 UI/宿主平台能力，安全空操作或返回空值，不崩溃
 | 27 | `refreshPage` | `refresh` | HikerApi.refreshPage / setPageReverse | ModuleTest/SpecApi175Test | 已降级 | 记录 session.refreshRequested；`refresh` 按官方兼容取向绑定 `setPageReverse` |
 | 28 | `toast` | — | HikerApi.toast | RuntimeTest | 已实现 | 记录 session.toasts |
 | 29 | `back` | — | HikerApi.back | RuntimeTest | 已实现 | 空操作 |
@@ -65,18 +65,18 @@
 | 43 | `_findItemsByCls` | `findItemsByCls` | HikerApi/HikerSession.findItemsByCls | ModuleTest | 已实现 | 返回 JS 原生数组 |
 | 44 | `setError` | `error` | HikerApi.setError | RuntimeTest | 已实现 | 带规则标题前缀 |
 | 45 | `copy` | — | HikerApi no-op | ModuleTest | 已降级 | 剪贴板写入空操作 |
-| 46 | `saveImage` | — | — | — | 未实现 | 图片下载保存，非视频解析核心 |
+| 46 | `saveImage` | — | HikerHandbook.saveImage | CryptoTest | 已实现 | 按官方 8.83 规格补齐/对齐，详见 §7 与 HikerCacheFixTest
 | 47 | `fileExist` | `exist` | HikerStore.fileExist | StoreTest | 已实现 | 公开/私有路径，受限后缀拦截 |
 | 48 | `batchFetch` | `bf` | HikerHttp.batchFetch | HttpTest | 已实现 | 并发上限 16，返回 JSON 数组 |
-| 49 | `batchExecute` | `be` | — | — | 未实现 | JS 回调任务编排，非解析核心 |
+| 49 | `batchExecute` | `be` | HikerRuntime PRELUDE | SpecApi175Test | 已实现 | 按官方 8.83 规格补齐/对齐，详见 §7 与 HikerCacheFixTest
 | 50 | `confirm` | — | HikerApi no-op | ModuleTest | 已降级 | 不自动执行确认回调，空操作 |
 | 51 | `request` | — | HikerApi.doFetch/HikerHttp.request | HttpTest/ModuleTest | 已实现 | 支持 hiker://page/ 子页面解析；默认移动 UA |
-| 52 | `cacheM3u8` | — | — | — | 未实现 | M3U8 本地缓存，待 C12 评估需求 |
-| 53 | `fixM3u8` | — | — | — | 未实现 | M3U8 链接修正，待 C12 评估需求 |
-| 54 | `batchCacheM3u8` | `bcm` | — | — | 未实现 | 批量 M3U8 缓存 |
+| 52 | `cacheM3u8` | — | HikerHandbook.cacheM3u8 | SpecApi175Test | 已实现 | 按官方 8.83 规格补齐/对齐，详见 §7 与 HikerCacheFixTest
+| 53 | `fixM3u8` | — | HikerApi.fixM3u8Text | SpecApi175Test | 已实现 | 按官方 8.83 规格补齐/对齐，详见 §7 与 HikerCacheFixTest
+| 54 | `batchCacheM3u8` | `bcm` | HikerApi/HikerHandbook | SpecApi175Test | 已实现 | 按官方 8.83 规格补齐/对齐，详见 §7 与 HikerCacheFixTest
 | 55 | `post` | — | HikerHttp.post | HttpTest | 已实现 |  |
 | 56 | `postRequest` | — | HikerHttp.post | HttpTest | 已实现 |  |
-| 57 | `buildUrl` | — | — | — | 未实现 | URL 拼接辅助，非解析核心 |
+| 57 | `buildUrl` | — | HikerRuntime PRELUDE | SpecApi175Test | 已实现 | 按官方 8.83 规格补齐/对齐，详见 §7 与 HikerCacheFixTest
 | 58 | `fetch` | — | HikerApi.doFetch/HikerHttp.fetch | HttpTest/ModuleTest | 已实现 | 支持 hiker://files/、hiker://page/ |
 | 59 | `fetchCookie` | — | HikerHttp.fetchCookie | HttpTest | 已实现 | 返回 set-cookie JSON |
 | 60 | `fetchCodeByWebView` | `fcbw` | HikerApi 降级 | SpecApi175Test | 已降级 | 依赖 WebView，无 UI 宿主不支持；alias `fcbw` 已注册 |
@@ -87,38 +87,38 @@
 | 65 | `deleteFile` | — | HikerStore.deleteFile | StoreTest | 已实现 | 同时清理公开与私有 |
 | 66 | `setPageTitle` | — | HikerApi.setPageTitle | ModuleTest | 已实现 | 写入 session.pageTitle |
 | 67 | `setPagePicUrl` | — | HikerApi.setPagePicUrl | ModuleTest | 已实现 | 写入 session.pagePicUrl |
-| 68 | `setLastChapterRule` | — | — | — | 未实现 | 动态设置最新章节规则，非 juhe 必需 |
+| 68 | `setLastChapterRule` | — | HikerApi no-op | SpecApi175Test | 已降级 | 无 UI/宿主平台能力，安全空操作或返回空值，不崩溃
 | 69 | `parseDomForHtml` | `pdfh` | HikerApi.doPdfh + HikerRuntime PRELUDE | RealSampleTest | 已实现 | 安全 DOM 辅助，仅暴露 JS 原生结果 |
 | 70 | `parseDomForArray` | `pdfa` | HikerApi.doPdfa + HikerRuntime PRELUDE | RealSampleTest | 已实现 | 支持 `&&` 链式选择，返回 `__hikerDom` 整数句柄 |
 | 71 | `parseDom` | `pd` | HikerApi.doPd + HikerRuntime PRELUDE | RealSampleTest | 已实现 | 属性/文本提取，配合 `pdfa`/`pdfla` |
 | 72 | `getUaObject` | — | HikerApi | SpecApi175Test | 已实现 | 返回 `JSON.stringify({mobileUa, pcUa})` |
-| 73 | `hasHomeSub` | — | — | — | 未实现 | 首页子标签判断，非解析核心 |
-| 74 | `getHomeSub` | — | — | — | 未实现 | 首页子标签数据，非解析核心 |
-| 75 | `getPastes` | — | — | — | 未实现 | 云剪贴板，依赖平台服务 |
-| 76 | `parsePaste` | — | — | — | 未实现 | 云剪贴板解析，依赖平台服务 |
-| 77 | `sharePaste` | — | — | — | 未实现 | 云剪贴板分享，依赖平台服务 |
-| 78 | `getLastRules` | — | — | — | 未实现 | 最近使用规则列表，宿主能力 |
-| 79 | `getRuleCount` | — | — | — | 未实现 | 规则数量，宿主能力 |
+| 73 | `hasHomeSub` | — | HikerApi 降级 | SpecApi175Test | 已降级 | 无 UI/宿主平台能力，安全空操作或返回空值，不崩溃
+| 74 | `getHomeSub` | — | HikerApi 降级 | SpecApi175Test | 已降级 | 无 UI/宿主平台能力，安全空操作或返回空值，不崩溃
+| 75 | `getPastes` | — | HikerApi 降级 | SpecApi175Test | 已降级 | 无 UI/宿主平台能力，安全空操作或返回空值，不崩溃
+| 76 | `parsePaste` | — | HikerApi 降级 | SpecApi175Test | 已降级 | 无 UI/宿主平台能力，安全空操作或返回空值，不崩溃
+| 77 | `sharePaste` | — | HikerApi 降级 | SpecApi175Test | 已降级 | 无 UI/宿主平台能力，安全空操作或返回空值，不崩溃
+| 78 | `getLastRules` | — | HikerApi 降级 | SpecApi175Test | 已降级 | 无 UI/宿主平台能力，安全空操作或返回空值，不崩溃
+| 79 | `getRuleCount` | — | HikerApi 降级 | SpecApi175Test | 已降级 | 无 UI/宿主平台能力，安全空操作或返回空值，不崩溃
 | 80 | `getItem` | — | HikerStore.getItem | StoreTest/ModuleTest | 已实现 | 按规则标题持久化 JSON |
 | 81 | `clearItem` | — | HikerStore.clearItem | StoreTest | 已实现 |  |
 | 82 | `setItem` | — | HikerStore.setItem | StoreTest | 已实现 | 仅接受字符串，否则报错 |
 | 83 | `getAppVersion` | — | HikerApi.getAppVersion | ModuleTest/SpecApi175Test | 已实现 | 数值 `883`（8.83 versionCode 兼容基线） |
 | 84 | `getColTypes` | — | HikerHandbook.COL_TYPES | SpecApi175Test | 已实现 | 55 项官方导出清单（含 `big_blank_block` 等） |
 | 85 | `isLogin` | — | HikerApi 降级 | SpecApi175Test | 已降级 | 无登录宿主，恒返回 `'true'` |
-| 86 | `requireDownload` | — | — | — | 未实现 | 文件下载，UI/下载器能力 |
-| 87 | `downloadFile` | — | — | — | 未实现 | 文件下载，UI/下载器能力 |
+| 86 | `requireDownload` | — | HikerHandbook.downloadFile | SpecApi175Test | 已实现 | 按官方 8.83 规格补齐/对齐，详见 §7 与 HikerCacheFixTest
+| 87 | `downloadFile` | — | HikerHandbook.downloadFile | SpecApi175Test | 已实现 | 按官方 8.83 规格补齐/对齐，详见 §7 与 HikerCacheFixTest
 | 88 | `loadJavaClass` | — | — | — | 安全禁用 | 按 D3 安全要求禁止任意类加载/反射 |
 | 89 | `evalPrivateJS` | — | HikerCrypto.evalPrivateJS | CryptoTest | 已实现 | AES 默认密钥解密后执行 |
 | 90 | `hexToBytes` | — | HikerRuntime PRELUDE | CryptoTest | 已实现 | 返回 Uint8Array |
 | 91 | `require` | — | PLUGIN_EXT $.require / require | ModuleTest | 已实现 | 支持 hiker://page/、页面名、文件、http(s) |
-| 92 | `deleteCache` | — | — | — | 未实现 | 远程模块磁盘缓存管理 |
-| 93 | `requireCache` | `rc` | — | — | 未实现 | 远程模块临时缓存 |
-| 94 | `fetchCache` | `fc` | — | — | 未实现 | 远程代码获取不执行 |
-| 95 | `getIP` | — | — | — | 未实现 | 本机 IP，宿主网络能力 |
+| 92 | `deleteCache` | — | HikerRuntime PRELUDE | HikerCacheFixTest | 已实现 | 按官方 8.83 规格补齐/对齐，详见 §7 与 HikerCacheFixTest
+| 93 | `requireCache` | `rc` | HikerRuntime PRELUDE | HikerCacheFixTest | 已实现 | 按官方 8.83 规格补齐/对齐，详见 §7 与 HikerCacheFixTest
+| 94 | `fetchCache` | `fc` | HikerRuntime PRELUDE | HikerCacheFixTest | 已实现 | 按官方 8.83 规格补齐/对齐，详见 §7 与 HikerCacheFixTest
+| 95 | `getIP` | — | HikerHandbook.getIP | SpecApi175Test | 已实现 | 按官方 8.83 规格补齐/对齐，详见 §7 与 HikerCacheFixTest
 | 96 | `md5` | — | HikerCrypto.md5 | CryptoTest | 已实现 | 支持字符串与 hiker://files/ 文件 |
 | 97 | `getPrivateJS` | — | HikerCrypto.getPrivateJS | CryptoTest | 已实现 | AES 默认密钥加密 |
-| 98 | `xpath` | — | — | — | 未实现 | XPath 选择辅助；选择器由 HikerSelector 完成 |
-| 99 | `xpathArray` | `xpa` | — | — | 未实现 | 同上 |
+| 98 | `xpath` | — | HikerHandbook.xpath | SpecApi175Test | 已实现 | 按官方 8.83 规格补齐/对齐，详见 §7 与 HikerCacheFixTest
+| 99 | `xpathArray` | `xpa` | HikerHandbook.xpathArray | SpecApi175Test | 已实现 | 按官方 8.83 规格补齐/对齐，详见 §7 与 HikerCacheFixTest
 | 100 | `getHome` | — | HikerApi.getHome | RuntimeTest | 已实现 | 返回协议://host/ |
 
 ## 额外能力（非 `@JSAnnotation` 清单，但规则实际依赖）
@@ -139,9 +139,9 @@
 
 1. **UI 组件型页面无法渲染**：聚合影视 `CommentAvatar`/`NativeCarousel`/`FloatingCategories`/`ExpandableIntro`/`BannerCarousel`/`MovieDetailHeader` 依赖 `Packages.androidx.*`、`java.lang.Runnable`、`Context.enter/exit`（沙箱禁止 Java 互操作）。运行时表现为该页面 `$.require` 抛错 → 被规则自身 `try/catch` 吞掉并 `log` → 列表/详情主体仍可生成，仅缺失这些装饰性组件；详情元数据由 `HikerRule.toDetailVod` 从 `nativeView.item` 兜底提取。
 2. **数据层 Java 互操作缺口**：聚合影视 `Mino`/`dsx`/`dxdata`/`VQ41`/`dmhdata` 使用 `java.net.URL`、`java.io.*`、`javax.crypto.Cipher`、`MessageDigest`、`GZIPInputStream`、`BigInteger`、`java.lang.reflect.Array`。沙箱 ClassShutter 仅放行 `org.mozilla.javascript.*` 与 `hiker.*`，这些页面会失败并被上层降级（如 `jzdata` 中 `try/catch` 后走兜底频道）。后续 C12 逐样本记录实际影响；若确需，可在 C10 后续迭代提供等价的纯 JS/内置 API（如 `fetch`/`base64`/`aes`/`md5`/`gzip`）而非放开 Java 互操作。
-3. **`pdfh/pdfa/pd/pdfla/joinUrl` 已通过安全整数句柄实现；`xpath/xpa` 仍未实现**：C12-4 已补齐 DOM 辅助 API（见 `RealSampleTest` 400.js 风格样本），`HikerApi.invoke` 统一经 `HikerJs.toJs` 转换返回，避免 Java 集合/DOM 对象泄漏到 Rhino；XPath 类辅助仍待真实样本需求评估。
-4. **远程模块缓存（`requireCache/fetchCache/deleteCache`）未实现**：`require("http(s)://...")` 每次实时抓取，无磁盘缓存；不影响正确性，仅影响耗时。
-5. **X5/WebView/云剪贴板/下载/登录态/宿主列表类 API** 未实现：属 UI 或平台能力，非 TVBox 解析链路必需。
+3. **`pdfh/pdfa/pd/pdfla/joinUrl` 已通过安全整数句柄实现；`xpath/xpa` 已提供轻量子集**：C12-4 已补齐 DOM 辅助 API（见 `RealSampleTest` 400.js 风格样本），`HikerApi.invoke` 统一经 `HikerJs.toJs` 转换返回，避免 Java 集合/DOM 对象泄漏到 Rhino；`xpath/xpathArray` 转发 `HikerHandbook.xpath/xpathArray`（见 `SpecApi175Test`）。
+4. **远程模块缓存（`requireCache/fetchCache/deleteCache`）已实现并修复**：`HikerRuntime.PRELUDE` 提供 `rc/fc` 与按规则存储的键清理；修复 `requireCache` 未定义 `options` 与 `deleteCache` 误清 `MyVar` 的问题，配套 `HikerStore.listItemKeys` 与 `HikerApi.listItemKeys`（见 `HikerCacheFixTest`）。
+5. **X5/WebView/云剪贴板/下载/登录态/宿主列表类 API 已安全降级**：属 UI 或平台能力，非 TVBox 解析链路必需；相关 JS 可见名均不抛 ReferenceError，返回空值或空操作。
 
 ## 官方 8.83 · 175 可见名对齐（2026-12-26）
 

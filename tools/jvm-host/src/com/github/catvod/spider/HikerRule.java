@@ -1443,7 +1443,8 @@ public class HikerRule extends Spider {
         // 聚合搜索入口「点我开始聚合搜索<关键词>」（磁力君.简等）同样承载真实关键词，需保留为可点击结果
         if (t.contains("聚合搜索") && t.length() > 4) return false;
         return t.matches(".*(收藏|搜索|🔍|历史|歷史|播放记录|播放記錄|观看记录|下载|下載|设置|設置|关于|關於|反馈|反饋|诊断|診斷|切换|切換|更多|我的|个人中心|個人中心"
-            + "|清除缓存|清理缓存|清空缓存|清缓存|清除数据|清理数据|清空数据|清除记录|清理记录|清空记录|缓存管理|网页搜|搜片|搜索片).*");
+            + "|清除缓存|清理缓存|清空缓存|清缓存|清除数据|清理数据|清空数据|清除记录|清理记录|清空记录|缓存管理|网页搜|搜片|搜索片"
+            + "|鸣谢|鳴謝|免责|免責|版权声明|版權聲明|小程序提供者).*");
     }
 
     /** 仅「🔍 + 真实关键词」算有业务语义的搜索入口；纯 🔍 / 搜索 / 请输入关键词仍是控件 */
@@ -1516,7 +1517,8 @@ public class HikerRule extends Spider {
         if (l.startsWith("no result") || l.startsWith("blocked") || l.startsWith("请输入")
             || l.startsWith("请选择") || l.startsWith("点击进入") || l.startsWith("当前关键词")
             || l.startsWith("搜索中") || l.contains(" on this page") || l.contains("total (")) return true;
-        return false;
+        // 鸣谢/声明/设置等卡片文字不是影片标题（如轻合集 Config 页的「特别鸣谢，小程序提供者：」）
+        return isMeaninglessNavTitle(t);
     }
 
     // ---------- search ----------
@@ -1651,6 +1653,14 @@ public class HikerRule extends Spider {
                         targetUrl = clean;
                         items = runDetailRule(firstNonEmpty(model.getDetailFindRule(), model.getSdetailFindRule()),
                             targetUrl, paramsJson);
+                        handled = true;
+                    } else if (isPlayableResolvedPayload(clean)) {
+                        // 直播/单集规则常把 item 写成 #noLoading#@lazyRule=.js:...，lazyRule 直接产出
+                        // JSON 播放载荷 {"urls":[...]} 或音视频直链，没有独立详情页；直接映射为单集播放项。
+                        HikerItem play = new HikerItem();
+                        play.title = getName();
+                        play.url = clean;
+                        items.add(play);
                         handled = true;
                     }
                 }
@@ -2565,11 +2575,20 @@ public class HikerRule extends Spider {
         if (items == null) return out;
         for (HikerItem it : items) {
             if (it == null) continue;
-            // 仅剔除无图且标题为搜索/清理/历史等纯功能控件，保留带业务标题的分类切换按钮
-            if ((it.pic == null || it.pic.isEmpty() || "*".equals(it.pic))
-                && isMeaninglessNavTitle(cleanNavTitle(it.title))) continue;
             String id = it.url == null ? "" : it.url.trim();
             if (id.isEmpty()) continue;
+            // 仅剔除无图且标题为搜索/清理/历史等纯功能控件，保留带业务标题的分类切换按钮；
+            // 配置页、确认协议、纯刷新提示等控件即使带图标也不应作为内容条目进入详情
+            boolean noPic = it.pic == null || it.pic.isEmpty() || "*".equals(it.pic);
+            String cleanTitle = cleanNavTitle(it.title);
+            String cleanId = HikerUrl.clearTag(id);
+            if ((noPic || isControlAction(id) || cleanId.startsWith("hiker://page/"))
+                && isMeaninglessNavTitle(cleanTitle)) continue;
+            // 纯协议/提示确认动作（如「以下数据源于网络，请支持官方！」）不承载播放内容
+            if (noPic && isControlAction(id)
+                && actionOf(id, "@lazyRule=").contains("toast://")) continue;
+            // 规则配置页入口、搜索输入框不是内容条目，避免作为首页首个 vod_id 进入详情
+            if (cleanId.startsWith("hiker://page/Config?") || id.startsWith("input://")) continue;
             String listId = encodePageExtraId(id, it);
             Map<String, Object> m = new LinkedHashMap<String, Object>();
             m.put("vod_id", listId);
@@ -3028,6 +3047,17 @@ public class HikerRule extends Spider {
         return model == null ? "" : model.getString(key, "");
     }
 
+    /** lazyRule 直接产出可播载荷（直链 / JSON urls / video:// 等）时，无需再走详情页 */
+    private static boolean isPlayableResolvedPayload(String s) {
+        if (s == null || s.isEmpty()) return false;
+        if (s.startsWith("toast://") || s.startsWith("rule://") || s.startsWith("hiker://")) return false;
+        if (isDirectPlayPayload(s)) return true;
+        if (s.startsWith("{") && (s.contains("\"urls\"") || s.contains("\"url\""))) return true;
+        HikerHttp.UrlSpec spec = HikerHttp.parseUrl(s);
+        return HikerProtocol.HTTP.equals(HikerProtocol.classify(spec.url))
+            && HikerUrl.isVideoOrMusic(spec.url);
+    }
+
     private static String paramsOfUrl(String url) {
         Map<String, String> p = HikerApi.parseParams(url);
         return p.isEmpty() ? "" : GSON.toJson(p);
@@ -3055,9 +3085,11 @@ public class HikerRule extends Spider {
     private static boolean isUiControlItem(String ct, String title, String url) {
         String u = url == null ? "" : url.trim();
         if (isDirectPlayPayload(u)) return false;
-        // 横向滚动按钮/弹性按钮（如 275听书的 1-50、51-100 区间切换按钮、线路切换按钮）不是章节条目
+        // 横向滚动按钮/弹性按钮（如 275听书的 1-50、51-100 区间切换按钮、线路切换按钮）通常是 UI 控件；
+        // 但部分小程序式规则把可播选集也渲染为 flex_button/scroll_button（如 action 含 playOf/$.require），
+        // 因此先按动作语义判断，仅纯状态切换/刷新动作才一律视为控件。
         String buttonCt = lower(ct);
-        if (buttonCt.equals("scroll_button") || buttonCt.equals("flex_button")) return true;
+        boolean isButtonCt = buttonCt.equals("scroll_button") || buttonCt.equals("flex_button");
         String t = cleanNavTitle(title).replaceAll("\\s+", "");
         // 1) 描述/入口/控件文字（繁简兼容），不承载播放链接
         if (t.matches(".*(收藏|搜索|歷史|历史|播放记录|播放記錄|观看记录|下载|下載|设置|設置|诊断|診斷"
@@ -3070,8 +3102,10 @@ public class HikerRule extends Spider {
         String action = firstNonEmpty(actionOf(u, "@lazyRule="), actionOf(u, "@rule="));
         if (!action.isEmpty()) {
             if (isFetchAction(action)) return false;
+            if (isButtonCt) return true;
             return isControlAction(u) && !HikerUrl.isVideoOrMusic(u);
         }
+        if (isButtonCt) return true;
         if (HikerUrl.isVideoOrMusic(u)) return false;
         String c = lower(ct);
         if (c.startsWith("blank") || c.startsWith("line") || c.equals("rich_text")

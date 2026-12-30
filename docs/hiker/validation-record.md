@@ -979,3 +979,23 @@ D3 沙箱边界（仅放行 `hiker.*`、无全局 `java/javax/Packages`、无反
   - 冷启动持久化：`sourceKey=hiker:f907b08675ec4bf8 sourceName=红果短剧`，`loadHomeContent result: sortList=6 videoList=26`；首页顶部显示「鸿视 / JVM · 海阔 / 红果短剧」，分类栏「推荐 / 真人剧 / 漫剧 / AI剧 / 漫画 / 小说 / 听书」，列表正常加载剧目（含集数与简介），「小说」分类 26 部。
   - 备注：测试中误触一次短剧播放，出现 `mpv 播放失败：播放解析结果不是可播放地址：pics://...`（规则自身返回图集地址），与本次类别判定/导航过滤无关。
   - 全程未 push、未打 tag、未改版本号（保持 `0.10.1 / versionCode=10010000`）。
+
+### §8.31 真实公开海阔源 51 条全链路探测与通用解析修复
+
+**目标**：不再只依赖历史样本，自行采集公开云口令、官方/社区规则仓库与历史全链路规则，构建 51 条真实规则语料（`D:/tmp/hiker-probe/corpus`，不入库），用 JVM 宿主按 `home → category → detail → play` 全链路探测，把暴露的通用问题全部修掉。
+
+**探测基线（修复前）**：`SUMMARY home=33 cate=16 detail=11 play=7 total=51`（`play` 仅计 M3U8/MP4/TS；另有 275听书 HTTP 音频、红果短剧 FILE 本地媒体）。
+
+**通用根因与修复**：
+1. `HikerRuntime.requireCache(url, hours, version)` 引用未定义 `options`；`deleteCache()` 清 `listMyVarKeys()` 与 `clearItem('__hiker_rc_...')`，而缓存实际写在 `getItem/setItem` 规则存储中。修复：补 `options` 参数；新增 `HikerStore.listItemKeys()` + `HikerApi.listItemKeys` + JS `listItemKeys()`；`requireCache/fetchCache` 写入 `_u` 源地址，`deleteCache(url)` 按源地址精准清理所有版本的 `rc/fc` 键及其 `_t/_u` 辅键。
+2. `HikerRule.isUiControlItem` 对 `scroll_button/flex_button` 无条件判为 UI 控件，误杀小程序式规则把选集渲染成 `flex_button` 且动作含 `$.require(...).playOf(...)` 的真实播放项（疯狂影视）。修复：先按动作语义 `isFetchAction` 放行取链动作，纯状态切换/刷新按钮仍判控件。
+3. `HikerRule.detailContent` 在 `@lazyRule` 直接解析出 JSON 播放载荷 `{"urls":[...]}` 或音视频直链时（ZRF聚合直播 `#noLoading#@lazyRule=.js:$.require("zrfmelive").play(...)`）无独立详情页，原逻辑落入「detail items empty」。修复：新增 `isPlayableResolvedPayload`，将结果直接映射为单集播放项。
+4. `HikerRule.toVodList` / `isMeaninglessNavTitle` / `isStatusLikeTitle` 会把配置页入口（`hiker://page/Config?...`）、搜索输入框、无标题/icon 导航、协议确认 toast 按钮、鸣谢卡片「特别鸣谢，小程序提供者：」当成内容条目或详情标题（轻合集系列）。修复：按控件动作与标题语义过滤配置页/确认按钮/鸣谢声明，且不误杀 400.js 样本的分类切换按钮。
+5. `docs/hiker/api-coverage.md` 历史 100 项矩阵与实现严重脱节（24 项标「未实现」但实际已实现或安全降级）。修复：保留 100 编号行与 `check_invariants.py` 不变量，回填 24 项状态与统计（已实现 80 / 已降级 19 / 未实现 0 / 安全禁用 1），同步 §3–§5 备注。
+
+**验证**：
+- 宿主编译：`JH=/d/HarmonyOS/jdk-17.0.2 bash tools/jvm-host/build-host.sh` 0 error。
+- 离线回归：新增 `tools/jvm-host/test/HikerCacheFixTest.java`（缓存 API、按钮语义、lazyRule 直播载荷、配置页控件过滤），`run_offline_regression.sh`：**18 PASS, 1 KNOWN, 0 FAIL**；`SearchRelevanceTest 16/16 PASS`；`check_invariants.py 9 PASS, 0 FAIL`。
+- 真实 51 条复测：`SUMMARY home=28 cate=16 detail=16 play=12 total=51`；`play` 由 7 → 12（新增 北觅影视、ZRF聚合直播×2、电影先生、疯狂影视），另保留 275听书 HTTP 音频、红果短剧 FILE 媒体；`home` 由 33 → 28 是过滤配置页/协议/鸣谢控件后的预期收敛，`detail` 由 11 → 16。
+- 仍未解决且属平台/上游边界：`c38_28 听合集` 的 `rule://<base64>` 为嵌套 WebView 规则（含 `x5Rule://` 嗅探），`p2chepkfkknevvdl 红果剧场` 依赖 Windows 探针不满足规则自身 `^file:///` POSIX 路径校验，`tg_*` 部分站点首页/详情依赖 X5/WebView 或上游已失效；不做危险放开或规则名硬编码。
+- 全程未 push、未打 tag、未建 Release，版本号保持 `0.13.0`。
