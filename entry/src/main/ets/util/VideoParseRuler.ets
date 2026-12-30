@@ -56,6 +56,17 @@ function toStringList(v: Object | undefined): string[] {
 }
 
 /**
+ * script 规则降级用的视频格式白名单：
+ * 配置里的 click 脚本（如 video.js 播放按钮、确认弹窗）需要 WebView DOM 才能执行，
+ * 当前没有 WebView 嗅探器。取其意图——「该站点的视频地址是媒体直链」——
+ * 转成 regex 白名单，让页面嗅探只放行带视频扩展名的候选，过滤广告/预览片段。
+ */
+const SCRIPT_FALLBACK_REGEX: string[] = [
+  '\\.(?:m3u8|mp4|flv|mkv|m4v|ts)(?:[?&#]|$)',
+  'video/tos/'
+];
+
+/**
  * 把配置里的 rules 数组转成 ParseRule[]。
  * 容错：非对象项、空项一律跳过；hosts/regex/script 允许写成单值。
  */
@@ -72,6 +83,9 @@ export function parseSniffRules(arr: Object[] | null): ParseRule[] {
       script: toStringList(rec['script'])
     };
     if (rule.hosts.length === 0 && rule.regex.length === 0 && rule.script.length === 0) { continue; }
+    if (rule.regex.length === 0 && rule.script.length > 0) {
+      rule.regex = SCRIPT_FALLBACK_REGEX.slice();
+    }
     out.push(rule);
   }
   return out;
@@ -131,12 +145,30 @@ export function checkVideoFormat(url: string): boolean {
   return false;
 }
 
+/** 从 JS 播放器配置片段中取第一个视频地址（兼容 src/file/url 字段与纯字符串数组） */
+function findVideoInJsConfig(content: string, baseUrl: string): string {
+  const fieldMatch: RegExpMatchArray | null = content.match(/(?:src|file|url)\s*:\s*["']([^"']+)["']/i);
+  if (fieldMatch !== null && fieldMatch[1] !== undefined) {
+    const u: string = fieldMatch[1].trim();
+    if (checkVideoFormat(u)) { return resolveUrl(baseUrl, u); }
+  }
+  const plainMatch: RegExpMatchArray | null =
+    content.match(/["']([^"']+\.(?:m3u8|mp4|flv|mkv|m4v|ts)(?:[?&#][^"']*)?)["']/i);
+  if (plainMatch !== null && plainMatch[1] !== undefined) {
+    return resolveUrl(baseUrl, plainMatch[1].trim());
+  }
+  return '';
+}
+
 /** 从 HTML 内容中嗅探视频 URL */
 export function sniffVideoUrl(html: string, baseUrl: string): string {
   if (html.length === 0) return '';
+  // 内嵌 JSON / JS 里常把 '/' 写成 '\\/'（如 https:\/\/cdn...\/index.m3u8），
+  // 不先还原会让所有 URL 正则漏检。
+  const text: string = html.replace(/\\\//g, '/');
 
   // 策略 1: 查找 player_aaaa 变量 (常见 CMS)
-  const playerMatch: RegExpMatchArray | null = html.match(/player_aaaa\s*=\s*(\{[^}]+\})/);
+  const playerMatch: RegExpMatchArray | null = text.match(/player_aaaa\s*=\s*(\{[^}]+\})/);
   if (playerMatch) {
     try {
       const playerObj: Record<string, Object> = JSON.parse(playerMatch[1]) as Record<string, Object>;
@@ -145,7 +177,23 @@ export function sniffVideoUrl(html: string, baseUrl: string): string {
     } catch (_e) {}
   }
 
-  // 策略 2: 查找 m3u8/mp4 直接链接
+  // 策略 2: video.js / jwplayer 的 sources 配置：
+  //   sources: [{src:"...", type:"application/x-mpegURL"}] 或 sources: ["..."]
+  const sourcesMatch: RegExpMatchArray | null = text.match(/sources\s*:\s*\[([^\]]{0,4000})\]/i);
+  if (sourcesMatch !== null && sourcesMatch[1] !== undefined) {
+    const found: string = findVideoInJsConfig(sourcesMatch[1], baseUrl);
+    if (found.length > 0) return found;
+  }
+
+  // 策略 3: player.src("...") / player.src({src:"..."})
+  const playerSrcMatch: RegExpMatchArray | null =
+    text.match(/\.src\s*\(\s*(\{[^}]{0,1000}\}|["'][^"']{1,2000}["'])/i);
+  if (playerSrcMatch !== null && playerSrcMatch[1] !== undefined) {
+    const found: string = findVideoInJsConfig(playerSrcMatch[1], baseUrl);
+    if (found.length > 0) return found;
+  }
+
+  // 策略 4: 查找 m3u8/mp4 直接链接
   const patterns: RegExp[] = [
     /https?:\/\/[^"'\s<>]+\.m3u8[^"'\s<>]*/gi,
     /https?:\/\/[^"'\s<>]+\.mp4[^"'\s<>]*/gi,
@@ -154,21 +202,21 @@ export function sniffVideoUrl(html: string, baseUrl: string): string {
   ];
 
   for (const pattern of patterns) {
-    const matches: RegExpMatchArray | null = html.match(pattern);
+    const matches: RegExpMatchArray | null = text.match(pattern);
     if (matches && matches.length > 0) {
       return resolveUrl(baseUrl, matches[0]);
     }
   }
 
-  // 策略 3: 查找 src 属性中的视频
-  const srcMatch: RegExpMatchArray | null = html.match(/src\s*=\s*["']([^"']+)["']/i);
+  // 策略 5: 查找 src 属性中的视频
+  const srcMatch: RegExpMatchArray | null = text.match(/src\s*=\s*["']([^"']+)["']/i);
   if (srcMatch && srcMatch[1]) {
     const srcUrl: string = srcMatch[1];
     if (checkVideoFormat(srcUrl)) return resolveUrl(baseUrl, srcUrl);
   }
 
-  // 策略 4: 查找 data-url 或 data-src
-  const dataMatch: RegExpMatchArray | null = html.match(/data-(?:url|src)\s*=\s*["']([^"']+)["']/i);
+  // 策略 6: 查找 data-url 或 data-src
+  const dataMatch: RegExpMatchArray | null = text.match(/data-(?:url|src)\s*=\s*["']([^"']+)["']/i);
   if (dataMatch && dataMatch[1]) {
     const dataUrl: string = dataMatch[1];
     if (checkVideoFormat(dataUrl)) return resolveUrl(baseUrl, dataUrl);
@@ -438,13 +486,16 @@ export class VideoParseRulerManager {
     return url.substring(0, idx) + to + url.substring(idx + host.length);
   }
 
-  /** 检查 URL 是否需要解析 (是 VIP 或非视频格式) */
+  /** 检查 URL 是否需要解析 (是 VIP / 命中配置 rules 的站点，或非视频格式) */
   static needParse(url: string): boolean {
     if (url.length === 0) return false;
     if (checkVideoFormat(url)) return false;
     // base64 JSON 网盘播放令牌不是网页/视频 URL：不得发给解析接口或当 URL 嗅探，
     // 交给 PlaybackUrlResolver 换真实直链。
     if (decodePlaybackToken(url) !== null) return false;
+    // 配置了 rules 的站点同样允许页面嗅探（不再局限于硬编码 VIP 域名列表）
+    const host: string = extractHost(url);
+    if (host.length > 0 && VideoParseRulerManager.getRulesForHost(host) !== null) { return true; }
     return isVipUrl(url);
   }
 

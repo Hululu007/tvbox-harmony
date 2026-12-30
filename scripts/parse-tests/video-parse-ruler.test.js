@@ -415,3 +415,96 @@ test('rules：解析接口结果应用域名替换但不受 regex 限制', async
   assert.equal(res.url, 'https://new.cdn.com/v/1.m3u8');
   Manager.setRules([]);
 });
+
+// ===================== C: HTML/JS 播放器配置嗅探 =====================
+
+test('sniffVideoUrl：video.js sources 配置（含转义斜杠）', () => {
+  const html = `<script>
+    var player = videojs('my-video');
+    player.sources([{src:"https:\\/\\/cdn.yeslivetv.com\\/live\\/index.m3u8?tk=1",
+                     type:"application\\/x-mpegURL"}]);
+  </script>`;
+  const out = M.sniffVideoUrl(html, 'https://www.yeslivetv.com/watch/1');
+  assert.equal(out, 'https://cdn.yeslivetv.com/live/index.m3u8?tk=1');
+});
+
+test('sniffVideoUrl：sources 里的相对路径', () => {
+  const html = `<script>var opt = { sources: [{ src: '/vod/2026/ep01.m3u8', type: 'application/x-mpegURL' }] };</script>`;
+  const out = M.sniffVideoUrl(html, 'https://www.yeslivetv.com/watch/1');
+  assert.equal(out, 'https://www.yeslivetv.com/vod/2026/ep01.m3u8');
+});
+
+test('sniffVideoUrl：sources 纯字符串数组', () => {
+  const html = `<script>var opt = { sources: ["https://cdn.example.com/v/1.mp4"] };</script>`;
+  const out = M.sniffVideoUrl(html, 'https://example.com/watch/1');
+  assert.equal(out, 'https://cdn.example.com/v/1.mp4');
+});
+
+test('sniffVideoUrl：player.src(...) 调用', () => {
+  const html = `<script>player.src({src: "https://cdn.example.com/live/2.m3u8"});</script>`;
+  const out = M.sniffVideoUrl(html, 'https://example.com/watch/2');
+  assert.equal(out, 'https://cdn.example.com/live/2.m3u8');
+});
+
+test('sniffVideoUrl：转义斜杠的裸 m3u8 链接', () => {
+  const html = `<script>var u = "https:\\/\\/cdn.example.com\\/v\\/3.m3u8";</script>`;
+  const out = M.sniffVideoUrl(html, 'https://example.com/watch/3');
+  assert.equal(out, 'https://cdn.example.com/v/3.m3u8');
+});
+
+test('sniffVideoUrl：原有 player_aaaa 与 src 属性仍有效', () => {
+  const a = M.sniffVideoUrl('var player_aaaa = {"url":"https://cdn.example.com/v/4.m3u8"};', 'https://x.com');
+  assert.equal(a, 'https://cdn.example.com/v/4.m3u8');
+  const b = M.sniffVideoUrl('<video src="/v/5.mp4"></video>', 'https://x.com/a/b');
+  assert.equal(b, 'https://x.com/v/5.mp4');
+});
+
+// ===================== A: script 规则降级 =====================
+
+test('script 规则无 regex 时自动补视频白名单', () => {
+  const rules = rulesOf({
+    name: '夜市點擊',
+    hosts: ['yeslivetv.com'],
+    script: ["document.getElementsByClassName('vjs-big-play-button')[0].click()"]
+  });
+  assert.equal(rules.length, 1);
+  assert.ok(rules[0].regex.length > 0, 'script 规则应补默认 regex');
+  Manager.setRules(rules);
+  assert.equal(Manager.acceptByRules('https://cdn.yeslivetv.com/live/index.m3u8?tk=1'), true);
+  assert.equal(Manager.acceptByRules('https://cdn.yeslivetv.com/static/ad.js'), false);
+  Manager.setRules([]);
+});
+
+test('script 规则已有 regex 时不覆盖', () => {
+  const rules = rulesOf({ name: 'x', hosts: ['x.com'], regex: ['special'], script: ['document.click()'] });
+  assert.deepEqual(rules[0].regex, ['special']);
+});
+
+test('Jim 配置的两条 script 规则降级后都能放行视频地址', () => {
+  const rules = rulesOf(
+    { name: '夜市點擊', hosts: ['yeslivetv.com'], script: ["document.getElementsByClassName('vjs-big-play-button')[0].click()"] },
+    { name: '毛驢點擊', hosts: ['www.maolvys.com'], script: ["document.getElementsByClassName('swal-button swal-button--confirm')[0].click()"] }
+  );
+  Manager.setRules(rules);
+  assert.equal(Manager.getRuleCount(), 2);
+  assert.equal(Manager.acceptByRules('https://cdn.yeslivetv.com/live/1.m3u8'), true);
+  assert.equal(Manager.acceptByRules('https://www.maolvys.com/vod/2.mp4?a=1'), true);
+  assert.equal(Manager.acceptByRules('https://www.maolvys.com/ad/banner.png'), false);
+  Manager.setRules([]);
+});
+
+test('C+A 联动：yeslivetv 页面 video.js sources 嗅探通过规则过滤', async () => {
+  resetState();
+  const page = 'https://www.yeslivetv.com/watch/1';
+  Manager.setRules(rulesOf({
+    name: '夜市點擊',
+    hosts: ['yeslivetv.com'],
+    script: ["document.getElementsByClassName('vjs-big-play-button')[0].click()"]
+  }));
+  state.responses.set(page,
+    `<script>var opt={sources:[{src:"https:\\/\\/cdn.yeslivetv.com\\/live\\/index.m3u8"}]};</script>`);
+  const res = await Manager.resolveVideoUrl(page, '', new Map());
+  assert.equal(res.isVideo, true);
+  assert.equal(res.url, 'https://cdn.yeslivetv.com/live/index.m3u8');
+  Manager.setRules([]);
+});
