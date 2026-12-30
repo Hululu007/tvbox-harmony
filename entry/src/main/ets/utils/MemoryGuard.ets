@@ -32,25 +32,25 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import mem from 'libmem_napi.so';
 
 /** 主判据：MemAvailable 低于该值（MB）判定压力高。
- * 依据 2026-12-25 真机排查数据标定（正常态 MemAvailable≈2.7GB、MemFree≈0.5GB；
- * 故障窗口 MemFree≈0.48GB、memmgr 报可用贴底），可按真机表现调整。 */
-export const MEM_AVAIL_WARN_MB: number = 1200;
+ * 2026-12-30 按用户要求上调为 2500MB，提前提示内存压力；可按真机表现继续调整。 */
+export const MEM_AVAIL_WARN_MB: number = 2500;
 
 /** 主判据：MemAvailable 低于总内存该比例判定压力高（与绝对阈值取「或」）。
- * 依据同上，可按真机表现调整。 */
-export const MEM_AVAIL_WARN_RATIO: number = 0.12;
+ * 2026-12-30 按用户要求上调为 0.25；可按真机表现继续调整。 */
+export const MEM_AVAIL_WARN_RATIO: number = 0.25;
 
 /** 辅判据：SwapFree 低于 SwapTotal 该比例（swap 接近耗尽）判定压力高。
- * 依据 2026-12-25 排查数据（故障窗口 Swap 12.6GB 已换出约 6.5GB）标定，可按真机表现调整。 */
-export const SWAP_FREE_WARN_RATIO: number = 0.10;
+ * 2026-12-30 按用户要求上调为 0.25；可按真机表现继续调整。 */
+export const SWAP_FREE_WARN_RATIO: number = 0.25;
 
 /** 仅有 sysinfo 时的判据：(freeram + bufferram) 低于总内存该比例判定压力高。
- * sysinfo 不含可回收 page cache，口径远小于 MemAvailable，单独标定，可按真机表现调整。
+ * sysinfo 不含可回收 page cache，口径远小于 MemAvailable，单独标定。
  * 2026-12-25 真机实测（设备 4DT0224C18033421）：正常态 MemAvailable≈3684MB、
  * MemFree≈692MB，sysinfo freeram+bufferram≈751MB（6.5%）；故障窗口 MemFree≈480MB，
- * sysinfo 口径约 500~540MB（4.3%~4.7%）。原任务单 0.08（≈927MB）会把正常态误报，
- * 故按实测下调为 0.05（≈580MB）。 */
-export const SYSINFO_FREE_WARN_RATIO: number = 0.05;
+ * sysinfo 口径约 500~540MB（4.3%~4.7%）。
+ * 2026-12-30 按用户要求上调为 0.20（注意：该值高于 sysinfo 正常态约 6.5%，
+ * 若真机走 sysinfo 口径，正常启动也会触发内存不足提醒，可按实测再回调）。 */
+export const SYSINFO_FREE_WARN_RATIO: number = 0.20;
 
 /** 提示标题与固定正文（R3） */
 export const MEMORY_WARN_TITLE: string = '内存不足提醒';
