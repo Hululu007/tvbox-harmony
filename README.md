@@ -4,7 +4,7 @@
 
 > 桌面显示名「鸿视」、包名 `com.wyf.tvbox`、仓库名 `TvBoxHarmony` 指的是同一个项目。
 
-本项目以 [yuppiesnotzhuhao/TvBoxHarmony](https://github.com/yuppiesnotzhuhao/TvBoxHarmony)（`3914aae`）为基线重写。截至 0.12.0 发布共 1144 个提交，0.13.0 在其基础上继续迭代；代码规模约 200 个 `.ets` / 7.9 万行 ArkTS，另有 201 个 Rust 源文件（dexvm fork 与宿主 shim）。
+本项目以 [yuppiesnotzhuhao/TvBoxHarmony](https://github.com/yuppiesnotzhuhao/TvBoxHarmony)（`3914aae`）为基线重写。截至 0.13.0 发布共 1182 个提交，0.14.0 在其基础上继续迭代；代码规模约 200 个 `.ets` / 7.9 万行 ArkTS，另有 201 个 Rust 源文件（dexvm fork 与宿主 shim）。
 
 一句话概括差异：**上游只能跑 JSON / XML / WebView JS 三类源；这里补上了 TVBox 生态里真正难跑的 Java `jar` 源、`csp_*` 源、加密 Guard 源和 drpy 源，并把 JS 引擎从 WebView 换成编译进 HAP 的 native QuickJS；后续又接入内嵌 Node.js / CPython 3.12 运行时、海阔（Hiker）规则引擎、冷启动内存压力提醒与本地磁力引擎边下边播。**
 
@@ -99,6 +99,7 @@
 - 重复 `key` 不再丢源：按 `key#2` / `key#3` 自动改名保留；直播源按名称去重；
 - 配置解析容忍 BOM、`//` 注释行和尾部多余数据；
 - 相对路径（`./js/xxx.js`、`./lib/drpy2.min.js`、`../xxx.jar`）按配置 URL 自动转绝对地址；
+- 配置 `rules` 嗅探规则：读取配置中的 `rules`（`name` / `hosts` / `regex` / `script`），支持字面量、正则与 `a=b` 域名替换，以及按 `regex` 白名单过滤嗅探候选；多仓合并按名称去重，切换配置同步清空；
 - 加载锁与代际号避免并发加载时旧请求覆盖新配置。
 
 实测一个 15 线路的多线路配置：7 条可下载线路合并去重后得到 654 个源（其余线路为超时 / 404 / 连接重置 / 返回非 JSON）。
@@ -109,7 +110,9 @@
 - 对齐 catvod `do=ck` 端口探测：在进 JVM 前直接返回 `ok`；
 - 新版本 spider.jar 代理入口 `Proxy` / `ProxyOrigin` 双类名兼容；
 - AVPlayer 靠 URL 后缀判断协议：HLS 统一改写成 `/proxy.m3u8?...`，DASH 额外加 `&hls=main` 走本地 HLS 桥；
-- 韩圈实测：`127.0.0.1:9979/proxy.m3u8?do=hxq&type=hls&...` 返回 `application/vnd.apple.mpegurl`，1080p 正常播放。
+- 韩圈实测：`127.0.0.1:9979/proxy.m3u8?do=hxq&type=hls&...` 返回 `application/vnd.apple.mpegurl`，1080p 正常播放；
+- 播放解析接口兜底：解析接口返回支持嵌套 `data` / 数组 / `header` 与无扩展名直链，结果缓存 10 分钟 / 64 条，自动解析按「上次成功优先 + 失败次数少优先」分批竞速，源标记 `parse=1` / `jx=1` 时统一兜底（8s 硬预算，超时保留原地址）；
+- 页面嗅探增强：还原 `\/` 转义并提取 video.js / jwplayer `sources`、`player.src(...)`、相对路径与纯字符串数组，配合配置 `rules` 的 `regex` 白名单与 `script` 规则自动视频白名单过滤候选。
 
 ### 6. 可诊断性
 
@@ -136,7 +139,7 @@
 - 兼容多种目录结构、前导空格、`listFileSync` 绝对路径与绝对沙箱路径；按内容识别 JSON，修复 `本地仓.txt` 被当纯文本导致 0 个源的问题；
 - 支持带 `//` 注释的配置与直播相对路径改写；切换线路显示名称并支持删除；
 - 配置线路管理：单仓/多仓逐条命名与自动去重，线路列表按类型 TAB 分组并支持搜索过滤、编辑名称与删除；每条线路独立保存检测结果，切换时无记录直接检测、有记录可回放历史或重新检测（超过 3 天追加建议）；
-- 备份还原独立分页：多版本时间戳备份、WebDAV / 本地导出导入、退出自动备份，恢复后重载配置并触发源检测；本地与 WebDAV 备份仅保留最近 20 个文件。
+- 备份还原独立分页：多版本时间戳备份、WebDAV / 本地导出导入、退出自动备份，恢复后重载配置并触发源检测；本地与 WebDAV 备份仅保留最近 20 个文件；备份格式 v2 的 `files` 字段按白名单打包本地 Python 源与海阔规则文件（兼容 v1），恢复时先安全写回本地文件再重载配置并展示逐项进度。
 
 ### 9. 网盘与播放器
 
@@ -292,6 +295,33 @@ bash scripts/hiker-verify/run_offline_regression.sh          # 海阔离线回�
 - 播放或解析异常时，可在「设置 → 调试」导出诊断报告或打开 JVM Spider 诊断。
 
 ## 版本历史
+
+### 0.14.0
+
+基线：`v0.13.0`（`478eafc`）→ `0.14.0`，共 13 个提交。
+
+**新增**
+
+- **配置 `rules` 嗅探规则接入**：`ParseRule` 重构为贴合 TVBox 配置的 `{ name, hosts, regex, script }`，`hosts` 支持字面量、`.*xxx.*` 正则与 `a=b` 域名替换（只替换 host 段），命中且配了 `regex` 时按视频格式白名单过滤嗅探候选；多仓合并按名称去重，切配置同步清空；`script` 字段仅保留不执行；
+- **HTML/JS 播放器配置嗅探增强**：先还原 `\/` 转义，新增 video.js / jwplayer 的 `sources` 配置、`player.src(...)` 调用、相对路径与纯字符串数组提取，覆盖「点击播放按钮才触发媒体请求」的页面；无 `regex` 的 `script` 规则自动补视频格式白名单（`.m3u8/.mp4/.flv/.mkv/.m4v/.ts`、`video/tos/`），命中 rules 的站点也纳入页面嗅探；
+- **播放解析接口兜底增强**：支持嵌套 `data`/数组/`header` 与无扩展名直链，新增 10 分钟 / 64 条结果缓存；自动解析按「上次成功优先 + 失败次数少优先」分批竞速（每批 3 个、最多 3 批），非 VIP 域名的非直链地址也尝试解析，拒绝解析接口回显的 VIP 播放页；源标记 `parse=1`/`jx=1` 时统一走解析接口兜底（8s 硬预算，超时保留原地址）；
+- **备份格式 v2**：新增 `files` 字段，按白名单打包 `hiker/index.json`、`hiker/rules`、`hiker/files` 与 `localpkg/files`、`localpkg/pkgs` 下的本地源文件（base64 保真，单文件 8MB / 总量 64MB / 最多 512 个），兼容 v1 旧备份。
+
+**优化**
+
+- **猫源 Node 日志与超时**：注入 `LOG_LEVEL=warn`，tee 按行过滤 fastify 请求日志并截断 hilog，`node.log` 超过 2MB 自动轮转；play 默认超时 25s、其余 20s；
+- **启动内存压力判据**：上调冷启动阈值（2500MB / 0.25 / 0.25 / 0.20），procfs 判据改为绝对阈值与比例阈值取小，sysinfo 比例回落至 0.05，消除正常态误报；
+- **在线源更新进度反馈**：拉取/加载期间显示「正在更新在线源」弹窗，完成后展示成功/失败地址数、影视源数量变化与失败原因；
+- **首页顶栏自适应**：按可用宽度收缩品牌与源名，窄屏/横屏自动进入紧凑模式，保住搜索与强制刷新按钮；
+- **播放器方向与系统栏收敛**：非播放页按「设置-通用」保存的方向恢复（同值不重复设置）；新增 `PlayerSystemBars` 统一管理系统栏隐藏与画中画还原复刷；
+- **备份恢复进度显示**：逐项上报总项数/已完成项数/类别/条目名，恢复面板显示进度条与逐项文案，WebDAV 传输超时提高至 90s。
+
+**修复**
+
+- **猫源链路**：首页 `/home` 无列表时自动分发到 `/homeVideo` / `/homeVod`；检测期超时透传、本地请求取消重试；play.url 兼容字符串/数组/对象、header 兼容 JSON 字符串；冷启动按远端 `.md5` 校验更新 bundle，离线静默沿用缓存；
+- **画中画反复退桌面**：系统还原全屏后重建 PiP 控制器并重新开启 autoStart；返回全屏后重新隐藏状态栏并延时复刷，避免状态栏残留；
+- **海阔规则兼容**：嵌套 `rule://<base64>` 内嵌规则展开为详情列表；`x5Rule://` / `webRule://` / `x5WebView://` 静态降级抓页嗅探真实直链；`deleteCache` 按 URL 精准清理（新增 `listItemKeys` 与 `requireCache` options）、`lazyRule` 直播与 flex/scroll_button 选集识别、控件与鸣谢卡片过滤，同步 API 覆盖矩阵与离线回归；
+- **备份恢复补齐本地源文件**：补齐本地 Python 源与海阔规则文件，并在重载配置前安全写回（`hiker/index.json` 最后落盘，校验相对路径），避免恢复后规则文件缺失。
 
 ### 0.13.0
 

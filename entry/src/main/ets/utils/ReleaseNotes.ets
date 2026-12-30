@@ -29,6 +29,26 @@ const NOTE_020: string =
   '· 配置订阅：支持多仓 / 变体源（urls、storeHouse、数组、纯文本列表与图片封装 JSON）；\n' +
   '· 底部导航按 legado-harmony 悬浮胶囊规范重做并水平居中。';
 
+const NOTE_0140: string =
+  '0.14.0 更新内容：\n' +
+  '【新增】\n' +
+  '1. 配置 rules 嗅探规则接入：ParseRule 对齐 TVBox 配置 { name, hosts, regex, script }，hosts 支持字面量、正则与 a=b 域名替换（只换 host 段），命中且配了 regex 时按白名单过滤嗅探候选；多仓合并按名称去重，切换配置同步清空；script 仅保留不执行；\n' +
+  '2. HTML/JS 播放器配置嗅探增强：还原 \\/ 转义，新增 video.js / jwplayer sources、player.src(...) 调用、相对路径与纯字符串数组提取；无 regex 的 script 规则自动补视频格式白名单，命中 rules 的站点也纳入页面嗅探；\n' +
+  '3. 播放解析接口兜底增强：支持嵌套 data / 数组 / header 与无扩展名直链，10 分钟 / 64 条结果缓存，按「上次成功优先 + 失败次数少优先」分批竞速，拒绝回显 VIP 播放页；源标记 parse=1 / jx=1 时统一走解析接口（8s 硬预算，超时保留原地址）；\n' +
+  '4. 备份格式 v2：新增 files 字段，按白名单打包 hiker/index.json、hiker/rules、hiker/files 与 localpkg/files、localpkg/pkgs 下的本地源文件（base64 保真，单文件 8MB / 总量 64MB / 最多 512 个），兼容 v1 旧备份。\n' +
+  '【优化】\n' +
+  '5. 猫源 Node 日志与超时：注入 LOG_LEVEL=warn，按行过滤 fastify 请求日志并截断 hilog，node.log 超过 2MB 自动轮转；play 默认超时 25s、其余 20s；\n' +
+  '6. 启动内存压力判据：上调冷启动阈值（2500MB / 0.25 / 0.25 / 0.20），procfs 判据改为绝对阈值与比例阈值取小，sysinfo 比例回落至 0.05，消除正常态误报；\n' +
+  '7. 在线源更新进度反馈：拉取/加载期间显示「正在更新在线源」弹窗，完成后展示成功/失败地址数、影视源数量变化与失败原因；\n' +
+  '8. 首页顶栏自适应：按可用宽度收缩品牌与源名，窄屏/横屏自动进入紧凑模式，保住搜索与强制刷新按钮；\n' +
+  '9. 播放器方向与系统栏收敛：非播放页按「设置-通用」保存的方向恢复（同值不重复设置），新增 PlayerSystemBars 统一管理系统栏隐藏与画中画还原复刷；\n' +
+  '10. 备份恢复进度显示：逐项上报总项数/已完成项数/类别/条目名，恢复面板显示进度条与逐项文案，WebDAV 传输超时提高至 90s。\n' +
+  '【修复】\n' +
+  '11. 猫源链路：首页 /home 无列表时自动分发到 /homeVideo / /homeVod；检测期超时透传、本地请求取消重试；play.url 兼容字符串/数组/对象、header 兼容 JSON 字符串；冷启动按远端 .md5 校验更新 bundle，离线静默沿用缓存；\n' +
+  '12. 画中画反复退桌面：系统还原全屏后重建 PiP 控制器并重新开启 autoStart；返回全屏后重新隐藏状态栏并延时复刷，避免状态栏残留；\n' +
+  '13. 海阔规则兼容：嵌套 rule://<base64> 内嵌规则展开为详情列表；x5Rule:// / webRule:// / x5WebView:// 静态降级抓页嗅探真实直链；deleteCache 按 URL 精准清理（新增 listItemKeys 与 requireCache options）、lazyRule 直播与 flex/scroll_button 选集识别、控件与鸣谢卡片过滤；\n' +
+  '14. 备份恢复补齐本地 Python 源与海阔规则文件，并在重载配置前安全写回（hiker/index.json 最后落盘，校验相对路径），避免恢复后规则文件缺失。';
+
 const NOTE_0130: string =
   '0.13.0 更新内容：\n' +
   '【新增】\n' +
@@ -196,6 +216,7 @@ const NOTE_050: string =
   '· 收藏与历史封面缺失自动补全，保存时不再覆盖已有封面。';
 
 const NOTES: Record<string, string> = {
+  '0.14.0': NOTE_0140,
   '0.13.0': NOTE_0130,
   '0.12.0': NOTE_0120,
   '0.11.0': NOTE_0110,
@@ -211,7 +232,7 @@ const NOTES: Record<string, string> = {
 };
 
 /** 版本顺序：从新到旧（About 页展示用） */
-const VERSION_ORDER: string[] = ['0.13.0', '0.12.0', '0.11.0', '0.10.1', '0.10.0', '0.9.0', '0.8.0', '0.7.0', '0.6.0', '0.5.0', '0.2.0', '0.1.0'];
+const VERSION_ORDER: string[] = ['0.14.0', '0.13.0', '0.12.0', '0.11.0', '0.10.1', '0.10.0', '0.9.0', '0.8.0', '0.7.0', '0.6.0', '0.5.0', '0.2.0', '0.1.0'];
 
 /** 取对应版本的更新说明；未登记版本不虚构内容，只提示在关于页查看完整历史 */
 export function releaseNotesFor(version: string): string {
