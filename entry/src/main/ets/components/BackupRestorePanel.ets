@@ -2,7 +2,7 @@
  * 设置 - 备份还原面板
  * 直接嵌入设置页的「备份还原」Tab，不额外套一层入口。
  */
-import { promptAction } from '@kit.ArkUI';
+import { promptAction, UIContext, ComponentContent } from '@kit.ArkUI';
 import { picker } from '@kit.CoreFileKit';
 import { common } from '@kit.AbilityKit';
 import { readRuleTextFromUri, writeRuleTextToUri } from '../api/GuardRuleStore';
@@ -21,6 +21,50 @@ function formatBackupTime(ms: number): string {
   const d: Date = new Date(ms);
   return String(d.getFullYear()) + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) +
     ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds());
+}
+
+/** 恢复进度弹窗参数：每次回调通过 ComponentContent.update 刷新 */
+class RestoreProgressDialogParams {
+  title: string = '正在恢复备份';
+  detail: string = '';
+  done: number = 0;
+  total: number = 1;
+  controller: promptAction.DialogController;
+
+  constructor(controller: promptAction.DialogController) {
+    this.controller = controller;
+  }
+}
+
+@Builder
+function RestoreProgressDialogContent(params: RestoreProgressDialogParams): void {
+  Column({ space: 12 }) {
+    Text(params.title)
+      .fontSize(18)
+      .fontWeight(FontWeight.Bold)
+      .fontColor($r('app.color.font_primary'))
+      .width('100%')
+      .textAlign(TextAlign.Start)
+    Text(params.detail)
+      .fontSize(14)
+      .fontColor($r('app.color.font_secondary'))
+      .maxLines(2)
+      .textOverflow({ overflow: TextOverflow.Ellipsis })
+      .width('100%')
+    Row({ space: 10 }) {
+      Progress({ value: params.done, total: params.total > 0 ? params.total : 1, type: ProgressType.Linear })
+        .layoutWeight(1).height(8).color($r('app.color.brand'))
+      Text(params.total > 0 ? Math.floor(params.done * 100 / params.total) + '%' : '')
+        .fontSize(13).fontColor($r('app.color.font_secondary'))
+    }
+    .width('100%')
+    .alignItems(VerticalAlign.Center)
+  }
+  .width('100%')
+  .padding(22)
+  .backgroundColor($r('app.color.comp_background_card'))
+  .borderRadius(20)
+  .alignItems(HorizontalAlign.Start)
 }
 
 @Component
@@ -50,9 +94,61 @@ export struct BackupRestorePanel {
     new ArrayDataSource<BackupFileInfo>((): BackupFileInfo => ({ name: '', path: '', size: 0, createdAt: 0 }));
   private readonly intervalOptions: number[] = [6, 12, 24, 48, 72];
   private readonly targetOptions: string[] = ['local', 'webdav', 'both'];
+  private restoreDlgController: promptAction.DialogController | null = null;
+  private restoreDlgContent: ComponentContent<RestoreProgressDialogParams> | null = null;
+  private restoreDlgParams: RestoreProgressDialogParams | null = null;
 
   aboutToAppear(): void {
     this.reload().catch((): void => {});
+  }
+
+  aboutToDisappear(): void {
+    this.closeRestoreDialog();
+  }
+
+  /** 恢复进度用独立浮层弹窗，避免长页面底部的静态进度条不在可视区 */
+  private openRestoreDialog(initial: string): void {
+    this.closeRestoreDialog();
+    try {
+      const ui: UIContext = this.getUIContext();
+      const controller: promptAction.DialogController = new promptAction.DialogController();
+      const params: RestoreProgressDialogParams = new RestoreProgressDialogParams(controller);
+      params.title = '正在恢复备份';
+      params.detail = initial;
+      const content: ComponentContent<RestoreProgressDialogParams> =
+        new ComponentContent<RestoreProgressDialogParams>(ui, wrapBuilder(RestoreProgressDialogContent), params);
+      ui.getPromptAction().openCustomDialogWithController(content, controller, { autoCancel: false })
+        .catch((_e: Error): void => {});
+      this.restoreDlgController = controller;
+      this.restoreDlgContent = content;
+      this.restoreDlgParams = params;
+    } catch (e) {
+      hilog.warn(0x0001, 'BackupRestorePanel', 'open restore dialog failed: %{public}s', String(e));
+    }
+  }
+
+  private updateRestoreDialog(detail: string, done: number, total: number): void {
+    const params: RestoreProgressDialogParams | null = this.restoreDlgParams;
+    const content: ComponentContent<RestoreProgressDialogParams> | null = this.restoreDlgContent;
+    if (params === null || content === null) return;
+    params.detail = detail;
+    params.done = done;
+    params.total = total;
+    try { content.update(params); } catch (_e) {}
+  }
+
+  private closeRestoreDialog(): void {
+    const controller: promptAction.DialogController | null = this.restoreDlgController;
+    const content: ComponentContent<RestoreProgressDialogParams> | null = this.restoreDlgContent;
+    this.restoreDlgController = null;
+    this.restoreDlgContent = null;
+    this.restoreDlgParams = null;
+    if (controller !== null) {
+      try { controller.close(); } catch (_e) {}
+    }
+    if (content !== null) {
+      try { content.dispose(); } catch (_e) {}
+    }
   }
 
   private toast(msg: string): void {
@@ -232,9 +328,10 @@ export struct BackupRestorePanel {
     this.restoreFiles = p.files;
     this.restoreLegacy = p.legacy;
     this.busy = '正在恢复第 ' + p.done + ' / ' + p.total + ' 项：' + p.category + ' · ' + p.label;
+    this.updateRestoreDialog(this.busy, p.done, p.total);
   }
 
-  /** 统一恢复流程：展示总项数、当前类别/条目与进度条，完成后热更新配置 */
+  /** 统一恢复流程：浮层弹窗展示总项数、当前类别/条目与进度条，完成后热更新配置 */
   private async runRestore(loadingText: string,
     execute: (onProgress: RestoreProgressCallback) => Promise<void>): Promise<void> {
     this.restoreTotal = 0;
@@ -242,8 +339,12 @@ export struct BackupRestorePanel {
     this.restoreFiles = 0;
     this.restoreLegacy = false;
     this.busy = loadingText;
+    this.openRestoreDialog(loadingText);
     try {
       await execute((p: BackupRestoreProgress): void => { this.applyRestoreProgress(p); });
+      this.updateRestoreDialog('恢复完成，正在刷新设置', this.restoreTotal, this.restoreTotal);
+      await new Promise<void>((resolve: () => void): void => { setTimeout(resolve, 220); });
+      this.closeRestoreDialog();
       this.busy = '';
       const detail: string = this.restoreFiles > 0
         ? '，含 ' + this.restoreFiles + ' 个本地源/规则文件'
@@ -254,6 +355,7 @@ export struct BackupRestorePanel {
     } catch (e) {
       this.toast('恢复失败：' + formatError(e));
     } finally {
+      this.closeRestoreDialog();
       this.restoreTotal = 0;
       this.restoreDone = 0;
       this.restoreFiles = 0;

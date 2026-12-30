@@ -420,8 +420,8 @@ export class BackupService {
       if (onProgress !== undefined) {
         onProgress({ total: total, done: done, files: fileEntries.length,
           legacy: payload.version < BACKUP_VERSION, category: category, label: label });
-        // 让出一次事件循环，保证 ArkUI 能逐项刷新进度文案
-        await new Promise<void>((resolve: () => void): void => { setTimeout((): void => { resolve(); }, 0); });
+        // 让出至少一帧事件循环，保证 ArkUI 能逐项刷新进度文案与进度条
+        await new Promise<void>((resolve: () => void): void => { setTimeout((): void => { resolve(); }, 16); });
       }
     };
 
