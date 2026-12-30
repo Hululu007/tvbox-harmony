@@ -5,6 +5,7 @@
 import { SourceBean, isSearchable } from '../model/SourceBean';
 import { ParseBean } from '../model/ParseBean';
 import { ProxyRule, parseProxyRules } from '../model/ProxyRule';
+import { ParseRule, parseSniffRules, VideoParseRulerManager } from '../util/VideoParseRuler';
 import { IJKCode } from '../model/IJKCode';
 import { LiveChannelGroup } from '../model/LiveChannel';
 import { httpGet, httpGetWithMirrorRace, isGithubUrl, formatError, isHostPendingContent } from '../utils/HttpUtil';
@@ -285,6 +286,7 @@ export class ApiConfig {
   private myHosts: Map<string, string> = new Map();
   private liveChannelGroupList: LiveChannelGroup[] = [];
   private proxyRules: ProxyRule[] = [];
+  private sniffRules: ParseRule[] = [];
   private ijkCodes: IJKCode[] = [];
   private searchSourceBeanList: SourceBean[] = [];
   private loadedLiveConfigUrl: string = '';
@@ -998,12 +1000,14 @@ export class ApiConfig {
     const allFlags: string[] = [];
     const allHosts: string[] = [];
     const allAds: Object[] = [];
+    const allRules: Object[] = [];
     const siteKeys: Set<string> = new Set<string>();
     const seenLives: Set<string> = new Set<string>();
     const seenParses: Set<string> = new Set<string>();
     const seenFlags: Set<string> = new Set<string>();
     const seenHosts: Set<string> = new Set<string>();
     const seenAds: Set<string> = new Set<string>();
+    const seenRules: Set<string> = new Set<string>();
 
     let spider: string = '';
     let jarCache: string = 'true';
@@ -1097,6 +1101,20 @@ export class ApiConfig {
           }
         }
       }
+
+      const rules = safeJsonArray(obj, 'rules');
+      if (rules) {
+        // 规则按 name 去重（无 name 的用首个 host 兜底），保持配置顺序
+        for (const r of rules) {
+          const ro = r as Record<string, Object>;
+          const rname = safeJsonString(ro, 'name', '');
+          const rhosts = safeJsonStringList(ro, 'hosts');
+          const rkey = rname.length > 0 ? rname : ('h:' + (rhosts.length > 0 ? rhosts[0] : ''));
+          if (seenRules.has(rkey)) continue;
+          seenRules.add(rkey);
+          allRules.push(ro);
+        }
+      }
     }
 
     const combined: Record<string, Object> = {};
@@ -1110,6 +1128,7 @@ export class ApiConfig {
     combined['flags'] = allFlags;
     combined['hosts'] = allHosts;
     combined['ads'] = allAds;
+    combined['rules'] = allRules;
     return combined;
   }
 
@@ -1476,6 +1495,11 @@ export class ApiConfig {
     // 代理规则
     this.proxyRules = parseProxyRules(safeJsonArray(obj, 'proxy'));
 
+    // 嗅探规则 rules：交给 VideoParseRulerManager 做 regex 白名单与 a=b 域名替换
+    this.sniffRules = parseSniffRules(safeJsonArray(obj, 'rules'));
+    VideoParseRulerManager.setRules(this.sniffRules);
+    hilog.info(0x0001, 'YSC', 'parseConfig: rules=%{public}d', this.sniffRules.length);
+
     // 广告拦截
     const ads = safeJsonArray(obj, 'ads');
     if (ads) {
@@ -1561,6 +1585,9 @@ export class ApiConfig {
     // adHosts 在 parseConfigJson 里只 add 不清：不在这里清会跨配置累积（isAdHost 目前 0 调用）
     this.adHosts.clear();
     this.proxyRules = [];
+    // 规则必须跟着清：否则切到没有 rules 的配置后，旧配置的 regex 白名单仍会过滤嗅探结果
+    this.sniffRules = [];
+    VideoParseRulerManager.setRules(this.sniffRules);
     this.searchSourceBeanList = [];
     this.defaultParse = null;
   }
@@ -2351,6 +2378,10 @@ export class ApiConfig {
 
   getProxyRules(): ProxyRule[] {
     return this.proxyRules;
+  }
+
+  getSniffRules(): ParseRule[] {
+    return this.sniffRules;
   }
 
   isAdHost(host: string): boolean {

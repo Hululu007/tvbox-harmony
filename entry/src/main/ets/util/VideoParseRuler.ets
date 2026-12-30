@@ -17,11 +17,64 @@ import { decodePlaybackToken } from '../utils/PlaybackUrlResolver';
 import { PreferencesUtil } from '../utils/PreferencesUtil';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 
-/** 单个解析规则 */
+/**
+ * 单条嗅探规则 —— 对应 TVBox 配置的 rules 项。
+ *
+ * 配置形态：
+ *   { "name": "抖音嗅探", "hosts": ["douyin.com"], "regex": ["is_play_url="] }
+ *   { "name": "proxy", "hosts": ["a.com=b.com", ".*boku.*"] }
+ *   { "name": "夜市點擊", "hosts": ["yeslivetv.com"], "script": ["..."] }
+ *
+ * hosts 三种写法：
+ *   - `a.com=b.com` 域名替换：把地址里的 a.com 换成 b.com
+ *   - `.*boku.*`    正则匹配（TVBox 原版语义，按正则编译）
+ *   - `douyin.com`  字面量匹配（子串包含）
+ */
 export interface ParseRule {
-  host: string;
-  rules: string[];
-  redirectUrl: string;
+  name: string;
+  /** 域名匹配项：字面量 / `a=b` 域名替换 / 正则 */
+  hosts: string[];
+  /** 嗅探白名单：命中 hosts 的候选地址必须匹配其一才放行；空表示只标记不限制 */
+  regex: string[];
+  /** WebView 点击脚本：当前没有 WebView 嗅探器，仅保留字段、不执行 */
+  script: string[];
+}
+
+/** 兼容配置里写成单值或数组的字段 */
+function toStringList(v: Object | undefined): string[] {
+  if (v === undefined || v === null) { return []; }
+  if (Array.isArray(v)) {
+    const out: string[] = [];
+    for (const item of v as Object[]) {
+      const s: string = String(item).trim();
+      if (s.length > 0) { out.push(s); }
+    }
+    return out;
+  }
+  const single: string = String(v).trim();
+  return single.length > 0 ? [single] : [];
+}
+
+/**
+ * 把配置里的 rules 数组转成 ParseRule[]。
+ * 容错：非对象项、空项一律跳过；hosts/regex/script 允许写成单值。
+ */
+export function parseSniffRules(arr: Object[] | null): ParseRule[] {
+  const out: ParseRule[] = [];
+  if (arr === null || !Array.isArray(arr)) { return out; }
+  for (const item of arr) {
+    if (item === null || item === undefined || typeof item !== 'object' || Array.isArray(item)) { continue; }
+    const rec: Record<string, Object> = item as Record<string, Object>;
+    const rule: ParseRule = {
+      name: rec['name'] !== undefined ? String(rec['name']) : '',
+      hosts: toStringList(rec['hosts']),
+      regex: toStringList(rec['regex']),
+      script: toStringList(rec['script'])
+    };
+    if (rule.hosts.length === 0 && rule.regex.length === 0 && rule.script.length === 0) { continue; }
+    out.push(rule);
+  }
+  return out;
 }
 
 /** 解析结果 */
@@ -158,6 +211,41 @@ function isHttpUrl(u: string): boolean {
   return u.startsWith('http://') || u.startsWith('https://');
 }
 
+/** 目标 host 合法性：只允许域名/端口，不允许路径、协议或空白，避免配置写错拼坏地址 */
+const HOST_ONLY_RE: RegExp = /^[A-Za-z0-9.\-]+(:\d{1,5})?$/;
+
+/** hosts 项是否是 `a=b` 域名替换（两侧都要有内容） */
+function isRedirectEntry(item: string): boolean {
+  const eq: number = item.indexOf('=');
+  return eq > 0 && eq < item.length - 1;
+}
+
+/** 含有正则元字符的 host 项按正则处理（TVBox 原版语义） */
+function looksLikeRegex(item: string): boolean {
+  return /[*?[\](){}|^$\\]/.test(item);
+}
+
+/** 编译正则；非法表达式返回 null，调用方退化为字面量匹配 */
+function compileSafe(pattern: string): RegExp | null {
+  try {
+    return new RegExp(pattern, 'i');
+  } catch (_e) {
+    return null;
+  }
+}
+
+/** 取地址的 host（小写、不含端口与 userinfo）；解析不出返回空串 */
+function extractHost(url: string): string {
+  const m: RegExpMatchArray | null = url.match(/^[A-Za-z][A-Za-z0-9+.\-]*:\/\/([^/?#]+)/);
+  if (m === null || m[1] === undefined) { return ''; }
+  let authority: string = m[1];
+  const at: number = authority.lastIndexOf('@');
+  if (at >= 0) { authority = authority.substring(at + 1); }
+  const colon: number = authority.indexOf(':');
+  if (colon >= 0) { authority = authority.substring(0, colon); }
+  return authority.toLowerCase();
+}
+
 /**
  * 解析接口返回的地址是否可以当作直链使用：
  * 必须与原地址不同、是 http(s)、不是 .html 页面回显、也不是把原地址再包一层的嵌套解析地址。
@@ -217,24 +305,137 @@ function extractFromJson(node: Object | null, original: string, depth: number,
   }
 }
 
+/** 预编译后的规则：避免每次匹配都 new RegExp */
+class CompiledRule {
+  rule: ParseRule;
+  /** 字面量 host（小写） */
+  hostLiterals: string[] = [];
+  /** 正则 host（编译失败已退化为字面量，不会出现在这里） */
+  hostRegexps: RegExp[] = [];
+  /** 预编译的嗅探白名单 */
+  regexps: RegExp[] = [];
+
+  constructor(rule: ParseRule) {
+    this.rule = rule;
+    for (const raw of rule.hosts) {
+      const item: string = raw.trim();
+      if (item.length === 0) { continue; }
+      // `a=b` 是域名替换项，不参与匹配
+      if (isRedirectEntry(item)) { continue; }
+      if (looksLikeRegex(item)) {
+        const re: RegExp | null = compileSafe(item);
+        if (re !== null) { this.hostRegexps.push(re); continue; }
+      }
+      this.hostLiterals.push(item.toLowerCase());
+    }
+    for (const raw of rule.regex) {
+      const item: string = raw.trim();
+      if (item.length === 0) { continue; }
+      const re: RegExp | null = compileSafe(item);
+      if (re !== null) { this.regexps.push(re); }
+    }
+  }
+
+  /** host（已小写）是否命中本规则的任一 hosts 项 */
+  matchesHost(host: string): boolean {
+    for (const lit of this.hostLiterals) {
+      if (host.includes(lit)) { return true; }
+    }
+    for (const re of this.hostRegexps) {
+      if (re.test(host)) { return true; }
+    }
+    return false;
+  }
+
+  /** 规则未配 regex 时不限制；配了则必须命中其一 */
+  acceptsUrl(url: string): boolean {
+    if (this.regexps.length === 0) { return true; }
+    for (const re of this.regexps) {
+      if (re.test(url)) { return true; }
+    }
+    return false;
+  }
+}
+
 /** 解析规则管理器 - 对应 VideoParseRuler */
 export class VideoParseRulerManager {
   private static rules: ParseRule[] = [];
+  private static compiled: CompiledRule[] = [];
+  /** 域名替换表（rules 的 `a=b` 项）：原 host（小写） -> 目标 host */
+  private static redirects: Map<string, string> = new Map<string, string>();
   private static cache: Map<string, ParseCacheEntry> = new Map<string, ParseCacheEntry>();
   /** 解析接口失败次数（进程内）：次数多的排到后面 */
   private static failCount: Map<string, number> = new Map<string, number>();
   private static lastOkApi: string = '';
   private static lastOkLoaded: boolean = false;
 
+  /** 载入配置里的 rules（ApiConfig 在解析配置后调用） */
   static setRules(rules: ParseRule[]): void {
     VideoParseRulerManager.rules = rules;
+    const compiled: CompiledRule[] = [];
+    const redirects: Map<string, string> = new Map<string, string>();
+    for (const rule of rules) {
+      compiled.push(new CompiledRule(rule));
+      for (const raw of rule.hosts) {
+        const item: string = raw.trim();
+        if (!isRedirectEntry(item)) { continue; }
+        const eq: number = item.indexOf('=');
+        const from: string = item.substring(0, eq).trim().toLowerCase();
+        const to: string = item.substring(eq + 1).trim();
+        // 目标必须长得像 host，否则配置写错会把地址拼坏
+        if (from.length > 0 && HOST_ONLY_RE.test(to) && !redirects.has(from)) {
+          redirects.set(from, to);
+        }
+      }
+    }
+    VideoParseRulerManager.compiled = compiled;
+    VideoParseRulerManager.redirects = redirects;
   }
 
+  /** 当前载入的规则条数（诊断用） */
+  static getRuleCount(): number {
+    return VideoParseRulerManager.rules.length;
+  }
+
+  /** 命中该 host 的第一条规则；没有命中返回 null */
   static getRulesForHost(host: string): ParseRule | null {
-    for (const rule of VideoParseRulerManager.rules) {
-      if (host.includes(rule.host)) return rule;
+    const lower: string = host.toLowerCase();
+    for (const c of VideoParseRulerManager.compiled) {
+      if (c.matchesHost(lower)) { return c.rule; }
     }
     return null;
+  }
+
+  /**
+   * 嗅探候选是否被规则放行。
+   * 命中某条规则的 hosts 且该规则配了 regex 时，候选必须匹配 regex 之一；
+   * 未命中任何规则、或规则没配 regex 时一律放行（保持无 rules 配置时的既有行为）。
+   */
+  static acceptByRules(url: string): boolean {
+    if (VideoParseRulerManager.compiled.length === 0) { return true; }
+    const host: string = extractHost(url);
+    if (host.length === 0) { return true; }
+    for (const c of VideoParseRulerManager.compiled) {
+      if (!c.matchesHost(host)) { continue; }
+      if (c.acceptsUrl(url)) { return true; }
+      hilog.info(LOG_DOMAIN, LOG_TAG, 'sniff rejected by rule=%{public}s host=%{public}s',
+        c.rule.name, host);
+      return false;
+    }
+    return true;
+  }
+
+  /** 按 rules 的 `a=b` 项替换地址里的 host；无匹配返回原地址 */
+  static applyHostRedirect(url: string): string {
+    if (VideoParseRulerManager.redirects.size === 0) { return url; }
+    const host: string = extractHost(url);
+    if (host.length === 0) { return url; }
+    const to: string | undefined = VideoParseRulerManager.redirects.get(host);
+    if (to === undefined) { return url; }
+    // 只替换 host 段：scheme、端口、路径、参数都不动
+    const idx: number = url.toLowerCase().indexOf(host);
+    if (idx < 0) { return url; }
+    return url.substring(0, idx) + to + url.substring(idx + host.length);
   }
 
   /** 检查 URL 是否需要解析 (是 VIP 或非视频格式) */
@@ -364,9 +565,12 @@ export class VideoParseRulerManager {
         VideoParseRulerManager.recordFail(parseUrl);
         return empty;
       }
+      // 解析接口给出的地址不做 rules 的 regex 过滤（那是给页面嗅探用的），
+      // 但 `a=b` 域名替换照常应用。
+      const finalUrl: string = VideoParseRulerManager.applyHostRedirect(candidate);
       VideoParseRulerManager.recordOk(parseUrl);
-      VideoParseRulerManager.writeCache(parseUrl, videoUrl, candidate, headers);
-      return { ok: true, url: candidate, headers: headers };
+      VideoParseRulerManager.writeCache(parseUrl, videoUrl, finalUrl, headers);
+      return { ok: true, url: finalUrl, headers: headers };
     } catch (_e) {
       VideoParseRulerManager.recordFail(parseUrl);
       return empty;
@@ -434,7 +638,12 @@ export class VideoParseRulerManager {
   private static async sniffPage(url: string, headers: Map<string, string>): Promise<string> {
     try {
       const html: string = await httpGet(url, headers, 5000, 0);
-      return sniffVideoUrl(html, url);
+      const sniffed: string = sniffVideoUrl(html, url);
+      if (sniffed.length === 0) { return ''; }
+      // rules 的 regex 白名单只作用于页面嗅探：命中 hosts 但不匹配 regex 的候选直接丢弃
+      // （典型场景：页面里混着广告位 / 预览片段的 m3u8）。
+      if (!VideoParseRulerManager.acceptByRules(sniffed)) { return ''; }
+      return VideoParseRulerManager.applyHostRedirect(sniffed);
     } catch (_e) {
       return '';
     }

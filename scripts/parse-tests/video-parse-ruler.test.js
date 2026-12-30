@@ -295,3 +295,123 @@ test('接口抛错：返回失败而不是抛出，且不缓存', async () => {
   assert.equal(res.ok, false);
   assert.equal(res.url, '');
 });
+
+// ===================== rules 嗅探规则 =====================
+
+const rulesOf = (...items) => M.parseSniffRules(items);
+
+test('parseSniffRules：解析配置形态并容错', () => {
+  const rules = rulesOf(
+    { name: '抖音嗅探', hosts: ['douyin.com'], regex: ['is_play_url='] },
+    { name: 'proxy', hosts: ['a.com=b.com', '.*boku.*'] },
+    { name: '单值', hosts: 'x.com', regex: 'token=' },
+    { name: '空规则' },
+    'not-an-object',
+    null
+  );
+  assert.equal(rules.length, 3, '空规则与非对象项应被跳过');
+  assert.deepEqual(rules[0].hosts, ['douyin.com']);
+  assert.deepEqual(rules[0].regex, ['is_play_url=']);
+  assert.deepEqual(rules[1].hosts, ['a.com=b.com', '.*boku.*']);
+  assert.deepEqual(rules[2].hosts, ['x.com'], '单值应转成数组');
+});
+
+test('rules：命中 hosts 且配了 regex → 候选必须匹配 regex', () => {
+  Manager.setRules(rulesOf({ name: '抖音嗅探', hosts: ['douyin.com'], regex: ['is_play_url='] }));
+  assert.equal(Manager.acceptByRules('https://www.douyin.com/v/1.mp4?is_play_url=1'), true);
+  assert.equal(Manager.acceptByRules('https://www.douyin.com/ad/preview.m3u8'), false,
+    '不匹配 regex 的候选应被拒绝');
+});
+
+test('rules：命中 hosts 但没配 regex → 不限制', () => {
+  Manager.setRules(rulesOf({ name: '海外看', hosts: ['haiwaikan'] }));
+  assert.equal(Manager.acceptByRules('https://haiwaikan.com/a/1.m3u8'), true);
+  assert.equal(Manager.acceptByRules('https://haiwaikan.com/b/2.mp4'), true);
+});
+
+test('rules：未命中任何规则 → 放行（保持无 rules 时的行为）', () => {
+  Manager.setRules(rulesOf({ name: '抖音嗅探', hosts: ['douyin.com'], regex: ['is_play_url='] }));
+  assert.equal(Manager.acceptByRules('https://cdn.example.com/v/1.m3u8'), true);
+});
+
+test('rules：正则 host 项按正则匹配', () => {
+  Manager.setRules(rulesOf({ name: 'boku', hosts: ['.*boku.*'], regex: ['/play/'] }));
+  assert.equal(Manager.acceptByRules('https://cdn.bokutv.com/play/1.m3u8'), true);
+  assert.equal(Manager.acceptByRules('https://cdn.bokutv.com/ad/1.m3u8'), false);
+  assert.equal(Manager.acceptByRules('https://other.com/play/1.m3u8'), true, '未命中 host 应放行');
+});
+
+test('rules：非法正则退化为字面量，不抛异常', () => {
+  Manager.setRules(rulesOf({ name: 'bad', hosts: ['a[.com'], regex: ['('] }));
+  assert.doesNotThrow(() => Manager.acceptByRules('https://a[.com/x.m3u8'));
+  assert.equal(Manager.acceptByRules('https://other.com/x.m3u8'), true);
+});
+
+test('rules：a=b 域名替换只换 host 段', () => {
+  Manager.setRules(rulesOf({
+    name: 'proxy',
+    hosts: ['hlsztemgsplive.miguvideo.com=hlsztemgsplive.188766.xyz']
+  }));
+  const out = Manager.applyHostRedirect(
+    'https://hlsztemgsplive.miguvideo.com/live/1.m3u8?token=abc');
+  assert.equal(out, 'https://hlsztemgsplive.188766.xyz/live/1.m3u8?token=abc');
+});
+
+test('rules：域名替换不命中时原样返回', () => {
+  Manager.setRules(rulesOf({ name: 'proxy', hosts: ['a.com=b.com'] }));
+  const url = 'https://other.com/v/1.m3u8';
+  assert.equal(Manager.applyHostRedirect(url), url);
+});
+
+test('rules：替换目标不是合法 host 时忽略（防止拼坏地址）', () => {
+  Manager.setRules(rulesOf({ name: 'bad', hosts: ['a.com=http://evil/x'] }));
+  const url = 'https://a.com/v/1.m3u8';
+  assert.equal(Manager.applyHostRedirect(url), url);
+});
+
+test('rules：getRulesForHost 返回命中的规则', () => {
+  Manager.setRules(rulesOf(
+    { name: '抖音嗅探', hosts: ['douyin.com'], regex: ['is_play_url='] },
+    { name: '火山嗅探', hosts: ['huoshan.com'], regex: ['item_id='] }
+  ));
+  const r = Manager.getRulesForHost('www.huoshan.com');
+  assert.ok(r !== null);
+  assert.equal(r.name, '火山嗅探');
+  assert.equal(Manager.getRulesForHost('other.com'), null);
+});
+
+test('rules：清空规则后行为回到无规则状态', () => {
+  Manager.setRules(rulesOf({ name: '抖音嗅探', hosts: ['douyin.com'], regex: ['is_play_url='] }));
+  assert.equal(Manager.acceptByRules('https://www.douyin.com/ad/1.m3u8'), false);
+  Manager.setRules([]);
+  assert.equal(Manager.getRuleCount(), 0);
+  assert.equal(Manager.acceptByRules('https://www.douyin.com/ad/1.m3u8'), true);
+});
+
+test('rules：嗅探结果被规则拒绝后返回空串', async () => {
+  resetState();
+  const page = freshPage();
+  Manager.setRules(rulesOf({ name: '受限', hosts: ['cdn.example.com'], regex: ['/allow/'] }));
+  // 页面里只有 /deny/ 路径的 m3u8
+  state.responses.set(page, '<html>src="https://cdn.example.com/deny/1.m3u8"</html>');
+  const res = await Manager.resolveVideoUrl(page, '', new Map());
+  assert.equal(res.url, page, '被规则拒绝后应保留原地址');
+  assert.equal(res.isVideo, false);
+  Manager.setRules([]);
+});
+
+test('rules：解析接口结果应用域名替换但不受 regex 限制', async () => {
+  resetState();
+  const page = freshPage();
+  Manager.setRules(rulesOf({
+    name: 'proxy',
+    hosts: ['old.cdn.com=new.cdn.com', 'other.com'],
+    regex: ['/never-match/']
+  }));
+  state.responses.set(buildExpected(PARSE_A, page),
+    JSON.stringify({ url: 'https://old.cdn.com/v/1.m3u8' }));
+  const res = await Manager.parseWithApiEx(PARSE_A, page);
+  assert.equal(res.ok, true, '解析接口结果不应被 regex 过滤');
+  assert.equal(res.url, 'https://new.cdn.com/v/1.m3u8');
+  Manager.setRules([]);
+});
