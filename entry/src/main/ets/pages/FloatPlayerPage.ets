@@ -5,6 +5,7 @@
  */
 import { media } from '@kit.MediaKit';
 import { window, display, PiPWindow } from '@kit.ArkUI';
+import { common } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import {
   FloatPlayerService,
@@ -15,6 +16,7 @@ import {
 } from '../utils/FloatPlayerService';
 import { PreferencesUtil } from '../utils/PreferencesUtil';
 import { PageNav } from '../components/PageNav';
+import { PlayerSystemBars } from '../utils/PlayerSystemBars';
 
 interface FullPlayerParams {
   vodId: string;
@@ -379,6 +381,8 @@ struct FloatPlayerPage {
     try {
       const main: window.Window | undefined = AppStorage.get<window.Window>('mainWindow');
       if (main !== undefined) {
+        // 从悬浮小窗/PiP 回到全屏前先收敛主窗口系统栏，避免状态栏残留在全屏播放页顶部
+        PlayerSystemBars.hideStatusAfterRestore(main.getUIContext().getHostContext() as common.UIAbilityContext);
         main.getUIContext().getRouter().pushUrl({ url: 'pages/PlayerPage', params: full }).catch((_e: Object): void => {});
       }
     } catch (e) {

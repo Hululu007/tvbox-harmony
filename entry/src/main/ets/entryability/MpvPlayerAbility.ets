@@ -5,6 +5,7 @@ import { PreferencesUtil, setPreferencesContext } from '../utils/PreferencesUtil
 import { ColorHex } from '../utils/ColorHex';
 import { MpvPlayerHolder } from '../utils/MpvPlayerHolder';
 import { isListenVideoEnabled } from '../utils/ListenVideoMode';
+import { PlayerSystemBars } from '../utils/PlayerSystemBars';
 
 const DOMAIN: number = 0x0001;
 const TAG: string = 'MpvPlayerAbility';
@@ -95,6 +96,8 @@ export default class MpvPlayerAbility extends UIAbility {
   onForeground(): void {
     hilog.info(DOMAIN, TAG, 'onForeground');
     try { this.context.eventHub.emit('mpv-app-foreground'); } catch (_e1) {}
+    // 独立 :mpv 进程画中画返回全屏后系统可能重开状态栏，延时复刷隐藏
+    PlayerSystemBars.hideStatusAfterRestore(this.context);
     MpvPlayerHolder.resumeFromBackground();
   }
 }

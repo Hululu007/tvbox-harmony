@@ -35,6 +35,7 @@ import { ArrayDataSource } from '../components/ListDataSource';
 import { ResponsiveWindowObserver } from '../utils/ResponsiveWindowObserver';
 import { SafeAreaBinding } from '../utils/SafeAreaHelper';
 import { ColorHex } from '../utils/ColorHex';
+import { PlayerSystemBars } from '../utils/PlayerSystemBars';
 import { PlaybackTimerBag } from '../utils/PlaybackTimerBag';
 import { photoAccessHelper } from '@kit.MediaLibraryKit';
 import { fileIo, fileUri, picker } from '@kit.CoreFileKit';
@@ -875,19 +876,11 @@ struct MpvPlayerPage {
     }
   }
 
-  /** 页面级二次兜底：部分机型 loadContent 后系统栏会被重置成白底 */
+  /** 页面级二次兜底：部分机型 loadContent / 画中画还原后系统栏会重新显示或重置成白底 */
   private async forceBlackSystemBars(): Promise<void> {
     try {
       const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
-      const win: window.Window = await window.getLastWindow(ctx);
-      await win.setWindowLayoutFullScreen(true);
-      const barProps: window.SystemBarProperties = {
-        statusBarColor: ColorHex.black,
-        navigationBarColor: ColorHex.black,
-        statusBarContentColor: ColorHex.white,
-        navigationBarContentColor: ColorHex.white
-      };
-      await win.setWindowSystemBarProperties(barProps);
+      PlayerSystemBars.hideStatus(ctx);
     } catch (_e) {}
   }
 
@@ -1456,7 +1449,10 @@ struct MpvPlayerPage {
   onPageShow(): void {
     const restoringListen: boolean = this.listenBgActive;
     if (restoringListen) { this.exitListenVideoBackground(); }
-    this.forceBlackSystemBars().catch((): void => {});
+    // 画中画返回全屏后系统可能重开状态栏：延时复刷隐藏，覆盖还原时序
+    try {
+      PlayerSystemBars.hideStatusAfterRestore(getContext(this) as common.UIAbilityContext);
+    } catch (_eBars) {}
     this.reloadDanmakuStyle();
     this.initSystemVolume();
     if (!restoringListen) {
@@ -1695,6 +1691,12 @@ struct MpvPlayerPage {
     this.responsiveObserver.detach();
     this.safeArea.close();
     this.setMpvPiPAutoStart(false);
+    // 应用内路由退出 mpv 播放页时恢复系统栏，避免普通页仍隐藏状态栏
+    if (this.inAppRouter) {
+      try {
+        PlayerSystemBars.restore(getContext(this) as common.UIAbilityContext, this.isDark);
+      } catch (_eBars) {}
+    }
     try {
       OrientationManager.resetToSystem(this.getUIContext().getHostContext() as common.UIAbilityContext).catch((): void => {});
     } catch (_eOrient) {}
@@ -1911,8 +1913,14 @@ struct MpvPlayerPage {
           if (this.playing && !this.disposed && reason !== 'requestDelete') {
             this.scheduleTimer((): void => { this.ensureMpvPiP(); }, 300);
           }
+          try {
+            PlayerSystemBars.hideStatusAfterRestore(getContext(this) as common.UIAbilityContext);
+          } catch (_eBars) {}
         } else if (state === PiPWindow.PiPState.ABOUT_TO_RESTORE) {
           AppStorage.setOrCreate<boolean>('floatPipActive', false);
+          try {
+            PlayerSystemBars.hideStatusAfterRestore(getContext(this) as common.UIAbilityContext);
+          } catch (_eBars) {}
         } else if (state === PiPWindow.PiPState.STARTED) {
           this.pipActive = true;
           AppStorage.setOrCreate<boolean>('pipActiveGlobal', true);

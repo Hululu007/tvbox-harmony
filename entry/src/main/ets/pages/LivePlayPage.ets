@@ -551,6 +551,8 @@ struct LivePlayPage {
   }
 
   onPageShow() {
+    // 画中画返回全屏 / 回前台时复刷系统栏样式与安全区，避免系统还原成默认白底
+    this.syncSystemBarsWithOrientation().catch((): void => {});
     if (this.pausedForBackground && this.playUrl.length > 0) {
       this.pausedForBackground = false;
       this.loading = true;
@@ -1941,6 +1943,7 @@ struct LivePlayPage {
           this.syncLivePiPStatus();
         } else if (state === PiPWindow.PiPState.ABOUT_TO_RESTORE) {
           AppStorage.setOrCreate<boolean>('floatPipActive', false);
+          this.syncSystemBarsWithOrientation().catch((): void => {});
         } else if (state === PiPWindow.PiPState.STOPPED) {
           this.pipActive = false;
           AppStorage.setOrCreate<boolean>('pipActiveGlobal', false);
@@ -1961,6 +1964,7 @@ struct LivePlayPage {
             return;
           }
           // 返回应用/系统收起小窗后再次武装，供下次退桌面自动 PiP（含 requestDelete 主动收起）
+          this.syncSystemBarsWithOrientation().catch((): void => {});
           if (this.isPlaying && !this.disposed) {
             setTimeout((): void => { if (!this.disposed) { this.ensureLivePiP(); } }, 300);
           }

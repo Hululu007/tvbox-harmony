@@ -13,6 +13,7 @@ import { pasteboard, BusinessError } from '@kit.BasicServicesKit';
 import { window } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
 import { OrientationManager } from '../utils/OrientationManager';
+import { PlayerSystemBars } from '../utils/PlayerSystemBars';
 import { VB_LG, VB_MD, VB_SM, VerticalBreakpoint, getTopSafeAreaVp, getTopSafeAreaSync, getBottomSafeAreaVp, getLeftSafeAreaVp, getRightSafeAreaVp, Breakpoint, BP_XS, BP_SM, BP_MD, BP_LG, BP_XL, getBreakpoint, isLandscape, isWide } from '../utils/ScreenAdapter';
 import { ResponsiveWindowObserver } from '../utils/ResponsiveWindowObserver';
 import { DS, Motion } from '../utils/DesignSystem';
@@ -409,6 +410,8 @@ struct PlayerPage {
     if (this.mpvBridge) {
       // 不创建 AVPlayer、不渲染播放器 UI：只解析播放地址后直接切到 mpv
       this.castHelper.ensure(this.getUIContext().getHostContext() as common.UIAbilityContext).catch((): void => {});
+      // 走 mpv 桥接前也必须隐藏主窗口状态栏：从画中画/悬浮窗返回全屏时会重建本页
+      this.hideSystemBars();
       this.loadDetail();
       this.loadPlayUrl();
       return;
@@ -551,8 +554,7 @@ struct PlayerPage {
   private async hideSystemBars(): Promise<void> {
     try {
       const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
-      const win = await window.getLastWindow(ctx);
-      await win.setWindowSystemBarEnable(['navigation']);
+      PlayerSystemBars.hideStatus(ctx);
       this.topSafe = 0;
       this.leftSafe = 0;
       this.rightSafe = 0;
@@ -562,8 +564,7 @@ struct PlayerPage {
   private async restoreSystemBars(): Promise<void> {
     try {
       const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
-      const win = await window.getLastWindow(ctx);
-      await win.setWindowSystemBarEnable(['status', 'navigation']);
+      PlayerSystemBars.restore(ctx, this.isDark);
     } catch (_e) {}
   }
 
@@ -1016,6 +1017,10 @@ struct PlayerPage {
 
   onPageShow() {
     this.pageVisible = true;
+    // 画中画返回全屏 / 后台回前台时系统可能重开状态栏，重新隐藏并延时复刷
+    try {
+      PlayerSystemBars.hideStatusAfterRestore(this.getUIContext().getHostContext() as common.UIAbilityContext);
+    } catch (_eBars) {}
     const restoringListen: boolean = this.listenBgActive;
     if (restoringListen) { this.exitListenVideoBackground(); }
     if (!restoringListen) {
@@ -3374,9 +3379,17 @@ struct PlayerPage {
           AppStorage.setOrCreate<string>('pipEpUrl', this.playUrl);
         } else if (state === PiPWindow.PiPState.ABOUT_TO_RESTORE) {
           AppStorage.setOrCreate<boolean>('floatPipActive', false);
+          try {
+            PlayerSystemBars.hideStatusAfterRestore(this.getUIContext().getHostContext() as common.UIAbilityContext);
+          } catch (_eBars) {}
         } else if (state === PiPWindow.PiPState.STOPPED) {
           this.pipActive = false;
           AppStorage.setOrCreate<boolean>('floatPipActive', false);
+          if (reason !== 'panelActionDelete' && reason !== 'dragDelete') {
+            try {
+              PlayerSystemBars.hideStatusAfterRestore(this.getUIContext().getHostContext() as common.UIAbilityContext);
+            } catch (_eBars) {}
+          }
           const oldController: PiPWindow.PiPController | null = this.pipController;
           this.pipController = null;
           this.pipInited = false;

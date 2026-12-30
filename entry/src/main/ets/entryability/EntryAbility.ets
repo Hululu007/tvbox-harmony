@@ -20,6 +20,7 @@ import { AudioFloatOverlay } from '../components/AudioFloatOverlay';
 import { AudioSessionHolder } from '../playback/AudioSession';
 import { isListenVideoEnabled } from '../utils/ListenVideoMode';
 import { OrientationManager } from '../utils/OrientationManager';
+import { PlayerSystemBars } from '../utils/PlayerSystemBars';
 import { MagnetTaskManager } from '../service/MagnetTaskManager';
 import qjs from 'libqjs_napi.so';
 
@@ -332,10 +333,13 @@ export default class EntryAbility extends UIAbility {
   }
 
   private mainWindow: window.Window | null = null;
+  /** 主窗口当前可见页面，用于画中画回前台时判断是否需重新隐藏状态栏 */
+  private currentRoute: string = '';
   private readonly onRouterPageUpdate: (info: uiObserver.RouterPageInfo) => void =
     (info: uiObserver.RouterPageInfo): void => {
       if (info.state !== uiObserver.RouterPageState.ON_PAGE_SHOW) return;
       const target: string = (info.path && info.path.length > 0) ? info.path : info.name;
+      this.currentRoute = target;
       // 播放页（含 mpv / 系统 / 悬浮 / 听书 / 直播）方向由页面按钮局部控制，不恢复全局
       if (target.indexOf('PlayerPage') >= 0 || target.indexOf('LivePlayPage') >= 0) return;
       OrientationManager.applySavedMode(this.context).catch((_e: Object): void => {});
@@ -436,6 +440,11 @@ export default class EntryAbility extends UIAbility {
     BackupService.resetExitBackupHandled();
     AppStorage.setOrCreate<boolean>('floatPipActive', false);
     this.restoreFromPiP();
+    // 画中画还原回前台时系统可能在 onPageShow 之后才恢复状态栏，
+    // 仅在沉浸式全屏播放页再次延时复刷隐藏，避免影响普通页
+    if (this.currentRoute.indexOf('PlayerPage') >= 0 && this.currentRoute.indexOf('FloatPlayerPage') < 0) {
+      PlayerSystemBars.hideStatusAfterRestore(this.context);
+    }
     PlaybackManager.resumeFromBackground();
     AppStorage.setOrCreate<boolean>('appForeground', true);
     this.context.eventHub.emit('app-foreground');
