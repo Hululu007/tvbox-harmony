@@ -68,9 +68,11 @@ export class CatVodNodeSpider extends Spider {
 
   private async postOnce(action: string, body: Record<string, Object>): Promise<string> {
     try {
-      // 本地 127.0.0.1 服务不存在网络抖动，无需重试；检测期短超时由 requestTimeoutMs 透传，
-      // 避免全源检测被固定 30s × 2 卡住。
-      const timeout: number = this.requestTimeoutMs > 0 ? this.requestTimeoutMs : 15000;
+      // 本地 127.0.0.1 服务不存在网络抖动，无需重试；检测/搜索期短超时由 requestTimeoutMs 透传，
+      // 避免全源检测被固定 30s × 2 卡住。未指定时按动作给默认值：播放解析要略高于
+      // SourceViewModel 的 22s 竞速上限，其余动作 20s（仍远小于旧的 30s×2）。
+      const fallback: number = action === 'play' ? 25000 : 20000;
+      const timeout: number = this.requestTimeoutMs > 0 ? this.requestTimeoutMs : fallback;
       const retries: number = this.requestRetries > 0 ? this.requestRetries : 0;
       return await httpPost(this.actionUrl(action), JSON.stringify(body), undefined, timeout, retries);
     } catch (e) {

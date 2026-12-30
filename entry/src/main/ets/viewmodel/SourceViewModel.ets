@@ -19,6 +19,7 @@ import { isHikerApi } from '../utils/HikerRuleStore';
 import { isHikerRulePlayId } from '../api/JvmSpider';
 import { DataCache } from '../utils/DataCache';
 import { decodePlaybackToken, isUnsafePlaybackUrl, resolvePlaybackUrl } from '../utils/PlaybackUrlResolver';
+import { VideoParseRulerManager, SniffResult } from '../util/VideoParseRuler';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 
 const HOST_PENDING_MSG: string = '加固爬虫组件未就绪（hostAdmission pending）';
@@ -726,6 +727,19 @@ export class SourceViewModel {
       if (info !== null && info.url.length > 0 && isHikerRulePlayId(info.url)) {
         throw new Error('播放规则未解析出直链（' + sourceKey + '），请重试或切换线路');
       }
+      // 统一解析兜底：源明确标记 parse=1 / jx=1 时必须走解析接口。
+      // JsSpider / PythonSpider / T4Spider 自己会解析，但猫源（CatVodNodeSpider）、JVM/jar 源、
+      // CSP / T2 / XBPQ / Guard 都只把 parse/jx 透传上来，播放页又只用 url+header，
+      // 结果就是把 VIP 落地页直接喂给播放器。这里按 TVBox 原版口径统一补齐解析。
+      if (info !== null && !info.copy && info.url.length > 0 && (info.parse === 1 || info.jx === 1)) {
+        const resolved: SniffResult | null = await SourceViewModel.resolveByParseApi(info.url, info.header);
+        if (resolved !== null) {
+          info.url = resolved.url;
+          info.header = resolved.headers;
+          info.parse = 0;
+          info.jx = 0;
+        }
+      }
       // 统一播放地址规范化：部分源（如「快映|4K / 夸克原画」）返回 base64 JSON 网盘令牌而非直链，
       // 必须在离开 spider 层前换成真实 HTTP(S) 直链，否则 mpv 会把它当本地文件名报 Filename too long；
       // 同样拦截超过 MAX_PLAYBACK_URL_LEN 的伪直链，避免 AVPlayer / 本地代理 / 投屏被污染。
@@ -744,6 +758,50 @@ export class SourceViewModel {
       throw new Error(formatError(e));
     }
     });
+  }
+
+  /**
+   * 源标记 parse=1 / jx=1 时统一走解析接口（默认解析或自动解析）。
+   * 未解析出直链返回 null，调用方保留原地址交给播放器再试一次。
+   */
+  private static async resolveByParseApi(url: string, headers: Map<string, string>): Promise<SniffResult | null> {
+    if (decodePlaybackToken(url) !== null) { return null; }
+    const config = getApiConfig();
+    const defaultParse = config.getDefaultParse();
+    const isAuto: boolean = !!defaultParse && defaultParse.type === -1;
+    const parseUrl: string = defaultParse ? defaultParse.url : '';
+    const autoUrls: string[] = [];
+    if (isAuto) {
+      for (const pb of config.getParseBeanList()) {
+        if (pb.type !== -1 && pb.url.length > 0) { autoUrls.push(pb.url); }
+      }
+    }
+    if (parseUrl.length === 0 && !isAuto) { return null; }
+    // 外层 getPlayContent 有 22s 竞速上限，spider.playerContent 已经吃掉一部分时间；
+    // 解析阶段给 8s 硬预算，超时直接放弃并保留原地址，避免把「解析不出」变成「整体超时」。
+    const BUDGET_MS: number = 8000;
+    let timer: number = -1;
+    const budget: Promise<SniffResult | null> = new Promise<SniffResult | null>((resolve: (v: SniffResult | null) => void): void => {
+      timer = setTimeout((): void => { resolve(null); }, BUDGET_MS);
+    });
+    try {
+      const task: Promise<SniffResult> = isAuto
+        ? VideoParseRulerManager.resolveVideoUrlAuto(url, autoUrls, headers)
+        : VideoParseRulerManager.resolveVideoUrl(url, parseUrl, headers);
+      // 预算内没跑完时 task 仍在后台：挂一个处理器，避免 unhandled rejection。
+      task.catch((_e: Error): void => {});
+      const out: SniffResult | null = await Promise.race([task, budget]);
+      if (out !== null && out.url.length > 0 && out.isVideo && out.url !== url) {
+        hilog.info(0x0001, 'SourceViewModel', 'parse api resolved len=%{public}d auto=%{public}s',
+          out.url.length, String(isAuto));
+        return out;
+      }
+    } catch (e) {
+      hilog.warn(0x0001, 'SourceViewModel', 'parse api failed: %{public}s', formatError(e));
+    } finally {
+      if (timer !== -1) { clearTimeout(timer); }
+    }
+    return null;
   }
 
   private static pendingPlayPromise: Promise<PlayInfo | null> | null = null;

@@ -1,10 +1,21 @@
 /**
  * 视频解析规则
  * 管理按域名匹配的解析规则、过滤器、正则提取
+ *
+ * 【2026-12-30 解析链路增强】
+ * 1. 解析接口返回结构化解析：支持嵌套 data/result、数组包裹、header/headers 提取；
+ *    旧实现只认顶层 url/data/playUrl/source 且必须带视频扩展名，嵌套返回与无扩展名直链全被丢弃。
+ * 2. 接受「与原地址不同的 http(s) 地址」作为解析结果（TVBox 原版口径），排除 .html 与嵌套 url= 的回显。
+ * 3. 解析结果短缓存（10 分钟 / 64 条）：切集、重试、预取不再重复请求同一解析接口。
+ * 4. 自动解析按「上次成功接口优先 + 失败次数少的优先」排序，并分批竞速（每批 3 个，最多 3 批），
+ *    旧实现只试前 3 个接口，全失败后其余接口永远不会被尝试。
+ * 5. 非 VIP 域名的非直链地址也会尝试解析接口（旧实现 needParse 要求命中 VIP 域名才真正请求）。
  */
 import { httpGet } from '../utils/HttpUtil';
-import { isVideoFormat, isVipUrl } from '../util/DefaultConfig';
+import { isVipUrl } from '../util/DefaultConfig';
 import { decodePlaybackToken } from '../utils/PlaybackUrlResolver';
+import { PreferencesUtil } from '../utils/PreferencesUtil';
+import { hilog } from '@kit.PerformanceAnalysisKit';
 
 /** 单个解析规则 */
 export interface ParseRule {
@@ -20,11 +31,37 @@ export interface SniffResult {
   isVideo: boolean;
 }
 
+/** 单个解析接口的结构化返回 */
+export interface ParseApiResult {
+  /** 是否拿到可用直链 */
+  ok: boolean;
+  url: string;
+  headers: Map<string, string>;
+}
+
 /** 视频格式检查的扩展后缀 */
 const VIDEO_EXTS: string[] = [
   '.m3u8', '.mp4', '.flv', '.mkv', '.avi', '.mov', '.wmv', '.ts', '.rmvb', '.rm',
   '.webm', '.mpg', '.mpeg', '.m4v', '.f4v', '.3gp', '.asf'
 ];
+
+/** 解析结果缓存：同一 (解析接口 + 视频地址) 短时间内复用，避免切集/重试重复请求 */
+const PARSE_CACHE_TTL_MS: number = 10 * 60 * 1000;
+const PARSE_CACHE_MAX: number = 64;
+/** 上次成功的解析接口（持久化键） */
+const PREF_LAST_OK_PARSE: string = 'parse_api_last_ok';
+/** 自动解析：每批并发数与最大批数 */
+const AUTO_BATCH_SIZE: number = 3;
+const AUTO_MAX_BATCHES: number = 3;
+
+const LOG_DOMAIN: number = 0x0001;
+const LOG_TAG: string = 'VideoParseRuler';
+
+class ParseCacheEntry {
+  url: string = '';
+  headers: Map<string, string> = new Map<string, string>();
+  at: number = 0;
+}
 
 /** 检查 URL 是否为视频格式 */
 export function checkVideoFormat(url: string): boolean {
@@ -105,9 +142,89 @@ function resolveUrl(baseUrl: string, url: string): string {
   return baseUrl + '/' + url;
 }
 
+/** URL 字段优先级：越靠前越优先命中 */
+const URL_KEYS: string[] = ['url', 'playUrl', 'play_url', 'playurl', 'src', 'source', 'video', 'm3u8', 'mp4', 'data', 'result'];
+/** header 字段名 */
+const HEADER_KEYS: string[] = ['header', 'headers', 'reqHeaders', 'requestHeaders'];
+
+function asRecord(v: Object | null | undefined): Record<string, Object> {
+  if (v !== null && v !== undefined && typeof v === 'object' && !Array.isArray(v)) {
+    return v as Record<string, Object>;
+  }
+  return {};
+}
+
+function isHttpUrl(u: string): boolean {
+  return u.startsWith('http://') || u.startsWith('https://');
+}
+
+/**
+ * 解析接口返回的地址是否可以当作直链使用：
+ * 必须与原地址不同、是 http(s)、不是 .html 页面回显、也不是把原地址再包一层的嵌套解析地址。
+ */
+function isAcceptableDirect(candidate: string, original: string): boolean {
+  if (candidate.length === 0 || !isHttpUrl(candidate)) return false;
+  if (candidate === original) return false;
+  const lower: string = candidate.toLowerCase();
+  if (lower.includes('url=http') || lower.includes('url%3dhttp')) return false;
+  const path: string = lower.split('?')[0].split('#')[0];
+  if (path.endsWith('.html') || path.endsWith('.htm') || path.endsWith('.shtml')) return false;
+  // 无视频扩展名又落在 VIP 站点域名上 = 解析接口失败时回显的播放页，不是直链。
+  // 放行会把它当直链交给播放器，并把 parse/jx 清零，阻断后续重试。
+  // 带扩展名的地址仍放行，避免误杀 iqiyi / qq / mgtv 自己的 m3u8 分发地址。
+  if (!checkVideoFormat(candidate) && isVipUrl(candidate)) return false;
+  return true;
+}
+
+/** 在 JSON 结构里递归找直链与 header（深度上限 4，兼容 {data:{url,header}} / [{url}] 等形态） */
+function extractFromJson(node: Object | null, original: string, depth: number,
+  outUrl: string[], outHeaders: Map<string, string>): void {
+  if (node === null || node === undefined || depth > 4) return;
+  if (Array.isArray(node)) {
+    const arr: Object[] = node as Object[];
+    for (let i = 0; i < arr.length; i++) {
+      extractFromJson(arr[i], original, depth + 1, outUrl, outHeaders);
+    }
+    return;
+  }
+  if (typeof node !== 'object') return;
+  const rec: Record<string, Object> = asRecord(node);
+
+  // 先收集 header（可能被包在 data 里）
+  for (let i = 0; i < HEADER_KEYS.length; i++) {
+    const raw: Object | undefined = rec[HEADER_KEYS[i]];
+    if (raw === undefined || raw === null) continue;
+    let hdr: Record<string, Object> = asRecord(raw);
+    if (typeof raw === 'string' && (raw as string).trim().length > 0) {
+      try { hdr = asRecord(JSON.parse(raw as string) as Object); } catch (_e) { hdr = {}; }
+    }
+    Object.keys(hdr).forEach((k: string): void => {
+      const v: Object = hdr[k];
+      if (typeof v === 'string' && (v as string).length > 0) { outHeaders.set(k, v as string); }
+    });
+  }
+
+  // 再按优先级找地址
+  for (let i = 0; i < URL_KEYS.length; i++) {
+    const raw: Object | undefined = rec[URL_KEYS[i]];
+    if (raw === undefined || raw === null) continue;
+    if (typeof raw === 'string') {
+      const s: string = (raw as string).trim();
+      if (isAcceptableDirect(s, original) && outUrl.length === 0) { outUrl.push(s); }
+    } else if (typeof raw === 'object') {
+      extractFromJson(raw, original, depth + 1, outUrl, outHeaders);
+    }
+  }
+}
+
 /** 解析规则管理器 - 对应 VideoParseRuler */
 export class VideoParseRulerManager {
   private static rules: ParseRule[] = [];
+  private static cache: Map<string, ParseCacheEntry> = new Map<string, ParseCacheEntry>();
+  /** 解析接口失败次数（进程内）：次数多的排到后面 */
+  private static failCount: Map<string, number> = new Map<string, number>();
+  private static lastOkApi: string = '';
+  private static lastOkLoaded: boolean = false;
 
   static setRules(rules: ParseRule[]): void {
     VideoParseRulerManager.rules = rules;
@@ -130,9 +247,71 @@ export class VideoParseRulerManager {
     return isVipUrl(url);
   }
 
-  /** 使用解析接口解析视频（底层 HTTP 自带短超时且不重试，避免竞速超时后遗留长连接） */
-  static async parseWithApi(parseUrl: string, videoUrl: string, timeoutMs: number = 5000): Promise<string> {
-    if (parseUrl.length === 0) return videoUrl;
+  /** 是否可以尝试解析接口：非直链、非网盘令牌的 http(s) 地址都可以试（不再要求命中 VIP 域名） */
+  static canTryParse(url: string): boolean {
+    if (url.length === 0 || !isHttpUrl(url)) return false;
+    if (checkVideoFormat(url)) return false;
+    if (decodePlaybackToken(url) !== null) return false;
+    return true;
+  }
+
+  /** 读取上次成功的解析接口（只读一次，失败静默忽略） */
+  private static async ensureLastOkLoaded(): Promise<void> {
+    if (VideoParseRulerManager.lastOkLoaded) return;
+    VideoParseRulerManager.lastOkLoaded = true;
+    try {
+      const saved: string = await PreferencesUtil.get(PREF_LAST_OK_PARSE, '');
+      if (saved.length > 0) { VideoParseRulerManager.lastOkApi = saved; }
+    } catch (_e) {}
+  }
+
+  private static cacheKey(parseUrl: string, videoUrl: string): string {
+    return parseUrl + '\n' + videoUrl;
+  }
+
+  private static readCache(parseUrl: string, videoUrl: string): ParseCacheEntry | null {
+    const key: string = VideoParseRulerManager.cacheKey(parseUrl, videoUrl);
+    const hit: ParseCacheEntry | undefined = VideoParseRulerManager.cache.get(key);
+    if (hit === undefined) return null;
+    if (Date.now() - hit.at > PARSE_CACHE_TTL_MS) {
+      VideoParseRulerManager.cache.delete(key);
+      return null;
+    }
+    return hit;
+  }
+
+  private static writeCache(parseUrl: string, videoUrl: string, url: string, headers: Map<string, string>): void {
+    if (VideoParseRulerManager.cache.size >= PARSE_CACHE_MAX) {
+      // 简单淘汰：删掉最早写入的一条（Map 保持插入顺序）
+      let oldestKey: string = '';
+      let oldestAt: number = Number.MAX_SAFE_INTEGER;
+      VideoParseRulerManager.cache.forEach((v: ParseCacheEntry, k: string): void => {
+        if (v.at < oldestAt) { oldestAt = v.at; oldestKey = k; }
+      });
+      if (oldestKey.length > 0) { VideoParseRulerManager.cache.delete(oldestKey); }
+    }
+    const entry: ParseCacheEntry = new ParseCacheEntry();
+    entry.url = url;
+    entry.headers = headers;
+    entry.at = Date.now();
+    VideoParseRulerManager.cache.set(VideoParseRulerManager.cacheKey(parseUrl, videoUrl), entry);
+  }
+
+  private static recordOk(parseUrl: string): void {
+    VideoParseRulerManager.failCount.delete(parseUrl);
+    if (VideoParseRulerManager.lastOkApi !== parseUrl) {
+      VideoParseRulerManager.lastOkApi = parseUrl;
+      PreferencesUtil.put(PREF_LAST_OK_PARSE, parseUrl).catch((_e: Error): void => {});
+    }
+  }
+
+  private static recordFail(parseUrl: string): void {
+    const prev: number = VideoParseRulerManager.failCount.get(parseUrl) ?? 0;
+    VideoParseRulerManager.failCount.set(parseUrl, prev + 1);
+  }
+
+  /** 组装解析接口请求地址 */
+  private static buildParseUrl(parseUrl: string, videoUrl: string): string {
     let url: string = parseUrl;
     if (url.includes('{url}')) {
       url = url.replace('{url}', encodeURIComponent(videoUrl));
@@ -141,26 +320,124 @@ export class VideoParseRulerManager {
     } else {
       url = url + encodeURIComponent(videoUrl);
     }
+    return url;
+  }
+
+  /**
+   * 调用单个解析接口并结构化解析返回（底层 HTTP 自带短超时且不重试，避免竞速超时后遗留长连接）。
+   * 命中缓存直接返回；失败返回 ok=false，不抛异常。
+   */
+  static async parseWithApiEx(parseUrl: string, videoUrl: string, timeoutMs: number = 5000): Promise<ParseApiResult> {
+    const empty: ParseApiResult = { ok: false, url: '', headers: new Map<string, string>() };
+    if (parseUrl.length === 0) return empty;
+
+    const cached: ParseCacheEntry | null = VideoParseRulerManager.readCache(parseUrl, videoUrl);
+    if (cached !== null) {
+      return { ok: true, url: cached.url, headers: cached.headers };
+    }
+
+    const url: string = VideoParseRulerManager.buildParseUrl(parseUrl, videoUrl);
     try {
       const body: string = await httpGet(url, undefined, timeoutMs, 0);
-      // 尝试从 JSON 中提取 URL
       const trimmed: string = body.trim();
-      if (trimmed.startsWith('{')) {
+      let candidate: string = '';
+      const headers: Map<string, string> = new Map<string, string>();
+
+      if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
         try {
-          const obj: Record<string, Object> = JSON.parse(trimmed) as Record<string, Object>;
-          const keys: string[] = ['url', 'data', 'playUrl', 'source'];
-          for (const k of keys) {
-            if (obj[k] !== undefined) {
-              const val: string = String(obj[k]);
-              if (val.startsWith('http')) return val;
-            }
-          }
+          const found: string[] = [];
+          extractFromJson(JSON.parse(trimmed) as Object, videoUrl, 0, found, headers);
+          if (found.length > 0) { candidate = found[0]; }
         } catch (_e) {}
-      } else if (trimmed.startsWith('http')) {
-        return trimmed;
       }
-    } catch (_e) {}
-    return videoUrl;
+      if (candidate.length === 0) {
+        // 纯文本返回：整段就是一个地址，或正文里带 "url":"..."
+        if (isAcceptableDirect(trimmed, videoUrl) && trimmed.length < 2048 && trimmed.indexOf('\n') < 0) {
+          candidate = trimmed;
+        } else {
+          const m: RegExpMatchArray | null = trimmed.match(/"(?:url|playUrl|src)"\s*:\s*"(https?:[^"]+)"/i);
+          if (m && m[1] && isAcceptableDirect(m[1], videoUrl)) { candidate = m[1]; }
+        }
+      }
+
+      if (candidate.length === 0) {
+        VideoParseRulerManager.recordFail(parseUrl);
+        return empty;
+      }
+      VideoParseRulerManager.recordOk(parseUrl);
+      VideoParseRulerManager.writeCache(parseUrl, videoUrl, candidate, headers);
+      return { ok: true, url: candidate, headers: headers };
+    } catch (_e) {
+      VideoParseRulerManager.recordFail(parseUrl);
+      return empty;
+    }
+  }
+
+  /** 兼容旧签名：成功返回解析出的地址，失败返回原地址 */
+  static async parseWithApi(parseUrl: string, videoUrl: string, timeoutMs: number = 5000): Promise<string> {
+    const res: ParseApiResult = await VideoParseRulerManager.parseWithApiEx(parseUrl, videoUrl, timeoutMs);
+    return res.ok ? res.url : videoUrl;
+  }
+
+  /** 单批并发竞速：首个返回可用地址的接口生效，全部失败返回空串 */
+  private static raceBatch(parseUrls: string[], videoUrl: string, timeoutMs: number): Promise<ParseApiResult> {
+    return new Promise<ParseApiResult>((resolve: (value: ParseApiResult) => void): void => {
+      if (parseUrls.length === 0) {
+        resolve({ ok: false, url: '', headers: new Map<string, string>() });
+        return;
+      }
+      let settled: boolean = false;
+      let finished: number = 0;
+      for (const parseUrl of parseUrls) {
+        VideoParseRulerManager.parseWithApiEx(parseUrl, videoUrl, timeoutMs).then((res: ParseApiResult): void => {
+          if (settled) return;
+          if (res.ok && res.url.length > 0) {
+            settled = true;
+            resolve(res);
+            return;
+          }
+          finished++;
+          if (finished >= parseUrls.length) {
+            settled = true;
+            resolve({ ok: false, url: '', headers: new Map<string, string>() });
+          }
+        }).catch((): void => {
+          if (settled) return;
+          finished++;
+          if (finished >= parseUrls.length) {
+            settled = true;
+            resolve({ ok: false, url: '', headers: new Map<string, string>() });
+          }
+        });
+      }
+    });
+  }
+
+  /** 自动解析候选排序：上次成功优先 → 失败次数少优先 → 保持配置原顺序 */
+  private static orderCandidates(parseUrls: string[]): string[] {
+    const list: string[] = [];
+    for (const u of parseUrls) {
+      if (u && u.length > 0 && list.indexOf(u) < 0) { list.push(u); }
+    }
+    const lastOk: string = VideoParseRulerManager.lastOkApi;
+    list.sort((a: string, b: string): number => {
+      if (a === lastOk && b !== lastOk) return -1;
+      if (b === lastOk && a !== lastOk) return 1;
+      const fa: number = VideoParseRulerManager.failCount.get(a) ?? 0;
+      const fb: number = VideoParseRulerManager.failCount.get(b) ?? 0;
+      return fa - fb;
+    });
+    return list;
+  }
+
+  /** 嗅探页面里的直链（失败返回空串） */
+  private static async sniffPage(url: string, headers: Map<string, string>): Promise<string> {
+    try {
+      const html: string = await httpGet(url, headers, 5000, 0);
+      return sniffVideoUrl(html, url);
+    } catch (_e) {
+      return '';
+    }
   }
 
   /** 综合解析: 先检查是否需解析, 再嗅探或使用解析接口 */
@@ -177,28 +454,25 @@ export class VideoParseRulerManager {
       return result;
     }
 
-    // 如果需要解析
-    if (VideoParseRulerManager.needParse(url)) {
-      // 尝试使用解析接口
-      if (parseUrl.length > 0) {
-        const parsed: string = await VideoParseRulerManager.parseWithApi(parseUrl, url);
-        if (checkVideoFormat(parsed)) {
-          result.url = parsed;
-          result.isVideo = true;
-          return result;
-        }
+    // 解析接口：非直链就尝试（旧实现要求命中 VIP 域名，非 VIP 落地页永远不会走解析）
+    if (parseUrl.length > 0 && VideoParseRulerManager.canTryParse(url)) {
+      const parsed: ParseApiResult = await VideoParseRulerManager.parseWithApiEx(parseUrl, url);
+      if (parsed.ok && parsed.url.length > 0) {
+        result.url = parsed.url;
+        parsed.headers.forEach((v: string, k: string): void => { result.headers.set(k, v); });
+        result.isVideo = true;
+        return result;
       }
+    }
 
-      // 尝试嗅探页面
-      try {
-        const html: string = await httpGet(url, headers, 5000, 0);
-        const sniffed: string = sniffVideoUrl(html, url);
-        if (sniffed.length > 0) {
-          result.url = sniffed;
-          result.isVideo = true;
-          return result;
-        }
-      } catch (_e) {}
+    // 尝试嗅探页面
+    if (VideoParseRulerManager.needParse(url)) {
+      const sniffed: string = await VideoParseRulerManager.sniffPage(url, headers);
+      if (sniffed.length > 0) {
+        result.url = sniffed;
+        result.isVideo = true;
+        return result;
+      }
     }
 
     result.url = url;
@@ -206,38 +480,7 @@ export class VideoParseRulerManager {
     return result;
   }
 
-
-  /** 前 3 个解析接口并发竞速：首个返回可播放地址即生效，单个超时/失败不阻塞其余候选 */
-  private static raceParseApis(parseUrls: string[], videoUrl: string, timeoutMs: number): Promise<string> {
-    return new Promise<string>((resolve: (value: string) => void): void => {
-      let settled: boolean = false;
-      let finished: number = 0;
-      for (const parseUrl of parseUrls) {
-        VideoParseRulerManager.parseWithApi(parseUrl, videoUrl, timeoutMs).then((parsed: string): void => {
-          if (settled) return;
-          if (checkVideoFormat(parsed)) {
-            settled = true;
-            resolve(parsed);
-            return;
-          }
-          finished++;
-          if (finished >= parseUrls.length) {
-            settled = true;
-            resolve('');
-          }
-        }).catch((): void => {
-          if (settled) return;
-          finished++;
-          if (finished >= parseUrls.length) {
-            settled = true;
-            resolve('');
-          }
-        });
-      }
-    });
-  }
-
-  /** 自动解析：前 3 个解析接口并发竞速，全部失败后再嗅探页面 */
+  /** 自动解析：按成功记忆排序后分批竞速（每批 3 个，最多 3 批），全部失败后再嗅探页面 */
   static async resolveVideoUrlAuto(url: string, parseUrls: string[], headers: Map<string, string>): Promise<SniffResult> {
     const result: SniffResult = { url: url, headers: headers, isVideo: false };
     if (checkVideoFormat(url)) {
@@ -248,33 +491,34 @@ export class VideoParseRulerManager {
     if (decodePlaybackToken(url) !== null) {
       return result;
     }
-    // 前 3 个解析接口并发竞速，每个底层 5s 超时且 0 重试；首个命中可播放格式即返回
+    await VideoParseRulerManager.ensureLastOkLoaded();
+
     const perParseTimeoutMs: number = 5000;
-    const candidates: string[] = [];
-    for (const parseUrl of parseUrls) {
-      if (!parseUrl || parseUrl.length === 0) continue;
-      candidates.push(parseUrl);
-      if (candidates.length >= 3) break;
+    if (VideoParseRulerManager.canTryParse(url)) {
+      const candidates: string[] = VideoParseRulerManager.orderCandidates(parseUrls);
+      const maxCount: number = Math.min(candidates.length, AUTO_BATCH_SIZE * AUTO_MAX_BATCHES);
+      for (let start = 0; start < maxCount; start += AUTO_BATCH_SIZE) {
+        const batch: string[] = candidates.slice(start, Math.min(start + AUTO_BATCH_SIZE, maxCount));
+        const parsed: ParseApiResult = await VideoParseRulerManager.raceBatch(batch, url, perParseTimeoutMs);
+        if (parsed.ok && parsed.url.length > 0) {
+          result.url = parsed.url;
+          parsed.headers.forEach((v: string, k: string): void => { result.headers.set(k, v); });
+          result.isVideo = true;
+          hilog.info(LOG_DOMAIN, LOG_TAG, 'auto parse hit batch=%{public}d url=%{public}s',
+            Math.floor(start / AUTO_BATCH_SIZE) + 1, parsed.url.substring(0, 80));
+          return result;
+        }
+      }
     }
-    if (candidates.length > 0) {
-      const parsed: string = await VideoParseRulerManager.raceParseApis(candidates, url, perParseTimeoutMs);
-      if (checkVideoFormat(parsed)) {
-        result.url = parsed;
+
+    // 最后尝试嗅探页面
+    if (VideoParseRulerManager.needParse(url)) {
+      const sniffed: string = await VideoParseRulerManager.sniffPage(url, headers);
+      if (sniffed.length > 0) {
+        result.url = sniffed;
         result.isVideo = true;
         return result;
       }
-    }
-    // 最后尝试嗅探页面
-    if (VideoParseRulerManager.needParse(url)) {
-      try {
-        const html: string = await httpGet(url, headers, 5000, 0);
-        const sniffed: string = sniffVideoUrl(html, url);
-        if (sniffed.length > 0) {
-          result.url = sniffed;
-          result.isVideo = true;
-          return result;
-        }
-      } catch (_e) {}
     }
     result.url = url;
     result.isVideo = checkVideoFormat(url);

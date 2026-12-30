@@ -116,16 +116,60 @@ static void sigsys_handler(int sig, siginfo_t *si, void *uc_) {
   kill(getpid(), sig);
 }
 
-/* 把 Node 的 stdout/stderr 同时写文件与 hilog，便于真机抓日志 */
+/* 猫源 fastify 的 logger 由 `process.env.NODE_ENV !== "development"` 决定（bundle 里
+ * NODE_ENV 只出现在这一处），无法从配置侧关掉请求日志；全源解析时每条 /spider 都会打
+ * 「incoming request / request completed」两条 pino JSON，写盘 + hilog 都很贵。
+ * 这里在 tee 线程按行丢弃这两类 info 噪音，其余内容（含错误栈）全部保留。 */
+static int is_noise_line(const char *s, size_t n) {
+  if (n < 12 || memcmp(s, "{\"level\":30", 11) != 0) { return 0; }
+  if (n >= 24 && memmem(s, n, "\"msg\":\"incoming request\"", 24) != NULL) { return 1; }
+  if (n >= 25 && memmem(s, n, "\"msg\":\"request completed\"", 25) != NULL) { return 1; }
+  return 0;
+}
+
+/* 写一条完整日志：文件保留全文，hilog 侧截断，避免 20KB+ 的错误转储冲掉环形缓冲区 */
+static void tee_emit(const char *line, size_t n) {
+  if (g_log_fd >= 0) { ssize_t w = write(g_log_fd, line, n); (void)w; }
+  const int HILOG_MAX = 480;
+  if ((int)n > HILOG_MAX) {
+    char head[HILOG_MAX + 1];
+    memcpy(head, line, HILOG_MAX);
+    head[HILOG_MAX] = 0;
+    OH_LOG_Print(LOG_APP, LOG_INFO, 0x0001, "CatVodNode", "%{public}s …[+%{public}d B 见 node.log]",
+                 head, (int)n - HILOG_MAX);
+  } else {
+    OH_LOG_Print(LOG_APP, LOG_INFO, 0x0001, "CatVodNode", "%{public}s", line);
+  }
+}
+
+/* 把 Node 的 stdout/stderr 同时写文件与 hilog，便于真机抓日志（按行过滤 + hilog 截断） */
 static void *node_log_tee(void *arg) {
   int rfd = (int)(intptr_t)arg;
   char buf[1024];
+  char line[4096];
+  size_t line_len = 0;
+  int overflow = 0; /* 行超过缓冲后不再做噪音判定，直接透传 */
   ssize_t n = 0;
-  while ((n = read(rfd, buf, sizeof(buf) - 1)) > 0) {
-    buf[n] = 0;
-    if (g_log_fd >= 0) { ssize_t w = write(g_log_fd, buf, (size_t)n); (void)w; }
-    OH_LOG_Print(LOG_APP, LOG_INFO, 0x0001, "CatVodNode", "%{public}s", buf);
+  while ((n = read(rfd, buf, sizeof(buf))) > 0) {
+    for (ssize_t i = 0; i < n; i++) {
+      char c = buf[i];
+      if (c == '\n') {
+        line[line_len] = '\n';
+        if (!overflow && !is_noise_line(line, line_len)) { tee_emit(line, line_len + 1); }
+        line_len = 0;
+        overflow = 0;
+      } else if (line_len + 2 < sizeof(line)) {
+        line[line_len++] = c;
+      } else {
+        /* 超长行：先把已缓冲部分透传，后续字节继续透传到下一个换行 */
+        tee_emit(line, line_len);
+        line_len = 0;
+        overflow = 1;
+        line[line_len++] = c;
+      }
+    }
   }
+  if (line_len > 0 && !overflow && !is_noise_line(line, line_len)) { tee_emit(line, line_len); }
   close(rfd);
   return NULL;
 }
@@ -151,10 +195,14 @@ static void *node_thread(void *p) {
     fwrite(kCatvodFetchPolyfill, 1, strlen(kCatvodFetchPolyfill), pf);
     fclose(pf);
   }
-  // 关掉猫源内置 pino 请求日志：真机上每条 /spider 请求都会打完整 JSON，
-  // 每次全源解析几百条，hilog 与文件 I/O 都很贵。
+  // 压低猫源日志量：实测 NODE_ENV=production 并不会关掉 pino 请求日志，
+  // 每次全源解析几百条 /spider 都会打「incoming request / request completed」，
+  // 且 axios 失败会把整个 config + 调用栈（单行 20KB+）按 info 打出来。
+  // LOG_LEVEL 是猫源配置项（LOG_LEVEL 不在 RAW_ENV_KEYS 里，process.env 可生效），
+  // 设为 warn 后只保留告警与错误，node.log 体积下降约 90%。
   // 注意：必须与 CatVodNodeRuntime 写入的 catvod_env.json 保持一致（polyfill 会覆盖 process.env）。
   setenv("NODE_ENV", "production", 1);
+  setenv("LOG_LEVEL", "warn", 1);
   setenv("PORT", "18988", 1);
   setenv("HOST", "127.0.0.1", 1);
   setenv("UV_USE_IO_URING", "0", 1);

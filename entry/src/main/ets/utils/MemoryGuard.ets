@@ -35,8 +35,11 @@ import mem from 'libmem_napi.so';
  * 2026-12-30 按用户要求上调为 2500MB，提前提示内存压力；可按真机表现继续调整。 */
 export const MEM_AVAIL_WARN_MB: number = 2500;
 
-/** 主判据：MemAvailable 低于总内存该比例判定压力高（与绝对阈值取「或」）。
- * 2026-12-30 按用户要求上调为 0.25；可按真机表现继续调整。 */
+/** 主判据：MemAvailable 低于总内存该比例判定压力高。
+ * 2026-12-30 按用户要求上调为 0.25；**与绝对阈值取「与」**（等价于 min(2500MB, 25%×总内存)）。
+ * 原因：真机 11592MB 总量、正常态可用 2818MB（24.3%）时，比例判据单独成立会每次冷启动都弹窗，
+ * 与 sysinfo 口径从 0.20 回落到 0.05 是同一类误报；取「与」后大内存设备按 2500MB 判定，
+ * 小内存设备仍按 25% 提前提示。 */
 export const MEM_AVAIL_WARN_RATIO: number = 0.25;
 
 /** 辅判据：SwapFree 低于 SwapTotal 该比例（swap 接近耗尽）判定压力高。
@@ -212,8 +215,10 @@ export function shouldWarnMemory(info: MemoryPressureInfo): boolean {
   const total: number = info.memTotalMb;
   if (total <= 0) return false;
   if (info.source === 'procfs') {
-    if (info.memAvailableMb < MEM_AVAIL_WARN_MB) return true;
-    if (info.memAvailableMb < total * MEM_AVAIL_WARN_RATIO) return true;
+    // 绝对阈值与比例阈值取「与」（等价于 min）：比例判据只在低于绝对阈值时才会额外收紧，
+    // 避免大内存设备正常态（如 11592MB 总量、可用 2818MB=24.3%）每次冷启动都误报弹窗。
+    const warnMb: number = Math.min(MEM_AVAIL_WARN_MB, total * MEM_AVAIL_WARN_RATIO);
+    if (info.memAvailableMb < warnMb) return true;
     if (info.swapTotalMb > 0 && info.swapFreeMb < info.swapTotalMb * SWAP_FREE_WARN_RATIO) return true;
     return false;
   }

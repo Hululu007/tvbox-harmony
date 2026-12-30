@@ -89,9 +89,13 @@ class CatVodNodeRuntime {
     // 环境变量在 Node 启动前落盘，垫片会读进 process.env（B 站 Cookie 等）
     const biliCookie: string = await BiliConfig.get();
     const envObj: Record<string, string> = {
-      // 设为 production 关闭猫源 pino 请求日志（全源解析时每条 /spider 都打完整 JSON，I/O 很贵）
+      // NODE_ENV=production 并不会关掉猫源 pino 请求日志（实测每条 /spider 仍打两条 JSON，
+      // axios 失败还会把整个 config + 调用栈按 info 打出来，单行 20KB+）。
+      // LOG_LEVEL 才是猫源日志级别开关（不在 RAW_ENV_KEYS 内，process.env 直接生效），
+      // warn 只保留告警与错误，node.log 体积实测下降约 90%。
       // 与 catvod_node_napi.c 的 setenv 保持一致
       'NODE_ENV': 'production',
+      'LOG_LEVEL': 'warn',
       'BILIBILI_COOKIE': biliCookie
     };
     this.writeText(dir, 'catvod_env.json', JSON.stringify(envObj));
@@ -100,6 +104,7 @@ class CatVodNodeRuntime {
 
     const logPath: string = dir + '/node.log';
     if (!catvodNode.isNodeStarted()) {
+      this.rotateNodeLog(logPath);
       // 读取用户选择的 Node.js 运行模式：'jit' 启用 V8 JIT（快），'nojit' 走 --jitless（兼容性好）。
       // 默认 'jit'（真机已验证 RWX 权限可用、无 WASM/SIGSYS 崩溃）。
       const nodeMode: string = await getNodeRunMode();
@@ -172,6 +177,26 @@ class CatVodNodeRuntime {
       fileIo.writeSync(f.fd, buffer.from(text, 'utf8').buffer);
     } finally {
       fileIo.closeSync(f);
+    }
+  }
+
+  /**
+   * node.log 轮转：原生侧以 O_APPEND 打开日志，Node 长时间运行后文件会持续增长
+   * （实测一次全源解析即可写出 1MB+）。启动前超过阈值就改名为 node.log.old，
+   * 只保留一代历史，避免占满应用沙箱。
+   */
+  private rotateNodeLog(logPath: string): void {
+    const MAX_BYTES: number = 2 * 1024 * 1024;
+    try {
+      if (!fileIo.accessSync(logPath)) { return; }
+      const size: number = fileIo.statSync(logPath).size;
+      if (size <= MAX_BYTES) { return; }
+      const old: string = logPath + '.old';
+      if (fileIo.accessSync(old)) { fileIo.unlinkSync(old); }
+      fileIo.renameSync(logPath, old);
+      hilog.info(DOMAIN, 'CatVodNode', 'node.log rotated: %{public}d B', size);
+    } catch (e) {
+      hilog.warn(DOMAIN, 'CatVodNode', 'rotate node.log failed: %{public}s', formatError(e));
     }
   }
 
