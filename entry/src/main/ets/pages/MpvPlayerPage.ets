@@ -297,6 +297,7 @@ struct MpvPlayerPage {
   private pipInited: boolean = false;
   private pipActive: boolean = false;
   private pipStopRequestedByApp: boolean = false;
+  private pipRestoring: boolean = false;
   private pipCropDetected: boolean = false;
   @Local pipVideoWidth: number = 0;
   @Local pipVideoHeight: number = 0;
@@ -1847,7 +1848,7 @@ struct MpvPlayerPage {
   }
 
   private async ensureMpvPiP(): Promise<void> {
-    if (this.pipInited || !PiPWindow.isPiPEnabled()) return;
+    if (this.disposed || this.pipInited || !PiPWindow.isPiPEnabled()) return;
     if (isListenVideoEnabled()) return;
     const enabled: boolean = PreferencesUtil.getBoolSync('float_play_enabled', true);
     if (!enabled) return;
@@ -1884,6 +1885,8 @@ struct MpvPlayerPage {
         hilog.info(0x0001, 'MpvPlayerPage', 'pip state=%{public}d reason=%{public}s', state, reason);
         if (state === PiPWindow.PiPState.STOPPED) {
           this.pipActive = false;
+          const restoring: boolean = this.pipRestoring;
+          this.pipRestoring = false;
           const oldController: PiPWindow.PiPController | null = this.pipController;
           this.pipController = null;
           this.pipInited = false;
@@ -1898,7 +1901,11 @@ struct MpvPlayerPage {
           // OpenHarmony 6.1 之前 reason 恒为 "0"，此时用主动停止标记兜底判断。
           const userClosed: boolean = reason === 'panelActionDelete' || reason === 'dragDelete'
             || ((reason === '0' || reason.length === 0) && !this.pipStopRequestedByApp);
+          const stopRequestedByApp: boolean = this.pipStopRequestedByApp;
           this.pipStopRequestedByApp = false;
+          hilog.info(0x0001, 'MpvPlayerPage',
+            'pip stopped reason=%{public}s restoring=%{public}s userClosed=%{public}s',
+            reason, String(restoring), String(userClosed));
           if (userClosed) {
             this.playing = false;
             this.actualPlaying = false;
@@ -1910,18 +1917,24 @@ struct MpvPlayerPage {
             }
             return;
           }
-          if (this.playing && !this.disposed && reason !== 'requestDelete') {
-            this.scheduleTimer((): void => { this.ensureMpvPiP(); }, 300);
+          // 系统从画中画还原全屏时会以 requestDelete 销毁旧控制器。
+          // 必须重建控制器并重新开启 autoStart，否则下一次退桌面不会自动进入画中画。
+          // restoring 优先于 stopRequestedByApp：前台恢复时 watcher 可能已先置位主动停止标记。
+          if (this.playing && !this.disposed && !userClosed
+            && (restoring || (!stopRequestedByApp && reason !== 'requestDelete'))) {
+            this.scheduleTimer((): void => { this.ensureMpvPiP(); }, 400);
           }
           try {
             PlayerSystemBars.hideStatusAfterRestore(getContext(this) as common.UIAbilityContext);
           } catch (_eBars) {}
         } else if (state === PiPWindow.PiPState.ABOUT_TO_RESTORE) {
+          this.pipRestoring = true;
           AppStorage.setOrCreate<boolean>('floatPipActive', false);
           try {
             PlayerSystemBars.hideStatusAfterRestore(getContext(this) as common.UIAbilityContext);
           } catch (_eBars) {}
         } else if (state === PiPWindow.PiPState.STARTED) {
+          this.pipRestoring = false;
           this.pipActive = true;
           AppStorage.setOrCreate<boolean>('pipActiveGlobal', true);
           AppStorage.setOrCreate<string>('pipRestorePage', 'pages/MpvPlayerPage');

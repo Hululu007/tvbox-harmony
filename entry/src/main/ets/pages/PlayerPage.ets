@@ -141,6 +141,7 @@ struct PlayerPage {
   private pipInited: boolean = false;
   private pipInitializing: boolean = false;
   private pipActive: boolean = false;
+  private pipRestoring: boolean = false;
   private pipVideoWidth: number = 0;
   private pipVideoHeight: number = 0;
   private pipStopWatcher: PiPStopWatcher = new PiPStopWatcher();
@@ -3338,7 +3339,7 @@ struct PlayerPage {
   }
 
   private async ensurePiP(): Promise<void> {
-    if (this.pipInited || this.pipInitializing || this.mpvBridge || !PiPWindow.isPiPEnabled()) return;
+    if (this.disposed || this.pipInited || this.pipInitializing || this.mpvBridge || !PiPWindow.isPiPEnabled()) return;
     if (isListenVideoEnabled()) return;
     if (AppStorage.get<boolean>('pipSuppressed') === true) return;
     this.pipInitializing = true;
@@ -3367,6 +3368,7 @@ struct PlayerPage {
       controller.on('stateChange', (state: PiPWindow.PiPState, reason: string): void => {
         console.info('[Player] pip state=' + state + ' reason=' + reason);
         if (state === PiPWindow.PiPState.STARTED) {
+          this.pipRestoring = false;
           this.pipActive = true;
           AppStorage.setOrCreate<boolean>('pipActiveGlobal', true);
           AppStorage.setOrCreate<string>('pipRestorePage', 'pages/PlayerPage');
@@ -3378,12 +3380,16 @@ struct PlayerPage {
           AppStorage.setOrCreate<string>('pipEpName', this.epName);
           AppStorage.setOrCreate<string>('pipEpUrl', this.playUrl);
         } else if (state === PiPWindow.PiPState.ABOUT_TO_RESTORE) {
+          this.pipRestoring = true;
           AppStorage.setOrCreate<boolean>('floatPipActive', false);
           try {
             PlayerSystemBars.hideStatusAfterRestore(this.getUIContext().getHostContext() as common.UIAbilityContext);
           } catch (_eBars) {}
         } else if (state === PiPWindow.PiPState.STOPPED) {
           this.pipActive = false;
+          const restoring: boolean = this.pipRestoring;
+          this.pipRestoring = false;
+          AppStorage.setOrCreate<boolean>('pipActiveGlobal', false);
           AppStorage.setOrCreate<boolean>('floatPipActive', false);
           if (reason !== 'panelActionDelete' && reason !== 'dragDelete') {
             try {
@@ -3394,12 +3400,20 @@ struct PlayerPage {
           this.pipController = null;
           this.pipInited = false;
           if (oldController !== null) {
+            try { oldController.setAutoStartEnabled(false); } catch (_e) {}
             try { oldController.off('stateChange'); oldController.off('controlEvent'); } catch (_e) {}
           }
-          if (this.isPlaying) {
-            this.scheduleTimer((): void => { this.ensurePiP(); }, 300);
+          const userClosed: boolean = reason === 'panelActionDelete' || reason === 'dragDelete';
+          console.info('[Player] pip stopped reason=' + reason + ' restoring=' + String(restoring)
+            + ' userClosed=' + String(userClosed));
+          // 系统还原全屏会以 requestDelete 销毁旧控制器，重建并重新开启 autoStart
+          // 才能保证下一次退桌面再次自动进入画中画；用户主动关闭则不重建
+          if (this.isPlaying && !this.disposed && !userClosed
+            && (restoring || reason !== 'requestDelete')) {
+            this.scheduleTimer((): void => { this.ensurePiP(); }, 400);
           }
-          if (reason === 'panelActionDelete' || reason === 'dragDelete') {
+          if (userClosed) {
+            this.isPlaying = false;
             const player: media.AVPlayer | null = this.avPlayer;
             if (player !== null) { try { player.pause(); } catch (_e) {} }
           }
