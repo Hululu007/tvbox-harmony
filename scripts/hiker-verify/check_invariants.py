@@ -73,6 +73,7 @@ required_tests = [
     "CryptoTest.java", "ModuleTest.java", "HttpTest.java",
     "DynamicEvalBridgeTest.java", "NavControlFilterTest.java",
     "SpecApi175Test.java", "P1P2SpecTest.java", "HikerCacheFixTest.java",
+    "HikerNestedSniffTest.java",
 ]
 missing = [n for n in required_tests if not (TESTS / n).exists()]
 check("离线回归测试类齐全", len(missing) == 0, f"缺少 {missing}")

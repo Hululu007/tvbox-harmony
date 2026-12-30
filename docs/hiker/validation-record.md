@@ -999,3 +999,19 @@ D3 沙箱边界（仅放行 `hiker.*`、无全局 `java/javax/Packages`、无反
 - 真实 51 条复测：`SUMMARY home=28 cate=16 detail=16 play=12 total=51`；`play` 由 7 → 12（新增 北觅影视、ZRF聚合直播×2、电影先生、疯狂影视），另保留 275听书 HTTP 音频、红果短剧 FILE 媒体；`home` 由 33 → 28 是过滤配置页/协议/鸣谢控件后的预期收敛，`detail` 由 11 → 16。
 - 仍未解决且属平台/上游边界：`c38_28 听合集` 的 `rule://<base64>` 为嵌套 WebView 规则（含 `x5Rule://` 嗅探），`p2chepkfkknevvdl 红果剧场` 依赖 Windows 探针不满足规则自身 `^file:///` POSIX 路径校验，`tg_*` 部分站点首页/详情依赖 X5/WebView 或上游已失效；不做危险放开或规则名硬编码。
 - 全程未 push、未打 tag、未建 Release，版本号保持 `0.13.0`。
+
+### §8.32 嵌套 WebView 嗅探规则的宿主级补齐（静态降级 + `rule://` 内嵌规则）
+
+**范围**：承接 §8.31 残留边界，补齐「嵌套 WebView 嗅探」中可在 JVM 宿主安全落地的部分；需要页面 JS 实际执行的部分单列为平台边界。
+
+**改动**：
+1. `HikerRule.detailContent` 新增 `decodeNestedRuleJson` / `nestedRuleContent`：识别 `rule://<base64>` 内嵌规则（标准/URL 安全 base64，上限 1MB/4MB，禁止递归），解码后以该内嵌规则的首页列表作为详情结果返回，解决轻合集/听合集把整条规则塞进条目 URL 后无法展开的问题；非法载荷返回空列表，不抛错。
+2. `HikerRule.playJson` 对 `x5Rule://<url>@<js>`、`webRule://<url>@<js>`、`x5WebView://<url>javascript:...` 增加静态嗅探降级：`extractSniffTarget` 剥离 `@js` / `javascript:` 段取目标网页，继承 `spec.headers` + JSON 头后复用 `sniffVideoFromPage`（转义解码 + JSON 字段 + `Hls.loadSource` 等播放调用 + iframe/详情页下钻）；命中直链输出 `parse=0 / url / header`，未命中仍返回明确 `ok:false` 错误，伪地址绝不进入播放器。
+3. `extractSniffMedia` 增加 `SNIFF_HLS_CALL`，覆盖 `loadSource/setSrc/playUrl/videoUrl/hlsUrl/streamUrl` 形式的播放地址。
+4. 新增 `tools/jvm-host/test/HikerNestedSniffTest.java`，纳入 `run_offline_regression.sh` 与 `check_invariants.py`。
+
+**验证**：
+- 宿主编译：`JH=/d/HarmonyOS/jdk-17.0.2 bash tools/jvm-host/build-host.sh` 0 error。
+- 离线回归：**19 PASS, 1 KNOWN, 0 FAIL**（含新增 `HikerNestedSniffTest` 8 项断言：三类嗅探路由静态降级、Hls.loadSource、无目标/无直链拒绝、`rule://<base64>` 内嵌规则展开与非法载荷容错）；`SearchRelevanceTest 16/16`；`check_invariants.py 9 PASS, 0 FAIL`。
+
+**仍属平台/上游边界（未放开）**：嗅探脚本依赖真实 WebView DOM、页面 JS 签名/加密、异步 XHR 或播放器事件才能算出直链的规则，宿主静态抓包无法覆盖。完整支持需在 ArkTS 侧接入 `@kit.ArkWeb` 组件（`Web` + `runJavaScript` + Cookie/UA 注入）并新增 JVM→ArkTS 异步回调桥；现有 `jvm_napi.cpp` 仅有 ArkTS→JVM 方向调用，无通用宿主回调通道，属于独立工程，本轮不擅自引入，也不放开危险 Java 互操作。

@@ -1557,6 +1557,50 @@ public class HikerRule extends Spider {
         }
     }
 
+    /** 解出 rule://<base64> 内嵌规则 JSON（标准/URL 安全 base64，限 1MB，不递归） */
+    private static String decodeNestedRuleJson(String raw) {
+        if (raw == null || !raw.toLowerCase(Locale.ROOT).startsWith("rule://")) return null;
+        String payload = raw.substring("rule://".length()).trim();
+        if (payload.isEmpty() || payload.length() > 1400000) return null;
+        String json;
+        try {
+            json = new String(java.util.Base64.getDecoder().decode(payload), StandardCharsets.UTF_8);
+        } catch (Exception ignored) {
+            try {
+                json = new String(java.util.Base64.getUrlDecoder().decode(payload), StandardCharsets.UTF_8);
+            } catch (Exception e2) {
+                return null;
+            }
+        }
+        if (json.length() > MAX_RULE_BYTES || !json.trim().startsWith("{")) return null;
+        try {
+            JsonObject o = com.google.gson.JsonParser.parseString(json).getAsJsonObject();
+            if (!o.has("find_rule") && !o.has("pages") && !o.has("url")) return null;
+            return json;
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    /** 把 rule://<base64> 内嵌规则的首页列表作为详情结果返回，避免把伪地址当详情/播放 ID */
+    private String nestedRuleContent(String json) {
+        HikerRule nested = new HikerRule();
+        nested.setRuleJson(json);
+        nested.ruleKey = this.ruleKey;
+        nested.hideNonVideo = this.hideNonVideo;
+        String home = nested.homeContent(false);
+        try {
+            JsonObject obj = com.google.gson.JsonParser.parseString(home).getAsJsonObject();
+            JsonElement list = obj.get("list");
+            Map<String, Object> out = new LinkedHashMap<String, Object>();
+            out.put("list", list == null || list.isJsonNull()
+                ? new ArrayList<Object>() : GSON.fromJson(list, Object.class));
+            return GSON.toJson(out);
+        } catch (Exception ignored) {
+            return emptyDetail();
+        }
+    }
+
     // ---------- detail ----------
 
     @Override
@@ -1570,6 +1614,11 @@ public class HikerRule extends Spider {
             // 避免一次 getRuleSites 触发 3 次状态重绘 + 22s JVM 硬超时。
             boolean sitesOnly = raw.contains("#__sitesonly=1");
             if (sitesOnly) raw = raw.replace("#__sitesonly=1", "").trim();
+            // rule://<base64> 内嵌规则（轻合集/听合集等）：解码后以内嵌规则首页内容作为详情列表
+            if (raw.startsWith("rule://")) {
+                String nestedJson = decodeNestedRuleJson(raw);
+                return nestedJson == null ? emptyDetail() : nestedRuleContent(nestedJson);
+            }
             // 通用分站入口：hiker://...@rule=...#__state=<key>=<value>
             // 在执行详情脚本前预设规则进程变量（MyVar），使工具型规则直接渲染指定站点/状态的内容，
             // 而不是由宿主自动探测并锁死首个可用状态。
@@ -2052,8 +2101,29 @@ public class HikerRule extends Spider {
             } catch (Exception ignored) {
             }
         }
-        // 网页嗅探类路由需要 WebView，播放器无法直接打开，明确报错而不是把伪地址交给 mpv
-        if (s.startsWith("webRule://") || s.startsWith("x5Rule://") || s.startsWith("javascript:")) {
+        HikerHttp.UrlSpec spec = HikerHttp.parseUrl(s);
+        // 网页嗅探类路由：x5Rule:// / webRule:// / x5WebView:// 需要 WebView 执行 js 段，
+        // 宿主先做静态降级——剥离嗅探脚本后抓页面源码（含 iframe 下钻）找真实直链；
+        // 找不到仍明确报错，绝不把伪地址交给 mpv；javascript: 无目标页直接拒绝。
+        if (s.startsWith("webRule://") || s.startsWith("x5Rule://") || s.startsWith("x5WebView://")
+            || s.startsWith("javascript:")) {
+            String target = extractSniffTarget(s);
+            if (!target.isEmpty() && isPlayableUrl(target)) {
+                if (isSniffMediaUrl(target)) {
+                    s = target; // 已是真实媒体直链，走常规输出
+                } else {
+                    Map<String, String> sniffHeaders = new LinkedHashMap<String, String>(spec.headers);
+                    sniffHeaders.putAll(jsonHeaders);
+                    SniffResult sniff = sniffVideoFromPage(target, sniffHeaders);
+                    if (sniff != null) {
+                        Map<String, Object> sniffOut = new LinkedHashMap<String, Object>();
+                        sniffOut.put("parse", 0);
+                        sniffOut.put("url", sniff.url);
+                        sniffOut.put("header", sniff.headers);
+                        return GSON.toJson(sniffOut);
+                    }
+                }
+            }
             return errorPlay("当前不支持网页嗅探播放：" + s.substring(0, Math.min(40, s.length())));
         }
         if (s.startsWith("toast://")) {
@@ -2063,7 +2133,6 @@ public class HikerRule extends Spider {
         }
         // 手册 §21：#concat# 连接的多个分段视频，落盘为可播 m3u8 索引
         if (s.contains(HikerUrl.CONCAT_DELIM)) return playConcat(s, jsonHeaders);
-        HikerHttp.UrlSpec spec = HikerHttp.parseUrl(s);
         String url = HikerUrl.clearTag(spec.url);
         url = sanitizeRuleDirectUrl(url);
         if (url.startsWith("x5Play://")) url = url.substring("x5Play://".length());
@@ -2197,6 +2266,9 @@ public class HikerRule extends Spider {
     private static final Pattern SNIFF_JSON_FIELD = Pattern.compile(
         "\"(?:url|play_url|video_url|m3u8|src|file)\"\\s*:\\s*\"([^\"]{8,2048})\"",
         Pattern.CASE_INSENSITIVE);
+    private static final Pattern SNIFF_HLS_CALL = Pattern.compile(
+        "(?:loadSource|setSrc|playUrl|videoUrl|hlsUrl|streamUrl)\\s*\\(?\\s*[\"']([^\"']{8,2048})[\"']",
+        Pattern.CASE_INSENSITIVE);
     private static final Pattern SNIFF_ABS_MEDIA = Pattern.compile(
         "https?://[^\\s\"'<>\\\\]+?\\.(?:m3u8|mp4|flv|mkv|ts|mpd)(?:\\?[^\\s\"'<>\\\\]*)?",
         Pattern.CASE_INSENSITIVE);
@@ -2272,6 +2344,11 @@ public class HikerRule extends Spider {
             String cand = absForSniff(baseUrl, jf.group(1).trim());
             if (isSniffMediaUrl(cand)) return cand;
         }
+        Matcher hc = SNIFF_HLS_CALL.matcher(text);
+        while (hc.find()) {
+            String cand = absForSniff(baseUrl, hc.group(1).trim());
+            if (isSniffMediaUrl(cand)) return cand;
+        }
         Matcher abs = SNIFF_ABS_MEDIA.matcher(text);
         while (abs.find()) {
             String cand = HikerUrl.clearTag(abs.group(0).trim());
@@ -2305,6 +2382,35 @@ public class HikerRule extends Spider {
         collectSniffLinks(out, SNIFF_PLAY_HREF.matcher(text), baseUrl);
         collectSniffLinks(out, SNIFF_LOCATION.matcher(text), baseUrl);
         return new ArrayList<String>(out);
+    }
+
+    /** 从 x5Rule:// / webRule:// / x5WebView:// 嗅探路由中剥离 js 段，取目标网页 URL */
+    private static String extractSniffTarget(String s) {
+        if (s == null) return "";
+        String t = decodeForSniff(s.trim());
+        String[] prefixes = { "x5Rule://", "webRule://", "x5WebView://", "x5://", "web://" };
+        for (String p : prefixes) {
+            if (t.toLowerCase(Locale.ROOT).startsWith(p.toLowerCase(Locale.ROOT))) {
+                t = t.substring(p.length());
+                break;
+            }
+        }
+        // $.x5Rule 产出 x5WebView://<url>javascript:var input=...；$.x5Lazy 产出 x5Rule://<url>@<js>
+        int cut = t.length();
+        int jsIdx = lower(t).indexOf("javascript:");
+        if (jsIdx >= 0) cut = Math.min(cut, jsIdx);
+        int atIdx = t.indexOf('@');
+        if (atIdx >= 0) cut = Math.min(cut, atIdx);
+        String url = t.substring(0, cut);
+        if (url.startsWith("\"") || url.startsWith("'")) {
+            int q = url.charAt(0);
+            int end = url.indexOf(q, 1);
+            if (end > 1) url = url.substring(1, end);
+        }
+        url = HikerUrl.clearTag(url.trim());
+        if (!url.toLowerCase(Locale.ROOT).startsWith("http://")
+            && !url.toLowerCase(Locale.ROOT).startsWith("https://")) return "";
+        return url;
     }
 
     /** 手册 §43：video:// 指向网页时嗅探真实音视频直链（支持转义 JSON、播放页下钻与 iframe） */

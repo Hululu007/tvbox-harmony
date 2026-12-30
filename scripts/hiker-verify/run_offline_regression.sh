@@ -52,6 +52,7 @@ TESTS=(
   VideoSniffTest
   MagnetToolFlowTest
   HikerCacheFixTest
+  HikerNestedSniffTest
 )
 
 # 已知既有失败（不掩盖，但不妨碍 CI 拦截新增回归；修复后从本函数移除）
