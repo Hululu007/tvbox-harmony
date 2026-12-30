@@ -1422,6 +1422,27 @@ struct HomePage {
     });
   }
 
+  /** 顶栏实际可用宽度(vp)：扣除左右边距、圆角/安全区与横屏右侧悬浮按钮预留 */
+  private topBarAvailWidth(): number {
+    const w: number = this.winW > 0 ? this.winW : 360;
+    const hPad: number = DS.hPadding(this.bp);
+    return Math.max(0, w - hPad * 2 - this.leftInset - this.rightInset - (this.isLand ? 88 : 0));
+  }
+
+  /** 顶栏紧凑模式：窄屏/安全区较大时隐藏运行环境标签、收窄品牌与源名，优先保住右侧两个按钮 */
+  private topBarCompact(): boolean {
+    return this.topBarAvailWidth() < 520;
+  }
+
+  /** 当前源名最大宽度：为品牌区与搜索/强制刷新两个 36vp 按钮留足空间 */
+  private topBarChipMaxWidth(): number {
+    const avail: number = this.topBarAvailWidth();
+    const brand: number = this.topBarCompact() ? 92 : 136;
+    const buttons: number = DS.iconButtonSize * 2 + 16;
+    const chipChrome: number = 36;
+    return Math.max(48, Math.min(160, Math.floor(avail - brand - buttons - chipChrome)));
+  }
+
   @Builder
   TopBar() {
     Row() {
@@ -1437,13 +1458,16 @@ struct HomePage {
           .stateStyles({ pressed: { opacity: 0.65 }, disabled: { opacity: 0.4 } })
           .accessibilityDescription('切换线路')
           .accessibilityRole(AccessibilityRoleType.BUTTON)
+          .flexShrink(0)
           .onClick(() => this.openLineSwitchMenu())
         Text('鸿视')
           .fontSize(DS.titleFont(this.bp) - 4)
           .fontColor(Palette.textPrimary(this.isDark))
           .fontWeight(FontWeight.Bold)
           .maxLines(1)
-        if (this.runtimeLabel.length > 0) {
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .constraintSize({ maxWidth: this.topBarCompact() ? 52 : 100 })
+        if (this.runtimeLabel.length > 0 && !this.topBarCompact()) {
           Text(this.runtimeLabel)
             .fontSize(10)
             .fontColor(Palette.textTertiary(this.isDark))
@@ -1454,10 +1478,11 @@ struct HomePage {
         }
       }
       .padding({ right: 8, top: 6, bottom: 6 })
+      .flexShrink(1)
 
       Blank()
 
-      // 当前源 chip：品牌色淡底 + 下拉箭头
+      // 当前源 chip：品牌色淡底 + 下拉箭头；宽度跟随实际可用空间收缩，避免挤掉右侧按钮
       if (this.sourceName.length > 0) {
         Row({ space: 4 }) {
           Text(this.sourceName)
@@ -1466,23 +1491,25 @@ struct HomePage {
             .fontWeight(FontWeight.Medium)
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .constraintSize({ maxWidth: 160 })
+            .constraintSize({ maxWidth: this.topBarChipMaxWidth() })
           SymbolGlyph($r('sys.symbol.chevron_down'))
             .fontSize(12)
             .fontColor([Palette.accent()])
             .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+            .flexShrink(0)
         }
-        .padding({ left: 12, right: 10, top: 6, bottom: 6 })
+        .padding({ left: this.topBarCompact() ? 10 : 12, right: this.topBarCompact() ? 8 : 10, top: 6, bottom: 6 })
         .borderRadius(999)
         .backgroundColor($r('app.color.brand_container'))
         .responseRegion({ x: 0, y: -6, width: '100%', height: 48 })
         .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
         .accessibilityDescription('切换数据源')
         .accessibilityRole(AccessibilityRoleType.BUTTON)
+        .flexShrink(1)
         .onClick(() => this.openSourceSheet())
       }
 
-      // 搜索入口：视觉 36vp / 热区 44vp
+      // 搜索入口：视觉 36vp / 热区 44vp；固定不收缩，保证任何机型都在屏内
       Stack() {
         SymbolGlyph($r('sys.symbol.magnifyingglass'))
           .fontSize(20)
@@ -1498,10 +1525,11 @@ struct HomePage {
       .accessibilityDescription('搜索')
       .accessibilityRole(AccessibilityRoleType.BUTTON)
       .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
-      .margin({ left: 12 })
+      .flexShrink(0)
+      .margin({ left: this.topBarCompact() ? 8 : 12 })
       .onClick(() => this.goSearch())
 
-      // 强制刷新：清除当前页缓存并重取数据
+      // 强制刷新：清除当前页缓存并重取数据；固定不收缩
       Stack() {
         SymbolGlyph($r('sys.symbol.arrow_clockwise'))
           .fontSize(19)
@@ -1518,7 +1546,8 @@ struct HomePage {
       .accessibilityRole(AccessibilityRoleType.BUTTON)
       .stateStyles({ pressed: { opacity: 0.6 }, disabled: { opacity: 0.4 } })
       .enabled(!this.loading)
-      .margin({ left: 8 })
+      .flexShrink(0)
+      .margin({ left: this.topBarCompact() ? 6 : 8 })
       .onClick(() => this.forceRefreshCurrentPage().catch((_e: Error): void => {}))
     }
     .width('100%')
