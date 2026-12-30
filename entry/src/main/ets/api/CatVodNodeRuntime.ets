@@ -77,17 +77,13 @@ class CatVodNodeRuntime {
     if (!fileIo.accessSync(dir)) { fileIo.mkdirSync(dir, true); }
     const jsPath: string = dir + '/index.js';
 
+    // 冷启动时校验远端 .md5：猫源订阅持续更新规则/站点，仅靠本地缓存会导致更新长期不生效。
+    // 已在运行的 Node 不重启；网络失败时静默沿用缓存，保证离线可用。
+    if (!catvodNode.isNodeStarted()) {
+      await this.ensureBundleFresh(md5Url, dir, jsPath);
+    }
     if (!fileIo.accessSync(jsPath)) {
-      const jsUrl: string = md5Url.replace(/\.md5(\?.*)?$/, '');
-      const expected: string = (await httpGetWithMirrorRace(md5Url, undefined, 12000)).trim().toLowerCase();
-      if (!/^[0-9a-f]{32}$/.test(expected)) { throw new Error('CatVod Node: .md5 文件内容不是 32 位哈希'); }
-      const bytes: Uint8Array = await httpGetBytesWithMirrorRace(jsUrl, undefined, 120000);
-      const text: string = buffer.from(bytes.buffer).toString('utf8');
-      const actual: string = (await md5(text)).toLowerCase();
-      if (actual !== expected) {
-        throw new Error('CatVod Node: index.js 校验失败（期望 ' + expected + '，实际 ' + actual + '）');
-      }
-      this.writeText(dir, 'index.js', text);
+      throw new Error('CatVod Node: index.js 不存在且下载失败');
     }
 
     // 环境变量在 Node 启动前落盘，垫片会读进 process.env（B 站 Cookie 等）
@@ -122,6 +118,51 @@ class CatVodNodeRuntime {
     hilog.info(DOMAIN, 'CatVodNode', 'restoreJvmSignals: %{public}s', restored);
     AppStorage.setOrCreate<number>('runtime_version', Date.now());
     return this.base;
+  }
+
+  private readText(path: string): string {
+    const st = fileIo.statSync(path);
+    if (st.size <= 0 || st.size > 65536) { return ''; }
+    const buf = new ArrayBuffer(st.size);
+    const f = fileIo.openSync(path, fileIo.OpenMode.READ_ONLY);
+    try {
+      fileIo.readSync(f.fd, buf);
+    } finally {
+      fileIo.closeSync(f);
+    }
+    return buffer.from(buf).toString('utf8');
+  }
+
+  /** 按 .md5 判断远端猫源 bundle 是否更新；更新时重新下载并校验，失败时保留本地缓存 */
+  private async ensureBundleFresh(md5Url: string, dir: string, jsPath: string): Promise<void> {
+    const md5Path: string = dir + '/index.md5';
+    const srcPath: string = dir + '/catvod_source.txt';
+    const cachedMd5: string = fileIo.accessSync(md5Path)
+      ? this.readText(md5Path).trim().toLowerCase() : '';
+    const cachedSrc: string = fileIo.accessSync(srcPath) ? this.readText(srcPath).trim() : '';
+    let expected: string = '';
+    try {
+      expected = (await httpGetWithMirrorRace(md5Url, undefined, 5000)).trim().toLowerCase();
+    } catch (e) {
+      hilog.warn(DOMAIN, 'CatVodNode', 'md5 check skipped (offline): %{public}s', formatError(e));
+      return;
+    }
+    if (!/^[0-9a-f]{32}$/.test(expected)) {
+      hilog.warn(DOMAIN, 'CatVodNode', 'md5 check skipped: invalid hash');
+      return;
+    }
+    if (fileIo.accessSync(jsPath) && expected === cachedMd5 && cachedSrc === md5Url) { return; }
+    const jsUrl: string = md5Url.replace(/\.md5(\?.*)?$/, '');
+    const bytes: Uint8Array = await httpGetBytesWithMirrorRace(jsUrl, undefined, 120000);
+    const text: string = buffer.from(bytes.buffer).toString('utf8');
+    const actual: string = (await md5(text)).toLowerCase();
+    if (actual !== expected) {
+      throw new Error('CatVod Node: index.js 校验失败（期望 ' + expected + '，实际 ' + actual + '）');
+    }
+    this.writeText(dir, 'index.js', text);
+    this.writeText(dir, 'index.md5', expected);
+    this.writeText(dir, 'catvod_source.txt', md5Url);
+    hilog.info(DOMAIN, 'CatVodNode', 'bundle updated md5=%{public}s', expected);
   }
 
   private writeText(dir: string, name: string, text: string): void {
